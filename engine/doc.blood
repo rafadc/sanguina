@@ -1,0 +1,834 @@
+/// The document: cross-reference tables, object loading, repair, streams and the page tree.
+namespace sg
+
+@derive(Copy)
+pub struct Xref {
+    /// 0: free or absent, 1: at `off` of the file, 2: number `idx` of object stream `off`, 255: not seen yet.
+    kind: u8 = 255
+    idx: u32 = 0
+    off: u64 = 0
+}
+
+pub struct Doc {
+    pub file: [u8]
+    pub st: Store = Store {}
+    pub xref: Vec<Xref> = []
+    pub cache: Vec<Obj> = []
+    pub trailer: Obj = Obj {}
+    pub repaired: bool = false
+    pub pages: Pages = Pages {}
+    /// Decoded bytes so far in this page: a bomb of many small streams stops here.
+    pub inflated: u64 = 0
+    end_from: u64 = 0
+    end_at: u64 = 0
+    objstms: Vec<u32> = []
+}
+
+const MAX_OBJECTS: u64 = 12000000
+const MAX_STREAM: u64 = 1073741824
+const MAX_INFLATED: u64 = 6442450944
+
+pub fn Doc.at(mut d: Doc, a: Obj, i: u64) -> Obj {
+    if a.k != ARR || i >= a.a.to_u64() { return Obj {} }
+    d.resolve(d.st.items[a.b + i])
+}
+
+pub fn Doc.get(mut d: Doc, o: Obj, key: str) -> Obj { d.resolve(d.st.raw(o, key)) }
+
+pub fn Doc.trail(mut d: Doc, key: str) -> Obj {
+    let t = d.trailer
+    d.get(t, key)
+}
+
+/// `get` with the short key inline images use.
+pub fn Doc.get2(mut d: Doc, o: Obj, key: str, alt: str) -> Obj {
+    let v = d.get(o, key)
+    if v.k == NULL { d.get(o, alt) } else { v }
+}
+
+pub fn Doc.is(d: Doc, o: Obj, word: str) -> bool { d.st.is(o, word) }
+
+/// Whether `o` has that name under `key`.
+pub fn Doc.has(mut d: Doc, o: Obj, key: str, word: str) -> bool {
+    let v = d.get(o, key)
+    d.st.is(v, word)
+}
+
+pub fn Doc.resolve(mut d: Doc, o: Obj) -> Obj {
+    let r = o
+    let hops: u32 = 0
+    while r.k == REF {
+        hops += 1
+        if hops > 32 { return Obj {} }
+        r = d.load(r.a)
+    }
+    r
+}
+
+/// Drops what was parsed before the key was known.
+pub fn Doc.forget(mut d: Doc) {
+    for i in 0..d.cache.len() { d.cache[i] = Obj { k: UNSET } }
+}
+
+priv fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
+    if num >= MAX_OBJECTS { return }
+    while d.xref.len() <= num { d.xref.push(Xref {}) }
+    if d.xref[num].kind == 255 { d.xref[num] = x }
+}
+
+pub fn Doc.open(file: [u8]) -> Doc {
+    let d = Doc { file }
+    if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
+    if !d.open_crypt() { d.trailer = Obj {} }
+    if d.trailer.k == DICT && !d.repaired {
+        let root = d.trail("Root")
+        if d.get(root, "Pages").k != DICT { d.repair() }
+    }
+    d
+}
+
+priv fn Doc.fit_cache(mut d: Doc) {
+    d.cache.reserve(d.xref.len())
+    while d.cache.len() < d.xref.len() { d.cache.push(Obj { k: UNSET }) }
+}
+
+priv fn Doc.read_xref_chain(mut d: Doc) -> bool {
+    let from = if d.file.len() > 2048 { d.file.len() - 2048 } else { 0 }
+    let at: u64 = 0
+    if std.bytes.rfind(d.file[from..], b"startxref") is .Some(i) {
+        let p = from + i + 9
+        skip_ws(d.file, mut p)
+        at = read_number(d.file, mut p).int().to_u64()
+    } else { return false }
+    let seen: Vec<u64> = []
+    let todo: Vec<u64> = [at]
+    while todo.len() > 0 {
+        let x = todo.pop() ?? 0
+        if x >= d.file.len() || seen.contains(x) || seen.len() > 4096 {
+            if seen.len() == 0 { return false }
+            continue
+        }
+        seen.push(x)
+        let t = d.read_xref(x)
+        if t.k != DICT { if seen.len() == 1 { return false }
+            continue }
+        if d.trailer.k != DICT { d.trailer = t }
+        let prev = d.st.raw(t, "Prev")
+        if prev.is_num() { todo.push(prev.int().to_u64()) }
+        let hybrid = d.st.raw(t, "XRefStm")
+        if hybrid.is_num() { todo.push(hybrid.int().to_u64()) }
+    }
+    d.fit_cache()
+    true
+}
+
+/// One section, table or stream. Returns its trailer dictionary.
+priv fn Doc.read_xref(mut d: Doc, at: u64) -> Obj {
+    let p = at
+    skip_ws(d.file, mut p)
+    if !has_at(d.file, p, b"xref") { return d.read_xref_stream(p) }
+    p += 4
+    while true {
+        skip_ws(d.file, mut p)
+        if p >= d.file.len() || !is_digit(d.file[p]) { break }
+        let first = read_number(d.file, mut p).int().to_u64()
+        skip_ws(d.file, mut p)
+        let n = read_number(d.file, mut p).int().to_u64()
+        let i: u64 = 0
+        while i < n {
+            skip_ws(d.file, mut p)
+            if p >= d.file.len() || !is_digit(d.file[p]) { break }
+            let off = read_number(d.file, mut p).int().to_u64()
+            skip_ws(d.file, mut p)
+            let _g = read_number(d.file, mut p)
+            skip_ws(d.file, mut p)
+            if p >= d.file.len() { break }
+            // tables that say they start at 1 but begin with the free entry of object 0
+            if i == 0 && first == 1 && off == 0 && d.file[p] == 'f' { first = 0 }
+            if d.file[p] == 'n' { d.set_xref(first + i, Xref { kind: 1, off }) } else if d.file[p] == 'f' { d.set_xref(first + i, Xref { kind: 0 }) } else { return Obj {} }
+            p += 1
+            i += 1
+        }
+    }
+    if !has_at(d.file, p, b"trailer") { return Obj {} }
+    p += 7
+    d.st.parse(d.file, mut p, false, 0, 0)
+}
+
+priv fn field(s: [u8], p: u64, w: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..w { v = (v << 8) | s[p + i].to_u64() }
+    v
+}
+
+priv fn Doc.read_xref_stream(mut d: Doc, at: u64) -> Obj {
+    let o = d.object_at(at, 0xffffffff)
+    if o.k != STREAM { return Obj {} }
+    let dict = d.st.streams[o.b].dict
+    if !d.is(d.st.raw(dict, "Type"), "XRef") { return Obj {} }
+    let data = d.decode(o).data
+    let w = d.st.raw(dict, "W")
+    if w.k != ARR || w.a < 3 { return Obj {} }
+    let ws: [u64; 3] = [0; 3]
+    for i in 0..3 {
+        let v = d.st.items[w.b + i].int()
+        if v < 0 || v > 8 { return Obj {} }
+        ws[i] = v.to_u64()
+    }
+    let row = ws[0] + ws[1] + ws[2]
+    if row == 0 { return Obj {} }
+    let index = d.st.raw(dict, "Index")
+    let ranges: Vec<i64> = []
+    if index.k == ARR { for i in 0..index.a.to_u64() { ranges.push(d.st.items[index.b + i].int()) } } else {
+        ranges.push(0)
+        ranges.push(d.st.raw(dict, "Size").int())
+    }
+    let p: u64 = 0
+    let r: u64 = 0
+    while r + 1 < ranges.len() {
+        let i: i64 = 0
+        while i < ranges[r + 1] && p + row <= data.len() {
+            let kind = if ws[0] == 0 { 1 } else { field(data, p, ws[0]) }
+            let a = field(data, p + ws[0], ws[1])
+            let b = field(data, p + ws[0] + ws[1], ws[2])
+            let num = ranges[r] + i
+            if num >= 0 {
+                if kind == 0 { d.set_xref(num.to_u64(), Xref { kind: 0 }) } else if kind == 1 { d.set_xref(num.to_u64(), Xref { kind: 1, off: a }) } else if kind == 2 { d.set_xref(num.to_u64(), Xref { kind: 2, idx: b.to_u32(), off: a }) }
+            }
+            p += row
+            i += 1
+        }
+        r += 2
+    }
+    dict
+}
+
+/// Parses `num gen obj ...` at an offset. `want` is the number it must have (all ones: any).
+priv fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
+    let p = at
+    if p >= d.file.len() { return Obj { k: UNSET } }
+    skip_ws(d.file, mut p)
+    if p >= d.file.len() || !is_digit(d.file[p]) { return Obj { k: UNSET } }
+    let num = read_number(d.file, mut p).int().to_u32()
+    skip_ws(d.file, mut p)
+    if p >= d.file.len() || !is_digit(d.file[p]) { return Obj { k: UNSET } }
+    let gen = read_number(d.file, mut p).int().to_u32()
+    skip_ws(d.file, mut p)
+    if !has_at(d.file, p, b"obj") || (want != 0xffffffff && num != want) { return Obj { k: UNSET } }
+    p += 3
+    let o = d.st.parse(d.file, mut p, false, num, gen)
+    if o.k == UNSET { return Obj {} }
+    if o.k != DICT { return o }
+    skip_ws(d.file, mut p)
+    if !has_at(d.file, p, b"stream") { return o }
+    p += 6
+    if p < d.file.len() && d.file[p] == ' ' { while p < d.file.len() && d.file[p] == ' ' { p += 1 } }
+    if p < d.file.len() && d.file[p] == 13 { p += 1 }
+    if p < d.file.len() && d.file[p] == 10 { p += 1 }
+    let len = d.get(o, "Length")
+    let n: u64 = 0
+    let ok = false
+    if len.k == INT && len.int() >= 0 && len.int().to_u64() <= d.file.len() - p {
+        n = len.int().to_u64()
+        let q = p + n
+        while q < d.file.len() && is_space(d.file[q]) { q += 1 }
+        ok = has_at(d.file, q, b"endstream") || has_at(d.file, q, b"endobj")
+    }
+    if !ok {
+        // the length lies: up to the keyword that closes it
+        if !(d.end_at > 0 && p >= d.end_from && p <= d.end_at) {
+            d.end_from = p
+            let e = std.bytes.find(d.file, p, d.file.len(), b"endstream")
+            d.end_at = std.bytes.find(d.file, p, e, b"endobj")
+        }
+        n = d.end_at - p
+        if n > 0 && d.file[p + n - 1] == 10 { n -= 1 }
+        if n > 0 && d.file[p + n - 1] == 13 { n -= 1 }
+    }
+    d.st.streams.push(Stream { dict: o, off: p, len: n, num, gen })
+    Obj { k: STREAM, a: num, b: d.st.streams.len() - 1 }
+}
+
+pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
+    let i = num.to_u64()
+    if i >= d.cache.len() { return Obj {} }
+    let c = d.cache[i]
+    if c.k != UNSET { return c }
+    d.cache[i] = Obj {}
+    let x = d.xref[i]
+    if x.kind == 1 {
+        let o = d.object_at(x.off, num)
+        if o.k == UNSET {
+            if d.repaired { return Obj {} }
+            d.repair()
+            return d.load(num)
+        }
+        d.cache[i] = o
+        return o
+    }
+    if x.kind == 2 {
+        d.cache[i] = Obj { k: UNSET }
+        d.load_objstm(x.off.to_u32())
+        if d.cache[i].k == UNSET { d.cache[i] = Obj {} }
+        return d.cache[i]
+    }
+    Obj {}
+}
+
+/// Parses every object of an object stream at once: they are small and usually wanted together.
+priv fn Doc.load_objstm(mut d: Doc, stm: u32) {
+    if stm.to_u64() >= d.xref.len() || d.xref[stm.to_u64()].kind == 2 { return }
+    let s = d.load(stm)
+    if s.k != STREAM { return }
+    let n = d.get(s, "N").int()
+    let first = d.get(s, "First").int().to_u64()
+    let data = d.decode(s).data
+    let p: u64 = 0
+    let i: i64 = 0
+    while i < n && p < data.len() {
+        skip_ws(data, mut p)
+        if p >= data.len() || !is_digit(data[p]) { break }
+        let num = read_number(data, mut p).int().to_u64()
+        skip_ws(data, mut p)
+        let off = read_number(data, mut p).int().to_u64()
+        i += 1
+        if num >= d.xref.len() || first > data.len() || off > data.len() - first { continue }
+        let x = d.xref[num]
+        if x.kind != 2 || x.off != stm.to_u64() || d.cache[num].k != UNSET { continue }
+        let q = first + off
+        let o = d.st.parse(data, mut q, false, 0, 0)
+        d.cache[num] = if o.k == UNSET { Obj {} } else { o }
+    }
+}
+
+/// Rebuilds the table by looking for `n g obj` in the whole file. The last definition of each object wins.
+pub fn Doc.repair(mut d: Doc) {
+    d.repaired = true
+    d.xref.clear()
+    d.cache.clear()
+    let old = d.trailer
+    d.trailer = Obj {}
+    let stms: Vec<u32> = []
+    let p: u64 = 0
+    while p < d.file.len() {
+        p = std.bytes.find(d.file, p, d.file.len(), b"obj")
+        if p >= d.file.len() { break }
+        let at = p
+        p += 3
+        let q = at
+        while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
+        let e = q
+        while q > 0 && is_digit(d.file[q - 1]) && e - q < 6 { q -= 1 }
+        if q == e || q == 0 || !is_space(d.file[q - 1]) { continue }
+        while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
+        let e2 = q
+        while q > 0 && is_digit(d.file[q - 1]) && e2 - q < 10 { q -= 1 }
+        if q == e2 { continue }
+        let r = q
+        let num = read_number(d.file, mut r).int().to_u64()
+        if num >= MAX_OBJECTS { continue }
+        while d.xref.len() <= num { d.xref.push(Xref {}) }
+        d.xref[num] = Xref { kind: 1, off: q }
+        // a peek at the head, to find object streams and cross-reference streams
+        let head = d.file[p..std.num.min<u64>(d.file.len(), p + 400)]
+        if std.bytes.find(head, 0, head.len(), b"/ObjStm") < head.len() { stms.push(num.to_u32()) }
+    }
+    d.fit_cache()
+    p = 0
+    while p < d.file.len() {
+        p = std.bytes.find(d.file, p, d.file.len(), b"trailer")
+        if p >= d.file.len() { break }
+        p += 7
+        let q = p
+        let t = d.st.parse(d.file, mut q, false, 0, 0)
+        if t.k == DICT && d.st.raw(t, "Root").k == REF {
+            if d.resolve(d.st.raw(t, "Root")).k == DICT || d.trailer.k != DICT { d.trailer = t }
+        }
+    }
+    if d.trailer.k != DICT && old.k == DICT && d.st.raw(old, "Root").k == REF { d.trailer = old }
+    if d.trailer.k != DICT || stms.len() > 0 {
+        // cross-reference streams carry the trailer keys
+        for i in 0..d.xref.len() {
+            if d.xref[i].kind != 1 { continue }
+            let q = d.xref[i].off
+            let head = d.file[q..std.num.min<u64>(d.file.len(), q + 500)]
+            if std.bytes.find(head, 0, head.len(), b"/XRef") == head.len() { continue }
+            let o = d.load(i.to_u32())
+            if o.k == STREAM && d.st.raw(o, "Root").k == REF && d.trailer.k != DICT { d.trailer = d.st.streams[o.b].dict }
+        }
+    }
+    if d.trailer.k == DICT && d.st.raw(d.trailer, "Encrypt").k != NULL && !d.st.crypt.on { let _ok = d.open_crypt() }
+    for s in stms {
+        let o = d.load(s)
+        if o.k != STREAM { continue }
+        let n = d.get(o, "N").int()
+        let data = d.decode(o).data
+        let q: u64 = 0
+        let i: u32 = 0
+        while i.to_i64() < n {
+            skip_ws(data, mut q)
+            if q >= data.len() || !is_digit(data[q]) { break }
+            let num = read_number(data, mut q).int().to_u64()
+            skip_ws(data, mut q)
+            let _o = read_number(data, mut q)
+            if num < MAX_OBJECTS {
+                while d.xref.len() <= num { d.xref.push(Xref {}) }
+                if d.xref[num].kind != 1 { d.xref[num] = Xref { kind: 2, idx: i, off: s.to_u64() } }
+            }
+            i += 1
+        }
+        d.fit_cache()
+        for k in 0..d.cache.len() { if d.xref[k].kind == 2 && d.cache[k].k == NULL { d.cache[k] = Obj { k: UNSET } } }
+    }
+    if d.trailer.k != DICT || d.trail("Root").k != DICT {
+        let found: Option<u32> = .None
+        for i in 0..d.xref.len() {
+            if d.xref[i].kind != 1 && d.xref[i].kind != 2 { continue }
+            if d.xref[i].kind == 1 {
+                let q = d.xref[i].off
+                let head = d.file[q..std.num.min<u64>(d.file.len(), q + 2000)]
+                if std.bytes.find(head, 0, head.len(), b"/Catalog") == head.len() && std.bytes.find(head, 0, head.len(), b"/Pages") == head.len() { continue }
+            }
+            let o = d.load(i.to_u32())
+            if o.k != DICT { continue }
+            if d.has(o, "Type", "Catalog") || (d.get(o, "Pages").k == DICT && found.is_none()) { found = .Some(i.to_u32()) }
+        }
+        if found is .Some(n) {
+            let at = d.st.items.len()
+            let k = d.st.put(NAME, b"Root")
+            d.st.items.push(k)
+            d.st.items.push(Obj { k: REF, a: n })
+            d.trailer = Obj { k: DICT, a: 1, b: at }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- streams
+
+pub const F_RAW: u8 = 0
+pub const F_DCT: u8 = 1
+pub const F_JPX: u8 = 2
+pub const F_CCITT: u8 = 3
+pub const F_JBIG2: u8 = 4
+
+/// The bytes of a stream with the general filters undone. `rest` is the image codec left to apply, if any.
+pub struct Decoded {
+    pub data: Vec<u8>
+    pub rest: u8 = 0
+    pub parms: Obj = Obj {}
+    pub bad: bool = false
+}
+
+pub fn Doc.raw_stream(d: Doc, s: Obj) -> [u8] {
+    let e = d.st.streams[s.b]
+    if e.off >= d.file.len() { return d.file[0..0] }
+    d.file[e.off..std.num.min<u64>(d.file.len(), e.off + e.len)]
+}
+
+priv fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
+    let w = d.st.bytes(f)
+    if w.eq(b"FlateDecode") || w.eq(b"Fl") { return 10 }
+    if w.eq(b"LZWDecode") || w.eq(b"LZW") { return 11 }
+    if w.eq(b"ASCII85Decode") || w.eq(b"A85") { return 12 }
+    if w.eq(b"ASCIIHexDecode") || w.eq(b"AHx") { return 13 }
+    if w.eq(b"RunLengthDecode") || w.eq(b"RL") { return 14 }
+    if w.eq(b"DCTDecode") || w.eq(b"DCT") { return F_DCT }
+    if w.eq(b"JPXDecode") { return F_JPX }
+    if w.eq(b"CCITTFaxDecode") || w.eq(b"CCF") { return F_CCITT }
+    if w.eq(b"JBIG2Decode") { return F_JBIG2 }
+    if w.eq(b"Crypt") { return 15 }
+    255
+}
+
+pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
+    if s.k != STREAM { return Decoded { data: [] } }
+    let e = d.st.streams[s.b]
+    let c = d.st.crypt.streams
+    let plain = !d.st.crypt.on || c == 0 || d.has(e.dict, "Type", "XRef") || d.has_crypt_filter(e.dict) || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
+    let raw = if plain { d.raw_stream(s).to_vec() } else { d.st.crypt.apply(c, d.raw_stream(s), e.num, e.gen) }
+    d.unfilter(e.dict, move raw)
+}
+
+priv fn Doc.has_crypt_filter(mut d: Doc, dict: Obj) -> bool {
+    let f = d.get(dict, "Filter")
+    let g = d.at(f, 0)
+    d.is(f, "Crypt") || d.is(g, "Crypt")
+}
+
+/// Whether the only filter is Flate and nothing is encrypted: then it can be read little by little.
+pub fn Doc.plain_flate(mut d: Doc, s: Obj) -> bool {
+    if s.k != STREAM || d.st.crypt.on { return false }
+    let f = d.get2(s, "Filter", "F")
+    if f.k == ARR && f.a == 1 { f = d.at(f, 0) }
+    f.k == NAME && d.filter_tag(f) == 10
+}
+
+/// Undoes the filters that `dict` lists over `raw`. Also serves inline images.
+pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
+    let f = d.get2(dict, "Filter", "F")
+    let parms = d.get2(dict, "DecodeParms", "DP")
+    let n: u64 = if f.k == NAME { 1 } else if f.k == ARR { f.a.to_u64() } else { 0 }
+    let cur = raw
+    let bad = false
+    for i in 0..std.num.min<u64>(n, 16) {
+        let name = if f.k == NAME { f } else { d.at(f, i) }
+        let pm = if parms.k == ARR { d.at(parms, i) } else if i == 0 || parms.k != DICT { parms } else { Obj {} }
+        let tag = d.filter_tag(name)
+        if tag < 10 {
+            return Decoded { data: cur, rest: tag, parms: pm, bad }
+        }
+        if tag == 255 { return Decoded { data: [], bad: true } }
+        if tag == 15 { continue }
+        let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
+        let out: Vec<u8> = if tag == 10 { inflate_all(cur, limit) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else { run_length(cur, limit) }
+        d.inflated += out.len()
+        if tag <= 11 && pm.k == DICT {
+            let pr = d.get(pm, "Predictor").int()
+            if pr > 1 {
+                let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
+                out = q.undo(out)
+            }
+        }
+        cur = out
+    }
+    Decoded { data: cur, bad }
+}
+
+pub struct Predictor {
+    pub kind: i64
+    pub colors: u64
+    pub bits: u64
+    /// Bytes per row without the PNG tag, and per pixel (at least one).
+    pub row: u64
+    pub bpp: u64
+}
+
+pub fn Predictor.new(kind: i64, colors: Obj, bits: Obj, cols: Obj) -> Predictor {
+    let c = if colors.is_num() { std.num.clamp<i64>(colors.int(), 1, 64).to_u64() } else { 1 }
+    let b = if bits.is_num() { std.num.clamp<i64>(bits.int(), 1, 16).to_u64() } else { 8 }
+    let w = if cols.is_num() { std.num.clamp<i64>(cols.int(), 1, 100000000).to_u64() } else { 1 }
+    Predictor { kind, colors: c, bits: b, row: (w * c * b + 7) / 8, bpp: std.num.max<u64>(1, (c * b + 7) / 8) }
+}
+
+/// Undoes one PNG row in place: `cur` holds the filtered bytes, `up` the row above.
+@overflow(wrap)
+pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
+    let n = cur.len()
+    if tag == 1 {
+        for i in bpp..n { cur[i] = cur[i] + cur[i - bpp] }
+    } else if tag == 2 {
+        for i in 0..std.num.min<u64>(n, up.len()) { cur[i] = cur[i] + up[i] }
+    } else if tag == 3 && up.len() >= n {
+        for i in 0..n {
+            let a = if i >= bpp { cur[i - bpp].to_u32() } else { 0 }
+            cur[i] = cur[i] + ((a + up[i].to_u32()) >> 1).to_u8()
+        }
+    } else if tag == 4 && up.len() >= n {
+        for i in 0..std.num.min<u64>(n, bpp) { cur[i] = cur[i] + up[i] }
+        for i in bpp..n {
+            let a = cur[i - bpp].to_i32()
+            let b = up[i].to_i32()
+            let c = up[i - bpp].to_i32()
+            let pa = b - c
+            let pb = a - c
+            let pc = pa + pb
+            if pa < 0 { pa = -pa }
+            if pb < 0 { pb = -pb }
+            if pc < 0 { pc = -pc }
+            let q = if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+            cur[i] = cur[i] + q.to_u8()
+        }
+    }
+}
+
+pub fn Predictor.undo(q: Predictor, data: Vec<u8>) -> Vec<u8> {
+    let row = q.row
+    let out: Vec<u8> = []
+    if q.kind == 2 {
+        out.push_bytes(data)
+        q.tiff(mut out)
+        return out
+    }
+    let rows = (data.len() + row) / (row + 1)
+    let prev: Vec<u8> = Vec.filled(std.num.min<u64>(row, data.len()), 0)
+    let p: u64 = 0
+    for _r in 0..rows {
+        if p >= data.len() { break }
+        let tag = data[p]
+        p += 1
+        let n = std.num.min<u64>(row, data.len() - p)
+        let at = out.len()
+        out.push_bytes(data[p..p + n])
+        p += n
+        let cur = out.slice_mut(at, at + n)
+        png_row(tag, q.bpp, mut cur, prev[0..n])
+        prev.copy_from_slice(0, out, at, n)
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn Predictor.tiff(q: Predictor, mut out: Vec<u8>) {
+    let at: u64 = 0
+    while at < out.len() {
+        let n = std.num.min<u64>(q.row, out.len() - at)
+        if q.bits == 8 {
+            for i in q.colors..n { out[at + i] = out[at + i] + out[at + i - q.colors] }
+        } else if q.bits == 16 {
+            let i = q.colors * 2
+            while i + 1 < n {
+                let v = out[at + i].to_u32() * 256 + out[at + i + 1].to_u32() + out[at + i - q.colors * 2].to_u32() * 256 + out[at + i + 1 - q.colors * 2].to_u32()
+                out[at + i] = (v >> 8).to_u8()
+                out[at + i + 1] = v.to_u8()
+                i += 2
+            }
+        } else {
+            let last: [u32; 64] = [0; 64]
+            let mask: u32 = (1u32 << q.bits.to_u32()) - 1
+            let total = n * 8 / q.bits
+            for i in 0..total {
+                let bit = i * q.bits
+                let sh = (8 - q.bits - (bit & 7)).to_u32()
+                let c = i % q.colors
+                let v = ((out[at + bit / 8].to_u32() >> sh) + last[c]) & mask
+                last[c] = v
+                out[at + bit / 8] = ((out[at + bit / 8].to_u32() & ~(mask << sh)) | (v << sh)).to_u8()
+            }
+        }
+        at += q.row
+    }
+}
+
+pub fn ascii_hex(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let hi: u8 = 255
+    for c in s {
+        if c == '>' { break }
+        let v = hexval(c)
+        if v == 255 { continue }
+        if hi == 255 { hi = v } else {
+            out.push_byte(hi * 16 + v)
+            hi = 255
+        }
+    }
+    if hi != 255 { out.push_byte(hi * 16) }
+    out
+}
+
+pub fn ascii85(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let v: u64 = 0
+    let n: u64 = 0
+    for c in s {
+        if c == '~' { break }
+        if c == 'z' && n == 0 { out.push_u32_be(0)
+            continue }
+        if c < '!' || c > 'u' { continue }
+        v = v * 85 + (c - '!').to_u64()
+        n += 1
+        if n == 5 {
+            out.push_u32_be(v.to_u32())
+            v = 0
+            n = 0
+        }
+    }
+    if n > 1 {
+        for _i in n..5 { v = v * 85 + 84 }
+        for i in 0..n - 1 { out.push_byte((v >> (24 - i * 8)).to_u8()) }
+    }
+    out
+}
+
+pub fn run_length(s: [u8], limit: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let p: u64 = 0
+    while p < s.len() && out.len() < limit {
+        let n = s[p].to_u64()
+        p += 1
+        if n == 128 { break }
+        if n < 128 {
+            let k = std.num.min<u64>(n + 1, s.len() - p)
+            out.push_bytes(s[p..p + k])
+            p += k
+        } else if p < s.len() {
+            for _i in 0..257 - n { out.push_byte(s[p]) }
+            p += 1
+        }
+    }
+    out
+}
+
+pub fn lzw(s: [u8], early: Obj, limit: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let e: u64 = if early.is_num() && early.int() == 0 { 0 } else { 1 }
+    // each entry is a run of the output: where it starts and how long it is
+    let start: Vec<u64> = Vec.filled(4097, 0)
+    let size: Vec<u64> = Vec.filled(4097, 0)
+    let next: u64 = 258
+    let width: u64 = 9
+    let bits: u64 = 0
+    let nb: u64 = 0
+    let prev: u64 = 0
+    let plen: u64 = 0
+    for c in s {
+        bits = (bits << 8) | c.to_u64()
+        nb += 8
+        if nb < width { continue }
+        nb -= width
+        let code = (bits >> nb) & ((1u64 << width) - 1)
+        bits &= (1u64 << nb) - 1
+        if code == 256 {
+            next = 258
+            width = 9
+            plen = 0
+            continue
+        }
+        if code == 257 || out.len() >= limit { break }
+        let at = out.len()
+        if code < 256 { out.push_byte(code.to_u8()) } else if code < next {
+            for i in 0..size[code] { out.push_byte(out[start[code] + i]) }
+        } else if plen > 0 {
+            for i in 0..plen { out.push_byte(out[prev + i]) }
+            out.push_byte(out[prev])
+        } else { break }
+        if plen > 0 && next < 4096 {
+            // previous string plus the first byte of this one: they are contiguous in the output
+            start[next] = prev
+            size[next] = plen + 1
+            next += 1
+        }
+        prev = at
+        plen = out.len() - at
+        if next + e >= 2048 { width = 12 } else if next + e >= 1024 { width = 11 } else if next + e >= 512 { width = 10 } else { width = 9 }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- pages
+
+pub struct Pages {
+    /// The pages found by walking the tree; empty until a walk is needed.
+    pub list: Vec<Page> = []
+    pub walked: bool = false
+    pub count: u64 = 0
+}
+
+/// A page and the attributes it inherits.
+@derive(Copy)
+pub struct Page {
+    pub dict: Obj = Obj {}
+    pub media: Obj = Obj {}
+    pub crop: Obj = Obj {}
+    pub rotate: Obj = Obj {}
+    pub res: Obj = Obj {}
+}
+
+priv fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
+    let q = p
+    let m = d.get(node, "MediaBox")
+    if m.k == ARR { q.media = m }
+    let c = d.get(node, "CropBox")
+    if c.k == ARR { q.crop = c }
+    let r = d.get(node, "Rotate")
+    if r.is_num() { q.rotate = r }
+    let s = d.get(node, "Resources")
+    if s.k == DICT { q.res = s }
+    q.dict = node
+    q
+}
+
+priv fn Doc.is_tree_node(mut d: Doc, o: Obj) -> bool { d.get(o, "Kids").k == ARR && !d.has(o, "Type", "Page") }
+
+/// How many pages. Small trees are walked, because /Count often lies; for the huge ones it is trusted.
+pub fn Doc.page_count(mut d: Doc) -> u64 {
+    if d.pages.count > 0 || d.pages.walked { return d.pages.count }
+    let root = d.trail("Root")
+    let tree = d.get(root, "Pages")
+    let said = d.get(tree, "Count").int()
+    if said > 0 && said.to_u64() > 20000 && said.to_u64() <= d.xref.len() {
+        d.pages.count = said.to_u64()
+        return d.pages.count
+    }
+    d.walk_pages()
+    if d.pages.list.len() == 0 && !d.repaired && d.trailer.k == DICT {
+        d.repair()
+        d.walk_pages()
+    }
+    d.pages.count = d.pages.list.len()
+    d.pages.count
+}
+
+@derive(Copy)
+struct Step { node: Obj, page: Page }
+
+priv fn Doc.walk_pages(mut d: Doc) {
+    d.pages.walked = true
+    d.pages.list.clear()
+    let root = d.trail("Root")
+    let first = d.st.raw(root, "Pages")
+    let seen: Vec<u8> = Vec.filled(d.xref.len(), 0)
+    let stack: Vec<Step> = [Step { node: first, page: Page {} }]
+    while stack.try_pop() is .Some(s) {
+        if s.node.k == REF {
+            let n = s.node.a.to_u64()
+            if n >= seen.len() || seen[n] != 0 { continue }
+            seen[n] = 1
+        } else if stack.len() > 100000 { continue }
+        let o = d.resolve(s.node)
+        if o.k != DICT { continue }
+        let q = d.inherit(s.page, o)
+        if d.is_tree_node(o) {
+            let kids = d.get(o, "Kids")
+            let i = kids.a.to_u64()
+            while i > 0 {
+                i -= 1
+                stack.push(Step { node: d.st.items[kids.b + i], page: q })
+            }
+        } else if d.pages.list.len() < MAX_OBJECTS && !d.has(o, "Type", "Pages") {
+            d.pages.list.push(q)
+        }
+    }
+    if d.pages.list.len() == 0 {
+        // no tree: any object that says it is a page
+        for i in 0..d.xref.len() {
+            if d.xref[i].kind == 0 || d.xref[i].kind == 255 { continue }
+            if d.xref[i].kind == 1 && !d.repaired { continue }
+            let o = d.load(i.to_u32())
+            if o.k == DICT && d.has(o, "Type", "Page") { d.pages.list.push(d.inherit(Page {}, o)) }
+        }
+    }
+}
+
+/// Page `n`, from 0. In huge trees it goes down by /Count, without visiting the rest.
+pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
+    let total = d.page_count()
+    if n >= total { return .None }
+    if d.pages.walked { return .Some(d.pages.list[n]) }
+    let root = d.trail("Root")
+    let node = d.get(root, "Pages")
+    let q = d.inherit(Page {}, node)
+    let left = n
+    let steps: u64 = 0
+    while d.is_tree_node(node) {
+        steps += 1
+        if steps > d.xref.len() { break }
+        let kids = d.get(node, "Kids")
+        let next = Obj {}
+        for i in 0..kids.a.to_u64() {
+            let k = d.at(kids, i)
+            let c: u64 = if d.is_tree_node(k) { std.num.max<i64>(0, d.get(k, "Count").int()).to_u64() } else { 1 }
+            if left < c { next = k
+                break }
+            left -= c
+        }
+        if next.k != DICT { break }
+        node = next
+        q = d.inherit(q, node)
+    }
+    if d.is_tree_node(node) {
+        d.walk_pages()
+        if n < d.pages.list.len() { return .Some(d.pages.list[n]) }
+        return .None
+    }
+    .Some(q)
+}

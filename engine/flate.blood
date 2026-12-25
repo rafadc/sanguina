@@ -1,0 +1,388 @@
+/// Deflate that can stop and go on, and that keeps what a damaged stream had before the damage.
+namespace sg
+
+const K_LIT: u32 = 0
+const K_BASE: u32 = 1
+const K_END: u32 = 2
+const K_SUB: u32 = 3
+const K_BAD: u32 = 4
+
+const LIT_BITS: u32 = 11
+const DIST_BITS: u32 = 9
+
+const LEN_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const CL_ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// `buf[from..n]` is output nobody has taken yet; the 32 KB before it stay as the window.
+pub struct Inflate {
+    pub src: [u8]
+    at: u64 = 0
+    bits: u64 = 0
+    nbits: u64 = 0
+    pub buf: Vec<u8> = []
+    pub n: u64 = 0
+    pub done: bool = false
+    pub bad: bool = false
+    last: bool = false
+    /// 0: between blocks, 1: stored, 2: Huffman.
+    mode: u8 = 0
+    stored: u64 = 0
+    lit: Vec<u32> = []
+    dist: Vec<u32> = []
+}
+
+/// Skips the zlib header if there is one.
+pub fn Inflate.zlib(src: [u8]) -> Inflate {
+    let i = Inflate { src }
+    // leading line ends are common in broken files
+    while i.at < src.len() && i.at < 4 && (src[i.at] == 10 || src[i.at] == 13) { i.at += 1 }
+    if i.at + 2 <= src.len() {
+        let h = src[i.at].to_u64() * 256 + src[i.at + 1].to_u64()
+        if src[i.at] & 15 == 8 && (h % 31 == 0 || src[i.at] == 0x78) { i.at += 2 } else { i.at = if src[i.at] & 15 == 8 { i.at + 2 } else { i.at } }
+    }
+    i
+}
+
+@inline(always)
+priv fn entry(kind: u32, base: u32, extra: u32, len: u32) -> u32 { (base << 16) | (kind << 13) | (extra << 8) | len }
+
+priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
+    let count: [u32; 16] = [0; 16]
+    for l in lens { count[l.to_u64()] += 1 }
+    count[0] = 0
+    let next: [u32; 16] = [0; 16]
+    let code: u32 = 0
+    let left: i64 = 1
+    for b in 1..16 {
+        code = (code + count[b - 1]) << 1
+        next[b] = code
+        left = left * 2 - count[b].to_i64()
+        if left < 0 { return false }
+    }
+    t.clear()
+    let size: u64 = 1u64 << root
+    for _i in 0..size { t.push(entry(K_BAD, 0, 0, 1)) }
+    for s in 0..lens.len() {
+        let l = lens[s].to_u32()
+        if l == 0 { continue }
+        let c = next[l.to_u64()]
+        next[l.to_u64()] += 1
+        let rev = c.reverse_bits() >> (32 - l)
+        let e: u32 = if is_dist {
+            if s < 30 { entry(K_BASE, DIST_BASE[s].to_u32(), DIST_EXTRA[s].to_u32(), l) } else { entry(K_BAD, 0, 0, l) }
+        } else if s < 256 { entry(K_LIT, s.to_u32(), 0, l) } else if s == 256 { entry(K_END, 0, 0, l) } else if s < 286 {
+            entry(K_BASE, LEN_BASE[s - 257].to_u32(), LEN_EXTRA[s - 257].to_u32(), l)
+        } else { entry(K_BAD, 0, 0, l) }
+        if l <= root {
+            let i = rev.to_u64()
+            let step: u64 = 1u64 << l
+            while i < size {
+                t[i] = e
+                i += step
+            }
+        } else {
+            let head = (rev & ((1u32 << root) - 1)).to_u64()
+            if (t[head] >> 13) & 7 != K_SUB {
+                let at = t.len().to_u32()
+                for _i in 0..(1u64 << (15 - root)) { t.push(entry(K_BAD, 0, 0, 15)) }
+                t[head] = entry(K_SUB, at, 0, root)
+            }
+            let base = (t[head] >> 16).to_u64()
+            let i = (rev >> root).to_u64()
+            let step: u64 = 1u64 << (l - root)
+            while i < (1u64 << (15 - root)) {
+                t[base + i] = e
+                i += step
+            }
+        }
+    }
+    true
+}
+
+@inline
+priv fn Inflate.need(mut z: Inflate, k: u64) -> bool {
+    while z.nbits < k {
+        if z.at >= z.src.len() { return false }
+        z.bits |= z.src[z.at].to_u64() << z.nbits
+        z.at += 1
+        z.nbits += 8
+    }
+    true
+}
+
+@inline
+priv fn Inflate.take(mut z: Inflate, k: u64) -> u64 {
+    let v = z.bits & ((1u64 << k) - 1)
+    z.bits >>= k
+    z.nbits -= k
+    v
+}
+
+priv fn Inflate.fail(mut z: Inflate) {
+    z.bad = true
+    z.done = true
+}
+
+priv fn Inflate.block(mut z: Inflate) {
+    if z.last { z.done = true
+        return }
+    if !z.need(3) { z.fail()
+        return }
+    z.last = z.take(1) == 1
+    let kind = z.take(2)
+    if kind == 0 {
+        let drop = z.nbits & 7
+        let _d = z.take(drop)
+        if !z.need(32) { z.fail()
+            return }
+        let len = z.take(16)
+        let inv = z.take(16)
+        if len ^ inv != 0xffff { z.fail()
+            return }
+        z.stored = len
+        z.mode = 1
+        return
+    }
+    if kind == 3 { z.fail()
+        return }
+    let lens: [u8; 320] = [0; 320]
+    let nl: u64 = 288
+    let nd: u64 = 30
+    if kind == 1 {
+        for i in 0..288 { lens[i] = if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 } }
+        for i in 0..30 { lens[288 + i] = 5 }
+    } else {
+        if !z.need(14) { z.fail()
+            return }
+        nl = z.take(5) + 257
+        nd = z.take(5) + 1
+        let nc = z.take(4) + 4
+        let cl: [u8; 19] = [0; 19]
+        for i in 0..nc {
+            if !z.need(3) { z.fail()
+                return }
+            cl[CL_ORDER[i].to_u64()] = z.take(3).to_u8()
+        }
+        let t: Vec<u32> = []
+        if !build(cl, 7, true, mut t) { z.fail()
+            return }
+        // the code-length alphabet: symbols come back through a second table
+        let sym = code_symbols(cl)
+        let i: u64 = 0
+        while i < nl + nd {
+            let _m = z.need(7)
+            let s = sym[z.bits & 127]
+            let l = (s >> 8).to_u64()
+            if l == 0 || l > z.nbits { z.fail()
+                return }
+            let _d = z.take(l)
+            let v = s & 255
+            if v < 16 { lens[i] = v.to_u8()
+                i += 1
+                continue }
+            let k: u64 = if v == 16 { 2 } else if v == 17 { 3 } else { 7 }
+            if !z.need(k) { z.fail()
+                return }
+            let rep = z.take(k) + if v == 18 { 11 } else { 3 }
+            let val: u8 = if v == 16 { if i == 0 { z.fail()
+                return }
+                lens[i - 1] } else { 0 }
+            if i + rep > nl + nd { z.fail()
+                return }
+            for _r in 0..rep { lens[i] = val
+                i += 1 }
+        }
+    }
+    let ok = build(lens[0..nl], LIT_BITS, false, mut z.lit) && build(lens[nl..nl + nd], DIST_BITS, true, mut z.dist)
+    if !ok { z.fail()
+        return }
+    z.mode = 2
+}
+
+priv fn code_symbols(cl: [u8]) -> [u32; 128] {
+    let t: [u32; 128] = [0; 128]
+    let code: u32 = 0
+    for l in 1u32..8 {
+        for s in 0..19 {
+            if cl[s].to_u32() == l {
+                let i = (code.reverse_bits() >> (32 - l)).to_u64()
+                while i < 128 {
+                    t[i] = (l << 8) | s.to_u32()
+                    i += 1u64 << l
+                }
+                code += 1
+            }
+        }
+        code <<= 1
+    }
+    t
+}
+
+/// Room to write past `n` without checks in the fast loop.
+const SLACK: u64 = 320
+
+/// Decodes until there are `want` bytes in the buffer (or a little more), or the stream ends.
+pub fn Inflate.fill(mut z: Inflate, want: u64) {
+    while !z.done && z.n < want {
+        if z.mode == 0 { z.block()
+            continue }
+        if z.buf.len() < z.n + 65536 + SLACK {
+            z.buf.resize_u8(std.num.max<u64>(z.n + 65536 + SLACK, std.num.min<u64>(z.buf.len() * 2, want + 65536 + SLACK)), 0)
+        }
+        if z.mode == 1 {
+            while z.stored > 0 && z.nbits >= 8 {
+                z.buf[z.n] = z.take(8).to_u8()
+                z.n += 1
+                z.stored -= 1
+            }
+            let k = std.num.min<u64>(z.stored, std.num.min<u64>(z.src.len() - z.at, z.buf.len() - z.n))
+            z.buf.copy_from_slice(z.n, z.src, z.at, k)
+            z.n += k
+            z.at += k
+            z.stored -= k
+            if z.stored == 0 { z.mode = 0 } else if z.at >= z.src.len() { z.fail() }
+            continue
+        }
+        let r = Regs { n: z.n, at: z.at, bits: z.bits, nbits: z.nbits, state: 2 }
+        let out = std.mem.take(mut z.buf)
+        let stop = out.len() - SLACK
+        huffman(z.src, z.lit.view_of(), z.dist.view_of(), mut out.slice_mut(0, stop + SLACK), mut r, stop)
+        z.buf = out
+        z.n = r.n
+        z.at = r.at
+        z.bits = r.bits
+        z.nbits = r.nbits
+        if r.state == 0 { z.mode = 0 }
+        if r.state == 3 { z.fail() }
+    }
+}
+
+/// What the inner loop changes.
+@derive(Copy)
+struct Regs { n: u64, at: u64, bits: u64, nbits: u64, state: u8 }
+
+@overflow(wrap)
+priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, stop: u64) {
+    let n = z.n
+    let at = z.at
+    let bits = z.bits
+    let nb = z.nbits
+    let safe = if src.len() >= 8 { src.len() - 8 } else { 0 }
+    let lmask: u64 = (1u64 << LIT_BITS) - 1
+    let dmask: u64 = (1u64 << DIST_BITS) - 1
+    let state: u8 = 2
+    while n < stop {
+        if at < safe {
+            bits |= std.bytes.load_u64_le(src, at) << nb
+            at += (63 - nb) >> 3
+            nb |= 56
+        } else {
+            while nb <= 56 && at < src.len() {
+                bits |= src[at].to_u64() << nb
+                at += 1
+                nb += 8
+            }
+        }
+        let e = lit[bits & lmask]
+        if e & 0xe000 == 0 && nb >= 15 {
+            // literals: up to three per refill
+            bits >>= (e & 255).to_u64()
+            nb -= (e & 255).to_u64()
+            out[n] = (e >> 16).to_u8()
+            n += 1
+            e = lit[bits & lmask]
+            if e & 0xe000 == 0 && nb >= 15 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                out[n] = (e >> 16).to_u8()
+                n += 1
+                e = lit[bits & lmask]
+            }
+            if nb < 48 { continue }
+        }
+        let kind = (e >> 13) & 7
+        if kind == K_SUB {
+            e = lit[(e >> 16).to_u64() + ((bits >> LIT_BITS.to_u64()) & 15)]
+            kind = (e >> 13) & 7
+        }
+        let l = (e & 255).to_u64()
+        if l > nb || kind == K_BAD { state = 3
+            break }
+        bits >>= l
+        nb -= l
+        if kind == K_LIT {
+            out[n] = (e >> 16).to_u8()
+            n += 1
+            continue
+        }
+        if kind == K_END { state = 0
+            break }
+        let x = ((e >> 8) & 31).to_u64()
+        let len = (e >> 16).to_u64() + (bits & ((1u64 << x) - 1))
+        if x > nb { state = 3
+            break }
+        bits >>= x
+        nb -= x
+        let d = dist[bits & dmask]
+        if (d >> 13) & 7 == K_SUB { d = dist[(d >> 16).to_u64() + ((bits >> DIST_BITS.to_u64()) & 63)] }
+        if (d >> 13) & 7 != K_BASE { state = 3
+            break }
+        let dl = (d & 255).to_u64()
+        let dx = ((d >> 8) & 31).to_u64()
+        if dl + dx > nb { state = 3
+            break }
+        bits >>= dl
+        let back = (d >> 16).to_u64() + (bits & ((1u64 << dx) - 1))
+        bits >>= dx
+        nb -= dl + dx
+        if back > n { state = 3
+            break }
+        if back >= 32 {
+            let k: u64 = 0
+            while k < len {
+                std.simd.u8x32.store(std.simd.u8x32.load(out, n - back + k), mut out, n + k)
+                k += 32
+            }
+        } else if back == 1 {
+            let v = std.simd.u8x32.splat(out[n - 1])
+            let k: u64 = 0
+            while k < len {
+                std.simd.u8x32.store(v, mut out, n + k)
+                k += 32
+            }
+        } else {
+            for k in 0..len { out[n + k] = out[n - back + k] }
+        }
+        n += len
+    }
+    // the refill leaves whole bytes above `nb` in the register: drop them
+    bits &= if nb >= 64 { std.u64.MAX } else { (1u64 << nb) - 1 }
+    z.n = n
+    z.at = at
+    z.bits = bits
+    z.nbits = nb
+    z.state = state
+}
+
+/// Forgets the first `k` bytes of output, except the window that later matches may need. Returns how many went.
+pub fn Inflate.drop(mut z: Inflate, k: u64) -> u64 {
+    if k <= 32768 { return 0 }
+    let cut = k - 32768
+    z.buf.copy_within(0, cut, z.n - cut)
+    z.n -= cut
+    cut
+}
+
+/// The whole stream, up to `limit` bytes.
+pub fn inflate_all(src: [u8], limit: u64) -> Vec<u8> {
+    let z = Inflate.zlib(src)
+    z.buf.resize_u8(std.num.min<u64>(src.len() * 4, limit) + 65536 + SLACK, 0)
+    z.fill(limit)
+    let n = std.num.min<u64>(z.n, limit)
+    let out = z.buf
+    out.truncate(n)
+    out
+}
