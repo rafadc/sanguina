@@ -295,7 +295,7 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
         if ops || n.k != INT || !is_digit(c) { return n }
         // a reference?
         let q = p
-        while q < s.len() && is_space(s[q]) { q += 1 }
+        skip_ws(s, mut q)
         if q == p || q >= s.len() || !is_digit(s[q]) { return n }
         let g: u64 = 0
         while q < s.len() && is_digit(s[q]) && g < 100000 {
@@ -303,7 +303,7 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
             q += 1
         }
         let r = q
-        while r < s.len() && is_space(s[r]) { r += 1 }
+        skip_ws(s, mut r)
         if r == q || r >= s.len() || s[r] != 'R' || (r + 1 < s.len() && is_regular(s[r + 1])) { return n }
         p = r + 1
         let v = n.int()
@@ -413,4 +413,13 @@ pub fn op_code(w: [u8]) -> u64 {
         v = v * 256 + w[i].to_u64()
     }
     v
+}
+
+test "a reference may have comments inside" {
+    let st = Store {}
+    let s: [u8] = b"[7 %1\n0 % 2\nR 7 0%\n]"
+    let p: u64 = 0
+    let o = st.parse(s, mut p, false, 0, 0)
+    assert o.k == ARR && o.a == 3
+    assert st.items[o.b].k == REF && st.items[o.b].a == 7
 }
