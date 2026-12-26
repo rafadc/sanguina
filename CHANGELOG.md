@@ -7,6 +7,10 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.4 (2026-12-26)
+
 Pages with a great many lines, nested clips or patterns come closer to the exact drawing.
 
 - Where a page is painted on a finer grid, clips inside clips, and strips and cells that lie side by side, are all or nothing
@@ -24,7 +28,7 @@ Pages with a great many lines, nested clips or patterns come closer to the exact
 Known cost, in the arena's monsters: ovillo takes 0.9 s more, cebolla 0.2 to 0.4 s more, and the enlarged page of babel up
 to 0.3 s more and, with one seed, 0.2 GB more. Ordinary pages take the same.
 
-Against 0.1.3. Measured at 7384e01; only the reader, texts and results changed after it.
+Against 0.1.3. Measured at 7384e01; only the reader, texts, results and the number of the version changed after it.
 
 <!-- figures 7384e01 4a19d53 2026-12-26 -->
 | Suite | 525608750 | 929882226 | 840069937 |
