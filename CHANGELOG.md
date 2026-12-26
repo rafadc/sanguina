@@ -29,7 +29,7 @@ The longest time that the window did not answer, in ms, in three runs of the sam
 What is left in babel is the window waiting for a core while the drawing uses them all. It was measured with the window in
 the background, where macOS gives it no preference.
 
-Against 0.1.2. Measured at fc1cf65; only texts and results changed after it.
+Against 0.1.2. Measured at fc1cf65; the engine has not changed since.
 
 <!-- figures fc1cf65 df40c3a 2026-12-26 -->
 | Suite | 525608750 | 929882226 | 840069937 |
