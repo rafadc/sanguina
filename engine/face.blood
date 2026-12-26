@@ -22,6 +22,9 @@ pub struct Face {
     long: bool = false
     hmtx: u64 = 0
     nhm: u64 = 0
+    /// Where the programs are: `cvt `, `fpgm` and `prep` with their lengths, and `maxp`, which says how much they use.
+    code: [u64; 8] = [0; 8]
+    hints: Hints = Hints {}
     /// Offsets of the character maps, by (platform, encoding).
     pub uni: u64 = 0
     pub sym: u64 = 0
@@ -108,7 +111,13 @@ fn Face.sfnt(mut f: Face, base: u64) {
         match tag {
             0x43464620 => { cff = off }
             0x68656164 => { head = off }
-            0x6d617870 => { f.glyphs = u16at(f.data, off + 4) }
+            0x6d617870 => {
+                f.glyphs = u16at(f.data, off + 4)
+                f.code[6] = off
+            }
+            0x63767420 => { f.programs(0, off, len) }
+            0x6670676d => { f.programs(1, off, len) }
+            0x70726570 => { f.programs(2, off, len) }
             0x6c6f6361 => { f.loca = off }
             0x676c7966 => {
                 f.glyf = off
@@ -232,6 +241,11 @@ pub fn Face.look(f: Face, at: u64, c: u32) -> u32 {
     0
 }
 
+fn Face.programs(mut f: Face, i: u64, off: u64, len: u64) {
+    f.code[i * 2] = off
+    f.code[i * 2 + 1] = std.num.min<u64>(len, f.data.len() - off)
+}
+
 /// Horizontal advance in em units, or a negative number if the font does not say.
 pub fn Face.advance(f: Face, gid: u32) -> f64 {
     if f.hmtx == 0 || f.nhm == 0 { return -1.0 }
@@ -239,8 +253,13 @@ pub fn Face.advance(f: Face, gid: u32) -> f64 {
     u16at(f.data, f.hmtx + i * 4).to_f64() * f.m.a
 }
 
-fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u64) {
+/// The points of a TrueType glyph, in units of the font. `ends`: the last point of each contour.
+struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [] }
+
+/// Adds the points of a glyph.
+fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
     if gid >= f.glyphs || depth > 6 || fuel == 0 { return }
+    let base = o.x.len()
     fuel -= 1
     let d = f.data.view_of()
     let a = if f.long { u32at(d, f.loca + gid * 4) } else { u16at(d, f.loca + gid * 2) * 2 }
@@ -253,8 +272,9 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
     let nc = i16at(d, q)
     q += 10
     if nc < 0 {
+        let flags: u64 = 0
         while q + 4 <= end {
-            let flags = u16at(d, q)
+            flags = u16at(d, q)
             let g = u16at(d, q + 2)
             q += 4
             let t = Mat {}
@@ -267,7 +287,10 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
                 t.f = (u8at(d, q + 1) ^ 128).to_f64() - 128.0
                 q += 2
             }
-            // matching points instead of offsets: rare, and there is nothing to match against here
+            // two points that have to match, instead of an offset
+            let wide = flags & 1 != 0
+            let one = if wide { u16at(d, q - 4) } else { u8at(d, q - 2) }
+            let two = if wide { u16at(d, q - 2) } else { u8at(d, q - 1) }
             if flags & 2 == 0 {
                 t.e = 0.0
                 t.f = 0.0
@@ -288,9 +311,25 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
                 t.d = i16at(d, q + 6).to_f64() * k
                 q += 8
             }
-            f.tt_glyph(g, t.then(m), mut p, depth + 1, mut fuel)
+            let from = o.x.len()
+            f.tt_glyph(g, mut o, depth + 1, mut fuel)
+            for i in from..o.x.len() {
+                let x = o.x[i]
+                let y = o.y[i]
+                o.x[i] = t.x(x, y)
+                o.y[i] = t.y(x, y)
+            }
+            if flags & 2 == 0 && base + one < from && from + two < o.x.len() {
+                let dx = o.x[base + one] - o.x[from + two]
+                let dy = o.y[base + one] - o.y[from + two]
+                for i in from..o.x.len() {
+                    o.x[i] += dx
+                    o.y[i] += dy
+                }
+            }
             if flags & 0x20 == 0 { break }
         }
+        if f.hints.on && flags & 0x100 != 0 { f.hint(q + 2, q + 2 + u16at(d, q), f.advance(gid.to_u32()) / f.m.a, mut o, base) }
         return
     }
     if nc == 0 { return }
@@ -298,7 +337,9 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
     for i in 0..nc.to_u64() { ends.push(u16at(d, q + i * 2)) }
     q += nc.to_u64() * 2
     let np = ends[ends.len() - 1] + 1
-    q += 2 + u16at(d, q)
+    let code = q + 2
+    q = code + u16at(d, q)
+    let code_end = q
     let flag: Vec<u8> = []
     while flag.len() < np && q < end {
         let c = d[q]
@@ -310,8 +351,6 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
         }
     }
     if flag.len() < np { return }
-    let xs: Vec<f64> = []
-    let ys: Vec<f64> = []
     for axis in 0..2 {
         let v: i64 = 0
         let short: u8 = if axis == 0 { 2 } else { 4 }
@@ -325,14 +364,25 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
                 v += i16at(d, q)
                 q += 2
             }
-            if axis == 0 { xs.push(v.to_f64()) } else { ys.push(v.to_f64()) }
+            if axis == 0 { o.x.push(v.to_f64()) } else { o.y.push(v.to_f64()) }
         }
     }
+    for c in flag { o.flag.push(c) }
     let from: u64 = 0
     for e in ends {
         if e < from || e >= np { continue }
-        let n = e - from + 1
-        contour(m, xs[from..e + 1], ys[from..e + 1], flag[from..e + 1], n, mut p)
+        o.ends.push(base + e)
+        from = e + 1
+    }
+    if f.hints.on { f.hint(code, code_end, f.advance(gid.to_u32()) / f.m.a, mut o, base) }
+}
+
+fn Face.tt_outline(f: Face, gid: u64, mut p: Path, mut fuel: u64) {
+    let o = Points {}
+    f.tt_glyph(gid, mut o, 0, mut fuel)
+    let from: u64 = 0
+    for e in o.ends {
+        contour(f.m, o.x[from..e + 1], o.y[from..e + 1], o.flag[from..e + 1], e + 1 - from, mut p)
         from = e + 1
     }
 }
@@ -1242,6 +1292,6 @@ pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
     let p = Path {}
     let fuel: u64 = 256
     let w: f64 = 0.0
-    if f.kind == FACE_TT { f.tt_glyph(gid.to_u64(), f.m, mut p, 0, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
+    if f.kind == FACE_TT { f.tt_outline(gid.to_u64(), mut p, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
     (p, w)
 }

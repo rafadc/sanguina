@@ -1,0 +1,732 @@
+/// The programs inside TrueType glyphs. They normally only adjust an outline to the pixels, which is not needed here;
+/// but the large Chinese fonts of the nineties keep loose strokes in their outlines, and it is the program that puts
+/// them together. Only those fonts run theirs, at one pixel per unit so that nothing gets rounded in sight.
+namespace sg
+
+/// Points as they were and as they are now, in 1/64 of a pixel. `t`: 1 moved in x, 2 moved in y.
+struct Zone { ox: Vec<f64> = [], oy: Vec<f64> = [], x: Vec<f64> = [], y: Vec<f64> = [], t: Vec<u8> = [] }
+
+/// Settings that the program of the font leaves for those of the glyphs.
+@derive(Copy)
+struct Pose { least: f64 = 64.0, cut: f64 = 68.0, single: f64 = 0.0, single_cut: f64 = 0.0, flip: bool = true, base: i64 = 9, shift: i64 = 3 }
+
+pub struct Hints {
+    cvt: Vec<f64> = []
+    keep: Vec<i64> = []
+    /// Where each function starts.
+    fns: Vec<u64> = []
+    far: Zone = Zone {}
+    pose: Pose = Pose {}
+    pub on: bool = false
+}
+
+priv impl std.Default for Hints { fn default() -> Hints { Hints {} } }
+
+struct Vm {
+    h: Hints
+    z: Zone = Zone {}
+    ends: Vec<u64> = []
+    st: Vec<i64> = []
+    p: Pose = Pose {}
+    zp: [u64; 3] = [1, 1, 1]
+    rp: [u64; 3] = [0, 0, 0]
+    /// Projection, freedom and projection over the original outline.
+    px: f64 = 1.0
+    py: f64 = 0.0
+    fx: f64 = 1.0
+    fy: f64 = 0.0
+    dx: f64 = 1.0
+    dy: f64 = 0.0
+    round: u8 = 1
+    /// Period, phase and threshold of the free rounding.
+    sr: [f64; 3] = [64.0, 0.0, 32.0]
+    loops: i64 = 1
+    fuel: u64 = 1000000
+    bad: bool = false
+}
+
+priv const DEEP: u32 = 40
+
+/// The fonts that are nothing without their programs.
+pub fn needs_program(name: [u8]) -> bool {
+    for w in ["MingLiU", "MingLi43", "MingMedium", "DFKai", "DFMing", "DFHei", "DFGothic", "DFGyoSho", "DFGirl", "DFHSGothic", "DFHSMincho", "HuaTianKaiTi", "HuaTianSongTi"] {
+        let k: [u8] = w
+        if std.bytes.find(name, 0, name.len(), k) < name.len() { return true }
+    }
+    false
+}
+
+/// Runs the programs of the font, if it has them.
+pub fn Face.prepare(mut f: Face) {
+    let cvt = (f.code[0], f.code[1])
+    let fpgm = (f.code[2], f.code[3])
+    let prep = (f.code[4], f.code[5])
+    let maxp = f.code[6]
+    if fpgm.1 == 0 { return }
+    let h = Hints {}
+    for i in 0..std.num.min<u64>(cvt.1 / 2, 65536) { h.cvt.push(i16at(f.data, cvt.0 + i * 2).to_f64() * 64.0) }
+    h.keep = Vec.filled(u16at(f.data, maxp + 18) + 64, 0)
+    h.fns = Vec.filled(u16at(f.data, maxp + 20) + 64, 0)
+    let n = u16at(f.data, maxp + 16) + 16
+    let zero: Vec<f64> = Vec.filled(n, 0.0)
+    h.far = Zone { ox: zero.clone(), oy: zero.clone(), x: zero.clone(), y: zero, t: Vec.filled(n, 0) }
+    let v = Vm { h }
+    v.run(f.data, fpgm.0, fpgm.0 + fpgm.1, 0)
+    if v.bad { return }
+    v.st.clear()
+    v.fuel = 1000000
+    v.run(f.data, prep.0, prep.0 + prep.1, 0)
+    if v.bad { return }
+    f.hints = v.h
+    f.hints.pose = v.p
+    f.hints.on = true
+}
+
+/// Moves the points of a glyph (those from `base` on) as its program at a..b says. They stay as they are if it goes wrong.
+fn Face.hint(f: Face, a: u64, b: u64, width: f64, mut o: Points, base: u64) {
+    if b <= a || b > f.data.len() { return }
+    let v = Vm { h: f.hints.clone(), p: f.hints.pose }
+    for e in o.ends { if e >= base { v.ends.push(e - base) } }
+    let n = o.x.len() - base
+    for i in 0..n + 4 {
+        let x = if i < n { o.x[base + i] } else if i == n + 1 { width } else { 0.0 }
+        let y = if i < n { o.y[base + i] } else { 0.0 }
+        v.z.ox.push(x * 64.0)
+        v.z.oy.push(y * 64.0)
+        v.z.t.push(0)
+    }
+    v.z.x = v.z.ox.clone()
+    v.z.y = v.z.oy.clone()
+    v.run(f.data, a, b, 0)
+    if v.bad { return }
+    for i in 0..n {
+        if !(std.f64.abs(v.z.x[i]) < 1e7 && std.f64.abs(v.z.y[i]) < 1e7) { return }
+    }
+    for i in 0..n {
+        o.x[base + i] = v.z.x[i] / 64.0
+        o.y[base + i] = v.z.y[i] / 64.0
+    }
+}
+
+/// Everything that takes time is paid for, so that no program goes on for long.
+fn Vm.spend(mut v: Vm, n: u64) {
+    if n > v.fuel {
+        v.bad = true
+        v.fuel = 0
+    } else { v.fuel -= n }
+}
+fn Vm.pop(mut v: Vm) -> i64 {
+    if v.st.len() == 0 {
+        v.bad = true
+        return 0
+    }
+    v.st.try_pop() ?? 0
+}
+fn Vm.push(mut v: Vm, k: i64) {
+    if v.st.len() > 8000 { v.bad = true } else { v.st.push(std.num.clamp<i64>(k, -0x80000000, 0x7fffffff)) }
+}
+fn Vm.push_len(mut v: Vm, k: f64) { v.push(std.f64.floor(std.f64.clamp(k, -2e9, 2e9) + 0.5).to_i64()) }
+
+/// A point of a zone: its place now or at the beginning, along the projection.
+fn Vm.at(mut v: Vm, zone: u64, p: u64, old: bool) -> (f64, f64) {
+    if zone == 0 {
+        if p >= v.h.far.x.len() { v.bad = true } else { return if old { (v.h.far.ox[p], v.h.far.oy[p]) } else { (v.h.far.x[p], v.h.far.y[p]) } }
+    } else if p >= v.z.x.len() { v.bad = true } else { return if old { (v.z.ox[p], v.z.oy[p]) } else { (v.z.x[p], v.z.y[p]) } }
+    (0.0, 0.0)
+}
+fn Vm.now(mut v: Vm, zone: u64, p: u64) -> f64 {
+    let (x, y) = v.at(zone, p, false)
+    x * v.px + y * v.py
+}
+fn Vm.old(mut v: Vm, zone: u64, p: u64) -> f64 {
+    let (x, y) = v.at(zone, p, true)
+    x * v.dx + y * v.dy
+}
+fn Vm.shift(mut v: Vm, zone: u64, p: u64, x: f64, y: f64, touch: u8) {
+    if zone == 0 {
+        if p >= v.h.far.x.len() { v.bad = true } else {
+            v.h.far.x[p] += x
+            v.h.far.y[p] += y
+            v.h.far.t[p] |= touch
+        }
+    } else if p >= v.z.x.len() { v.bad = true } else {
+        v.z.x[p] += x
+        v.z.y[p] += y
+        v.z.t[p] |= touch
+    }
+}
+fn Vm.touch(v: Vm) -> u8 { (if v.fx != 0.0 { 1u8 } else { 0 }) | (if v.fy != 0.0 { 2u8 } else { 0 }) }
+/// Moves a point along the freedom vector until its projection has changed by `d`.
+fn Vm.move_by(mut v: Vm, zone: u64, p: u64, d: f64) {
+    let k = v.fx * v.px + v.fy * v.py
+    if std.f64.abs(k) < 0.0625 { k = if k < 0.0 { -1.0 } else { 1.0 } }
+    v.shift(zone, p, d * v.fx / k, d * v.fy / k, v.touch())
+}
+/// Puts a point of the first zone, which has no outline, at a place of its own.
+fn Vm.place(mut v: Vm, p: u64, x: f64, y: f64) {
+    if p >= v.h.far.x.len() { v.bad = true } else {
+        v.h.far.ox[p] = x
+        v.h.far.oy[p] = y
+        v.h.far.x[p] = x
+        v.h.far.y[p] = y
+    }
+}
+
+fn Vm.rounded(v: Vm, d: f64) -> f64 {
+    let k = std.f64.abs(d)
+    let r = match v.round {
+        0 => std.f64.floor(k / 64.0) * 64.0 + 32.0
+        1 => std.f64.floor((k + 32.0) / 64.0) * 64.0
+        2 => std.f64.floor((k + 16.0) / 32.0) * 32.0
+        3 => std.f64.floor(k / 64.0) * 64.0
+        4 => std.f64.ceil(k / 64.0) * 64.0
+        5 => k
+        _ => {
+            let q = std.f64.floor((k - v.sr[1] + v.sr[2]) / v.sr[0]) * v.sr[0] + v.sr[1]
+            if q < 0.0 { v.sr[1] } else { q }
+        }
+    }
+    if d < 0.0 { -r } else { r }
+}
+
+fn Vm.cvt(mut v: Vm, i: i64) -> f64 { if i >= 0 && i.to_u64() < v.h.cvt.len() { v.h.cvt[i.to_u64()] } else { 0.0 } }
+fn Vm.index(mut v: Vm) -> u64 {
+    let k = v.pop()
+    if k < 0 {
+        v.bad = true
+        return 0
+    }
+    k.to_u64()
+}
+
+/// The unit vector from one point to another, or across it.
+fn Vm.along(mut v: Vm, a: u64, b: u64, old: bool, across: bool) -> (f64, f64) {
+    let p = v.at(v.zp[1], b, old)
+    let q = v.at(v.zp[2], a, old)
+    let x = p.0 - q.0
+    let y = p.1 - q.1
+    let n = std.f64.hypot(x, y)
+    if n < 1e-6 { return (1.0, 0.0) }
+    if across { (-y / n, x / n) } else { (x / n, y / n) }
+}
+
+/// After the instruction at `p`, whose data may follow it.
+priv fn beyond(s: [u8], p: u64) -> u64 {
+    let c = s[p]
+    if c == 0x40 { return p + 2 + u8at(s, p + 1) }
+    if c == 0x41 { return p + 2 + 2 * u8at(s, p + 1) }
+    if c >= 0xb0 && c <= 0xb7 { return p + 2 + (c - 0xb0).to_u64() }
+    if c >= 0xb8 && c <= 0xbf { return p + 3 + 2 * (c - 0xb8).to_u64() }
+    p + 1
+}
+
+/// Applies `least` and gives a distance the sign of the original one.
+fn Vm.at_least(v: Vm, d: f64, was: f64) -> f64 { if was >= 0.0 { std.f64.max(d, v.p.least) } else { std.f64.min(d, -v.p.least) } }
+
+fn Vm.run(mut v: Vm, s: [u8], a: u64, b: u64, depth: u32) {
+    if depth > DEEP || b > s.len() {
+        v.bad = true
+        return
+    }
+    let p = a
+    while p < b && !v.bad {
+        v.spend(1)
+        let c = s[p]
+        let start = p
+        p = beyond(s, p)
+        if p > b {
+            v.bad = true
+            return
+        }
+        if c == 0x40 || (c >= 0xb0 && c <= 0xb7) {
+            for i in (if c == 0x40 { start + 2 } else { start + 1 })..p { v.push(s[i].to_i64()) }
+            continue
+        }
+        if c == 0x41 || (c >= 0xb8 && c <= 0xbf) {
+            let i = if c == 0x41 { start + 2 } else { start + 1 }
+            while i < p {
+                v.push(i16at(s, i))
+                i += 2
+            }
+            continue
+        }
+        if c >= 0xc0 {
+            v.relative(c)
+            continue
+        }
+        if c == 0x2d { return }
+        if c == 0x58 || c == 0x1b {
+            // IF whose condition fails, or the end of the part that ran: on to ELSE or EIF
+            if c == 0x58 && v.pop() != 0 { continue }
+            let open: u64 = 1
+            while p < b && open > 0 {
+                v.spend(1)
+                let k = s[p]
+                p = beyond(s, p)
+                if k == 0x58 { open += 1 } else if k == 0x59 { open -= 1 } else if k == 0x1b && open == 1 && c == 0x58 { break }
+            }
+            continue
+        }
+        if c == 0x1c || c == 0x78 || c == 0x79 {
+            let go = if c == 0x1c { true } else { (v.pop() != 0) == (c == 0x78) }
+            let to = start.to_i64() + v.pop()
+            if go {
+                if to < a.to_i64() || to > b.to_i64() { v.bad = true } else { p = to.to_u64() }
+            }
+            continue
+        }
+        if c == 0x2c || c == 0x89 {
+            let k = v.index()
+            if c == 0x2c { if k < v.h.fns.len() { v.h.fns[k] = p } else { v.bad = true } }
+            while p < b && s[p] != 0x2d {
+                v.spend(1)
+                p = beyond(s, p)
+            }
+            p += 1
+            continue
+        }
+        if c == 0x2a || c == 0x2b {
+            let k = v.index()
+            let n = if c == 0x2a { v.pop() } else { 1 }
+            let at = if k < v.h.fns.len() { v.h.fns[k] } else { 0 }
+            if at == 0 {
+                v.bad = true
+                return
+            }
+            for _i in 0..n {
+                v.spend(1)
+                if v.bad { return }
+                v.run(s, at, s.len(), depth + 1)
+            }
+            continue
+        }
+        v.step(c)
+    }
+}
+
+/// MDRP and MIRP: a point at its distance from the reference, taken from the outline or from the table.
+fn Vm.relative(mut v: Vm, c: u8) {
+    let table = c >= 0xe0
+    let n: i64 = if table { v.pop() } else { 0 }
+    let p = v.index()
+    let r = v.rp[0]
+    let want = if table { v.cvt(n) } else { 0.0 }
+    if table && v.zp[1] == 0 {
+        let (x, y) = v.at(v.zp[0], r, true)
+        v.place(p, x + want * v.fx, y + want * v.fy)
+    }
+    let was = v.old(v.zp[1], p) - v.old(v.zp[0], r)
+    let is = v.now(v.zp[1], p) - v.now(v.zp[0], r)
+    let d = was
+    if table {
+        if std.f64.abs(want - v.p.single) < v.p.single_cut { want = v.p.single }
+        if v.p.flip && (was < 0.0) != (want < 0.0) { want = -want }
+        d = if c & 4 != 0 && v.zp[0] == v.zp[1] && std.f64.abs(want - was) > v.p.cut { was } else { want }
+    } else if std.f64.abs(std.f64.abs(was) - v.p.single) < v.p.single_cut { d = if was < 0.0 { -v.p.single } else { v.p.single } }
+    if c & 4 != 0 { d = v.rounded(d) }
+    if c & 8 != 0 { d = v.at_least(d, was) }
+    v.move_by(v.zp[1], p, d - is)
+    v.rp[1] = r
+    v.rp[2] = p
+    if c & 16 != 0 { v.rp[0] = p }
+}
+
+/// Runs `each` instructions that take as many points as SLOOP said.
+fn Vm.points(mut v: Vm) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for _i in 0..std.num.min<i64>(v.loops, 8000) {
+        if v.bad { break }
+        out.push(v.index())
+    }
+    v.loops = 1
+    out
+}
+
+fn Vm.step(mut v: Vm, c: u8) {
+    match c {
+        _ if c <= 5 => {
+            let x = if c & 1 == 1 { 1.0 } else { 0.0 }
+            if c < 4 {
+                v.px = x
+                v.py = 1.0 - x
+                v.dx = v.px
+                v.dy = v.py
+            }
+            if c < 2 || c > 3 {
+                v.fx = x
+                v.fy = 1.0 - x
+            }
+        }
+        _ if (c >= 6 && c <= 9) || c == 0x86 || c == 0x87 => {
+            let a = v.index()
+            let b = v.index()
+            let k = v.along(a, b, false, c & 1 == 1)
+            if c == 8 || c == 9 {
+                v.fx = k.0
+                v.fy = k.1
+            } else {
+                v.px = k.0
+                v.py = k.1
+                let o = if c >= 0x86 { v.along(a, b, true, c & 1 == 1) } else { k }
+                v.dx = o.0
+                v.dy = o.1
+            }
+        }
+        0x0a | 0x0b => {
+            let y = v.pop().to_f64()
+            let x = v.pop().to_f64()
+            let n = std.f64.hypot(x, y)
+            if n > 0.0 {
+                if c == 0x0a {
+                    v.px = x / n
+                    v.py = y / n
+                    v.dx = v.px
+                    v.dy = v.py
+                } else {
+                    v.fx = x / n
+                    v.fy = y / n
+                }
+            }
+        }
+        0x0c | 0x0d => {
+            v.push_len((if c == 0x0c { v.px } else { v.fx }) * 16384.0)
+            v.push_len((if c == 0x0c { v.py } else { v.fy }) * 16384.0)
+        }
+        0x0e => {
+            v.fx = v.px
+            v.fy = v.py
+        }
+        0x0f => {
+            let b1 = v.index()
+            let b0 = v.index()
+            let a1 = v.index()
+            let a0 = v.index()
+            let p = v.index()
+            let (ax, ay) = v.at(v.zp[1], a0, false)
+            let (bx, by) = v.at(v.zp[1], a1, false)
+            let (cx, cy) = v.at(v.zp[0], b0, false)
+            let (ex, ey) = v.at(v.zp[0], b1, false)
+            let (ox, oy) = v.at(v.zp[2], p, false)
+            let k = (bx - ax) * (ey - cy) - (by - ay) * (ex - cx)
+            let x = (ax + bx + cx + ex) / 4.0
+            let y = (ay + by + cy + ey) / 4.0
+            if std.f64.abs(k) > 1e-3 {
+                let t = ((cx - ax) * (ey - cy) - (cy - ay) * (ex - cx)) / k
+                x = ax + (bx - ax) * t
+                y = ay + (by - ay) * t
+            }
+            v.shift(v.zp[2], p, x - ox, y - oy, 3)
+        }
+        _ if (c >= 0x10 && c <= 0x12) => { v.rp[(c - 0x10).to_u64()] = v.index() }
+        _ if (c >= 0x13 && c <= 0x16) => {
+            let k = v.index()
+            if k > 1 { v.bad = true } else if c == 0x16 { v.zp = [k, k, k] } else { v.zp[(c - 0x13).to_u64()] = k }
+        }
+        0x17 => { v.loops = std.num.max<i64>(v.pop(), 0) }
+        0x18 => { v.round = 1 }
+        0x19 => { v.round = 0 }
+        0x1a => { v.p.least = v.pop().to_f64() }
+        0x1d => { v.p.cut = v.pop().to_f64() }
+        0x1e => { v.p.single_cut = v.pop().to_f64() }
+        0x1f => { v.p.single = v.pop().to_f64() * 64.0 }
+        0x20 => {
+            let k = v.pop()
+            v.push(k)
+            v.push(k)
+        }
+        0x21 | 0x85 | 0x8d | 0x7e | 0x7f | 0x4f => { let _k = v.pop() }
+        0x22 => { v.st.clear() }
+        0x23 => {
+            let b = v.pop()
+            let a = v.pop()
+            v.push(b)
+            v.push(a)
+        }
+        0x24 => { v.push(v.st.len().to_i64()) }
+        0x25 | 0x26 => {
+            let k = v.index()
+            let n = v.st.len()
+            if k == 0 || k > n { v.bad = true } else {
+                let x = v.st[n - k]
+                if c == 0x26 {
+                    for i in n - k..n - 1 { v.st[i] = v.st[i + 1] }
+                    v.st[n - 1] = x
+                } else { v.push(x) }
+            }
+        }
+        0x27 => {
+            let a = v.index()
+            let b = v.index()
+            let d = (v.now(v.zp[0], a) - v.now(v.zp[1], b)) * 0.5
+            v.move_by(v.zp[1], b, d)
+            v.move_by(v.zp[0], a, -d)
+        }
+        0x29 => {
+            let p = v.index()
+            let keep = 255 ^ v.touch()
+            if v.zp[0] == 1 && p < v.z.t.len() { v.z.t[p] &= keep }
+        }
+        0x2e | 0x2f => {
+            let p = v.index()
+            let d = v.now(v.zp[0], p)
+            v.move_by(v.zp[0], p, if c & 1 == 1 { v.rounded(d) - d } else { 0.0 })
+            v.rp[0] = p
+            v.rp[1] = p
+        }
+        0x30 | 0x31 => { v.untouched(c == 0x31) }
+        _ if (c >= 0x32 && c <= 0x37) => {
+            let (zone, r) = if c & 1 == 1 { (v.zp[0], v.rp[1]) } else { (v.zp[1], v.rp[2]) }
+            let (x, y) = v.at(zone, r, false)
+            let (ox, oy) = v.at(zone, r, true)
+            let k = v.fx * v.px + v.fy * v.py
+            if std.f64.abs(k) < 0.0625 { k = 1.0 }
+            let d = ((x - ox) * v.px + (y - oy) * v.py) / k
+            if c < 0x34 {
+                for p in v.points() { v.shift(v.zp[2], p, d * v.fx, d * v.fy, v.touch()) }
+            } else {
+                let i = v.index()
+                let from: u64 = 0
+                let to = if v.zp[2] == 0 { v.h.far.x.len() } else { v.z.x.len() - std.num.min<u64>(4, v.z.x.len()) }
+                if c < 0x36 && v.zp[2] == 1 {
+                    if i >= v.ends.len() { v.bad = true } else {
+                        if i > 0 { from = v.ends[i - 1] + 1 }
+                        to = std.num.min<u64>(v.ends[i] + 1, to)
+                    }
+                }
+                v.spend(to - std.num.min<u64>(from, to))
+                for p in from..to {
+                    if zone == v.zp[2] && p == r { continue }
+                    v.shift(v.zp[2], p, d * v.fx, d * v.fy, if c < 0x36 { v.touch() } else { 0 })
+                }
+            }
+        }
+        0x38 => {
+            let d = v.pop().to_f64()
+            for p in v.points() { v.shift(v.zp[2], p, d * v.fx, d * v.fy, v.touch()) }
+        }
+        0x39 => {
+            let a = v.rp[1]
+            let b = v.rp[2]
+            let o = v.old(v.zp[0], a)
+            let n = v.now(v.zp[0], a)
+            let was = v.old(v.zp[1], b) - o
+            let is = v.now(v.zp[1], b) - n
+            for p in v.points() {
+                let d = v.old(v.zp[2], p) - o
+                let to = if was != 0.0 { d * is / was } else { d }
+                v.move_by(v.zp[2], p, to - (v.now(v.zp[2], p) - n))
+            }
+        }
+        0x3a | 0x3b => {
+            let d = v.pop().to_f64()
+            let p = v.index()
+            let r = v.rp[0]
+            if v.zp[1] == 0 {
+                let (x, y) = v.at(v.zp[0], r, true)
+                v.place(p, x + d * v.fx, y + d * v.fy)
+            }
+            v.move_by(v.zp[1], p, d - (v.now(v.zp[1], p) - v.now(v.zp[0], r)))
+            v.rp[1] = r
+            v.rp[2] = p
+            if c == 0x3b { v.rp[0] = p }
+        }
+        0x3c => {
+            for p in v.points() { v.move_by(v.zp[1], p, v.now(v.zp[0], v.rp[0]) - v.now(v.zp[1], p)) }
+        }
+        0x3d => { v.round = 2 }
+        0x3e | 0x3f => {
+            let n = v.pop()
+            let p = v.index()
+            let d = v.cvt(n)
+            if v.zp[0] == 0 { v.place(p, d * v.fx, d * v.fy) }
+            let is = v.now(v.zp[0], p)
+            if c == 0x3f {
+                if std.f64.abs(d - is) > v.p.cut { d = is }
+                d = v.rounded(d)
+            }
+            v.move_by(v.zp[0], p, d - is)
+            v.rp[0] = p
+            v.rp[1] = p
+        }
+        0x42 => {
+            let k = v.pop()
+            let i = v.index()
+            if i < v.h.keep.len() { v.h.keep[i] = k } else { v.bad = true }
+        }
+        0x43 => {
+            let i = v.index()
+            v.push(if i < v.h.keep.len() { v.h.keep[i] } else { 0 })
+        }
+        0x44 | 0x70 => {
+            let k = v.pop().to_f64()
+            let i = v.index()
+            if i < v.h.cvt.len() { v.h.cvt[i] = if c == 0x70 { k * 64.0 } else { k } } else { v.bad = true }
+        }
+        0x45 => {
+            let i = v.pop()
+            let k = v.cvt(i)
+            v.push_len(k)
+        }
+        0x46 | 0x47 => {
+            let p = v.index()
+            let k = if c == 0x46 { v.now(v.zp[2], p) } else { v.old(v.zp[2], p) }
+            v.push_len(k)
+        }
+        0x48 => {
+            let k = v.pop().to_f64()
+            let p = v.index()
+            let is = v.now(v.zp[2], p)
+            v.move_by(v.zp[2], p, k - is)
+            if v.zp[2] == 0 {
+                let (x, y) = v.at(0, p, false)
+                v.place(p, x, y)
+            }
+        }
+        0x49 | 0x4a => {
+            let a = v.index()
+            let b = v.index()
+            let k = if c == 0x49 { v.now(v.zp[0], b) - v.now(v.zp[1], a) } else { v.old(v.zp[0], b) - v.old(v.zp[1], a) }
+            v.push_len(k)
+        }
+        0x4b | 0x4c => { v.push(PPEM * (if c == 0x4b { 1 } else { 64 })) }
+        0x4d => { v.p.flip = true }
+        0x4e => { v.p.flip = false }
+        _ if (c >= 0x50 && c <= 0x55) || c == 0x5a || c == 0x5b || (c >= 0x60 && c <= 0x63) || c == 0x8b || c == 0x8c => {
+            let b = v.pop()
+            let a = v.pop()
+            let r: i64 = match c {
+                0x50 => if a < b { 1 } else { 0 }
+                0x51 => if a <= b { 1 } else { 0 }
+                0x52 => if a > b { 1 } else { 0 }
+                0x53 => if a >= b { 1 } else { 0 }
+                0x54 => if a == b { 1 } else { 0 }
+                0x55 => if a != b { 1 } else { 0 }
+                0x5a => if a != 0 && b != 0 { 1 } else { 0 }
+                0x5b => if a != 0 || b != 0 { 1 } else { 0 }
+                0x60 => a + b
+                0x61 => a - b
+                0x62 => if b == 0 { 0 } else { a * 64 / b }
+                0x63 => (a * b + 32) >> 6
+                0x8b => std.num.max(a, b)
+                _ => std.num.min(a, b)
+            }
+            v.push(r)
+        }
+        0x56 | 0x57 => {
+            let k = std.f64.abs(v.rounded(v.pop().to_f64())) / 64.0
+            let odd = k - 2.0 * std.f64.floor(k / 2.0) >= 1.0
+            v.push(if odd == (c == 0x56) { 1 } else { 0 })
+        }
+        0x59 => {}
+        0x5c => {
+            let k = v.pop()
+            v.push(if k == 0 { 1 } else { 0 })
+        }
+        _ if c == 0x5d || (c >= 0x71 && c <= 0x75) => {
+            // changes for one size; at this one there are none
+            let n = v.pop()
+            for _i in 0..n * 2 {
+                if v.bad { break }
+                let _k = v.pop()
+            }
+        }
+        0x5e => { v.p.base = v.pop() }
+        0x5f => { v.p.shift = v.pop() }
+        _ if (c >= 0x64 && c <= 0x67) => {
+            let k = v.pop()
+            v.push(match c { 0x64 => if k < 0 { -k } else { k }, 0x65 => -k, 0x66 => k & -64, _ => (k + 63) & -64 })
+        }
+        _ if (c >= 0x68 && c <= 0x6b) => {
+            let k = v.rounded(v.pop().to_f64())
+            v.push_len(k)
+        }
+        _ if (c >= 0x6c && c <= 0x6f) => {}
+        0x76 | 0x77 => {
+            let k = v.pop()
+            let period: f64 = match (k >> 6) & 3 { 0 => 32.0, 1 => 64.0, _ => 128.0 }
+            if c == 0x77 { period *= 0.7071067811865476 }
+            let t = (k & 15).to_f64()
+            v.sr = [period, period * ((k >> 4) & 3).to_f64() / 4.0, if t == 0.0 { period - 1.0 } else { (t - 4.0) * period / 8.0 }]
+            v.round = 6
+        }
+        0x7a => { v.round = 5 }
+        0x7c => { v.round = 4 }
+        0x7d => { v.round = 3 }
+        0x80 => { let _p = v.points() }
+        0x81 | 0x82 | 0x8e => {
+            let _a = v.pop()
+            let _b = v.pop()
+        }
+        0x88 => {
+            let k = v.pop()
+            v.push(if k & 1 != 0 { 35 } else { 0 })
+        }
+        0x8a => {
+            let x = v.pop()
+            let y = v.pop()
+            let z = v.pop()
+            v.push(y)
+            v.push(x)
+            v.push(z)
+        }
+        _ => { v.bad = true }
+    }
+}
+
+/// Pixels per em that the programs are told: large, and yet one at which they still work.
+priv const PPEM: i64 = 1000
+
+/// IUP: the points that nobody moved follow their neighbours of the same contour.
+fn Vm.untouched(mut v: Vm, x: bool) {
+    let bit: u8 = if x { 1 } else { 2 }
+    let n = v.z.t.len() - std.num.min<u64>(4, v.z.t.len())
+    v.spend(n)
+    if v.bad { return }
+    let old = if x { v.z.ox.clone() } else { v.z.oy.clone() }
+    let new = if x { v.z.x.clone() } else { v.z.y.clone() }
+    let from: u64 = 0
+    for e in v.ends {
+        if e < from || e >= n { continue }
+        let len = e - from + 1
+        let moved: Vec<u64> = []
+        for i in from..e + 1 { if v.z.t[i] & bit != 0 { moved.push(i) } }
+        for k in 0..moved.len() {
+            let a = moved[k]
+            let b = moved[if k + 1 == moved.len() { 0 } else { k + 1 }]
+            let i = if a == e { from } else { a + 1 }
+            let left = len
+            while i != b && left > 0 {
+                let da = new[a] - old[a]
+                let db = new[b] - old[b]
+                let lo = std.f64.min(old[a], old[b])
+                let hi = std.f64.max(old[a], old[b])
+                let c = old[i]
+                new[i] = c + if c <= lo { if old[a] <= old[b] { da } else { db } } else if c >= hi { if old[a] > old[b] { da } else { db } } else { da + (db - da) * (c - old[a]) / (old[b] - old[a]) }
+                i = if i == e { from } else { i + 1 }
+                left -= 1
+            }
+        }
+        from = e + 1
+    }
+    if x { v.z.x = new } else { v.z.y = new }
+}
+
+// three points of one contour at (0,0), (10,5) and (20,0)
+priv fn after(code: Vec<u8>) -> f64 {
+    let o = Points { x: [0.0, 10.0, 20.0], y: [0.0, 5.0, 0.0], flag: [1, 1, 1], ends: [2] }
+    let f = Face { data: code.clone() }
+    f.hints.fns = Vec.filled(8, 0)
+    f.hint(0, code.len(), 0.0, mut o, 0)
+    o.x[1]
+}
+
+test "a program moves points, and one that is endless or broken leaves them alone" {
+    // x axis; MDAP of 0; SHPIX of 2 by one pixel and a half; IUP: the one between moves half as much
+    assert after([0x01, 0xb0, 0, 0x2e, 0xb1, 2, 96, 0x38, 0x31]) == 10.75
+    // jumps back for ever, a function that calls itself, many calls of an empty one, an empty stack, a cut push
+    assert after([0xb8, 0xff, 0xfd, 0x1c]) == 10.0
+    assert after([0xb0, 1, 0x2c, 0xb0, 1, 0x2b, 0x2d, 0xb0, 1, 0x2b]) == 10.0
+    assert after([0xb0, 1, 0x2c, 0x2d, 0xb9, 0x7f, 0xff, 0x7f, 0xff, 0x63, 0xb8, 0x7f, 0xff, 0x63, 0xb0, 1, 0x2a]) == 10.0
+    assert after([0x21]) == 10.0
+    assert after([0x01, 0xb1, 1, 64, 0x38, 0xb7, 1]) == 10.0
+}

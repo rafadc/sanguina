@@ -19,7 +19,8 @@ Needs clang 16 or newer.
   codecs (`jpeg`, `jpx`, `jbig2`, `ccitt`, `mq`); `page` page tree and `Doc.draw`.
 - `interp` runs a content stream (one thread) and writes a `Scene`: flat lists of edges, clips, paints
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
-  flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face`.
+  flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
+  `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
 - `font_data.blood` is generated data (stand-in fonts, glyph names). Don't edit it by hand.
 
 ## Rules

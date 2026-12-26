@@ -130,6 +130,7 @@ fn Doc.program(mut d: Doc, desc: Obj) -> Face {
         if s.k == STREAM {
             let got = d.decode(s)
             out = Face.open(move got.data)
+            if needs_program(d.st.bytes(d.get(desc, "FontName"))) { out.prepare() }
         }
     }
     out
