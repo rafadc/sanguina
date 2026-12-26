@@ -70,6 +70,9 @@ pub struct Scene {
     pub images: Vec<Image> = []
     pub spaces: Vec<Space> = []
     pub fns: Vec<Func> = []
+    /// When to stop painting, and whether that happened.
+    pub deadline: u64 = 0
+    pub late: bool = false
 }
 
 pub fn Scene.new(w: i32, h: i32) -> Scene {

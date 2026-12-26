@@ -777,7 +777,7 @@ pub fn Doc.page_count(mut d: Doc) -> u64 {
 }
 
 @derive(Copy)
-struct Step { node: Obj, page: Page }
+struct Rung { node: Obj, page: Page }
 
 fn Doc.walk_pages(mut d: Doc) {
     d.pages.walked = true
@@ -785,7 +785,7 @@ fn Doc.walk_pages(mut d: Doc) {
     let root = d.trail("Root")
     let first = d.st.raw(root, "Pages")
     let seen: Vec<u8> = Vec.filled(d.xref.len(), 0)
-    let stack: Vec<Step> = [Step { node: first, page: Page {} }]
+    let stack: Vec<Rung> = [Rung { node: first, page: Page {} }]
     while stack.try_pop() is .Some(s) {
         if s.node.k == REF {
             let n = s.node.a.to_u64()
@@ -800,7 +800,7 @@ fn Doc.walk_pages(mut d: Doc) {
             let i = kids.a.to_u64()
             while i > 0 {
                 i -= 1
-                stack.push(Step { node: d.st.items[kids.b + i], page: q })
+                stack.push(Rung { node: d.st.items[kids.b + i], page: q })
             }
         } else if d.pages.list.len() < MAX_OBJECTS && !d.has(o, "Type", "Pages") {
             d.pages.list.push(q)

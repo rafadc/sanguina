@@ -182,7 +182,7 @@ pub fn Bits.get(mut b: Bits, k: u64) -> u32 {
 pub fn Bits.align(mut b: Bits) { b.n = 0 }
 pub fn Bits.over(b: Bits) -> bool { b.at > b.s.len() + 8 }
 
-priv fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
+fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
     let p: u64 = 0
     // where each open brace started, and the last two closed ones
     let open: Vec<u64> = []
@@ -247,7 +247,7 @@ priv fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
     false
 }
 
-priv fn int_of(v: f64) -> i64 { if v > 2147483647.0 { 2147483647 } else if v < -2147483648.0 { -2147483648 } else { v.to_i64() } }
+fn int_of(v: f64) -> i64 { if v > 2147483647.0 { 2147483647 } else if v < -2147483648.0 { -2147483648 } else { v.to_i64() } }
 
 /// Runs the calculator for one point. The stack has 100 places, as the format asks.
 priv fn run_ps(code: [Ins], mut st: [f64; 104], n: u64) -> u64 {
@@ -290,7 +290,7 @@ priv fn run_ps(code: [Ins], mut st: [f64; 104], n: u64) -> u64 {
             st[sp - 1] = st[sp - 2 - k.to_u64()]
             continue
         }
-        if op == I_NOT { st[sp - 1] = if a == 0.0 { 1.0 } else if a == 1.0 { 0.0 } else { (-int_of(a) - 1).to_f64() }
+        if op == I_NOT { st[sp - 1] = ps_not(a)
             continue }
         if op == I_ABS || op == I_CEIL || op == I_COS || op == I_CVI || op == I_CVR || op == I_FLOOR || op == I_LN || op == I_LOG || op == I_NEG || op == I_ROUND || op == I_SIN || op == I_SQRT || op == I_TRUNC {
             st[sp - 1] = ps_one(op, a)
@@ -319,6 +319,8 @@ priv fn run_ps(code: [Ins], mut st: [f64; 104], n: u64) -> u64 {
     }
     sp
 }
+
+fn ps_not(a: f64) -> f64 { if a == 0.0 { 1.0 } else if a == 1.0 { 0.0 } else { (-int_of(a) - 1).to_f64() } }
 
 pub fn ps_one(op: u8, a: f64) -> f64 {
     if op == I_ABS { return std.f64.abs(a) }

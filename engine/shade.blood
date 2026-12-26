@@ -234,8 +234,44 @@ fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32
     }
 }
 
+/// A function shading over the pixels of `r`, computed by tiles and all at once.
+priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+    let w = (r.x1 - r.x0).to_u64()
+    let h = (r.y1 - r.y0).to_u64()
+    let px: Vec<u32> = Vec.filled(w * h, 0)
+    std.tasks.par_for_chunks_mut(mut px, w * TILE_SIDE) { i, mut part =>
+        let regs = Bank {}
+        let out: Vec<f64> = Vec.filled(TILE * std.num.max<u64>(b.outs.len(), 1), 0.0)
+        let f = q.fns[p.fun[0].to_u64()]
+        let x0: u64 = 0
+        while x0 < w {
+            if q.deadline != 0 && std.perf.now_ns() > q.deadline { break }
+            let xs: [f64; 256] = [0.0; 256]
+            let ys: [f64; 256] = [0.0; 256]
+            for k in 0..TILE {
+                let dx = r.x0.to_f64() + (x0 + (k % TILE_SIDE)).to_f64() + 0.5
+                let dy = r.y0.to_f64() + (i * TILE_SIDE + (k / TILE_SIDE)).to_f64() + 0.5
+                xs[k] = p.inv.x(dx, dy)
+                ys[k] = p.inv.y(dx, dy)
+            }
+            b.eval(f, mut regs, xs, ys, mut out)
+            for k in 0..TILE {
+                let at = (k / TILE_SIDE) * w + x0 + (k % TILE_SIDE)
+                if x0 + (k % TILE_SIDE) >= w || at >= part.len() { continue }
+                if xs[k] < p.box[0] || xs[k] > p.box[1] || ys[k] < p.box[2] || ys[k] > p.box[3] { part[at] = p.back
+                    continue }
+                let c: [f64; 32] = [0.0; 32]
+                for z in 0..std.num.min<u64>(32, b.outs.len()) { c[z] = out[z * TILE + k] }
+                part[at] = to_rgb(q.spaces, q.fns, p.space, c).pack()
+            }
+            x0 += TILE_SIDE
+        }
+    }
+    px
+}
+
 /// Loads a shading as a paint. `m` goes from its space to the device; `r` is what can be seen.
-pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect, pattern: bool) -> Option<u32> {
+pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect, pattern: bool) -> Option<u32> needs { std.tasks.Tasks } {
     if sh.k != DICT && sh.k != STREAM { return .None }
     let kind = d.get(sh, "ShadingType").int()
     let cs = d.get2(sh, "ColorSpace", "CS")
@@ -267,6 +303,15 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         if dv.len() == 4 { for i in 0..4 { p.box[i] = dv[i] } }
         let mo = d.get(sh, "Matrix")
         if d.matrix(mo) is .Some(q) { p.inv = q.then(m).inverse() ?? return .None }
+        if p.fun.len() == 1 && s.fns[p.fun[0].to_u64()].nin == 2 && !r.empty() {
+            if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
+                let px = s.func_tiles(p, b, r)
+                if s.deadline != 0 && std.perf.now_ns() > s.deadline { s.late = true }
+                s.images.push(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px })
+                s.paints.push(Paint { kind: PT_GRID, image: (s.images.len() - 1).to_u32() })
+                return .Some((s.paints.len() - 1).to_u32())
+            }
+        }
         s.paints.push(p)
         return .Some((s.paints.len() - 1).to_u32())
     }

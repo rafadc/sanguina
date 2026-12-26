@@ -77,7 +77,11 @@ pub struct Gen {
     stop: bool = false
 }
 
-pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen { Gen { s: Scene.new(w, h), deadline } }
+pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
+    let g = Gen { s: Scene.new(w, h), deadline }
+    g.s.deadline = deadline
+    g
+}
 
 fn Gen.give_up(mut g: Gen) {
     g.partial = true
@@ -185,7 +189,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     if pat.k == STREAM { g.tiling(mut d, pat, q, stroke) }
 }
 
-fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> {
+fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.tasks.Tasks } {
     let key = g.base.key(pat.b)
     if g.paint_ids.get_cloned(key) is .Some(v) { return if v == 0 { .None } else { .Some(v) } }
     let mo = d.get(pat, "Matrix")
@@ -351,7 +355,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
     g.space_ids = std.mem.replace(mut c.space_ids, Map.new())
-    if c.partial { g.partial = true }
+    if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
 }
 
@@ -756,7 +760,7 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
     g.set_rgb(id, c, stroke)
 }
 
-fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) {
+fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks } {
     if g.hide > 0 { return }
     let save = g.g.clip
     let bo = d.get(sh, "BBox")

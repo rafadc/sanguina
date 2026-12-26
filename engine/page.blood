@@ -73,7 +73,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     }
     g.s.finish()
     let px = g.s.render(true)
-    .Some(Drawn { w, h, pw, ph, px, partial: g.partial })
+    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
 }
 
 const MAX_CONTENT: u64 = 1600000000
