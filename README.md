@@ -82,7 +82,7 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
-| Suite | 525608750 | 929882226 | 840069937 | 847234910 |
+| Suite | 525608750 | 929882226 | 840069937 | 503746895 |
 |---|---|---|---|---|
 | Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 |
 | Conformance | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 |
@@ -91,9 +91,10 @@ Poppler 26.12.0 and PDFKit.
 | Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
 | Real pages, pdf.js | 791 / 792 | the same | the same | the same |
 | Real pages, internet | 2433 / 2433 | the same | the same | the same |
-| Fidelity | 0.968 | 0.961 | 0.962 | 0.963 |
-| Interactivity | 0.960 | 0.959 | 0.958 | 0.951 |
-| **Overall, as the arena computes it** | **0.985** | **0.984** | **0.984** | **0.983** |
+| Fidelity | 0.974 | 0.972 | 0.972 | 0.968 |
+| Interactivity | 0.960 | 0.958 | 0.956 | 0.958 |
+| **Overall, as the arena computes it** | **0.987** | **0.986** | **0.985** | **0.985** |
+| The same, before the work on shared sides (v0.1.3) | 0.984 | 0.982 | 0.982 | not measured |
 | The same, before the work on interactivity (v0.1.2) | 0.979 | 0.977 | 0.978 | not measured |
 | The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 | not measured |
 | The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 | not measured |
@@ -111,9 +112,13 @@ The one that fails, `bug1050040`, is a line of text that reads well. It asks for
 engine draws it with its own free font, as MuPDF does (its page is the same as ours), and three judges show another of a
 slightly different shape.
 
-Fidelity costs some time in the monsters: about 1 s more in cebolla, 0.3 to 1.1 s in the enlarged page of babel, 0.3 s in
-fractal and 0.1 s in guiones, ovillo and infinito. Ordinary pages take the same. The reader draws them away from its window,
-which stops for up to 0.1 s in guiones and 0.2 s in babel; with v0.1.2 it was up to 1.7 s.
+Fidelity costs some time in the monsters: about 1 s in cebolla and in ovillo, 0.4 to 1.4 s in the enlarged page of babel,
+0.3 s in fractal and 0.1 s in infinito. Ordinary pages take the same, and guiones, the page of tiny dashes, a tenth. The
+reader draws them away from its window, which stops for up to 0.1 s in guiones and babel; with v0.1.2 it was up to 1.7 s.
+
+A better score is not always a better drawing. All or nothing for every shape on the finer grid gave the same fidelity here,
+and took pages of the internet up to 1 level of 255 away from the same pages drawn eight times larger and averaged, by
+PDFium, by MuPDF and by this engine. It is only done where the sides are shared.
 
 What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
 partial.

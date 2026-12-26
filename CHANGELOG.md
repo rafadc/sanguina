@@ -7,7 +7,40 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+Pages with a great many lines, nested clips or patterns come closer to the exact drawing.
+
+- Where a page is painted on a finer grid, clips inside clips, and strips and cells that lie side by side, are all or nothing
+  at each of its points. Before, what is below showed through the sides that they share. Shapes that only cross keep their
+  exact coverage.
+- Dashes far shorter than a pixel are drawn as a whole line, that much fainter. The arena's page of them takes 0.04 s
+  instead of 0.3 s, and 0.1 GB instead of 0.6 GB.
+- The small pictures from which cells of patterns are repeated have more points: 4 or 6 for each pixel, not 2 or 4.
+- Outlines that pile up many times over each pixel are read at twice as many points.
+
+- The reader shows the page as it was, enlarged or shrunk, at once: it only waits when it has nothing to show. The longest
+  time that its window did not answer, in ms, in three runs of the same scrolls and zooms, by turns with 0.1.3: guiones
+  40 → 15 (scroll) and 51 → 48 (zoom), babel 121 → 87 and 114 → 50.
+
+Known cost, in the arena's monsters: ovillo takes 0.9 s more, the enlarged page of babel up to 0.3 s more and, with one
+seed, 0.2 GB more. Ordinary pages take the same.
+
+Against 0.1.3. Measured at 7384e01; only the reader, texts and results changed after it.
+
+<!-- figures 7384e01 4a19d53 2026-12-26 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.968 → 0.974 | 0.961 → 0.972 | 0.962 → 0.972 |
+| Interactivity | 0.951 → 0.960 | 0.950 → 0.958 | 0.951 → 0.956 |
+| **Overall, as the arena computes it** | 0.984 → 0.987 | 0.982 → 0.986 | 0.982 → 0.985 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+Interactivity did not change: 0.1.3 had 0.958 to 0.960 in an earlier run of the same day, and the difference is the clock.
+What this version gains is the fidelity, 0.001 to 0.002 of the overall score.
+
+On a seed that no engine had seen before, 503746895, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.968,
+interactivity 0.958, overall 0.985.
 
 ## 0.1.3 (2026-12-26)
 
