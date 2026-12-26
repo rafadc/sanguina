@@ -256,17 +256,23 @@ pub fn Face.advance(f: Face, gid: u32) -> f64 {
 /// The points of a TrueType glyph, in units of the font. `ends`: the last point of each contour.
 struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [] }
 
-/// Adds the points of a glyph.
-fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
-    if gid >= f.glyphs || depth > 6 || fuel == 0 { return }
-    let base = o.x.len()
-    fuel -= 1
+/// Where the data of a glyph are in `glyf`, or nothing for a glyph without an outline.
+fn Face.tt_place(f: Face, gid: u64) -> Option<(u64, u64)> {
+    if gid >= f.glyphs { return .None }
     let d = f.data.view_of()
     let a = if f.long { u32at(d, f.loca + gid * 4) } else { u16at(d, f.loca + gid * 2) * 2 }
     let b = if f.long { u32at(d, f.loca + gid * 4 + 4) } else { u16at(d, f.loca + gid * 2 + 2) * 2 }
-    if b == a || a + 10 > f.glyf_len { return }
     // tables out of order still say where each glyph starts
-    if b < a { b = f.glyf_len }
+    if b == a || a + 10 > f.glyf_len { .None } else { .Some((a, if b < a { f.glyf_len } else { b })) }
+}
+
+/// Adds the points of a glyph.
+fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
+    if depth > 6 || fuel == 0 { return }
+    let (a, b) = f.tt_place(gid) ?? return
+    let base = o.x.len()
+    fuel -= 1
+    let d = f.data.view_of()
     let q = f.glyf + a
     let end = f.glyf + std.num.min<u64>(b, f.glyf_len)
     let nc = i16at(d, q)

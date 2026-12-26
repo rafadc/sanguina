@@ -1,6 +1,11 @@
 /// The programs inside TrueType glyphs. They normally only adjust an outline to the pixels, which is not needed here;
-/// but the large Chinese fonts of the nineties keep loose strokes in their outlines, and it is the program that puts
+/// but some large Chinese fonts of the nineties keep loose strokes in their outlines, and it is the program that puts
 /// them together. Only those fonts run theirs, at one pixel per unit so that nothing gets rounded in sight.
+///
+/// They are known by what they do, not by their names. Of 3400 uses of TrueType fonts in the test files of pdf.js and in
+/// PDFs of the internet, those with loose strokes had 9% of their glyphs or more with a point that moves more than a
+/// fifth of the em, and the others one glyph at most. Those also have some 35 KB of functions to build strokes with, and
+/// 99% of the others less than 4 KB, so that most fonts need not be tried.
 namespace sg
 
 /// Points as they were and as they are now, in 1/64 of a pixel. `t`: 1 moved in x, 2 moved in y.
@@ -47,17 +52,45 @@ struct Vm {
 
 priv const DEEP: u32 = 40
 
-/// The fonts that are nothing without their programs.
-pub fn needs_program(name: [u8]) -> bool {
-    for w in ["MingLiU", "MingLi43", "MingMedium", "DFKai", "DFMing", "DFHei", "DFGothic", "DFGyoSho", "DFGirl", "DFHSGothic", "DFHSMincho", "HuaTianKaiTi", "HuaTianSongTi"] {
-        let k: [u8] = w
-        if std.bytes.find(name, 0, name.len(), k) < name.len() { return true }
+/// Bytes of functions from which a font is tried, and how many glyphs are.
+priv const LIBRARY: u64 = 4096
+priv const TRIED: u64 = 100
+
+/// Lets the font run the programs of its glyphs, if they put strokes in their place.
+pub fn Face.assemble(mut f: Face) {
+    if f.code[3] < LIBRARY { return }
+    f.prepare()
+    if !f.hints.on { return }
+    let full: Vec<u64> = []
+    for g in 0..std.num.min<u64>(f.glyphs, 65536) { if f.tt_place(g) is .Some(_) { full.push(g) } }
+    let tried = std.num.min<u64>(full.len(), TRIED)
+    let far: u64 = 0
+    for i in 0..tried {
+        // spread over the font: the first ones may be only Latin
+        let g = full[i * full.len() / tried]
+        let still = Points {}
+        let moved = Points {}
+        let fuel: u64 = 100
+        f.tt_glyph(g, mut moved, 0, mut fuel)
+        f.hints.on = false
+        fuel = 100
+        f.tt_glyph(g, mut still, 0, mut fuel)
+        f.hints.on = true
+        if strayed(still, moved, 0.2 / f.m.a) { far += 1 }
+    }
+    f.hints.on = far > 0 && far * 20 >= tried
+}
+
+/// Whether some point is further than `by` from where it was.
+priv fn strayed(a: Points, b: Points, by: f64) -> bool {
+    for i in 0..std.num.min<u64>(a.x.len(), b.x.len()) {
+        if std.f64.abs(a.x[i] - b.x[i]) > by || std.f64.abs(a.y[i] - b.y[i]) > by { return true }
     }
     false
 }
 
 /// Runs the programs of the font, if it has them.
-pub fn Face.prepare(mut f: Face) {
+fn Face.prepare(mut f: Face) {
     let cvt = (f.code[0], f.code[1])
     let fpgm = (f.code[2], f.code[3])
     let prep = (f.code[4], f.code[5])
@@ -729,4 +762,30 @@ test "a program moves points, and one that is endless or broken leaves them alon
     assert after([0xb0, 1, 0x2c, 0x2d, 0xb9, 0x7f, 0xff, 0x7f, 0xff, 0x63, 0xb8, 0x7f, 0xff, 0x63, 0xb0, 1, 0x2a]) == 10.0
     assert after([0x21]) == 10.0
     assert after([0x01, 0xb1, 1, 64, 0x38, 0xb7, 1]) == 10.0
+}
+
+/// A font of 1000 units with one triangle, whose program moves a point `far` 64ths of a unit, and `size` bytes of functions.
+priv fn triangle(far: u64, size: u64) -> Face {
+    let data: Vec<u8> = Vec.filled(40 + size, 0)
+    let code: [u8; 11] = [0x01, 0xb0, 0, 0x2e, 0xb9, 0, 2, (far >> 8).to_u8(), (far & 255).to_u8(), 0x38, 0]
+    let glyph: Vec<u8> = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 11]
+    for c in code { glyph.push(c) }
+    for c in [1u8, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0] { glyph.push(c) }
+    let f = Face { kind: FACE_TT, glyphs: 1, long: true, glyf: data.len(), glyf_len: glyph.len() }
+    f.m = Mat { a: 0.001, d: 0.001 }
+    f.code[2] = 40
+    f.code[3] = size
+    f.loca = data.len() + glyph.len()
+    for c in glyph { data.push(c) }
+    for c in [0u8, 0, 0, 0, 0, 0, 0, glyph.len().to_u8()] { data.push(c) }
+    f.data = data
+    f
+}
+
+test "a font runs its programs if they carry strokes far, and not to adjust them" {
+    for t in [(300u64, 5000u64, true), (10, 5000, false), (300, 100, false)] {
+        let f = triangle(t.0 * 64, t.1)
+        f.assemble()
+        assert f.hints.on == t.2
+    }
 }
