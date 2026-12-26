@@ -607,7 +607,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     g = h
     let base = g.s.clips.len()
     // a list this long would be moved again and again as it grows
-    g.s.edges.reserve(std.num.min<u64>(d.batch * 8, s.len() / 8))
+    g.s.edges.reserve(std.num.min<u64>(d.batch * 8 + g.extra + 1000000, s.len() / 8))
     let hands: Vec<Hand> = []
     for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), all.len()) { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
     // the path that is open: where its edges begin and what they cover

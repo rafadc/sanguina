@@ -108,7 +108,11 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool) {
         t.from = p
         t.to = p
         t.run(src, stop)
-        if t.ok || sure { return }
+        if sure { return }
+        // an end found from the middle, with more than a check sum after it, is most likely false. If it is true, the strand
+        // before goes on from here in the next round, and it is sure
+        if t.done && t.to / 8 + 64 < src.len() { t.ok = false }
+        if t.ok { return }
         p += 1
     }
 }
@@ -304,17 +308,22 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
 @inline(never)
 priv fn translate(sym: [u16], table: [u8], mut out: [u8]) { for i in 0..std.num.min<u64>(sym.len(), out.len()) { out[i] = table[sym[i].to_u64()] } }
 
-test "a stream inflated by many threads is the same" {
+/// A deflate stream of letters, copies from everywhere in the window, long runs and noise that is stored as it is; and what is in it.
+priv fn sample(n: u64) -> (Vec<u8>, Vec<u8>) {
     let plain: Vec<u8> = []
     let v: u32 = 1
-    // letters, copies from everywhere in the window, long runs and noise that is stored as it is
-    for i in 0..7000000 {
+    for i in 0..n {
         v = v.wrapping_mul(1103515245).wrapping_add(12345)
         let part = i / 300000 % 8
         plain.push(if part == 5 { (v >> 23).to_u8() } else if part == 6 { 7 } else if i > 40000 && i / 90 % 2 == 0 { plain[i - 1 - i / 90 * 7919 % 32768] } else { (v >> 27).to_u8() + 65 })
     }
     let packed = std.compress.gzip.compress(plain)
-    let src = packed[10..packed.len()]
+    (packed[10..packed.len()].to_vec(), plain)
+}
+
+test "a stream inflated by many threads is the same" {
+    let (packed, plain) = sample(7000000)
+    let src = packed.view_of()
     assert src.len() > WIDE
     provide { std.tasks.PoolTasks } {
         let out: Vec<u8> = [1, 2, 3]
@@ -324,5 +333,47 @@ test "a stream inflated by many threads is the same" {
         // cut short, or with not enough room: the other way
         out = [1]
         assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
+    }
+}
+
+test "the end of another stream inside a stream is not its end" {
+    let (tail, _plain) = sample(7000000)
+    // a whole stream of several blocks stored as data, just after where the second strand begins to look
+    let (inner, _other) = sample(90000)
+    assert inner.len() > 32768 && inner.len() < 65535
+    let src: Vec<u8> = []
+    for b in 0..5 {
+        for x in [0u8, 255, 255, 0, 0] { src.push(x) }
+        for i in 0..65535 { src.push(if b == 4 && i < inner.len() { inner[i] } else { 0 }) }
+    }
+    src.append_copy(tail)
+    let whole = inflate_all(src, 1000000000)
+    assert whole.len() == 5 * 65535 + 7000000
+    let junk = src.clone()
+    let v: u32 = 7
+    for _i in 0..5000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        junk.push((v >> 23).to_u8())
+    }
+    let twice = src.clone()
+    twice.append_copy(src)
+    let broken = src.clone()
+    for i in 1500000..1500400 { broken[i] = 255 }
+    provide { std.tasks.PoolTasks } {
+        let wide = std.tasks.Tasks.width() >= 3
+        let out: Vec<u8> = []
+        assert inflate_wide(src, 1000000000, mut out) == wide
+        assert !wide || out.eq(whole)
+        // a true end with other things after it is still found by many threads
+        out = []
+        assert inflate_wide(junk, 1000000000, mut out) == wide
+        assert !wide || out.eq(whole)
+        // what many threads cannot do they leave as it was, for one
+        out = [1]
+        assert !inflate_wide(src[0..src.len() - 100000], 1000000000, mut out) && out.len() == 1
+        for bad in [twice, broken] {
+            out = []
+            if inflate_wide(bad, 1000000000, mut out) { assert out.eq(inflate_all(bad, 1000000000)) } else { assert out.len() == 0 }
+        }
     }
 }

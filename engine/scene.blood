@@ -139,8 +139,14 @@ const MAX_SPLIT: u64 = 100000000
 /// The bands that a side touches, from the first to the one after the last.
 @inline
 priv fn bands_of(e: Edge, r: Rect) -> (u64, u64) {
-    let y0 = std.f32.max(std.f32.min(e.y0, e.y1), r.y0.to_f32())
-    let y1 = std.f32.min(std.f32.max(e.y0, e.y1), r.y1.to_f32())
+    // plain comparisons: a side that is not a number is in no band
+    let up = e.y0 < e.y1
+    let y0 = if up { e.y0 } else { e.y1 }
+    let y1 = if up { e.y1 } else { e.y0 }
+    let top = r.y0.to_f32()
+    let end = r.y1.to_f32()
+    if y0 < top { y0 = top }
+    if y1 > end { y1 = end }
     if !(y1 > y0) { return (0, 0) }
     (std.num.max<u64>(y0.to_u64() / BAND, r.y0.to_u64() / BAND), std.num.min<u64>(y1.to_u64() / BAND + 1, (r.y1.to_u64() - 1) / BAND + 1))
 }
