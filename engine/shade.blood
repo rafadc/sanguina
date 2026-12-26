@@ -9,6 +9,8 @@ pub const PT_GRID: u8 = 10
 /// A picture to be sampled through a matrix.
 pub const PT_WARP: u8 = 11
 pub const PT_TILE: u8 = 12
+/// A picture with less detail than the device, straight: `lut` has the samples of each column, see `pair`.
+pub const PT_GROW: u8 = 13
 
 pub struct Paint {
     pub kind: u8
@@ -32,14 +34,13 @@ pub struct Paint {
     pub under: u32 = 0
 }
 
-/// Premultiplied pixels; or, for a stencil, only alpha.
+/// Premultiplied pixels; or, for a stencil, only alpha, in the low byte.
 pub struct Image {
     pub w: i32 = 0
     pub h: i32 = 0
     pub x: i32 = 0
     pub y: i32 = 0
     pub px: Vec<u32> = []
-    pub alpha: Vec<u8> = []
     pub stencil: bool = false
 }
 
@@ -66,7 +67,30 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
             if ix < 0 || ix >= im.w { row[x] = 0
                 continue }
             let k = (at + x.to_i64()).to_u64()
-            if im.stencil { row[x] = mul8(if p.under != 0 { row[x] } else { p.tint }, im.alpha[k].to_u32()) } else { row[x] = im.px[k] }
+            if im.stencil { row[x] = mul8(if p.under != 0 { row[x] } else { p.tint }, im.px[k]) } else { row[x] = im.px[k] }
+        }
+        return
+    }
+    if p.kind == PT_GROW {
+        let im = s.images[p.image.to_u64()]
+        let v = pair(m.f, m.d, (y - im.y).to_u64(), im.h.to_u64())
+        let w = im.w.to_u64()
+        let at = (v >> 8).to_u64() * w
+        let down = v & 255
+        let a = im.px[at..at + w]
+        let b = if down > 0 { im.px[at + w..at + w + w] } else { a }
+        for x in x0..x1 {
+            let c = p.lut[(x.to_i32() - im.x).to_u64()]
+            let i = (c >> 8).to_u64()
+            let k = c & 255
+            let q = a[i]
+            if k > 0 { q = mul8(q, 255 - k) + mul8(a[i + 1], k) }
+            if down > 0 {
+                let r = b[i]
+                if k > 0 { r = mul8(r, 255 - k) + mul8(b[i + 1], k) }
+                q = mul8(q, 255 - down) + mul8(r, down)
+            }
+            row[x] = q
         }
         return
     }
@@ -89,7 +113,7 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
                 let iu = std.num.clamp<i64>(std.f64.floor(u).to_i64(), 0, im.w.to_i64() - 1)
                 let iv = std.num.clamp<i64>(std.f64.floor(v).to_i64(), 0, im.h.to_i64() - 1)
                 let at = (iv * im.w.to_i64() + iu).to_u64()
-                if im.stencil { acc[3] += im.alpha[at].to_u32() } else {
+                if im.stencil { acc[3] += im.px[at] } else {
                     let c = im.px[at]
                     acc[0] += c & 255
                     acc[1] += (c >> 8) & 255

@@ -438,7 +438,100 @@ fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
 @inline
 priv fn byte_of(v: f32) -> u32 { if v >= 255.0 { 255 } else if v > 0.0 { (v + 0.5).to_u32() } else { 0 } }
 
-/// Loads a picture and leaves it as a paint. `m` maps the unit square to the device. A stencil takes `tint` or `under`.
+/// How a row of samples becomes a row of bytes.
+struct Reader {
+    /// Stencil: the bit that paints. Otherwise 2.
+    on: u8 = 2
+    /// Mask: opacity of each value, or none if the bytes are the opacity.
+    lut: Vec<u8> = []
+    conv: Convert = Convert {}
+    /// Channels that come out: 1 or 4.
+    ch: u64 = 1
+}
+
+priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8]) {
+    let w = pic.w
+    if r.ch == 4 { r.conv.row(s, pic, src, mut line) } else if r.on < 2 {
+        for x in 0..w { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == r.on { 255 } else { 0 } }
+    } else if r.lut.len() == 0 { for x in 0..w { line[x] = src[x] } } else if pic.bits == 8 {
+        for x in 0..w { line[x] = r.lut[src[x].to_u64()] }
+    } else if pic.bits == 16 { for x in 0..w { line[x] = r.lut[src[x * 2].to_u64()] } } else {
+        let b = Bits { s: src }
+        for x in 0..w { line[x] = r.lut[b.get(pic.bits).to_u64()] }
+    }
+}
+
+/// Rows that a worker takes at a time, and how many bytes make it worth to call for help.
+const CHUNK: u64 = 32
+const HELP: u64 = 65536
+
+/// The picture on a grid of cells, as bytes, in the order of `Place.cell`.
+fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: Place) -> Vec<u8> needs { std.tasks.Tasks } {
+    let n = p.dw * r.ch
+    let out: Vec<u8> = Vec.filled(n * p.dh, 0)
+    if rows.flow {
+        let k = shrinker(p, pic.w, pic.h, r.ch)
+        let q = r.clone()
+        let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
+        d.each_row(o, mut rows, pic.h) { y, src =>
+            q.row(s, pic, src, mut line)
+            k.add(y, line)
+        }
+        for i in 0..out.len() { out[i] = byte_of(k.out[i]).to_u8() }
+        return out
+    }
+    let all = shrinker(Place { dh: 0, ..p }, pic.w, pic.h, r.ch)
+    let top = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
+    let sy = std.f64.abs(p.sy)
+    let lines = if pic.w * pic.h * r.ch + out.len() > HELP { CHUNK } else { p.dh }
+    let data = rows.data.view_of()
+    let wide = rows.row
+    std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
+        let k = all.clone()
+        k.y0 = top + (i * lines).to_f64() * sy
+        k.dh = to.len() / n
+        k.out = Vec.filled(to.len(), 0.0)
+        let q = r.clone()
+        let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
+        let first = std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64()
+        let last = std.f64.clamp(std.f64.ceil(k.y0 + k.dh.to_f64() * sy) + 1.0, 0.0, pic.h.to_f64()).to_u64()
+        let blank: Vec<u8> = []
+        for y in first..last {
+            let at = y * wide
+            if at >= data.len() { break }
+            if at + wide <= data.len() { q.row(s, pic, data[at..at + wide], mut line) } else {
+                blank = Vec.filled(wide, 0)
+                blank.copy_from_slice(0, data, at, data.len() - at)
+                q.row(s, pic, blank, mut line)
+            }
+            k.add(y, line)
+        }
+        for x in 0..std.num.min<u64>(to.len(), k.out.len()) { to[x] = byte_of(k.out[x]).to_u8() }
+    }
+    out
+}
+
+/// Turns bytes in the order of the grid into the order of the device.
+priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
+    let out: Vec<u32> = Vec.filled(c.len() / ch, 0)
+    if out.len() == 0 { return out }
+    let share = if c.len() > HELP { w * CHUNK } else { out.len() }
+    std.tasks.par_for_chunks_mut(mut out, share) { i, mut to =>
+        let y = if c.len() > HELP { i * CHUNK } else { 0u64 }
+        let at: u64 = 0
+        while at < to.len() {
+            for x in 0..w {
+                let k = p.cell(x, y) * ch
+                to[at + x] = if ch == 1 { c[k].to_u32() } else { c[k].to_u32() | (c[k + 1].to_u32() << 8) | (c[k + 2].to_u32() << 16) | (c[k + 3].to_u32() << 24) }
+            }
+            at += w
+            y += 1
+        }
+    }
+    out
+}
+
+/// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
@@ -446,73 +539,79 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
     if !d.samples(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
     let p = place(m, pic.w, pic.h, vis) ?? return .None
+    let sm = d.get(o, "SMask")
+    let mk = d.get(o, "Mask")
+    // A picture that grows stays as it is and is stretched while painting.
+    let veil = if sm.k == STREAM { sm } else { mk }
+    let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64())
+    let grow = fits && p.grid && !p.turned && !rows.flow && under == 0 && std.f64.abs(p.sx) <= 1.0 && std.f64.abs(p.sy) <= 1.0
+    let real = p
+    if grow { p = Place { grid: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } }
     let im = Image { stencil, x: p.x, y: p.y }
     im.w = (if p.turned { p.dh } else { p.dw }).to_i32()
     im.h = (if p.turned { p.dw } else { p.dh }).to_i32()
-    let total = im.w.to_u64() * im.h.to_u64()
-    if stencil {
-        let q = shrinker(p, pic.w, pic.h, 1)
-        let line: Vec<u8> = Vec.filled(pic.w, 0)
-        let on: u8 = if pic.decode.len() >= 2 && pic.decode[0] > pic.decode[1] { 1 } else { 0 }
-        d.each_row(o, mut rows, pic.h) { y, src =>
-            for x in 0..pic.w { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == on { 255 } else { 0 } }
-            q.add(y, line)
-        }
-        im.alpha.reserve(total)
-        for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() { im.alpha.push(byte_of(q.out[p.cell(x, y)]).to_u8()) } }
-    } else {
-        let q = shrinker(p, pic.w, pic.h, 4)
-        let c = Convert.new(s, pic)
-        let line: Vec<u8> = Vec.filled(pic.w * 4, 0)
-        d.each_row(o, mut rows, pic.h) { y, src =>
-            c.row(s, pic, src, mut line)
-            q.add(y, line)
-        }
-        im.px.reserve(total)
-        for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() {
-            let k = p.cell(x, y) * 4
-            im.px.push(byte_of(q.out[k]) | (byte_of(q.out[k + 1]) << 8) | (byte_of(q.out[k + 2]) << 16) | (byte_of(q.out[k + 3]) << 24))
-        } }
-        let sm = d.get(o, "SMask")
-        let mk = d.get(o, "Mask")
-        if sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0 {
-            let a = if pic.alpha.len() > 0 && sm.k != STREAM {
-                let r = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
-                d.veil_of(sm, mut r, pic.w, pic.h, 8, [], p, m, im, vis)
-            } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
-            let mo = d.get(sm, "Matte")
-            let matte = d.nums(mo)
-            if a.len() == total && matte.len() == pic.n && pic.n < 32 {
-                // the samples are already mixed with this colour: only its part has to go
-                let c: [f64; 32] = [0.0; 32]
-                for i in 0..pic.n { c[i] = matte[i] }
-                let back = to_rgb(s.spaces, s.fns, pic.space, c).pack()
-                for i in 0..total {
-                    let k = a[i].to_u32()
-                    let q = k << 24
-                    for z in 0u32..3 {
-                        let v = (im.px[i] >> (z * 8)) & 255
-                        let w = (((back >> (z * 8)) & 255) * (255 - k) + 127) / 255
-                        q |= std.num.min<u32>(if v > w { v - w } else { 0 }, k) << (z * 8)
-                    }
-                    im.px[i] = q
-                }
-            } else if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i].to_u32()) } }
-        }
+    let r = Reader {}
+    if stencil { r.on = if pic.decode.len() >= 2 && pic.decode[0] > pic.decode[1] { 1 } else { 0 } } else {
+        r.conv = Convert.new(s, pic)
+        r.ch = 4
     }
-    s.images.push(im)
-    let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, image: (s.images.len() - 1).to_u32(), tint, under }
+    let c = d.cells(s, o, mut rows, pic, r, p)
+    im.px = upright(c, p, im.w.to_u64(), r.ch)
+    let total = im.px.len()
+    if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
+        let a = if pic.alpha.len() > 0 && sm.k != STREAM {
+            let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
+            d.veil_of(s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], p, m, im, vis)
+        } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
+        let mo = d.get(sm, "Matte")
+        let matte = d.nums(mo)
+        if a.len() == total && matte.len() == pic.n && pic.n < 32 {
+            // the samples are already mixed with this colour: only its part has to go
+            let c: [f64; 32] = [0.0; 32]
+            for i in 0..pic.n { c[i] = matte[i] }
+            let back = to_rgb(s.spaces, s.fns, pic.space, c).pack()
+            for i in 0..total {
+                let k = a[i]
+                let q = k << 24
+                for z in 0u32..3 {
+                    let v = (im.px[i] >> (z * 8)) & 255
+                    let w = (((back >> (z * 8)) & 255) * (255 - k) + 127) / 255
+                    q |= std.num.min<u32>(if v > w { v - w } else { 0 }, k) << (z * 8)
+                }
+                im.px[i] = q
+            }
+        } else if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i]) } }
+    }
+    let paint = Paint { kind: if grow { PT_GROW } else if p.grid { PT_GRID } else { PT_WARP }, tint, under }
+    if grow {
+        if stencil { for i in 0..total { im.px[i] = mul8(tint, im.px[i]) } }
+        im.stencil = false
+        im.x = real.x
+        im.y = real.y
+        paint.inv = Mat { a: real.sx, d: real.sy, e: real.x0, f: real.y0 }
+        for i in 0..real.dw { paint.lut.push(pair(real.x0, real.sx, i, pic.w)) }
+    }
     if !p.grid {
         // device to unit square to cells, with row 0 on top
         let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
         paint.inv = (m.inverse() ?? return .None).then(cells)
     }
+    s.images.push(im)
+    paint.image = (s.images.len() - 1).to_u32()
     s.paints.push(paint)
     .Some((s.paints.len() - 1).to_u32())
 }
 
+/// The one or two samples under cell `i` of a grid finer than them: the first one, and in the low byte how much of the
+/// next one, over 255.
+fn pair(x0: f64, sx: f64, i: u64, n: u64) -> u32 {
+    let at = x0 + i.to_f64() * sx
+    let (a, b, wa, _w) = span(if sx < 0.0 { at + sx } else { at }, std.f64.abs(sx), n)
+    (a << 8) | if b > a + 1 { ((1.0 - wa) * 255.0 + 0.5).to_u32() } else { 0 }
+}
+
 /// The mask of a picture on the same grid as the picture.
-fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> needs { std.tasks.Tasks } {
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let pic = Pic {}
     let rows = Rows {}
     // without /ImageMask it is a picture of the opacity, whatever key it hangs from
@@ -528,29 +627,15 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
         if hard { t = 1.0 - t }
         lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
     }
-    d.veil_of(o, mut rows, pic.w, pic.h, pic.bits, lut, p, m, im, vis)
+    d.veil_of(s, o, mut rows, pic, lut, p, m, im, vis)
 }
 
-fn Doc.veil_of(d: Doc, o: Obj, mut rows: Rows, w: u64, h: u64, bits: u64, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
+fn Doc.veil_of(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let q = p
-    if p.grid { q = place(m, w, h, vis) ?? p } else {
-        q.sx = w.to_f64() / p.dw.to_f64()
-        q.sy = h.to_f64() / p.dh.to_f64()
+    if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
+        q.sx = pic.w.to_f64() / p.dw.to_f64()
+        q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
-    let k = shrinker(q, w, h, 1)
-    let line: Vec<u8> = Vec.filled(w, 0)
-    d.each_row(o, mut rows, h) { y, src =>
-        if lut.len() == 0 { k.add(y, src) } else {
-            if bits == 8 { for x in 0..w { line[x] = lut[src[x].to_u64()] } } else if bits == 16 {
-                for x in 0..w { line[x] = lut[src[x * 2].to_u64()] }
-            } else {
-                let r = Bits { s: src }
-                for x in 0..w { line[x] = lut[r.get(bits).to_u64()] }
-            }
-            k.add(y, line)
-        }
-    }
-    let out: Vec<u8> = []
-    for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() { out.push(byte_of(k.out[q.cell(x, y)]).to_u8()) } }
-    out
+    let c = d.cells(s, o, mut rows, pic, Reader { lut: lut.clone() }, q)
+    upright(c, q, im.w.to_u64(), 1)
 }

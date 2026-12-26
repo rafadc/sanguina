@@ -8,7 +8,8 @@ pub struct Drawn {
     /// Size in points once turned.
     pub pw: f64
     pub ph: f64
-    pub px: Vec<u32>
+    /// Pixels as 0xAABBGGRR, in strips of `BAND` rows.
+    pub px: Vec<Vec<u32>>
     pub partial: bool = false
 }
 

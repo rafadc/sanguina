@@ -179,28 +179,34 @@ pub fn Scene.finish(mut s: Scene) {
     }
 }
 
-/// All the pixels, as 0xAABBGGRR: over white, or premultiplied with their own alpha.
-pub fn Scene.render(s: Scene, white: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+/// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
+pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     let w = s.w.to_u64()
     let h = s.h.to_u64()
     let bands = (h + BAND - 1) / BAND
     let lists: Vec<Vec<u32>> = []
     for _i in 0..bands { lists.push([]) }
+    // blending has to see that there is nothing below yet; the rest can start from the paper
+    let bare = !white
     for i in 0..s.ops.len() {
         let o = s.ops[i]
         if o.r.empty() || o.level != 0 { continue }
+        if o.blend != 0 || o.replace { bare = true }
         for b in (o.r.y0.to_u64() / BAND)..((o.r.y1.to_u64() - 1) / BAND + 1) { lists[b].push(i.to_u32()) }
     }
-    let px: Vec<u32> = Vec.filled(w * h, 0xffffffff)
-    std.tasks.par_for_chunks_mut(mut px, w * BAND) { i, mut out =>
+    let px: Vec<Vec<u32>> = []
+    for _i in 0..bands { px.push([]) }
+    std.tasks.par_for_chunks_mut(mut px, 1) { i, mut out =>
         let y0 = (i * BAND).to_i32()
-        let b = Band { y0, y1: y0 + (out.len() / w).to_i32(), w }
+        let b = Band { y0, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h), w }
         b.cov = Vec.filled(w + 64, 0)
         b.row = Vec.filled(w + 64, 0)
         let l = lists[i].view_of()
-        b.push_layer(Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }, NONE)
+        b.layers.push(Layer { px: Vec.filled(w * (b.y1 - y0).to_u64(), if bare { 0 } else { 0xffffffff }), r: Rect { x0: 0, y0, x1: s.w, y1: b.y1 }, op: NONE })
         b.run(s, l)
-        for k in 0..out.len() { out[k] = if white { over(b.layers[0].px[k], 0xffffffff) } else { b.layers[0].px[k] } }
+        let done = std.mem.take(mut b.layers[0].px)
+        if white && bare { for k in 0..done.len() { done[k] = over(done[k], 0xffffffff) } }
+        out[0] = done
     }
     px
 }
@@ -600,5 +606,7 @@ priv fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 /// The same as `render` for small pictures, in the thread that asks for it and without a white page.
 pub fn serial(mut s: Scene) -> Vec<u32> {
     s.finish()
-    provide { std.tasks.Tasks.Deterministic } { s.render(false) }
+    let out: Vec<u32> = []
+    provide { std.tasks.Tasks.Deterministic } { for p in s.render(false) { out.append_copy(p) } }
+    out
 }
