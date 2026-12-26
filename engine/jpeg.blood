@@ -90,6 +90,16 @@ priv fn huff(counts: [u8], syms: [u8]) -> Huff {
 @inline
 @overflow(wrap)
 priv fn Jpeg.fill(mut j: Jpeg) {
+    if j.n <= 32 && j.dry == 0 && j.at + 4 <= j.s.len() {
+        let w = std.bytes.load_u32_be(j.s, j.at)
+        // no byte is 255, so none is a marker or has a zero to skip
+        if ((w ^ 0xffffffff) - 0x01010101) & w & 0x80808080 == 0 {
+            j.acc = (j.acc << 32) | w.to_u64()
+            j.n += 32
+            j.at += 4
+            return
+        }
+    }
     while j.n <= 48 {
         let b: u64 = 0
         if j.dry == 0 && j.at < j.s.len() {
@@ -149,20 +159,39 @@ priv fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16
     pred += extend(j.bits(t), t)
     out[0] = pred.to_i16()
     let k: u64 = 1
+    // kept at hand, and with room for the longest code and its value
+    let acc = j.acc
+    let n = j.n
     while k < 64 {
-        let rs = j.symbol(ac)
+        if n < 32 {
+            j.acc = acc
+            j.n = n
+            j.fill()
+            acc = j.acc
+            n = j.n
+        }
+        let f = ac.fast[((acc >> (n - 9)) & 511)].to_u32()
+        let rs = f & 255
+        if f != 0 { n -= (f >> 8).to_u64() } else {
+            j.acc = acc
+            j.n = n
+            rs = j.symbol(ac)
+            n = j.n
+        }
         let s = rs & 15
-        let r = (rs >> 4).to_u64()
+        k += (rs >> 4).to_u64()
         if s == 0 {
-            if r < 15 { break }
-            k += 16
+            if rs < 0xf0 { break }
+            k += 1
             continue
         }
-        k += r
-        let v = extend(j.bits(s), s)
+        n -= s.to_u64()
+        let v = extend(((acc >> n) & ((1u64 << s) - 1)).to_i32(), s)
         if k < 64 { out[ZIGZAG[k].to_u64()] = v.to_i16() }
         k += 1
     }
+    j.acc = acc
+    j.n = n
 }
 
 /// A block of one scan of a progressive file, straight into its coefficients.
@@ -258,6 +287,22 @@ priv fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: [u8], at
     }
     if size < 8 {
         // the low frequencies are enough for a smaller picture
+        if size == 4 {
+            // the usual one, four at a time, with the sums in the order of the loops below
+            let l = std.simd.f32x4.splat(0.0)
+            let t = [l, l, l, l]
+            for u in 0..4 {
+                let k = u * 8
+                t[u] = across([all4(c[k].to_f32() * q[k]), all4(c[k + 1].to_f32() * q[k + 1]), all4(c[k + 2].to_f32() * q[k + 2]), all4(c[k + 3].to_f32() * q[k + 3])], COS4_BY)
+            }
+            for y in 0..4 {
+                let w = 16 + y * 4
+                let r = across(t, [COS4[w], COS4[w], COS4[w], COS4[w], COS4[w + 1], COS4[w + 1], COS4[w + 1], COS4[w + 1], COS4[w + 2], COS4[w + 2], COS4[w + 2], COS4[w + 2], COS4[w + 3], COS4[w + 3], COS4[w + 3], COS4[w + 3]])
+                let v = std.simd.f32x4.to_array(r * all4(0.125) * all4(scale) + all4(128.0))
+                for x in 0..4 { out[at + y * stride + x] = byte_px(v[x]) }
+            }
+            return
+        }
         let t: [f32; 16] = [0.0; 16]
         for u in 0..size { for x in 0..size {
             let s: f32 = 0.0
@@ -271,43 +316,70 @@ priv fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: [u8], at
         } }
         return
     }
+    // eight columns at a time, turned over in between
     let t: [f32; 64] = [0.0; 64]
-    for i in 0..8 {
-        if c[i + 8] == 0 && c[i + 16] == 0 && c[i + 24] == 0 && c[i + 32] == 0 && c[i + 40] == 0 && c[i + 48] == 0 && c[i + 56] == 0 {
-            let v = c[i].to_f32() * q[i]
-            for k in 0..8 { t[k * 8 + i] = v }
-            continue
-        }
-        let r = pass(c[i].to_f32() * q[i], c[i + 8].to_f32() * q[i + 8], c[i + 16].to_f32() * q[i + 16], c[i + 24].to_f32() * q[i + 24], c[i + 32].to_f32() * q[i + 32], c[i + 40].to_f32() * q[i + 40], c[i + 48].to_f32() * q[i + 48], c[i + 56].to_f32() * q[i + 56])
-        for k in 0..8 { t[k * 8 + i] = r[k] }
-    }
+    for i in 0..64 { t[i] = c[i].to_f32() * q[i] }
+    let r = pass(t)
+    for y in 0..8 { for x in 0..8 { t[x * 8 + y] = r[y * 8 + x] } }
+    r = pass(t)
+    for i in 0..64 { r[i] = r[i] * 0.125 * scale + 128.0 }
     for y in 0..8 {
-        let b = y * 8
-        let r = pass(t[b], t[b + 1], t[b + 2], t[b + 3], t[b + 4], t[b + 5], t[b + 6], t[b + 7])
-        for x in 0..8 { out[at + y * stride + x] = byte_px(r[x] * 0.125 * scale + 128.0) }
+        let line: [u8; 8] = [0; 8]
+        for x in 0..8 { line[x] = byte_px(r[x * 8 + y]) }
+        for x in 0..8 { out[at + y * stride + x] = line[x] }
     }
 }
 
 /// cos((2x + 1) v pi / 2n) times sqrt 2 for v > 0, for n = 2 (second half of the first 16) and n = 4.
 const COS4: [f32; 32] = [1.0, 1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.306563, 1.0, 0.5411961, 1.0, 0.5411961, -1.0, -1.306563, 1.0, -0.5411961, -1.0, 1.306563, 1.0, -1.306563, 1.0, -0.5411961]
 
-/// Eight-point inverse cosine transform, scaled by the square root of 8.
+/// The half of it for n = 4, by v and then x.
+const COS4_BY: [f32; 16] = [1.0, 1.0, 1.0, 1.0, 1.306563, 0.5411961, -0.5411961, -1.306563, 1.0, -1.0, -1.0, 1.0, 0.5411961, -1.306563, 1.306563, -0.5411961]
+@inline(always)
+priv fn across(t: [simd<f32, 4>; 4], w: [f32; 16]) -> simd<f32, 4> {
+    t[0] * std.simd.f32x4.load_slice(w, 0) + t[1] * std.simd.f32x4.load_slice(w, 4) + t[2] * std.simd.f32x4.load_slice(w, 8) + t[3] * std.simd.f32x4.load_slice(w, 12)
+}
+@inline(always)
+priv fn all4(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }
+
+/// Eight-point inverse cosine transform of each column, scaled by the square root of 8.
 @inline
-priv fn pass(s0: f32, s1: f32, s2: f32, s3: f32, s4: f32, s5: f32, s6: f32, s7: f32) -> [f32; 8] {
+priv fn pass(t: [f32; 64]) -> [f32; 64] {
+    let s0 = row8(t, 0)
+    let s1 = row8(t, 1)
+    let s2 = row8(t, 2)
+    let s3 = row8(t, 3)
+    let s4 = row8(t, 4)
+    let s5 = row8(t, 5)
+    let s6 = row8(t, 6)
+    let s7 = row8(t, 7)
     let a0 = s0 + s4
     let a1 = s0 - s4
-    let a2 = s2 * 0.5411961 - s6 * 1.306563
-    let a3 = s2 * 1.306563 + s6 * 0.5411961
+    let a2 = s2 * all8(0.5411961) - s6 * all8(1.306563)
+    let a3 = s2 * all8(1.306563) + s6 * all8(0.5411961)
     let e0 = a0 + a3
     let e3 = a0 - a3
     let e1 = a1 + a2
     let e2 = a1 - a2
-    let o0 = s1 * 1.3870399 + s3 * 1.1758756 + s5 * 0.7856950 + s7 * 0.2758994
-    let o1 = s1 * 1.1758756 - s3 * 0.2758994 - s5 * 1.3870399 - s7 * 0.7856950
-    let o2 = s1 * 0.7856950 - s3 * 1.3870399 + s5 * 0.2758994 + s7 * 1.1758756
-    let o3 = s1 * 0.2758994 - s3 * 0.7856950 + s5 * 1.1758756 - s7 * 1.3870399
-    [e0 + o0, e1 + o1, e2 + o2, e3 + o3, e3 - o3, e2 - o2, e1 - o1, e0 - o0]
+    let o0 = s1 * all8(1.3870399) + s3 * all8(1.1758756) + s5 * all8(0.7856950) + s7 * all8(0.2758994)
+    let o1 = s1 * all8(1.1758756) - s3 * all8(0.2758994) - s5 * all8(1.3870399) - s7 * all8(0.7856950)
+    let o2 = s1 * all8(0.7856950) - s3 * all8(1.3870399) + s5 * all8(0.2758994) + s7 * all8(1.1758756)
+    let o3 = s1 * all8(0.2758994) - s3 * all8(0.7856950) + s5 * all8(1.1758756) - s7 * all8(1.3870399)
+    let r: [f32; 64] = [0.0; 64]
+    std.simd.f32x8.store_slice(e0 + o0, mut r, 0)
+    std.simd.f32x8.store_slice(e1 + o1, mut r, 8)
+    std.simd.f32x8.store_slice(e2 + o2, mut r, 16)
+    std.simd.f32x8.store_slice(e3 + o3, mut r, 24)
+    std.simd.f32x8.store_slice(e3 - o3, mut r, 32)
+    std.simd.f32x8.store_slice(e2 - o2, mut r, 40)
+    std.simd.f32x8.store_slice(e1 - o1, mut r, 48)
+    std.simd.f32x8.store_slice(e0 - o0, mut r, 56)
+    r
 }
+@inline(always)
+priv fn row8(t: [f32; 64], y: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(t, y * 8) }
+@inline(always)
+priv fn all8(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
 
 priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, ss: u64, se: u64, ah: u32, al: u32) needs { std.tasks.Tasks } {
     j.acc = 0
