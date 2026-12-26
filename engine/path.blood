@@ -109,7 +109,9 @@ priv fn far_side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
 pub fn curve_steps(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> u64 {
     let ax = std.f64.max(std.f64.abs(x0 - 2.0 * x1 + x2), std.f64.abs(x1 - 2.0 * x2 + x3))
     let ay = std.f64.max(std.f64.abs(y0 - 2.0 * y1 + y2), std.f64.abs(y1 - 2.0 * y2 + y3))
-    let n = ((ax + ay) * 7.5).sqrt()
+    let q = (ax + ay) * 7.5
+    if q <= 1.0 { return 1 }
+    let n = q.sqrt()
     if n < 1.0 { 1 } else if n > 500.0 { 500 } else { std.f64.ceil(n).to_u64() }
 }
 
@@ -154,6 +156,13 @@ pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
             let y3 = m.y(p.pts[i + 4], p.pts[i + 5])
             i += 6
             let n = curve_steps(x0, y0, x1, y1, x2, y2, x3, y3)
+            if n == 1 {
+                side(mut out, px, py, x3, y3)
+                b.add(near(x3), near(y3))
+                px = x3
+                py = y3
+                continue
+            }
             for k in 1..n + 1 {
                 let t = k.to_f64() / n.to_f64()
                 let u = 1.0 - t

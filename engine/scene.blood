@@ -73,6 +73,8 @@ pub struct Scene {
     pub images: Vec<Image> = []
     pub spaces: Vec<Space> = []
     pub fns: Vec<Func> = []
+    parts: Vec<Part> = []
+    part_of: Map<u64, u32> = Map.new()
     /// When to stop painting, and whether that happened.
     pub deadline: u64 = 0
     pub late: bool = false
@@ -106,8 +108,54 @@ struct Band {
     spare_px: Vec<Vec<u32>> = []
 }
 
-/// Notes until when each clip is needed. Goes before `render`.
+/// The edges of a big fill, sorted by the bands they touch: band `i` has `edges[from[i]..from[i + 1]]`.
+struct Part { from: Vec<u32>, edges: Vec<Edge> }
+
+const BIG: u64 = 16384
+const MAX_SPLIT: u64 = 100000000
+
+priv fn split(edges: [Edge], r: Rect) -> Part {
+    let first = r.y0.to_u64() / BAND
+    let bands = (r.y1.to_u64() - 1) / BAND + 1
+    let from: Vec<u32> = Vec.filled(bands + 2, 0)
+    let top = r.y0.to_f32()
+    let end = r.y1.to_f32()
+    let out: Vec<Edge> = []
+    // counts first, then places
+    for pass in 0..2 {
+        for e in edges {
+            let y0 = std.f32.max(std.f32.min(e.y0, e.y1), top)
+            let y1 = std.f32.min(std.f32.max(e.y0, e.y1), end)
+            if !(y1 > y0) { continue }
+            let a = std.num.max<u64>(y0.to_u64() / BAND, first)
+            let b = std.num.min<u64>(y1.to_u64() / BAND + 1, bands)
+            for i in a..b {
+                if pass == 0 { from[i + 2] += 1 } else {
+                    out[from[i + 1].to_u64()] = e
+                    from[i + 1] += 1
+                }
+            }
+        }
+        if pass == 0 {
+            for i in 2..bands + 2 { from[i] += from[i - 1] }
+            out = Vec.filled(from[bands + 1].to_u64(), Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 })
+        }
+    }
+    Part { from, edges: out }
+}
+
+/// Notes until when each clip is needed and sorts the big fills. Goes before `render`.
 pub fn Scene.finish(mut s: Scene) {
+    let sum: u64 = 0
+    for i in 0..s.ops.len() {
+        let o = s.ops[i]
+        if o.kind != O_FILL { continue }
+        let n = (o.b - o.a).to_u64()
+        if o.r.empty() || n < BIG || (o.r.y1 - o.r.y0).to_u64() <= BAND || sum + n > MAX_SPLIT { continue }
+        sum += n
+        s.part_of.insert(i, s.parts.len().to_u32())
+        s.parts.push(split(s.edges.view_of()[o.a.to_u64()..o.b.to_u64()], o.r))
+    }
     for i in 0..s.ops.len() {
         let c = s.ops[i].clip.to_u64()
         s.clips[c].last = std.num.max<u32>(s.clips[c].last, i.to_u32())
@@ -371,6 +419,12 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     let o = s.ops[id.to_u64()]
     let m = b.clip_mask(s, o.clip, id)
     let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
+    if o.kind == O_FILL && o.b - o.a >= BIG.to_u32() {
+        if s.part_of.get_cloned(id.to_u64()) is .Some(k) {
+            let i = (b.y0.to_u64() / BAND)
+            edges = s.parts[k.to_u64()].edges.view_of()[s.parts[k.to_u64()].from[i].to_u64()..s.parts[k.to_u64()].from[i + 1].to_u64()]
+        }
+    }
     let deep = o.kind == O_FILL && piled(edges, r)
     if deep { b.dense.begin(edges, r) } else if o.kind == O_FILL {
         b.acc.begin(r)

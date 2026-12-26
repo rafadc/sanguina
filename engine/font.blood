@@ -603,7 +603,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     let clip = g.s.clips[g.g.clip.to_u64()].r
     // letters this small run together
     let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
-    let tiny = seen && q.face.kind != FACE_NONE && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.1 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.1
+    let tiny = seen && q.face.kind != FACE_NONE && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
     let ink: f64 = 0.0
     let ax = g.g.m.x(g.tm.e, g.tm.f)
     let ay = g.g.m.y(g.tm.e, g.tm.f)
