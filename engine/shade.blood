@@ -48,6 +48,46 @@ const LUT: u64 = 1024
 const SUBX: [f64; 4] = [0.125, 0.625, 0.375, 0.875]
 const SUBY: [f64; 4] = [0.375, 0.125, 0.875, 0.625]
 
+/// The last rows of a picture stretched to the width of the device, for `PT_GROW`.
+struct Stretch { paint: u32 = 0xffffffff, a: Row = Row {}, b: Row = Row {} }
+struct Row { y: u32 = 0xffffffff, px: Vec<u32> = [] }
+priv impl std.Default for Row { fn default() -> Row { Row {} } }
+
+@overflow(wrap)
+fn Stretch.row(mut q: Stretch, p: Paint, id: u32, im: Image, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+    if q.paint != id { q = Stretch { paint: id } }
+    let v = pair(p.inv.f, p.inv.d, (y - im.y).to_u64(), im.h.to_u64())
+    if q.a.y != v >> 8 && q.b.y == v >> 8 { std.mem.swap(mut q.a, mut q.b) }
+    q.a.fill(p, im, v >> 8)
+    let from = (x0.to_i64() - im.x.to_i64()).to_u64()
+    let n = x1 - x0
+    let to = row.slice_mut(x0, x1)
+    let a = q.a.px[from..from + n]
+    let k = v & 255
+    if k == 0 {
+        for i in 0..std.num.min<u64>(to.len(), a.len()) { to[i] = a[i] }
+        return
+    }
+    q.b.fill(p, im, (v >> 8) + 1)
+    let b = q.b.px[from..from + n]
+    for i in 0..std.num.min<u64>(to.len(), std.num.min<u64>(a.len(), b.len())) { to[i] = mul8(a[i], 255 - k) + mul8(b[i], k) }
+}
+
+@overflow(wrap)
+priv fn Row.fill(mut r: Row, p: Paint, im: Image, y: u32) {
+    if r.y == y { return }
+    r.y = y
+    let w = im.w.to_u64()
+    let s = im.px[y.to_u64() * w..(y.to_u64() + 1) * w]
+    if r.px.len() != p.lut.len() { r.px = Vec.filled(p.lut.len(), 0) }
+    for x in 0..std.num.min<u64>(p.lut.len(), r.px.len()) {
+        let c = p.lut[x]
+        let i = (c >> 8).to_u64()
+        let k = c & 255
+        r.px[x] = if k == 0 { s[i] } else { mul8(s[i], 255 - k) + mul8(s[i + 1], k) }
+    }
+}
+
 /// Premultiplied row of paint `id` in columns x0..x1.
 pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let p = s.paints[id.to_u64()]
@@ -68,29 +108,6 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
                 continue }
             let k = (at + x.to_i64()).to_u64()
             if im.stencil { row[x] = mul8(if p.under != 0 { row[x] } else { p.tint }, im.px[k]) } else { row[x] = im.px[k] }
-        }
-        return
-    }
-    if p.kind == PT_GROW {
-        let im = s.images[p.image.to_u64()]
-        let v = pair(m.f, m.d, (y - im.y).to_u64(), im.h.to_u64())
-        let w = im.w.to_u64()
-        let at = (v >> 8).to_u64() * w
-        let down = v & 255
-        let a = im.px[at..at + w]
-        let b = if down > 0 { im.px[at + w..at + w + w] } else { a }
-        for x in x0..x1 {
-            let c = p.lut[(x.to_i32() - im.x).to_u64()]
-            let i = (c >> 8).to_u64()
-            let k = c & 255
-            let q = a[i]
-            if k > 0 { q = mul8(q, 255 - k) + mul8(a[i + 1], k) }
-            if down > 0 {
-                let r = b[i]
-                if k > 0 { r = mul8(r, 255 - k) + mul8(b[i + 1], k) }
-                q = mul8(q, 255 - down) + mul8(r, down)
-            }
-            row[x] = q
         }
         return
     }

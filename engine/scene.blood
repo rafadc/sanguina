@@ -102,6 +102,7 @@ struct Band {
     dense: Dense = Dense {}
     cov: Vec<u8> = []
     row: Vec<u32> = []
+    stretch: Stretch = Stretch {}
     layers: Vec<Layer> = []
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
@@ -461,7 +462,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
                 continue }
             fill(mut b.row.slice_mut(x0, x1), o.color)
         } else {
-            s.paint_row(o.paint - 1, y, x0, x1, mut b.row)
+            let p = (o.paint - 1).to_u64()
+            if s.paints[p].kind == PT_GROW { b.stretch.row(s.paints[p], o.paint, s.images[s.paints[p].image.to_u64()], y, x0, x1, mut b.row) } else { s.paint_row(o.paint - 1, y, x0, x1, mut b.row) }
         }
         let row = std.mem.take(mut b.row)
         b.blend(s, y, x0, x1, row, o.blend, a, o.replace)
