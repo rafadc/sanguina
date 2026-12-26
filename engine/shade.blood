@@ -49,6 +49,7 @@ const LUT: u64 = 1024
 const ANY: u64 = 0xffffffffffffffff
 const SUBX: [f64; 4] = [0.125, 0.625, 0.375, 0.875]
 const SUBY: [f64; 4] = [0.375, 0.125, 0.875, 0.625]
+const HALF: [f64; 2] = [0.25, 0.75]
 const FINE: [f64; 4] = [0.125, 0.375, 0.625, 0.875]
 
 /// The last rows of a picture stretched to the width of the device, for `PT_GROW`.
@@ -126,9 +127,12 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let w = im.w.to_f64()
         let h = im.h.to_f64()
         // a pixel over many of the picture's needs more of them
-        let fine = w * h > 1.0 && std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)) > 1.9
-        let taps: u64 = if fine { 16 } else { 4 }
-        let n: u32 = if fine { 4096 } else { 4 }
+        let step = std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d))
+        let fine = w * h > 1.0 && step > 1.9
+        // up to two of them across, four points that each read four leave none out
+        let side: u64 = if fine && step > 2.1 { 4 } else { 2 }
+        let taps = side * side
+        let n = if fine { taps.to_u32() * 256 } else { 4 }
         let tile = p.kind == PT_TILE
         let wide = im.w.to_u64()
         let half = n / 2
@@ -136,8 +140,8 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
             let acc: [u32; 4] = [0; 4]
             // four samples on a turned grid, or sixteen
             for k in 0..taps {
-                let px = x.to_f64() + if fine { FINE[k & 3] } else { SUBX[k] }
-                let qy = y.to_f64() + if fine { FINE[k >> 2] } else { SUBY[k] }
+                let px = x.to_f64() + if !fine { SUBX[k] } else if side == 4 { FINE[k & 3] } else { HALF[k & 1] }
+                let qy = y.to_f64() + if !fine { SUBY[k] } else if side == 4 { FINE[k >> 2] } else { HALF[k >> 1] }
                 let u = m.x(px, qy)
                 let v = m.y(px, qy)
                 if tile {

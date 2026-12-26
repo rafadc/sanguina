@@ -295,6 +295,8 @@ const CROWD: u64 = 2
 const FINE_WORK: u64 = 2000000000
 /// And the pixels of all its open groups, which are in memory at once in each thread.
 const FINE_ROOM: u64 = 8000000
+/// Pixels of a picture from which the grid is only twice as fine: enlarged, there is less in each, and it takes longer.
+const FINE_PAGE: i64 = 2000000
 
 /// How many times finer than the page the grid of a band has to be. The coverage of each element is exact, but where
 /// the sides of several meet in a pixel nobody knows which part of it each one covers, and multiplying coverages is
@@ -323,7 +325,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> i32 {
     }
     if sides < area * CROWD { return 1 }
     let room = area * most
-    if work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { 4 } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { 2 } else { 1 }
+    if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { 4 } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { 2 } else { 1 }
 }
 
 /// The pixels of a rectangle, and about how many a shape of that size has on its sides.
