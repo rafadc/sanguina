@@ -187,3 +187,25 @@ test "a picture shrunk to the page keeps its mean" {
         for c in px { assert (c & 255) >= 126 && (c & 255) <= 129 }
     }
 }
+
+test "a letter our fonts lack is a letter and its mark" {
+    provide { std.tasks.PoolTasks } {
+        let (a, b) = marks("A")
+        assert a == 0 && b == 0
+        let (c, e) = marks("B")
+        assert c == 0 && e > 20
+        let (f, g) = marks("C")
+        assert f > 10 && g == 0
+    }
+}
+
+/// Dark pixels over the capitals and under the base line.
+fn marks(text: str) -> (u64, u64) needs { std.tasks.Tasks } {
+    let font = "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[65/A/Aogonek/Zdotaccent]>>>>endobj\n"
+    let px = drawn("/Font<</F 5 0 R>>", "BT /F 60 Tf 20 30 Td ($text) Tj ET", font)
+    let above: u64 = 0
+    let below: u64 = 0
+    // capitals reach from the base line, row 70, up to row 27
+    for y in 0u64..100 { for x in 0u64..100 { if px[y * 100 + x] & 255 < 128 { if y < 25 { above += 1 } else if y >= 71 { below += 1 } } } }
+    (above, below)
+}

@@ -183,6 +183,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }
     let differ: Vec<bool> = Vec.filled(256, false)
     let diff = d.get(enc, "Differences")
+    let marked: Map<u64, (u64, u64)> = Map.new()
     if diff.k == ARR {
         let c: i64 = 0
         for i in 0..diff.a.to_u64() {
@@ -193,6 +194,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
                     names[c.to_u64()] = name_key(w)
                     uni[c.to_u64()] = all.unicode(w)
                     differ[c.to_u64()] = true
+                    if q.stand_in && w.len() > 4 { marked.insert(c.to_u64(), (name_key(w[0..1]), name_key(w[1..w.len()]))) }
                 }
                 c += 1
             }
@@ -240,6 +242,12 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         if names[c] != 0 && (known || differ[c] || q.stand_in) {
             g = q.face.names.get_cloned(names[c]) ?? 0
             if g == 0 && uni[c] != 0 { g = q.face.names.get_cloned(all.latin_name(uni[c]) ?? 0) ?? 0 }
+        }
+        // our fonts only have the letters of western Europe: the rest, a letter and its mark
+        if g == 0 && marked.get_cloned(c) is .Some(k) {
+            let letter = q.face.names.get_cloned(k.0) ?? 0
+            let mark = q.face.names.get_cloned(k.1) ?? 0
+            if letter != 0 && mark != 0 && letter < 65536 && mark < 65536 { g = letter | (mark << 16) }
         }
         if g == 0 && !q.stand_in && !differ[c] && c < q.face.enc.len() { g = q.face.enc[c] }
         q.gid[c] = g
@@ -510,11 +518,7 @@ priv fn inside(v: u32, r: CRange) -> bool {
     true
 }
 
-/// Where in `paths` the outline of a glyph is.
-fn Font.path_of(mut q: Font, gid: u32) -> u64 {
-    if q.have.get_cloned(gid.to_u64()) is .Some(i) { return i.to_u64() }
-    let (p, w) = q.face.outline(gid)
-    q.wides.push(w * 1000.0)
+priv fn extent(p: Path) -> Box4 {
     let b = Box4 { x0: 1e30, y0: 1e30, x1: -1e30, y1: -1e30 }
     let i: u64 = 0
     while i + 1 < p.pts.len() {
@@ -523,6 +527,26 @@ fn Font.path_of(mut q: Font, gid: u32) -> u64 {
         b.y0 = std.f64.min(b.y0, p.pts[i + 1])
         b.y1 = std.f64.max(b.y1, p.pts[i + 1])
         i += 2
+    }
+    b
+}
+
+/// Where in `paths` the outline of a glyph is.
+fn Font.path_of(mut q: Font, gid: u32) -> u64 {
+    if q.have.get_cloned(gid.to_u64()) is .Some(i) { return i.to_u64() }
+    let (p, w) = q.face.outline(if q.stand_in && !q.composite { gid & 0xffff } else { gid })
+    q.wides.push(w * 1000.0)
+    let b = extent(p)
+    if q.stand_in && !q.composite && gid >= 65536 {
+        let (mark, _) = q.face.outline(gid >> 16)
+        let k = extent(mark)
+        // a mark above goes over the middle of the letter, higher on a capital; one below hangs from its right end
+        let above = k.y0 > 0.3
+        let dx = if above { (b.x0 + b.x1 - k.x0 - k.x1) * 0.5 } else { b.x1 - k.x1 }
+        let dy = if above { std.f64.max(0.0, b.y1 + 0.03 - k.y0) } else { 0.0 }
+        for v in mark.verbs { p.verbs.push(v) }
+        for i in 0..mark.pts.len() { p.pts.push(mark.pts[i] + if i & 1 == 0 { dx } else { dy }) }
+        b = extent(p)
     }
     let id = q.paths.len()
     // at a size where curves keep their shape
@@ -676,7 +700,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
 /// Width of a glyph according to the font program, in thousandths.
 fn Gen.own_width(g: Gen, mut q: Font, gid: u32) -> f64 {
     let _u = g.level
-    let a = q.face.advance(gid)
+    let a = if q.stand_in && !q.composite { -1.0 } else { q.face.advance(gid) }
     if a >= 0.0 { return a * 1000.0 }
     let k = q.path_of(gid)
     q.wides[k]
