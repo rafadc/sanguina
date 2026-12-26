@@ -95,6 +95,9 @@ const BAND: u64 = 32
 
 struct Layer { px: Vec<u32>, r: Rect, op: u32 }
 
+/// The pixels of a band, and in the first band of each task the times that it noted.
+struct Strip { px: Vec<u32> = [], prof: Prof = Prof {} }
+
 struct Mask { node: u32, m: Vec<u8> }
 
 /// What one worker needs to paint a band. Rows are counted from `y0`.
@@ -114,6 +117,7 @@ struct Band {
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
     spare_px: Vec<Vec<u32>> = []
+    prof: Prof = Prof {}
 }
 
 /// The edges of a big fill, sorted by the bands they touch: band `i` has `edges[from[i]..from[i + 1]]`.
@@ -194,8 +198,8 @@ pub fn Scene.finish(mut s: Scene) {
 
 /// Paints what there is and forgets it, so that a page of millions of elements does not hold them all at once.
 /// Only between elements: with a group open or a soft mask made, their numbers are still in use.
-pub fn Scene.batch(mut s: Scene) needs { std.tasks.Tasks } {
-    s.below = s.paint(false)
+pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
+    s.below = s.paint(false, mut prof)
     s.ops.clear()
     s.parts.clear()
     s.part_of = Map.new()
@@ -218,16 +222,18 @@ pub fn Scene.batch(mut s: Scene) needs { std.tasks.Tasks } {
 const GRACE_NS: u64 = 3000000000
 
 /// Sorts and paints the list. It says in `late` if there was no time for all.
-pub fn Scene.paint(mut s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+    prof.enter(P_PAINT)
     s.until = if s.deadline == 0 { 0 } else { std.num.max<u64>(s.deadline, std.perf.now_ns() + GRACE_NS) }
     s.finish()
-    let px = s.render(white)
+    let px = s.render(white, mut prof)
+    prof.leave()
     if s.until != 0 && std.perf.now_ns() > s.until { s.late = true }
     px
 }
 
 /// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
-pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     let w = s.w.to_u64()
     let h = s.h.to_u64()
     let bands = (h + BAND - 1) / BAND
@@ -241,12 +247,15 @@ pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Ta
         if o.blend != 0 || o.replace { bare = true }
         for b in (o.r.y0.to_u64() / BAND)..((o.r.y1.to_u64() - 1) / BAND + 1) { lists[b].push(i.to_u32()) }
     }
-    let px: Vec<Vec<u32>> = []
-    for _i in 0..bands { px.push([]) }
+    let strips: Vec<Strip> = []
+    for _i in 0..bands { strips.push(Strip {}) }
     // a worker keeps its buffers for a few bands
     let run = bands / 48 + 1
-    std.tasks.par_for_chunks_mut(mut px, run) { i, mut out =>
-        let b = Band { y0: 0, y1: 0, w }
+    let from = prof.clock()
+    let one = prof.twin()
+    std.tasks.par_for_chunks_mut(mut strips, run) { i, mut out =>
+        let b = Band { y0: 0, y1: 0, w, prof: one.twin() }
+        b.prof.turn(T_PAPER)
         b.cov = Vec.filled(w + 64, 0)
         b.row = Vec.filled(w + 64, 0)
         for j in 0..out.len() {
@@ -254,12 +263,22 @@ pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Ta
             b.y1 = std.num.min<i32>(b.y0 + BAND.to_i32(), s.h)
             b.layers.push(Layer { px: if s.below.len() > 0 { s.below[i * run + j].clone() } else { Vec.filled(w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }, op: NONE })
             b.run(s, lists[i * run + j])
+            b.prof.turn(T_PAPER)
             let done = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
             if white && bare { for k in 0..done.px.len() { done.px[k] = over(done.px[k], 0xffffffff) } }
-            out[j] = done.px
+            out[j].px = done.px
             while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
         }
+        b.prof.turn(PARTS)
+        out[0].prof = b.prof
     }
+    let all = prof.twin()
+    let px: Vec<Vec<u32>> = []
+    for i in 0..bands {
+        all.add(strips[i].prof)
+        px.push(std.mem.take(mut strips[i].px))
+    }
+    prof.join(all, from)
     px
 }
 
@@ -305,6 +324,7 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) {
                 while i < list.len() && list[i] <= o.b { i += 1 }
                 continue
             }
+            b.prof.turn(T_GROUP)
             b.push_layer(r, id)
             continue
         }
@@ -326,6 +346,7 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
     let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: 0 }
     let o = s.ops[l.op.to_u64()]
     let m = b.clip_mask(s, o.clip, l.op)
+    b.prof.turn(T_GROUP)
     let a = Rgb.byte(o.alpha)
     for y in l.r.y0..l.r.y1 {
         let x0 = l.r.x0.to_u64()
@@ -343,6 +364,7 @@ fn Band.clip_mask(mut b: Band, s: Scene, clip: u32, op: u32) -> Option<u64> {
     let node = s.clips[clip.to_u64()].mask
     if node == 0 { return .None }
     for i in 0..b.masks.len() { if b.masks[i].node == node { return .Some(i) } }
+    b.prof.turn(T_CLIP)
     // masks that nobody will ask for again
     let i: u64 = 0
     while i < b.masks.len() {
@@ -433,7 +455,10 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         let o = s.ops[i.to_u64()]
         if o.level == q.level && !o.r.meet(r).empty() { list.push(i) }
     }
+    sub.prof = std.mem.replace(mut b.prof, Prof {})
     sub.run(s, list)
+    b.prof = std.mem.replace(mut sub.prof, Prof {})
+    b.prof.turn(T_CLIP)
     let back = q.backdrop.pack()
     for y in r.y0..r.y1 {
         let at = (y - b.y0).to_u64() * b.w
@@ -488,11 +513,15 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
             edges = s.parts[k.to_u64()].edges.view_of()[s.parts[k.to_u64()].from[i].to_u64()..s.parts[k.to_u64()].from[i + 1].to_u64()]
         }
     }
+    // the steps of a small shape are shorter than the clock
+    let big = edges.len() >= 256 || (r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64() >= 4096
+    b.prof.turn(if !big { T_SMALL } else if o.kind == O_FILL { T_EDGES } else { T_PLAIN })
     let deep = o.kind == O_FILL && piled(edges, r)
     if deep { b.dense.begin(edges, r) } else if o.kind == O_FILL {
         b.acc.begin(r)
         b.acc.add(edges)
     }
+    if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let a = Rgb.byte(o.alpha)
     for y in r.y0..r.y1 {
         let x0 = r.x0.to_u64()
@@ -662,8 +691,8 @@ priv fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 }
 
 /// The same as `render` for small pictures, in the thread that asks for it and without a white page.
-pub fn serial(mut s: Scene) -> Vec<u32> {
+pub fn serial(mut s: Scene, mut prof: Prof) -> Vec<u32> {
     let out: Vec<u32> = []
-    provide { std.tasks.Tasks.Deterministic } { for p in s.paint(false) { out.append_copy(p) } }
+    provide { std.tasks.Tasks.Deterministic } { for p in s.paint(false, mut prof) { out.append_copy(p) } }
     out
 }

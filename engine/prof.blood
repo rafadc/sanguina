@@ -1,0 +1,343 @@
+/// A rustic profiler: how often the page goes through each part of the engine, and how long it stays there.
+/// Off, it costs a look at `on`. On, it gathers in memory and `report` makes the text.
+///
+/// The thread that draws opens and closes parts, one inside another. The threads that paint bands say instead which part
+/// they are in now, each in a `Prof` of its own, and `join` adds them to the main one. Other loops shared among threads
+/// only count how long they worked, with a `Busy`.
+namespace sg
+
+pub const P_OPEN: u64 = 0
+pub const P_REPAIR: u64 = 1
+pub const P_TREE: u64 = 2
+pub const P_OBJECT: u64 = 3
+pub const P_CRYPT: u64 = 4
+pub const P_FLATE: u64 = 5
+pub const P_FILTER: u64 = 6
+pub const P_PREDICT: u64 = 7
+pub const P_CONTENT: u64 = 8
+pub const P_PATH: u64 = 9
+pub const P_TEXT: u64 = 10
+pub const P_FONT: u64 = 11
+pub const P_GLYPH: u64 = 12
+pub const P_JPEG: u64 = 13
+pub const P_JPX: u64 = 14
+pub const P_JBIG2: u64 = 15
+pub const P_CCITT: u64 = 16
+pub const P_PICTURE: u64 = 17
+pub const P_SHADING: u64 = 18
+pub const P_PATTERN: u64 = 19
+pub const P_SOFT: u64 = 20
+pub const P_GROUP: u64 = 21
+pub const P_PAINT: u64 = 22
+pub const P_OUT: u64 = 23
+pub const P_SHOW: u64 = 24
+/// From here on, parts of the threads that paint bands.
+pub const T_PAPER: u64 = 25
+pub const T_SMALL: u64 = 26
+pub const T_CLIP: u64 = 27
+pub const T_EDGES: u64 = 28
+pub const T_PLAIN: u64 = 29
+pub const T_IMAGE: u64 = 30
+pub const T_BLEND: u64 = 31
+pub const T_GROUP: u64 = 32
+const PARTS: u64 = 33
+
+const NAMES: [str; 33] = [
+    "open, cross-references", "repair of a broken file", "page tree", "objects: read and parse", "decryption",
+    "inflate", "other filters: LZW, ASCII, run length", "predictors", "content: operators", "paths: long ones",
+    "text: place letters", "fonts: load", "glyphs: outlines", "JPEG", "JPEG 2000", "JBIG2", "CCITT fax",
+    "pictures: samples to pixels", "shadings: prepare", "patterns: cells", "soft masks: read", "groups kept as pictures",
+    "paint: sort and share out", "output", "window",
+    "* bands: blank paper, finish", "* small shapes, whole", "* clips and soft masks", "* raster: edges to coverage",
+    "* compose: plain colour", "* compose: pictures, shadings", "* compose: blend modes", "* compose: groups",
+]
+
+@derive(Copy)
+struct Tally {
+    passes: u64 = 0
+    /// Nanoseconds of the clock on the wall: all, and without the parts inside.
+    total: u64 = 0
+    own: u64 = 0
+    slow: u64 = 0
+    /// Own time added up over all the threads.
+    work: u64 = 0
+    /// Passes open now: a part inside itself counts its total once.
+    open: u64 = 0
+}
+
+@derive(Copy)
+struct Visit {
+    part: u64
+    from: u64
+    inner: u64 = 0
+    /// Time that tasks worked for it, and that it was sharing work out.
+    task: u64 = 0
+    waited: u64 = 0
+}
+
+pub struct Prof {
+    pub on: bool = false
+    from: u64 = 0
+    tally: Vec<Tally> = []
+    stack: Vec<Visit> = []
+    notes: Vec<str> = []
+    lost: u64 = 0
+    /// Nanoseconds waiting for the user.
+    pub idle: u64 = 0
+}
+
+/// Notes of a long session that are kept.
+const MAX_NOTES: u64 = 5000
+
+pub fn Prof.start() -> Prof { Prof { on: true, from: std.perf.now_ns(), tally: Vec.filled(PARTS, Tally {}) } }
+
+/// Another one for a thread, as busy as this one.
+fn Prof.twin(p: Prof) -> Prof { if p.on { Prof.start() } else { Prof {} } }
+
+@inline
+pub fn Prof.enter(mut p: Prof, part: u64) { if p.on { p.push(part) } }
+
+@inline
+pub fn Prof.leave(mut p: Prof) { if p.on { p.pop() } }
+
+@inline(never)
+fn Prof.push(mut p: Prof, part: u64) {
+    p.tally[part].open += 1
+    p.stack.push(Visit { part, from: std.perf.now_ns() })
+}
+
+@inline(never)
+fn Prof.pop(mut p: Prof) {
+    let now = std.perf.now_ns()
+    let v = p.stack.try_pop() ?? return
+    let all = now - v.from
+    let own = all.saturating_sub(v.inner)
+    let t = p.tally[v.part]
+    t.passes += 1
+    t.open -= 1
+    if t.open == 0 { t.total += all }
+    t.own += own
+    t.slow = std.num.max<u64>(t.slow, all)
+    t.work += own.saturating_sub(v.waited) + v.task
+    p.tally[v.part] = t
+    let n = p.stack.len()
+    if n > 0 { p.stack[n - 1].inner += all }
+}
+
+/// How long the tasks of one loop work. It lives beside the loop and not in `Prof`: an atomic inside `Doc` makes the
+/// compiler read everything of the document again and again, one part in ten slower.
+struct Busy { on: bool, from: u64 = 0, ns: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
+
+@inline
+fn Prof.busy(p: Prof) -> Busy { if p.on { Busy { on: true, from: std.perf.now_ns() } } else { Busy { on: false } } }
+
+@inline
+fn Busy.begin(b: Busy) -> u64 { if b.on { std.perf.now_ns() } else { 0 } }
+
+/// A task that began at `from` ends.
+@inline
+fn Busy.end(b: Busy, from: u64) { if b.on { let _ = b.ns.fetch_add(std.perf.now_ns() - from, .Relaxed) } }
+
+/// The loop is over: its work belongs to the part that is open.
+fn Prof.shared(mut p: Prof, b: Busy) {
+    let n = p.stack.len()
+    if !b.on || n == 0 { return }
+    p.stack[n - 1].task += b.ns.load(.Relaxed)
+    p.stack[n - 1].waited += std.perf.now_ns() - b.from
+}
+
+/// The time, if anybody wants it.
+@inline
+pub fn Prof.clock(p: Prof) -> u64 { if p.on { std.perf.now_ns() } else { 0 } }
+
+/// In a thread that paints: from here on it is in `part`. Going on in the same part does not look at the clock.
+@inline
+pub fn Prof.turn(mut p: Prof, part: u64) { if p.on { p.lap(part) } }
+
+@inline(never)
+fn Prof.lap(mut p: Prof, part: u64) {
+    if part < PARTS { p.tally[part].passes += 1 }
+    let n = p.stack.len()
+    if n > 0 && p.stack[n - 1].part == part { return }
+    let now = std.perf.now_ns()
+    if n > 0 {
+        let v = p.stack[n - 1]
+        let t = now - v.from
+        p.tally[v.part].work += t
+        p.tally[v.part].slow = std.num.max<u64>(p.tally[v.part].slow, t)
+        p.stack.clear()
+    }
+    if part < PARTS { p.stack.push(Visit { part, from: now }) }
+}
+
+/// Adds what another thread gathered.
+fn Prof.add(mut p: Prof, q: Prof) {
+    for i in 0..q.tally.len() {
+        p.tally[i].passes += q.tally[i].passes
+        p.tally[i].work += q.tally[i].work
+        p.tally[i].slow = std.num.max<u64>(p.tally[i].slow, q.tally[i].slow)
+    }
+}
+
+/// Takes in what the threads did while the main one was with them since `from`. That stretch is shared among their parts
+/// by the work of each.
+fn Prof.join(mut p: Prof, all: Prof, from: u64) {
+    if !p.on { return }
+    let wall = std.perf.now_ns() - from
+    let sum: u64 = 0
+    for t in all.tally { sum += t.work }
+    p.add(all)
+    if sum == 0 { return }
+    for i in 0..PARTS {
+        let own = (wall.to_f64() * all.tally[i].work.to_f64() / sum.to_f64()).to_u64()
+        p.tally[i].own += own
+        p.tally[i].total += own
+    }
+    let n = p.stack.len()
+    if n > 0 { p.stack[n - 1].inner += wall }
+}
+
+/// Brings what another document gathered. Both are in the main thread, one after the other.
+pub fn Prof.keep(mut p: Prof, q: Prof) {
+    if !p.on { return }
+    p.add(q)
+    for i in 0..q.tally.len() {
+        p.tally[i].own += q.tally[i].own
+        p.tally[i].total += q.tally[i].total
+    }
+}
+
+/// A line of the file: a page, or something the user did. Never anything of the document.
+pub fn Prof.note(mut p: Prof, text: str) {
+    if !p.on { return }
+    if p.notes.len() < MAX_NOTES { p.notes.push("${pad(ms(std.perf.now_ns() - p.from), 12)}  $text") } else { p.lost += 1 }
+}
+
+/// Nanoseconds as milliseconds with three decimals.
+pub fn ms(ns: u64) -> str {
+    let us = (ns + 500) / 1000
+    let out = "${us / 1000}."
+    std.text.push_u64_pad_start(mut out, us % 1000, 3, std.text.Char('0'))
+    out
+}
+
+fn pad(s: str, n: u64) -> str {
+    let out = ""
+    std.text.push_pad_start(mut out, s, n, std.text.Char(' '))
+    out
+}
+
+const HEAD: str = "sanguina profile"
+
+/// The whole file. `threads` is how many can paint at once.
+pub fn Prof.report(p: Prof, threads: u64) -> str {
+    let all = std.perf.now_ns() - p.from
+    let wall = std.num.max<u64>(all.saturating_sub(p.idle), 1)
+    let out = "$HEAD\n\nTimes are milliseconds. \"own\" leaves out the parts that a part calls; \"total\" does not.\n"
+    out.push("\"own\", \"total\" and \"slowest\" (one pass) go by the clock on the wall. \"threads\" is the own time added up over all\n")
+    out.push("the threads ($threads at most): much more than \"own\" means that the work was shared out well.\n")
+    out.push("Parts with * happen in the threads that paint bands. Their \"own\" is their share of the time that painting took,\n")
+    out.push("and their \"slowest\" is the longest stretch of one thread in that part.\n")
+    if p.notes.len() > 0 {
+        out.push("\nWhat was asked for (when it ended, what, and how long it took)\n")
+        for n in p.notes { out.push("$n\n") }
+        if p.lost > 0 { out.push("... and ${p.lost} more\n") }
+    }
+    let used: Vec<u64> = []
+    let sum: u64 = 0
+    for i in 0..p.tally.len() {
+        if p.tally[i].passes > 0 { used.push(i) }
+        sum += p.tally[i].own
+    }
+    out.push("\nParts, in the order of the work\n")
+    p.table(mut out, used, wall)
+    let sorted = used.clone()
+    sorted.sort_by() { a, b => p.tally[b].own.cmp(p.tally[a].own) }
+    out.push("\nSummary: slowest to fastest by own time\n")
+    p.table(mut out, sorted, wall)
+    out.push("\nWall time ${ms(wall)}; the parts cover ${ms(sum)}, ${share(sum, wall)}%.")
+    if p.idle > 0 { out.push(" Another ${ms(p.idle)} went by waiting for the user.") }
+    out.push("\n")
+    out
+}
+
+fn share(a: u64, b: u64) -> str {
+    let k = a * 1000 / b
+    "${k / 10}.${k % 10}"
+}
+
+fn Prof.table(p: Prof, mut out: str, order: Vec<u64>, wall: u64) {
+    out.push("         own      %       total     slowest     threads      passes  part\n")
+    for i in order {
+        let t = p.tally[i]
+        out.push("${pad(ms(t.own), 12)}${pad(share(t.own, wall), 7)}${pad(ms(t.total), 12)}${pad(ms(t.slow), 12)}${pad(ms(t.work), 12)}${pad("${t.passes}", 12)}  ${NAMES[i]}\n")
+    }
+}
+
+/// Takes `--profile FILE` from the front of the arguments. Empty if it is not there, or if the file cannot be used.
+pub fn profile_flag(mut a: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    if a.len() < 2 || a[0] != "--profile" { return "" }
+    let path = a[1].clone()
+    a = a.slice(2, a.len())
+    if profile_free(path) { return path }
+    std.sys.Stdio.eprintln("sanguina: no profile: $path is there already and is not a profile")
+    ""
+}
+
+/// Whether a profile can go to `path`: a file that is something else, such as the PDF itself, is not written over.
+fn profile_free(path: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? false) { return true }
+    try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let got = std.bytes.Bytes.new()
+        let n = std.sys.Fs.read_at(fd, 0, HEAD.len, mut got)?
+        n == 0 || got.view_of().eq(std.bytes.of_str(HEAD))
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Writes the profile, or says that it could not.
+pub fn Prof.save(p: Prof, path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    if !p.on { return }
+    let out: Vec<u8> = []
+    out.push_bytes(p.report(std.tasks.Tasks.width()))
+    try { std.sys.Fs.write(path, out)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("sanguina: the profile could not be written to $path") }
+}
+
+test "a timed page is the same page, and every part that opens closes" {
+    // text, a path, a pattern, a group with blending and a soft mask
+    let cell = "0 0 1 rg 0 0 3 3 re f"
+    let page = "BT /F 20 Tf 10 50 Td (Secret) Tj ET /G gs 1 0 0 rg 0 0 m 90 9 l 50 90 l f /Pattern cs /P scn 5 5 80 80 re f"
+    let file = page_of("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</G<</ca .5/BM/Multiply/SMask<</S/Alpha/G 6 0 R>>>>>>/Pattern<</P 5 0 R>>", page, "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 4 4]/XStep 4/YStep 4/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        let plain = pixels(file, 4000000)
+        let d = Doc.open_timed(file, true)
+        let got: Vec<u32> = []
+        if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) { for strip in p.px { for c in strip { got.push(c) } } }
+        assert got == plain
+        assert d.prof.stack.len() == 0
+        for i in [P_OPEN, P_OBJECT, P_CONTENT, P_TEXT, P_GLYPH, P_PATTERN, P_SOFT, P_PAINT, T_PAPER, T_CLIP, T_SMALL] { assert d.prof.tally[i].passes > 0 }
+        let sum: u64 = 0
+        for t in d.prof.tally {
+            assert t.open == 0 && t.own <= t.total
+            sum += t.own
+        }
+        assert sum <= std.perf.now_ns() - d.prof.from
+        let text = d.prof.report(4)
+        assert text.contains("Summary") && !text.contains("Secret") && !text.contains("Helvetica")
+    }
+}
+
+test "own time leaves out what is inside" {
+    let p = Prof.start()
+    p.enter(P_CONTENT)
+    p.enter(P_CONTENT)
+    let from = std.perf.now_ns()
+    while std.perf.now_ns() - from < 2000000 {}
+    p.leave()
+    p.leave()
+    let t = p.tally[P_CONTENT]
+    // a part inside itself is not counted twice
+    assert t.passes == 2 && t.total >= 2000000 && t.own <= t.total && t.slow == t.total
+    assert ms(1234567) == "1.235" && ms(999) == "0.001"
+}

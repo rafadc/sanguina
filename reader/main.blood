@@ -1,4 +1,4 @@
-/// A small PDF reader over the engine: sanguina-reader [FILE.pdf]
+/// A small PDF reader over the engine: sanguina-reader [--profile FILE] [FILE.pdf]
 namespace sanguina.reader
 
 /// Pixels between pages.
@@ -66,9 +66,24 @@ pub struct App {
     open: bool = false
     leaves: Vec<Leaf> = []
     clock: u64 = 0
+    /// Times of each part, if they were asked for. What the user did last, when, and pages drawn since.
+    prof: sg.Prof = sg.Prof {}
+    did: str = ""
+    since: u64 = 0
+    drawn: u64 = 0
 }
 
 fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if a.prof.on && a.did.len == 0 {
+        a.did = match msg {
+            .Scroll { .. } | .Turn { .. } | .Drag { .. } => "scroll"
+            .Zoom { .. } | .Whole | .Fit => "zoom"
+            .First | .Last | .Page { .. } => "go to page"
+            .Open => "open"
+            _ => ""
+        }
+        a.since = std.perf.now_ns()
+    }
     match msg {
         .Scroll { dx, dy } => {
             a.x += dx * a.scale
@@ -183,6 +198,7 @@ fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs {
         }
     }
     let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS) ?? return .None
+    a.drawn += 1
     a.leaves.push(Leaf { n, side, w: p.w, h: p.h, partial: p.partial, used: a.clock, px: p.px })
     .Some(a.leaves.len() - 1)
 }
@@ -332,18 +348,29 @@ fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> b
                 a.stale = true
             }
             if a.stale && a.vw >= 1.0 && a.vh >= 1.0 {
+                d.prof.enter(sg.P_SHOW)
                 let px = a.compose(mut d)
                 a.image = sh.replace_image(a.image, px.view_of(), a.vw.to_u64(), a.vh.to_u64())
                 a.stale = false
                 w.invalidate()
+                d.prof.leave()
             }
         }
+        d.prof.enter(sg.P_SHOW)
         let kind = w.step_with(a, mut sh, text, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        d.prof.leave()
+        if a.did.len > 0 && !a.stale {
+            a.prof.note("${a.did}: ${sg.ms(std.perf.now_ns() - a.since)}, now at page ${a.page + 1}, ${(a.zoom * 100.0 + 0.5).to_u64()}%, pages drawn: ${a.drawn}")
+            a.did = ""
+            a.drawn = 0
+        }
+        let from = a.prof.clock()
         let more = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
             sh.poll_inputs_with(if w.wants_frame() { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
         }
+        if a.prof.on { a.prof.idle += std.perf.now_ns() - from }
         if !more { return false }
         if a.open { return true }
     }
@@ -359,6 +386,10 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     let w = ui.Scene.open<Msg>(64, 1000.0, 800.0)
     let a = App {}
     let args = std.os.args()
+    let profile = sg.profile_flag(mut args)
+    if profile.len() > 0 { a.prof = sg.Prof.start() }
+    a.did = if a.prof.on { "open" } else { "" }
+    a.since = std.perf.now_ns()
     if args.len() > 0 { a.path = args[0].clone() }
     let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     let more = true
@@ -369,11 +400,13 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         more = try {
             let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
             defer std.ReadMap.close(move map) ?? ()
-            let d = sg.Doc.open(map.view_of())
+            let d = sg.Doc.open_timed(map.view_of(), a.prof.on)
             if extra is .Ok(x) { d.installed = x.view_of() }
             a.count = d.page_count()
             a.note = if a.count == 0 { "No pages in this file" } else { "" }
-            show(mut a, mut d, mut sh, mut w)
+            let again = show(mut a, mut d, mut sh, mut w)
+            a.prof.keep(d.prof)
+            again
         } catch { std.sys.IoError { .. } => {
             let nothing: Vec<u8> = []
             let d = sg.Doc.open(nothing)
@@ -384,6 +417,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     }
     if move extra is .Ok(x) { std.ReadMap.close(move x) ?? () }
     sh.close()
+    a.prof.save(profile)
     0
 }
 

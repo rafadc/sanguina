@@ -170,6 +170,9 @@ fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: b
     g.colored(mut d, o, stroke)
 }
 
+/// Sides from which a path is timed apart from the operators.
+const LONG_PATH: u64 = 64
+
 /// Gives an op the current colour or pattern and adds it to the list.
 fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Tasks } {
     let q = o
@@ -199,7 +202,11 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
         g.push(q)
         return
     }
-    if pat.k == STREAM { g.tiling(mut d, pat, q, stroke) }
+    if pat.k == STREAM {
+        d.prof.enter(P_PATTERN)
+        g.tiling(mut d, pat, q, stroke)
+        d.prof.leave()
+    }
 }
 
 fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.tasks.Tasks } {
@@ -209,7 +216,9 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
     let sh = d.get(pat, "Shading")
     let v: u32 = 0
+    d.prof.enter(P_SHADING)
     if d.shading(mut g.s, sh, Obj {}, m, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }, true) is .Some(k) { v = k + 1 }
+    d.prof.leave()
     g.paint_ids.insert(key, v)
     if v == 0 { .None } else { .Some(v) }
 }
@@ -294,7 +303,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             j += 1.0
         }
         g.take_back(mut sub)
-        let px = serial(mut sub.s)
+        let px = serial(mut sub.s, mut d.prof)
         // of a cell smaller than a pixel only its mean is seen
         if small { px = Vec.filled(1, mean(px)) }
         made = g.pics.len().to_u32()
@@ -482,6 +491,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
 pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH { g.partial = true
         return }
+    d.prof.enter(P_CONTENT)
     g.depth += 1
     let floor = g.stack.len()
     let marks = g.marks.len()
@@ -505,13 +515,14 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
         tokens.items.clear()
         tokens.pool.clear()
         if !g.tick(1) { break }
-        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8) { g.s.batch() }
+        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8) { g.s.batch(mut d.prof) }
     }
     g.tokens = tokens
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
     g.hide = hide
     g.depth -= 1
+    d.prof.leave()
 }
 
 fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, floor: u64) needs { std.tasks.Tasks } {
@@ -682,6 +693,8 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if g.path.verbs.len() == 0 { g.pend = 0
         return }
     let _t = g.tick(g.path.verbs.len() / 16)
+    let long = g.path.verbs.len() >= LONG_PATH
+    if long { d.prof.enter(P_PATH) }
     // fill and stroke with transparency are one object
     let both = rule != 0 && stroke && (g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0) && !g.knock
     let open: u64 = 0
@@ -711,6 +724,7 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
         g.pend = 0
     }
     g.path.clear()
+    if long { d.prof.leave() }
 }
 
 /// The current pen. A width of 0 asks for the thinnest line of the device; the others get the ink they have.
@@ -827,7 +841,10 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks 
     let clip = g.clip_now()
     let r = g.s.clips[clip.to_u64()].r
     if !r.empty() {
-        if d.shading(mut g.s, sh, res, g.g.m, r, false) is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) }
+        d.prof.enter(P_SHADING)
+        let made = d.shading(mut g.s, sh, res, g.g.m, r, false)
+        d.prof.leave()
+        if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) }
     }
     g.g.clip = save
 }
@@ -875,7 +892,11 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
         }
     }
     v = d.get(e, "SMask")
-    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT { g.g.soft = g.soft(mut d, v, res) }
+    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT {
+        d.prof.enter(P_SOFT)
+        g.g.soft = g.soft(mut d, v, res)
+        d.prof.leave()
+    }
 }
 
 fn Doc.blend_mode(d: Doc, o: Obj) -> Option<u8> {
@@ -989,7 +1010,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 key = g.group_key(x)
                 let knocks = d.get(grp, "K").truth()
                 let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
-                if g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, c, knocks) {
+                d.prof.enter(P_GROUP)
+                let kept = g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, c, knocks)
+                d.prof.leave()
+                if kept {
                     g.path = path
                     g.pend = 0
                     g.g = save
@@ -1079,7 +1103,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.clip_box(cm.box(box))
         sub.stream(mut d, x, res)
         g.take_back(mut sub)
-        let px = serial(mut sub.s)
+        let px = serial(mut sub.s, mut d.prof)
         made = g.pics.len().to_u32()
         g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, px })
         g.pic_ids.insert(key, made)
@@ -1124,7 +1148,10 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         }
     }
     if stencil && g.g.fz { return }
-    let p = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) ?? return
+    d.prof.enter(P_PICTURE)
+    let made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own)
+    d.prof.leave()
+    let p = made ?? return
     let o = Op { kind: O_RECT, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}

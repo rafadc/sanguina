@@ -23,6 +23,7 @@ Needs clang 16 or newer.
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
+- `prof` times the parts for `--profile`. A new slow part goes between `enter` and `leave`; look first at where time goes.
 - `font_data.blood` is generated data (stand-in fonts, glyph names). Don't edit it by hand.
 
 ## Rules

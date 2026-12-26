@@ -129,7 +129,9 @@ pub fn Doc.font(mut d: Doc, f: Obj, mut all: Fonts) -> u32 {
     let key = if f.k == DICT { f.b } else { 0xffffffff }
     if all.ids.get_cloned(key) is .Some(i) { return i }
     let q = Font {}
+    d.prof.enter(P_FONT)
     if f.k == DICT { d.load_font(f, mut q, mut all) }
+    d.prof.leave()
     let id = all.list.len().to_u32()
     all.list.push(q)
     all.ids.insert(key, id)
@@ -627,8 +629,17 @@ priv fn extent(p: Path) -> Box4 {
 }
 
 /// Where in `paths` the outline of a glyph is.
-fn Font.path_of(mut q: Font, gid: u32) -> u64 {
+@inline
+fn Doc.outline(mut d: Doc, mut q: Font, gid: u32) -> u64 {
     if q.have.get_cloned(gid.to_u64()) is .Some(i) { return i.to_u64() }
+    d.prof.enter(P_GLYPH)
+    let k = q.new_path(gid)
+    d.prof.leave()
+    k
+}
+
+@inline(never)
+fn Font.new_path(mut q: Font, gid: u32) -> u64 {
     let (p, w) = q.face.outline(if q.stand_in && !q.composite { gid & 0xffff } else { gid })
     q.wides.push(w * 1000.0)
     let b = extent(p)
@@ -666,14 +677,17 @@ fn Gen.next_line(mut g: Gen, x: f64, y: f64) {
 fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
     let a = g.s.edges.len()
     let b = Bounds {}
+    d.prof.enter(P_TEXT)
     g.text(mut d, s, mut b)
     g.flush_text(mut d, a, b)
+    d.prof.leave()
 }
 
 fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tasks } {
     let a = g.s.edges.len()
     let b = Bounds {}
     let vert = g.g.font > 0 && g.fonts.list[(g.g.font - 1).to_u64()].cmap.vertical
+    d.prof.enter(P_TEXT)
     for i in 0..o.a.to_u64() {
         let v = t.items[o.b + i]
         if v.is_num() {
@@ -682,6 +696,7 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
         } else if v.k == STR { g.text(mut d, t.bytes(v), mut b) }
     }
     g.flush_text(mut d, a, b)
+    d.prof.leave()
 }
 
 /// A string whose letters are far smaller than a pixel is only a faint smear: a bar with the same ink.
@@ -764,14 +779,14 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             if gid == 0 && mode != 3 && seen && u != 32 && u != 160 && u != 0x3000 { g.partial = true }
             if q.by_unicode { cid = cid_of(u) }
             // accented letters are not in the order of `cid_of`, nor as wide as ideographs
-            w = if q.by_unicode && gid != 0 && u >= 0xa0 && u < 0x250 { g.own_width(mut q, gid) } else { (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64() }
+            w = if q.by_unicode && gid != 0 && u >= 0xa0 && u < 0x250 { g.own_width(mut d, mut q, gid) } else { (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64() }
         } else if q.composite {
             if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else {
             gid = q.gid[code.to_u64()]
             w = q.width[code.to_u64()].to_f64()
-            if w < 0.0 { w = g.own_width(mut q, gid) }
+            if w < 0.0 { w = g.own_width(mut d, mut q, gid) }
         }
         let place = pos
         let vx: f64 = 0.0
@@ -786,11 +801,11 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             place = Mat { e: -vx, f: -vy }.then(pos)
         }
         if q.stand_in && w > 0.0 && gid != 0 {
-            let real = g.own_width(mut q, gid)
+            let real = g.own_width(mut d, mut q, gid)
             if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
         }
         if tiny {
-            let k = q.path_of(gid)
+            let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
         let space = if n == 1 && code == 32 { g.g.tw } else { 0.0 }
@@ -803,16 +818,16 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
 }
 
 /// Width of a glyph according to the font program, in thousandths.
-fn Gen.own_width(g: Gen, mut q: Font, gid: u32) -> f64 {
+fn Gen.own_width(g: Gen, mut d: Doc, mut q: Font, gid: u32) -> f64 {
     let _u = g.level
     let a = if q.stand_in && !q.composite { -1.0 } else { q.face.advance(gid) }
     if a >= 0.0 { return a * 1000.0 }
-    let k = q.path_of(gid)
+    let k = d.outline(mut q, gid)
     q.wides[k]
 }
 
 fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
-    let k = q.path_of(gid)
+    let k = d.outline(mut q, gid)
     if q.paths[k].verbs.len() == 0 { return }
     let m = place.then(g.g.m)
     let r = m.box(q.boxes[k])

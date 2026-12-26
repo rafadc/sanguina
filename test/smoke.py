@@ -27,4 +27,18 @@ with tempfile.TemporaryDirectory() as d:
         px = open(os.path.join(d, name + "_p1.ppm"), "rb").read()[-200 * 200 * 3:]
         look = lambda x, y: tuple(px[(y * 200 + x) * 3:][:3])
         assert (look(50, 50), look(150, 50), look(100, 150)) == ((0, 0, 255), (255, 255, 255), (255, 0, 0))
+
+    # with the times of each part: the same page, and a file that says where they went
+    def timed(profile):
+        out = subprocess.run([sys.argv[1], "--profile", profile, src, "200", os.path.join(d, "timed"), "1"], capture_output=True, timeout=30, check=True)
+        now = os.path.join(d, "timed_p1.ppm")
+        assert open(now, "rb").read() == open(os.path.join(d, name + "_p1.ppm"), "rb").read()
+        os.remove(now)
+        return out.stderr.decode()
+    prof = os.path.join(d, "prof.txt")
+    assert timed(prof) == "" and timed(prof) == ""     # a second one takes the place of the first
+    assert "Summary" in open(prof).read() and src not in open(prof).read()
+    # the page is drawn too when there is nowhere to write, and nothing else is written over
+    assert "could not be written" in timed(os.path.join(d, "nowhere", "prof.txt"))
+    assert "not a profile" in timed(src) and open(src, "rb").read() == data
 print("ok")

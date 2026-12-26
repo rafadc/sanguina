@@ -251,7 +251,10 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     }
     let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else { d.decode(o) }
     if got.rest == F_DCT {
-        let j = jpeg(got.data, d.get(got.parms, "ColorTransform"), want)
+        let ct = d.get(got.parms, "ColorTransform")
+        d.prof.enter(P_JPEG)
+        let j = jpeg(got.data, ct, want)
+        d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
@@ -263,7 +266,9 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         rows.planes = j
     } else if got.rest == F_JPX {
+        d.prof.enter(P_JPX)
         let j = jpx(got.data, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED)
+        d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
@@ -275,13 +280,17 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         rows.data = j.data
     } else if got.rest == F_CCITT {
+        d.prof.enter(P_CCITT)
         rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth())
+        d.prof.leave()
         pic.bits = 1
         if pic.space == NONE { pic.space = 0 }
     } else if got.rest == F_JBIG2 {
         let g = d.get(got.parms, "JBIG2Globals")
         let extra: Vec<u8> = if g.k == STREAM { d.decode(g).data } else { [] }
+        d.prof.enter(P_JBIG2)
         rows.data = jbig2(extra, got.data, pic.w, pic.h)
+        d.prof.leave()
         pic.bits = 1
         if pic.space == NONE { pic.space = 0 }
     } else {
@@ -422,8 +431,10 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
 }
 
 /// Goes through every row of samples as they come out of the stream.
-fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
+fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
     let z = Inflate.zlib(d.raw_stream(o))
+    // a short row would be less than its own clock
+    let wide = rows.row >= 4096
     let tag: u64 = if rows.pred >= 10 { 1 } else { 0 }
     let full = rows.row + tag
     let prev: Vec<u8> = Vec.filled(rows.row, 0)
@@ -432,12 +443,16 @@ fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
     for y in 0..h {
         if z.n < at + full {
             at -= z.drop(at)
+            prof.enter(P_FLATE)
             z.fill(at + std.num.max<u64>(full, 1048576))
+            prof.leave()
         }
         if z.n < at + full { break }
         if tag == 0 { f(y, z.buf[at..at + full]) } else {
             cur.copy_from_slice(0, z.buf, at + 1, rows.row)
+            if wide { prof.enter(P_PREDICT) }
             png_row(z.buf[at], rows.bpp, mut cur, prev)
+            if wide { prof.leave() }
             f(y, cur[0..rows.row])
             std.mem.swap(mut prev, mut cur)
         }
@@ -506,14 +521,14 @@ const CHUNK: u64 = 32
 const HELP: u64 = 65536
 
 /// The picture on a grid of cells, as bytes, in the order of `Place.cell`.
-fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: Place) -> Vec<u8> needs { std.tasks.Tasks } {
+fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: Place) -> Vec<u8> needs { std.tasks.Tasks } {
     let n = p.dw * r.ch
     let out: Vec<u8> = Vec.filled(n * p.dh, 0)
     if rows.flow {
         let k = shrinker(p, pic.w, pic.h, r.ch)
         let q = r.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
-        d.each_row(o, mut rows, pic.h) { y, src =>
+        d.each_row(mut prof, o, mut rows, pic.h) { y, src =>
             q.row(s, pic, src, mut line)
             k.add(y, line)
         }
@@ -523,18 +538,24 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
     let lines = if pic.w * pic.h * r.ch + out.len() > HELP { CHUNK } else { p.dh }
     if p.sx == 1.0 && p.sy == 1.0 && p.x0 == 0.0 && p.y0 == 0.0 && p.dw == pic.w && p.dh == pic.h {
         // the same samples
+        let busy = prof.busy()
         std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
+            let t = busy.begin()
             let q = r.clone()
             for j in 0..to.len() / n {
                 if !q.at(s, pic, rows, i * lines + j, mut to[j * n..(j + 1) * n]) { break }
             }
+            busy.end(t)
         }
+        prof.shared(busy)
         return out
     }
     let all = shrinker(Place { dh: 0, ..p }, pic.w, pic.h, r.ch)
     let top = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
     let sy = std.f64.abs(p.sy)
+    let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
+        let t = busy.begin()
         let k = all.clone()
         k.y0 = top + (i * lines).to_f64() * sy
         k.dh = to.len() / n
@@ -548,20 +569,26 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
             k.add(y, line)
         }
         to_bytes(k.out, mut to)
+        busy.end(t)
     }
+    prof.shared(busy)
     out
 }
 
 /// Turns bytes in the order of the grid into pixels in the order of the device. One channel stays alone in the low
 /// byte, or becomes a grey.
 @overflow(wrap)
-priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64, gray: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64, gray: bool, mut prof: Prof) -> Vec<u32> needs { std.tasks.Tasks } {
     let out: Vec<u32> = Vec.filled(c.len() / ch, 0)
     if out.len() == 0 { return out }
     let lines = if c.len() > HELP { CHUNK } else { out.len() / w }
+    let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut out, w * lines) { i, mut to =>
+        let t = busy.begin()
         for j in 0..to.len() / w { upright_row(c, p, i * lines + j, ch, gray, mut to[j * w..(j + 1) * w]) }
+        busy.end(t)
     }
+    prof.shared(busy)
     out
 }
 
@@ -618,13 +645,18 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
             r.ch = 1
         }
     }
-    let c = d.cells(s, o, mut rows, pic, r, p)
-    im.px = upright(c, p, im.w.to_u64(), r.ch, gray)
+    let prof = std.mem.replace(mut d.prof, Prof {})
+    let c = d.cells(mut prof, s, o, mut rows, pic, r, p)
+    im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof)
+    d.prof = prof
     let total = im.px.len()
     if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
         let a = if pic.alpha.len() > 0 && sm.k != STREAM {
             let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
-            d.veil_of(s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], p, m, im, vis)
+            let prof = std.mem.replace(mut d.prof, Prof {})
+            let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], p, m, im, vis)
+            d.prof = prof
+            k
         } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
         let mo = d.get(sm, "Matte")
         let matte = d.nums(mo)
@@ -690,17 +722,20 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
         if hard { t = 1.0 - t }
         lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
     }
-    d.veil_of(s, o, mut rows, pic, lut, p, m, im, vis)
+    let prof = std.mem.replace(mut d.prof, Prof {})
+    let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, p, m, im, vis)
+    d.prof = prof
+    k
 }
 
-fn Doc.veil_of(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let q = p
     if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
         q.sx = pic.w.to_f64() / p.dw.to_f64()
         q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
-    let c = d.cells(s, o, mut rows, pic, Reader { lut: lut.clone() }, q)
-    upright(c, q, im.w.to_u64(), 1, false)
+    let c = d.cells(mut prof, s, o, mut rows, pic, Reader { lut: lut.clone() }, q)
+    upright(c, q, im.w.to_u64(), 1, false, mut prof)
 }
 
 priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }

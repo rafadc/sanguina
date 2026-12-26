@@ -87,7 +87,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
         }
     }
     d.fonts = std.mem.take(mut g.fonts)
-    let px = g.s.paint(true)
+    let px = g.s.paint(true, mut d.prof)
     .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
 }
 

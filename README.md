@@ -37,6 +37,35 @@ On Linux it needs clang 19, a Vulkan driver, the development packages of Wayland
 HarfBuzz and Fontconfig, [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 in `/usr/local`, and a checkout
 of Blood at v0.0.23: Blood does not accept the assembly in its own `ui` package when it comes as a download.
 
+## Where the time goes
+
+`--profile FILE`, before everything else, writes how often a page goes through each part of the engine and how long it
+stays there. The command and the reader take it alike:
+
+    ./sanguina --profile times.txt FILE.pdf 1000 out 1 2 3
+    ./sanguina-reader --profile times.txt FILE.pdf       # written when the window closes
+
+The file is plain text. First comes what was asked for and how long it took: opening and each page, or in the reader
+each scroll, zoom and jump. Then a table of the parts in the order of the work, and the same table as a summary, the
+slowest first. The last line says how much of the time the named parts cover.
+
+              own      %       total     slowest     threads      passes  part
+           14.316   46.2      14.316      14.316      14.316           1  JPEG
+           12.981   41.9      12.981      12.981      12.981           1  output
+            3.055    9.8      17.371      17.371      15.393           1  pictures: samples to pixels
+            0.277    0.8       0.277       0.074       1.866          32  * compose: pictures, shadings
+
+- `own` is the column to look at: milliseconds in that part and in none of those that it calls. `total` counts them too.
+- `slowest` is the longest single pass.
+- `own`, `total` and `slowest` are time on the clock. `threads` adds up what every thread worked, so where it is much more
+  than `own`, the work was shared out. Parts with `*` run in the threads that paint, and split the time that the painting
+  took by the work of each. JPEG and JPEG 2000 are timed from outside: their `threads` is only the clock.
+- `output` is writing the image file, which the arena does not count in the time of a page.
+
+It holds names of parts, page numbers and times: nothing from the document, not even its name. If it cannot be
+written, the program says so and draws the page all the same. It replaces an earlier profile, but never a file of
+another kind. On or off, it makes no difference that can be told from the noise (under 1% on the pages it was tried on).
+
 ## Results
 
 ### macOS

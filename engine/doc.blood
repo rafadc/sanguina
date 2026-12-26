@@ -31,6 +31,8 @@ pub struct Doc {
     depth: u32 = 0
     /// Bytes of the file read as objects so far: hostile files make the same ones be read again and again.
     scanned: u64 = 0
+    /// Off unless `open_timed` is told otherwise.
+    pub prof: Prof = Prof {}
 }
 
 const MAX_OBJECTS: u64 = 12000000
@@ -86,14 +88,19 @@ fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
     if d.xref[num].kind == 255 { d.xref[num] = x }
 }
 
-pub fn Doc.open(file: [u8]) -> Doc {
+pub fn Doc.open(file: [u8]) -> Doc { Doc.open_timed(file, false) }
+
+pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc {
     let d = Doc { file, installed: file[0..0] }
+    if timed { d.prof = Prof.start() }
+    d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
     let _ok = d.open_crypt()
     if d.trailer.k == DICT && !d.repaired {
         let root = d.trail("Root")
         if d.get(root, "Pages").k != DICT { d.repair() }
     }
+    d.prof.leave()
     d
 }
 
@@ -269,7 +276,9 @@ pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
     if c.k != UNSET { return c }
     if d.depth > MAX_LOADS { return Obj {} }
     d.depth += 1
+    d.prof.enter(P_OBJECT)
     let o = d.load_new(num)
+    d.prof.leave()
     d.depth -= 1
     o
 }
@@ -327,6 +336,7 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
 
 /// Rebuilds the table by looking for `n g obj` in the whole file. The last definition of each object wins.
 pub fn Doc.repair(mut d: Doc) {
+    d.prof.enter(P_REPAIR)
     d.repaired = true
     d.xref.clear()
     d.cache.clear()
@@ -427,6 +437,7 @@ pub fn Doc.repair(mut d: Doc) {
             d.trailer = Obj { k: DICT, a: 1, b: at }
         }
     }
+    d.prof.leave()
 }
 
 // ---------------------------------------------------------------- streams
@@ -471,7 +482,9 @@ pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
     let e = d.st.streams[s.b]
     let c = d.st.crypt.streams
     let plain = !d.st.crypt.on || c == 0 || d.has(e.dict, "Type", "XRef") || d.has_crypt_filter(e.dict) || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
+    if !plain { d.prof.enter(P_CRYPT) }
     let raw = if plain { d.raw_stream(s).to_vec() } else { d.st.crypt.apply(c, d.raw_stream(s), e.num, e.gen) }
+    if !plain { d.prof.leave() }
     d.unfilter(e.dict, move raw)
 }
 
@@ -506,13 +519,17 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         if tag == 255 { return Decoded { data: [], bad: true } }
         if tag == 15 { continue }
         let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
+        d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
         let out: Vec<u8> = if tag == 10 { inflate_all(cur, limit) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else { run_length(cur, limit) }
+        d.prof.leave()
         d.inflated += out.len()
         if tag <= 11 && pm.k == DICT {
             let pr = d.get(pm, "Predictor").int()
             if pr > 1 {
                 let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
+                d.prof.enter(P_PREDICT)
                 out = q.undo(out)
+                d.prof.leave()
             }
         }
         cur = out
@@ -788,6 +805,7 @@ pub fn Doc.page_count(mut d: Doc) -> u64 {
 struct Rung { node: Obj, page: Page }
 
 fn Doc.walk_pages(mut d: Doc) {
+    d.prof.enter(P_TREE)
     d.pages.walked = true
     d.pages.list.clear()
     let root = d.trail("Root")
@@ -823,6 +841,7 @@ fn Doc.walk_pages(mut d: Doc) {
             if o.k == DICT && d.has(o, "Type", "Page") { d.pages.list.push(d.inherit(Page {}, o)) }
         }
     }
+    d.prof.leave()
 }
 
 /// Page `n`, from 0. In huge trees it goes down by /Count, without visiting the rest.

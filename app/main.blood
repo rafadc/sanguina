@@ -1,5 +1,5 @@
 /// The command that speaks the arena's adapter protocol:
-/// sanguina FILE.pdf SIDE PREFIX PAGE [PAGE...]
+/// sanguina [--profile FILE] FILE.pdf SIDE PREFIX PAGE [PAGE...]
 namespace sanguina
 
 const VERSION: str = "0.1.0"
@@ -25,18 +25,20 @@ fn unmap(move m: Result<std.ReadMap, std.sys.IoError>) needs { std.sys.Fs } {
     if move m is .Ok(x) { std.ReadMap.close(move x) ?? () }
 }
 
-fn run(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+/// `profile` is where to write the times of each part, or empty.
+fn run(a: Vec<str>, profile: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("{\"paso\":\"motor\",\"nombre\":\"sanguina\",\"version\":\"$VERSION\"}\n")?
     let side = std.num.parse_u64(a[1]) ?? 0
     let t = std.perf.now_ns()
     let m = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a[0]))?
     defer std.ReadMap.close(move m) ?? ()
-    let d = sg.Doc.open(m.view_of())
+    let d = sg.Doc.open_timed(m.view_of(), profile.len() > 0)
     let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     defer unmap(move extra)
     if extra is .Ok(x) { d.installed = x.view_of() }
     let n = d.page_count()
     let took = std.perf.now_ns() - t
+    d.prof.note("open: ${sg.ms(took)}")
     if n == 0 {
         std.sys.Stdio.write_out("{\"paso\":\"abrir\",\"error\":\"no pages\"}\n")?
         return 1
@@ -48,8 +50,11 @@ fn run(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
         let t0 = std.perf.now_ns()
         let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw(page - 1, side, t0 + LIMIT_NS) }
         let ns = std.perf.now_ns() - t0
+        d.prof.note("page $page: ${sg.ms(ns)}")
         if got is .Some(p) {
+            d.prof.enter(sg.P_OUT)
             write_ppm("${a[2]}_p$page.ppm", p)?
+            d.prof.leave()
             let extra = if p.partial { ",\"parcial\":true" } else { "" }
             std.sys.Stdio.write_out("{\"paso\":\"pagina\",\"n\":$page,\"s\":${secs(ns)},\"pt\":[${p.pw},${p.ph}],\"px\":[${p.w},${p.h}]$extra}\n")?
         } else {
@@ -57,17 +62,19 @@ fn run(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
             bad = 1
         }
     }
+    if profile.len() > 0 { d.prof.save(profile) }
     bad
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
+        let profile = sg.profile_flag(mut a)
         if a.len() < 4 {
-            std.sys.Stdio.eprintln("usage: sanguina FILE.pdf SIDE PREFIX PAGE [PAGE...]")
+            std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] FILE.pdf SIDE PREFIX PAGE [PAGE...]")
             return 2
         }
-        try { run(a)? } catch { std.sys.IoError { .. } => {
+        try { run(a, profile)? } catch { std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("cannot read or write a file")
             1
         } }
