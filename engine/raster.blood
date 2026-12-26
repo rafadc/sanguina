@@ -235,6 +235,43 @@ priv fn Acc.line(mut a: Acc, x0: f32, y0: f32, x1: f32, y1: f32, k: f32, dir: f3
     }
 }
 
+@inline(always)
+priv fn shade_of(sum: f32, eo: bool) -> u8 {
+    let v = std.f32.abs(sum)
+    if eo {
+        v = v - 2.0 * std.f32.floor(v * 0.5)
+        if v > 1.0 { v = 2.0 - v }
+    } else if v > 1.0 { v = 1.0 }
+    (v * 255.0 + 0.5).to_u8()
+}
+
+/// Running sums of signed areas as coverage, clearing them.
+priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool) {
+    let sum: f32 = 0.0
+    let n = std.num.min<u64>(line.len(), dst.len())
+    let x: u64 = 0
+    while x < n {
+        // most rows are long runs without a side
+        if x + 16 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).all() {
+            let v = shade_of(sum, eo)
+            std.simd.u8x16.store(std.simd.u8x16.splat(v), mut dst, x)
+            x += 16
+            while x + 32 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 16) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 24) == std.simd.f32x8.splat(0.0)).all() {
+                std.simd.u8x32.store(std.simd.u8x32.splat(v), mut dst, x)
+                x += 32
+            }
+            continue
+        }
+        let k = std.num.min<u64>(x + 8, n)
+        while x < k {
+            sum += line[x]
+            line[x] = 0.0
+            dst[x] = shade_of(sum, eo)
+            x += 1
+        }
+    }
+}
+
 /// Coverage of row `y` (from the top of the rectangle) into `out`, one byte per pixel. Returns the range that may
 /// be other than zero, and clears the row.
 pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
@@ -247,25 +284,7 @@ pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
     let from = lo.to_u64()
     let to = std.num.min<i32>(a.hi[y], w).to_u64()
     let base = y * a.stride.to_u64()
-    let sum: f32 = 0.0
-    if eo {
-        for x in from..to {
-            sum += a.cells[base + x]
-            a.cells[base + x] = 0.0
-            let v = std.f32.abs(sum)
-            v = v - 2.0 * std.f32.floor(v * 0.5)
-            if v > 1.0 { v = 2.0 - v }
-            out[x] = (v * 255.0 + 0.5).to_u8()
-        }
-    } else {
-        for x in from..to {
-            sum += a.cells[base + x]
-            a.cells[base + x] = 0.0
-            let v = std.f32.abs(sum)
-            if v > 1.0 { v = 1.0 }
-            out[x] = (v * 255.0 + 0.5).to_u8()
-        }
-    }
+    if to > from { add_up(mut a.cells.slice_mut(base + from, base + to), mut out[from..to], eo) }
     let end = a.stride.to_u64()
     let x = to
     while x < end && x <= a.hi[y].to_u64() {

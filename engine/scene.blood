@@ -44,8 +44,11 @@ pub struct Clip {
     /// All the rectangles of the chain, with their fractions, and the whole pixels it can touch.
     pub box: [f32; 4] = [-1e9, -1e9, 1e9, 1e9]
     pub r: Rect = Rect {}
-    /// Last op that needs it.
+    /// Last op that needs it, itself or through others that hang from it.
     pub last: u32 = 0
+    /// Last op that uses it directly, and how many other masks start from its own.
+    pub used: u32 = 0
+    pub kids: u32 = 0
 }
 
 /// A soft mask is a run of ops that the page itself skips.
@@ -108,12 +111,18 @@ pub fn Scene.finish(mut s: Scene) {
     for i in 0..s.ops.len() {
         let c = s.ops[i].clip.to_u64()
         s.clips[c].last = std.num.max<u32>(s.clips[c].last, i.to_u32())
+        let m = s.clips[c].mask.to_u64()
+        s.clips[m].used = std.num.max<u32>(s.clips[m].used, i.to_u32())
     }
     let i = s.clips.len()
     while i > 1 {
         i -= 1
         let c = s.clips[i]
         let p = c.parent.to_u64()
+        if c.mask.to_u64() == i {
+            let up = s.clips[p].mask.to_u64()
+            s.clips[up].kids += 1
+        }
         s.clips[p].last = std.num.max<u32>(s.clips[p].last, c.last)
         if c.mask != 0 && c.mask.to_u64() != i {
             let m = c.mask.to_u64()
@@ -240,6 +249,16 @@ fn Band.clip_mask(mut b: Band, s: Scene, clip: u32, op: u32) -> Option<u64> {
         if from is .Some(_) { break }
     }
     let size = b.w * (b.y1 - b.y0).to_u64()
+    if from is .Some(j) {
+        let up = s.clips[b.masks[j].node.to_u64()]
+        if todo.len() == 1 && up.kids == 1 && up.used < op {
+            // nobody else wants the mask it starts from
+            let m = std.mem.take(mut b.masks[j].m)
+            b.apply_clip(s, node, mut m)
+            b.masks[j] = Mask { node, m }
+            return .Some(j)
+        }
+    }
     let m = b.spare.try_pop() ?? Vec.filled(size, 0)
     if from is .Some(j) { m.copy_from_slice(0, b.masks[j].m, 0, size) } else { fill(mut m.slice_mut(0, size), 255) }
     while todo.try_pop() is .Some(k) {
@@ -272,9 +291,16 @@ fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
         let (lo, hi) = b.acc.row(y, c.eo, mut b.cov)
         let line = m.slice_mut(at, at + n)
         for x in 0..lo { line[x] = 0 }
-        for x in lo..hi { line[x] = mul255(line[x], b.cov[x]) }
+        if hi > lo { mul_row(mut line[lo..hi], b.cov.view_of()[lo..hi]) }
         for x in hi..n { line[x] = 0 }
     }
+}
+
+/// Multiplies a row of coverages by another.
+@overflow(wrap)
+priv fn mul_row(mut a: [u8], b: [u8]) {
+    // the length that both are known to have lets the compiler drop its checks and use vectors
+    for i in 0..std.num.min<u64>(a.len(), b.len()) { a[i] = mul255(a[i], b[i]) }
 }
 
 @inline(always)
@@ -325,8 +351,7 @@ fn Band.clip_row(mut b: Band, s: Scene, clip: u32, mask: Option<u64>, y: i32, x0
     if mask is .Some(i) {
         let at = (y - b.y0).to_u64() * b.w
         let line = b.masks[i].m[at + x0..at + x1]
-        let cov = b.cov.slice_mut(x0, x1)
-        for x in 0..line.len() { cov[x] = mul255(cov[x], line[x]) }
+        mul_row(mut b.cov.slice_mut(x0, x1), line)
     }
 }
 
@@ -392,16 +417,14 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
     let cov = b.cov.view_of()[x0..x1]
     let c = mul8(color, alpha)
     if alpha == 255 {
-        for i in 0..dst.len() {
-            let k = cov[i].to_u32()
-            if k == 255 { dst[i] = c } else if k != 0 {
-                let q = mul8(c, k)
-                dst[i] = q + mul8(dst[i], 255 - (q >> 24))
-            }
+        for i in 0..std.num.min<u64>(dst.len(), cov.len()) {
+            // the same for 0 and for 255
+            let q = mul8(c, cov[i].to_u32())
+            dst[i] = q + mul8(dst[i], 255 - (q >> 24))
         }
         return
     }
-    for i in 0..dst.len() {
+    for i in 0..std.num.min<u64>(dst.len(), cov.len()) {
         let q = mul8(c, cov[i].to_u32())
         dst[i] = q + mul8(dst[i], 255 - (q >> 24))
     }
@@ -429,18 +452,19 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
         }
         return
     }
-    let dst = b.layers[top].px.slice_mut(at, at + b.w)
+    let dst = b.layers[top].px.slice_mut(at + x0, at + x1)
+    let cov = b.cov.view_of()[x0..x1]
+    let from = src[x0..x1]
+    let n = std.num.min<u64>(dst.len(), std.num.min<u64>(cov.len(), from.len()))
     if replace {
-        for x in x0..x1 {
-            let c = b.cov[x].to_u32()
-            dst[x] = mul8(mul8(src[x], alpha), c) + mul8(dst[x], 255 - c)
+        for x in 0..n {
+            let c = cov[x].to_u32()
+            dst[x] = mul8(mul8(from[x], alpha), c) + mul8(dst[x], 255 - c)
         }
         return
     }
-    for x in x0..x1 {
-        let k = b.cov[x].to_u32()
-        if alpha != 255 { k = mul255(b.cov[x], alpha.to_u8()).to_u32() }
-        let p = mul8(src[x], k)
+    for x in 0..n {
+        let p = mul8(from[x], mul255(cov[x], alpha.to_u8()).to_u32())
         dst[x] = p + mul8(dst[x], 255 - (p >> 24))
     }
 }
