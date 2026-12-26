@@ -7,6 +7,10 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.3 (2026-12-26)
+
 Faster where it was slowest, with the same pixels, and a reader whose window goes on while a page is drawn.
 
 - Contents of many megabytes are inflated, run and sorted by many threads: the arena's giant page takes 1.0 to 1.1 s
@@ -15,8 +19,8 @@ Faster where it was slowest, with the same pixels, and a reader whose window goe
   another thread: the pages that opened slowest take a third of the time.
 - The reader draws its pages in another thread. Until one is ready it shows the page as it was, enlarged or shrunk, and it
   drops the drawings that are no longer needed.
-- Two kinds of broken picture stopped the engine, also in 0.1.2: a JPEG 2000 that never says how it is coded, and a mask
-  of 9 to 15 bits. They no longer do.
+- Two crashes of 0.1.2 are fixed. Two kinds of broken picture stopped the engine: a JPEG 2000 that never says how it is
+  coded, and a mask of 9 to 15 bits.
 
 The longest time that the window did not answer, in ms, in three runs of the same scrolls and zooms on macOS:
 
@@ -29,7 +33,8 @@ The longest time that the window did not answer, in ms, in three runs of the sam
 What is left in babel is the window waiting for a core while the drawing uses them all. It was measured with the window in
 the background, where macOS gives it no preference.
 
-Against 0.1.2. Measured at fc1cf65; the engine has not changed since.
+Against 0.1.2. Measured at fc1cf65; only texts, results, a test of the reader and the number of the version changed
+after it.
 
 <!-- figures fc1cf65 df40c3a 2026-12-26 -->
 | Suite | 525608750 | 929882226 | 840069937 |
