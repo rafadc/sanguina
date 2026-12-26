@@ -60,6 +60,7 @@ slowest first. The last line says how much of the time the named parts cover.
 - `own`, `total` and `slowest` are time on the clock. `threads` adds up what every thread worked, so where it is much more
   than `own`, the work was shared out. Parts with `*` run in the threads that paint, and split the time that the painting
   took by the work of each. JPEG and JPEG 2000 are timed from outside: their `threads` is only the clock.
+  In a huge picture `inflate` is only the wait for the thread that unpacks.
 - `output` is writing the image file, which the arena does not count in the time of a page.
 
 It holds names of parts, page numbers and times: nothing from the document, not even its name. If it cannot be
@@ -75,53 +76,48 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
-| Suite | 525608750 | 937086821 | 431776664 | 408063003 | 425381208 |
-|---|---|---|---|---|---|
-| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 |
-| Conformance | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 |
-| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 | 16 / 16 | 16 / 16 |
-| Stability, hostile files | 127 / 127 | 127 / 127 | 127 / 127 | 127 / 127 | 127 / 127 |
-| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
-| Fidelity | 0.937 | 0.945 | 0.939 | 0.939 | 0.936 |
-| Interactivity | 0.889 | 0.890 | 0.890 | 0.889 | 0.889 |
-| **Overall, as the arena computes it** | **0.965** | **0.966** | **0.965** | **0.965** | **0.964** |
+| Suite | 525608750 | 728853170 | 346899775 |
+|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 |
+| Conformance | 99 / 99 | 99 / 99 | 99 / 99 |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 |
+| Stability, hostile files | 142 / 142 | 142 / 142 | 142 / 142 |
+| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
+| Fidelity | 0.937 | 0.942 | 0.938 |
+| Interactivity | 0.902 | 0.901 | 0.901 |
+| **Overall, as the arena computes it** | **0.966** | **0.966** | **0.965** |
+| The same, before the speed work (d3d819c) | 0.961 | 0.962 | 0.961 |
 
-The first seed is the published one. Each of the others was drawn at random and was new the first time it was run,
-before the fixes that its results led to:
+The first seed is the published one. The other two were drawn at random for this measurement, and this is the first time
+that they were run. Both engines were measured the same day, one after the other. The hostile file that the older one
+failed on every seed, `diccionario_hondo` (dictionaries that never close, one inside another), had been seen and fixed
+before this run. With an earlier version of the arena, the first run of one of five seeds had a monster, helipuerto, that
+went over the 8 GB; since then pages are painted in batches.
 
-| First run of a seed | Monsters | pdf.js | Internet | Overall |
-|---|---|---|---|---|
-| 525608750 | 16 / 16 | 803 / 808 | 2424 / 2436 | 0.958 |
-| 937086821 | 16 / 16 | 803 / 808 | 2424 / 2436 | 0.960 |
-| 431776664, after the fixes of fonts and shadings | **15 / 16** | 805 / 808 | 2434 / 2436 | 0.938 |
-| 408063003, after painting in batches | 16 / 16 | 805 / 808 | 2434 / 2436 | 0.964 |
-| 425381208, with the engine as it is now | 16 / 16 | 805 / 808 | 2434 / 2436 | 0.964 |
+The real pages do not depend on the seed: **779 / 792** of pdf.js and **2431 / 2433** of the internet, of those on which
+three of the four judges agree here, the same with both engines. The arena's published lists have other totals: they come
+from other versions of PDFKit and Poppler, and cannot be used without the drawings of its judges, which are not published.
+The arena no longer accepts a blank page where the judges draw something, and that is most of what fails:
 
-The other suites were complete in all of them. The monster that failed, helipuerto, went over the 8 GB. Another test of
-this project was using one core during the first run of 408063003; its final run was alone.
-
-The real pages do not depend on the seed: **805 / 808** of pdf.js and **2434 / 2436** of the internet, of those on which
-three of the four judges agree here. The arena's published lists have 813 and 2432: they come from other versions of
-PDFKit and Poppler, and cannot be used without the drawings of its judges, which are not published. The five pages that
-fail:
-
+- Blank, for text in a font that the file does not carry, with a Chinese or Japanese encoding: `noembed-eucjp`,
+  `noembed-sjis`, `noembed-identity-2`, `issue2128r`, `issue3521`, `issue11555`, and page 2 of 4106747. These pages say
+  that they are partial.
+- Blank, cause not known yet: `issue20453` and `pr6531_2` say that they are partial. `issue19532` and `issue8586` do not,
+  and they should; both have a font whose encoding carries an empty list of differences.
 - `issue4934`, `bug1050040`, `issue10542_reduced` and 1861254 ask for Impact, Times New Roman, Helvetica and Arial
   Narrow without carrying them, or with a broken copy. The judges take those of macOS and the engine draws with its own
   free ones, which are not the same.
-- 4106747 has Japanese text by number in Adobe's collection, without the font or a table to Unicode. It stays blank, and
-  the page says it is partial.
 
-Memory: the arena notes up to 4.8 GB (helipuerto, the seed changes it) and 3.5 GB in the hostile files. It counts
-resident memory, and macOS compresses part of it when it is short; the most that one process really had was 4.7 GiB. The
-slowest monster is gigapixel, 20 s; the others take less than 10.
+Memory: the arena notes up to 4.3 GB (helipuerto, the seed changes it) and 3.5 GB in the hostile files. It counts
+resident memory, and macOS compresses part of it when it is short. The slowest monster is gigapixel, 13 to 15 s (20 to
+21 before the speed work); the others take less than 10.
 
 What these numbers do not say:
 
 - Three quarters of interactivity compare with the judges on pages of the internet, and here the judges were timed on this
   same MacBook. The Linux numbers below compare with the arena's published times. The other quarter uses fixed times.
 - An M4 is faster than the arena's M1 Pro: these times cannot be put next to the published ones.
-- Its owner was using the computer. In the final runs the other programs took about half a core on average, and never
-  more than two.
+- Its owner was using the computer.
 
 ### Linux
 
@@ -156,10 +152,10 @@ What these numbers do not say:
 ## Reproduce
 
 Nothing in the arena was changed: its scripts run as they are, from a checkout of
-[pdf-arena](https://github.com/devruso-php-caca/pdf-arena) at 2e92a6a, inside a container with a hard limit of 12 GB
-(`docker run --memory 12g --memory-swap 12g --cpu-shares 128 --shm-size 1g`, Debian trixie with clang, cmake, Python 3
-with numpy, Pillow and fontTools, Poppler and Node). Some scripts describe the machine with macOS's `sysctl`; on Linux put
-one in the PATH that answers `hw.memsize` and `hw.ncpu`.
+[pdf-arena](https://github.com/devruso-php-caca/pdf-arena) at 92f3a3e (2e92a6a for the Linux results), inside a
+container with a hard limit of 12 GB (`docker run --memory 12g --memory-swap 12g --cpu-shares 128 --shm-size 1g`, Debian
+trixie with clang, cmake, Python 3 with numpy, Pillow and fontTools, Poppler and Node). Some scripts describe the
+machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.memsize` and `hw.ncpu`.
 
     S=525608750
     python3 generar.py todos --semilla $S
