@@ -1101,7 +1101,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             w = q.width[code.to_u64()].to_f64()
             if w < 0.0 { w = g.own_width(mut d, mut q, gid) }
         }
-        if missing && seen && mode != 3 { g.partial = true }
+        // a font of the file that lacks the letter shows its own mark for that, and then nothing is left undrawn
+        if missing && seen && mode != 3 && !g.partial { g.partial = q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0 }
         let place = pos
         let vx: f64 = 0.0
         let vy: f64 = 0.0

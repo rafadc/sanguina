@@ -272,6 +272,23 @@ test "without widths, letters go on by those of their font, ours or the system's
     }
 }
 
+test "a font of the file that lacks a letter shows its own mark for that; without one, the page is partial" {
+    let marked = "000100000004000000000000676c7966000000000000004c0000002068656164000000000000006c000000366c6f636100000000000000a2000000086d61787000000000000000aa0000002000010000000003e803e800020000010101000003e8fe0c0000000003e80000000001000000000000000000005f0f3cf5000003e8000000000000000000000000000000000000000003e803e80000000800020001000000000000000000200001000000010003000100000000000100000000000000000000000000000000"
+    let empty = "000100000004000000000000676c7966000000000000004c00000004686561640000000000000050000000366c6f63610000000000000086000000086d617870000000000000008e00000020000000000001000000000000000000005f0f3cf5000003e8000000000000000000000000000000000000000003e803e80000000800020001000000000000000000000001000000010003000100000000000100000000000000000000000000000000"
+    for t in [(marked, false), (empty, true)] {
+        let file = page_of("/Font<</F<</Type/Font/Subtype/TrueType/BaseFont/X/Encoding/WinAnsiEncoding/FirstChar 65/LastChar 65/Widths[1000]/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>>>>>", "BT /F 80 Tf 10 10 Td (A) Tj ET", "5 0 obj<</Filter/ASCIIHexDecode/Length ${t.0.len}>>stream\n${t.0}\nendstream endobj\n")
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+            assert got is .Some(_)
+            if got is .Some(p) {
+                assert p.partial == t.1
+                assert (p.px[60 / BAND][60 % BAND * 100 + 50] & 255 == 0) == !t.1
+            }
+        }
+    }
+}
+
 test "a page painted in batches is the same page" {
     // a clip that is not a rectangle, transparency and blending, across the batches
     let page = "q 5 5 m 95 10 l 50 95 l h W n 1 0 0 rg 0 0 60 60 re f /G gs 0 1 0 rg 30 20 60 60 re f 0 0 1 rg 20 30 50 9 re f Q 0 1 1 rg 0 40 100 20 re f 1 1 0 RG 3 w 0 0 m 100 90 l S"
