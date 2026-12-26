@@ -146,6 +146,14 @@ fn Prof.shared(mut p: Prof, b: Busy) {
     p.stack[n - 1].waited += std.perf.now_ns() - b.from
 }
 
+/// Another thread worked for the part that is open, which only waited for it.
+fn Prof.helped(mut p: Prof, b: Busy) {
+    let n = p.stack.len()
+    if !b.on || n == 0 { return }
+    p.stack[n - 1].task += b.ns.load(.Relaxed)
+    p.stack[n - 1].waited += std.perf.now_ns() - p.stack[n - 1].from
+}
+
 /// The time, if anybody wants it.
 @inline
 pub fn Prof.clock(p: Prof) -> u64 { if p.on { std.perf.now_ns() } else { 0 } }

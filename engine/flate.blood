@@ -34,6 +34,26 @@ pub struct Inflate {
     dist: Vec<u32> = []
 }
 
+/// Gives all that is out in `ready` and goes on in what `ready` was, with what comes after `taken` and the window before
+/// it. Says where in the new buffer `taken` is.
+pub fn Inflate.hand_over(mut z: Inflate, taken: u64, mut ready: Vec<u8>) -> u64 {
+    let keep = if taken > 32768 { std.num.min<u64>(taken, z.n) - 32768 } else { 0 }
+    if ready.len() < z.n - keep { ready.resize_u8(z.n - keep, 0) }
+    ready.copy_from_slice(0, z.buf, keep, z.n - keep)
+    std.mem.swap(mut z.buf, mut ready)
+    z.n -= keep
+    taken - keep
+}
+
+/// An `Inflate` without its input, which can go to another thread.
+struct Paused { at: u64, bits: u64, nbits: u64, buf: Vec<u8>, n: u64, done: bool, bad: bool, last: bool, mode: u8, stored: u64, lit: Vec<u32>, dist: Vec<u32> }
+fn Inflate.pause(mut z: Inflate) -> Paused {
+    Paused { at: z.at, bits: z.bits, nbits: z.nbits, buf: std.mem.take(mut z.buf), n: z.n, done: z.done, bad: z.bad, last: z.last, mode: z.mode, stored: z.stored, lit: std.mem.take(mut z.lit), dist: std.mem.take(mut z.dist) }
+}
+fn Paused.go_on(mut p: Paused, src: [u8]) -> Inflate {
+    Inflate { src, at: p.at, bits: p.bits, nbits: p.nbits, buf: std.mem.take(mut p.buf), n: p.n, done: p.done, bad: p.bad, last: p.last, mode: p.mode, stored: p.stored, lit: std.mem.take(mut p.lit), dist: std.mem.take(mut p.dist) }
+}
+
 /// Skips the zlib header if there is one.
 pub fn Inflate.zlib(src: [u8]) -> Inflate {
     let i = Inflate { src }
@@ -385,4 +405,33 @@ pub fn inflate_all(src: [u8], limit: u64) -> Vec<u8> {
     let out = z.buf
     out.truncate(n)
     out
+}
+
+test "a stream handed over piece by piece is the same" {
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for i in 0..300000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        // some of it new, some of it from as far back as the window goes
+        plain.push(if i > 32768 && i / 700 % 3 != 0 { plain[i - 32768] } else { (v >> 24).to_u8() })
+    }
+    let packed = std.compress.gzip.compress(plain)
+    // past the header of gzip
+    let src = packed[10..packed.len()]
+    let z = Inflate { src }
+    let ready: Vec<u8> = []
+    let got: Vec<u8> = []
+    let at: u64 = 0
+    z.fill(1000)
+    while z.n > at {
+        let from = at
+        // nine tenths of what there is, or all at the end
+        let to = if z.done { z.n } else { at + (z.n - at) * 9 / 10 }
+        at = z.hand_over(to, mut ready)
+        got.push_bytes(ready[from..to])
+        let p = z.pause()
+        z = p.go_on(src)
+        z.fill(at + 40000)
+    }
+    assert got == plain
 }
