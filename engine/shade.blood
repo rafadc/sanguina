@@ -172,6 +172,47 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
 }
 
 /// The colour of shading functions at one input.
+/// The colours of a shading along its parameter.
+priv fn Scene.ramp(s: Scene, p: Paint) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(LUT, 0)
+    let k = (p.t1 - p.t0) / (LUT - 1).to_f64()
+    let last = s.shade_color(p.fun, p.space, [p.t0])
+    out[0] = last
+    let a: u64 = 0
+    while a + 1 < LUT {
+        let b = std.num.min<u64>(a + 16, LUT - 1)
+        let next = s.shade_color(p.fun, p.space, [p.t0 + k * b.to_f64()])
+        let mid = (a + b) / 2
+        let real = s.shade_color(p.fun, p.space, [p.t0 + k * mid.to_f64()])
+        // where the middle is on the line between the ends, so is the rest
+        let straight = close(real, between(last, next, mid - a, b - a))
+        for i in a + 1..b { out[i] = if straight { between(last, next, i - a, b - a) } else { s.shade_color(p.fun, p.space, [p.t0 + k * i.to_f64()]) } }
+        out[b] = next
+        last = next
+        a = b
+    }
+    out
+}
+
+priv fn between(a: u32, b: u32, i: u64, n: u64) -> u32 {
+    let out: u32 = 0
+    for c in 0..4 {
+        let x = ((a >> (c * 8).to_u32()) & 255).to_u64()
+        let y = ((b >> (c * 8).to_u32()) & 255).to_u64()
+        out |= ((x * (n - i) + y * i + n / 2) / n).to_u32() << (c * 8).to_u32()
+    }
+    out
+}
+
+priv fn close(a: u32, b: u32) -> bool {
+    for c in 0u32..4 {
+        let x = (a >> (c * 8)) & 255
+        let y = (b >> (c * 8)) & 255
+        if x > y + 1 || y > x + 1 { return false }
+    }
+    true
+}
+
 pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u32 {
     let c: [f64; 32] = [0.0; 32]
     if fun.len() == 1 { eval(s.fns, fun[0], input, mut c) } else {
@@ -247,7 +288,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
             p.e0 = d.at(e, 0).truth()
             p.e1 = d.at(e, 1).truth()
         }
-        for i in 0..LUT { p.lut.push(s.shade_color(p.fun, space, [p.t0 + (p.t1 - p.t0) * i.to_f64() / (LUT - 1).to_f64()])) }
+        p.lut = s.ramp(p)
         s.paints.push(p)
         return .Some((s.paints.len() - 1).to_u32())
     }
@@ -422,7 +463,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     if kind != 5 && (bf < 1 || bf > 8) { return .None }
     let data = d.decode(sh).data
     let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
-    if p.fun.len() > 0 { for i in 0..LUT { q.lut.push(s.shade_color(p.fun, p.space, [p.t0 + (p.t1 - p.t0) * i.to_f64() / (LUT - 1).to_f64()])) } }
+    if p.fun.len() > 0 { q.lut = s.ramp(p) }
     let b = Bits { s: data.view_of() }
     let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func: p.fun.len() > 0, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space }
     if kind == 4 {

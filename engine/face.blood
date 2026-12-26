@@ -1033,6 +1033,9 @@ fn Face.t1_private(mut f: Face, s: [u8]) {
     if su < n {
         let p = su + 6
         let end = if cs > su { cs } else { n }
+        // a second array is the same one for other resolutions
+        let again = std.bytes.find(s, p, end, b"/Subrs")
+        if again < end { end = again }
         while p < end {
             p = std.bytes.find(s, p, end, b"dup")
             if p >= end { break }
