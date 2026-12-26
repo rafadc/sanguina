@@ -9,7 +9,7 @@ const MAX_SIDE: f64 = 6000.0
 const KEEP: u64 = 80000000
 /// A page may take this long. Nobody waits for it: the window goes on.
 const LIMIT_NS: u64 = 60000000000
-/// The window waits this long for its pages before it shows what it has: most of them need no more.
+/// The window waits this long for pages of which it has nothing to show: most of them need no more.
 const WAIT_NS: u64 = 16000000
 const MACOS: u8 = 1
 const DESK: u32 = 0xff5c5652
@@ -314,13 +314,22 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>
     }
     a.gather(done, 0)
     a.waiting.clear()
+    let blank = false
     for (n, side, _) in seen {
         let there = false
-        for l in a.leaves { if l.n == n && l.side == side { there = true } }
+        let some = false
+        for i in 0..a.leaves.len() {
+            if a.leaves[i].n == n {
+                some = true
+                if a.leaves[i].side == side { there = true }
+            }
+        }
         if !there { a.waiting.push((n, side)) }
+        if !some { blank = true }
     }
     let _ = asks.try_send(a.waiting.clone())
-    a.gather(done, std.perf.now_ns() + WAIT_NS)
+    // with another size of it to show, waiting only gives the drawing time to take all the cores
+    a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
     let partial = false
     let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
