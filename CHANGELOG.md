@@ -7,11 +7,38 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-- A long stream is always inflated by all the threads that can: one of them could take a few bytes in the middle for the end
-  of the stream, and then a single thread did it all again. It only shows in some files with a very long content: of ten of the
-  arena's giant pages, in one.
+Nothing yet.
+
+## 0.1.5 (2026-12-26)
+
+Some files with a very long content are drawn sooner, and two kinds of broken file no longer stop the program.
+
+- A long stream is always inflated by all the threads that can. One of them could take a few bytes in the middle for the end
+  of the stream, and then a single thread did it all again. It only shows in some files: of eleven of the arena's giant pages,
+  in two, 847234910 (1.6 → 1.1 s, and 3.1 → 2.2 GB) and 759911325 (1.7 → 1.1 s). The others gain up to 0.1 s, and the
+  rest of the files take the same.
 - A picture squeezed to almost nothing, or a CFF font with absurd offsets or subroutine numbers, no longer stops the program.
   0.1.4 stops on such a file.
+
+The drawings are the same: 4178 pages and the 51 of the monsters, to the last bit.
+
+Against 0.1.4. Measured at 2bf7d27; only texts, results and the number of the version changed after it.
+
+<!-- figures 2bf7d27 4fb334c 2026-12-26 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.974 | 0.972 | 0.972 |
+| Interactivity | 0.958 → 0.956 | 0.957 → 0.956 | 0.958 → 0.956 |
+| **Overall, as the arena computes it** | 0.986 | 0.986 → 0.985 | 0.986 → 0.985 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+The score does not gain anything on these seeds. What interactivity loses is the clock: with both engines by turns on the same
+120 pages, eight times, the difference is 0.1%, more in opening and less in zoom.
+
+On a seed that no engine had seen before, 759911325, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.977,
+interactivity 0.962, overall 0.988.
 
 ## 0.1.4 (2026-12-26)
 
