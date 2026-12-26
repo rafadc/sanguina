@@ -1,0 +1,6 @@
+/sanguina
+/sanguina-reader
+/.blood/
+*.ppm
+*.pdf
+__pycache__/

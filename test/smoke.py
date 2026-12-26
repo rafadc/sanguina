@@ -1,0 +1,30 @@
+"""Builds a one-page PDF, draws it with the command and looks at the pixels."""
+import json, os, subprocess, sys, tempfile
+
+body = b"1 0 0 rg 0 0 100 50 re f 0 0 1 rg 0 50 50 50 re f"
+objs = [
+    b"<</Type/Catalog/Pages 2 0 R>>",
+    b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R>>",
+    b"<</Length %d>>stream\n%s\nendstream" % (len(body), body),
+]
+pdf, at = b"%PDF-1.4\n", []
+for i, o in enumerate(objs):
+    at.append(len(pdf))
+    pdf += b"%d 0 obj\n%s\nendobj\n" % (i + 1, o)
+xref = len(pdf)
+pdf += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+pdf += b"trailer<</Size 5/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % xref
+
+with tempfile.TemporaryDirectory() as d:
+    # the second file has lost its cross-reference table
+    for name, data in (("good", pdf), ("cut", pdf[:xref])):
+        src = os.path.join(d, name + ".pdf")
+        open(src, "wb").write(data)
+        out = subprocess.run([sys.argv[1], src, "200", os.path.join(d, name), "1"], capture_output=True, timeout=30, check=True)
+        steps = [json.loads(l) for l in out.stdout.splitlines()]
+        assert steps[-1]["px"] == [200, 200], steps
+        px = open(os.path.join(d, name + "_p1.ppm"), "rb").read()[-200 * 200 * 3:]
+        look = lambda x, y: tuple(px[(y * 200 + x) * 3:][:3])
+        assert (look(50, 50), look(150, 50), look(100, 150)) == ((0, 0, 255), (255, 255, 255), (255, 0, 0))
+print("ok")

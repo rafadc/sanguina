@@ -1,0 +1,42 @@
+# Working on sanguina
+
+A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent skill
+(in github.com/anomalyco/blood): read it before writing any.
+
+    blood build sanguina.main -o sanguina      # the command the arena drives
+    blood test                                 # unit tests, next to the code they test
+    python3 test/smoke.py ./sanguina           # draws a page and looks at it
+
+Needs clang 16 or newer.
+
+## Layout
+
+- `app/main.blood`: the arena's adapter protocol. `engine/`: everything else, namespace `sg`.
+- `obj` lexer and values; `doc` cross-references, repair, object cache; `crypt`, `flate` and the image
+  codecs (`jpeg`, `jpx`, `jbig2`, `ccitt`, `mq`); `page` page tree and `Doc.draw`.
+- `interp` runs a content stream (one thread) and writes a `Scene`: flat lists of edges, clips, paints
+  and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
+  flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face`.
+- `font_data.blood` is generated data (stand-in fonts, glyph names). Don't edit it by hand.
+
+## Rules
+
+- A PDF is hostile input. Every count, length, index, recursion and allocation that comes from a file
+  needs a bound. Nothing may trap, hang or grow without limit.
+- A page that is not wholly drawn must say so (`partial`).
+- Never recognise a file, a name, a seed or a generator. A fast path checks its own conditions and
+  falls back to the slow one.
+- Never copy or translate code from another reader (MuPDF is AGPL). Read them for ideas only.
+- Third-party data needs a compatible licence and its notice in `THIRD-PARTY-NOTICES.md`.
+- Simple code, few files, one check for each piece that is not trivial.
+- Everything in English. No PDFs in the repo.
+
+## Traps of the compiler
+
+- `(if c { a.x } else { a.y })[i]` copies the whole vector. Index inside each branch.
+- Only reachable code is checked, and errors come in phases: build again after fixing.
+- A function that ends in a parallel loop needs `needs { std.tasks.Tasks }`, and so do its callers.
+
+## Measuring
+
+See "Reproduce" in the README. Update its table whenever you run a whole suite.
