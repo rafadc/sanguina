@@ -7,6 +7,10 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.2 (2026-12-26)
+
 Pages closer to the exact drawing, where many sides meet in a pixel.
 
 - Where more sides pass than there are pixels, coverage is worked out on a grid two or four times finer. Ordinary pages
@@ -18,7 +22,7 @@ Pages closer to the exact drawing, where many sides meet in a pixel.
 Known cost: crowded pages take longer, also when zooming in the reader. The worst of the arena's, cebolla, takes about 1 s
 more.
 
-Against 0.1.1.
+Against 0.1.1. Measured at 9ee1367; only texts, results and the number of the version changed after it.
 
 <!-- figures 9ee1367 fd46941 2026-12-26 -->
 | Suite | 525608750 | 929882226 | 840069937 |
@@ -29,6 +33,9 @@ Against 0.1.1.
 | **Overall, as the arena computes it** | 0.972 → 0.979 | 0.972 → 0.977 | 0.972 → 0.978 |
 
 Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 716626589, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.966,
+interactivity 0.928, overall 0.979.
 
 ## 0.1.1 (2026-12-26)
 

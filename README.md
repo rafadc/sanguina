@@ -78,23 +78,24 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
-| Suite | 525608750 | 929882226 | 840069937 |
-|---|---|---|---|
-| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 |
-| Conformance | 99 / 99 | 99 / 99 | 99 / 99 |
-| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 |
-| Stability, hostile files | 142 / 142 | 142 / 142 | 142 / 142 |
-| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
-| Real pages, pdf.js | 791 / 792 | the same | the same |
-| Real pages, internet | 2433 / 2433 | the same | the same |
-| Fidelity | 0.968 | 0.961 | 0.962 |
-| Interactivity | 0.928 | 0.926 | 0.927 |
-| **Overall, as the arena computes it** | **0.979** | **0.977** | **0.978** |
-| The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 |
-| The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 |
+| Suite | 525608750 | 929882226 | 840069937 | 716626589 |
+|---|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 |
+| Conformance | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 | 16 / 16 |
+| Stability, hostile files | 142 / 142 | 142 / 142 | 142 / 142 | 142 / 142 |
+| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
+| Real pages, pdf.js | 791 / 792 | the same | the same | the same |
+| Real pages, internet | 2433 / 2433 | the same | the same | the same |
+| Fidelity | 0.968 | 0.961 | 0.962 | 0.966 |
+| Interactivity | 0.928 | 0.926 | 0.927 | 0.928 |
+| **Overall, as the arena computes it** | **0.979** | **0.977** | **0.978** | **0.979** |
+| The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 | not measured |
+| The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 | not measured |
 
-The first seed is the published one. The other two were drawn at random to measure v0.1.1, and nothing was adjusted to
-them. All the engines were measured the same day, one after the other.
+The first seed is the published one. The next two were drawn at random to measure v0.1.1, and nothing was adjusted to
+them. The last one was drawn when the engine was finished, and run once, with this engine only. All the engines were
+measured the same day, one after the other.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No
@@ -112,7 +113,7 @@ crossed lines and patterns (guiones and babel) stops the window for up to 1 s; w
 What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
 partial.
 
-Memory: the arena notes up to 4.0 GB (helipuerto, the seed changes it) and 3.5 GB in the hostile files. It counts
+Memory: the arena notes up to 4.1 GB (helipuerto, the seed changes it) and 3.5 GB in the hostile files. It counts
 resident memory, and macOS compresses part of it when it is short. The slowest monster is gigapixel, 13 to 16 s; the
 others take less than 10.
 
