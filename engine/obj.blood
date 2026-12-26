@@ -407,6 +407,10 @@ priv fn skip_nested(s: [u8], mut p: u64) {
 /// An operator as a number: its bytes, big-endian.
 pub fn op_code(w: [u8]) -> u64 {
     let v: u64 = 0
-    for c in w { v = v * 256 + c.to_u64() }
+    let i = w.len()
+    while i > 0 {
+        i -= 1
+        v = v * 256 + w[i].to_u64()
+    }
     v
 }

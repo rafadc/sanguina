@@ -1,0 +1,123 @@
+/// A page from beginning to end.
+namespace sg
+
+/// What came out of a page.
+pub struct Drawn {
+    pub w: u64
+    pub h: u64
+    /// Size in points once turned.
+    pub pw: f64
+    pub ph: f64
+    pub px: Vec<u32>
+    pub partial: bool = false
+}
+
+/// The box that is seen, in user space, and the rotation in quarter turns.
+pub fn Doc.page_box(mut d: Doc, p: Page) -> (Box4, u32, f64) {
+    let m = d.rect_of(p.media) ?? Box4 { x0: 0.0, y0: 0.0, x1: 612.0, y1: 792.0 }
+    let b = m
+    if d.rect_of(p.crop) is .Some(c) {
+        let q = c.meet(m)
+        if !q.empty() { b = q }
+    }
+    let r = ((p.rotate.int() / 90) % 4 + 4) % 4
+    let u = d.get(p.dict, "UserUnit").num()
+    (b, r.to_u32(), if u > 0.0 && u < 1e6 { u } else { 1.0 })
+}
+
+fn Doc.rect_of(mut d: Doc, o: Obj) -> Option<Box4> {
+    let v = d.nums(o)
+    if v.len() < 4 { return .None }
+    let b = Box4 { x0: std.f64.min(v[0], v[2]), y0: std.f64.min(v[1], v[3]), x1: std.f64.max(v[0], v[2]), y1: std.f64.max(v[1], v[3]) }
+    if b.empty() || !(b.x1 - b.x0 < 1e8 && b.y1 - b.y0 < 1e8) { return .None }
+    .Some(b)
+}
+
+/// Draws page `n` (from 0) with its longer side of `side` pixels.
+pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
+    let p = d.page(n) ?? return .None
+    d.inflated = 0
+    let (b, turn, unit) = d.page_box(p)
+    let bw = b.x1 - b.x0
+    let bh = b.y1 - b.y0
+    let pw = (if turn & 1 == 1 { bh } else { bw }) * unit
+    let ph = (if turn & 1 == 1 { bw } else { bh }) * unit
+    let k = side.to_f64() / std.f64.max(pw, ph)
+    let w = std.num.max<u64>(1, std.f64.floor(pw * k + 0.5).to_u64())
+    let h = std.num.max<u64>(1, std.f64.floor(ph * k + 0.5).to_u64())
+    let fw = w.to_f64()
+    let fh = h.to_f64()
+    // unit square of the box to pixels, with y downwards
+    let to = Mat { a: 1.0 / bw, d: 1.0 / bh, e: -b.x0 / bw, f: -b.y0 / bh }
+    let m = to.then(if turn == 0 { Mat { a: fw, d: -fh, f: fh } } else if turn == 1 { Mat { a: 0.0, b: fh, c: fw, d: 0.0 } } else if turn == 2 { Mat { a: -fw, d: fh, e: fw } } else { Mat { a: 0.0, b: -fh, c: -fw, d: 0.0, e: fw, f: fh } })
+    let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
+    base_spaces(mut g.s.spaces)
+    g.g.m = m
+    g.base = m
+    g.page_res = p.res
+    let c = d.get(p.dict, "Contents")
+    let data = d.contents(c, mut g)
+    g.run(mut d, data, p.res)
+    g.stop = false
+    let an = d.get(p.dict, "Annots")
+    if an.k == ARR {
+        for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
+            let a = d.at(an, i)
+            g.g = Gs { m }
+            g.base = m
+            g.path.clear()
+            g.annotation(mut d, a)
+            if g.stop { break }
+        }
+    }
+    g.s.finish()
+    let px = g.s.render(true)
+    .Some(Drawn { w, h, pw, ph, px, partial: g.partial })
+}
+
+const MAX_CONTENT: u64 = 1600000000
+
+fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> {
+    if c.k != ARR {
+        let one = d.decode(c)
+        return one.data
+    }
+    let out: Vec<u8> = []
+    for i in 0..c.a.to_u64() {
+        let s = d.at(c, i)
+        if s.k != STREAM { continue }
+        let one = d.decode(s)
+        if out.len() + one.data.len() > MAX_CONTENT { g.partial = true
+            break }
+        out.push_bytes(one.data)
+        out.push_byte(10)
+    }
+    out
+}
+
+fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) {
+    if a.k != DICT { return }
+    let flags = d.get(a, "F").int()
+    if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
+    let oc = d.get(a, "OC")
+    if oc.k == DICT && d.hidden(oc, 0) { return }
+    let ap = d.get(a, "AP")
+    let n = d.get(ap, "N")
+    if n.k == DICT {
+        let st = d.get(a, "AS")
+        n = d.resolve(d.st.raw_name(n, st))
+    }
+    if n.k != STREAM { return }
+    let ro = d.get(a, "Rect")
+    let r = d.rect_of(ro) ?? return
+    let bo = d.get(n, "BBox")
+    let b = d.rect_of(bo) ?? return
+    let mo = d.get(n, "Matrix")
+    let q = (d.matrix(mo) ?? Mat {}).box(b)
+    if q.empty() { return }
+    let sx = (r.x1 - r.x0) / (q.x1 - q.x0)
+    let sy = (r.y1 - r.y0) / (q.y1 - q.y0)
+    g.g.m = Mat { a: sx, d: sy, e: r.x0 - q.x0 * sx, f: r.y0 - q.y0 * sy }.then(g.g.m)
+    g.base = g.g.m
+    g.form(mut d, n, Obj {}, false)
+}

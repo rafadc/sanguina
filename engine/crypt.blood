@@ -211,7 +211,7 @@ priv fn hash_r6(pass: [u8], salt: [u8], r: i64) -> Vec<u8> {
     k
 }
 
-priv fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
+fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
     let f = d.get(enc, which)
     if f.k != NAME || d.st.is(f, "Identity") { return C_NONE }
     let cfs = d.get(enc, "CF")

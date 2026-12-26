@@ -1,0 +1,519 @@
+/// Paints that are not one plain colour: shadings, images and tiles.
+namespace sg
+
+pub const PT_AXIAL: u8 = 2
+pub const PT_RADIAL: u8 = 3
+pub const PT_FUNC: u8 = 1
+/// A picture already on the grid of the device.
+pub const PT_GRID: u8 = 10
+/// A picture to be sampled through a matrix.
+pub const PT_WARP: u8 = 11
+pub const PT_TILE: u8 = 12
+
+pub struct Paint {
+    pub kind: u8
+    /// From device pixels to the space of the paint.
+    pub inv: Mat = Mat {}
+    pub c: [f64; 6] = [0.0; 6]
+    pub t0: f64 = 0.0
+    pub t1: f64 = 1.0
+    pub e0: bool = false
+    pub e1: bool = false
+    /// Colours along t.
+    pub lut: Vec<u32> = []
+    pub back: u32 = 0
+    pub fun: Vec<u32> = []
+    pub space: u32 = 0
+    pub box: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
+    /// Pictures: size, place on the grid, pixels.
+    pub image: u32 = 0
+    /// For a stencil, what shows through it: a colour, or paint `under - 1`.
+    pub tint: u32 = 0
+    pub under: u32 = 0
+}
+
+/// Premultiplied pixels; or, for a stencil, only alpha.
+pub struct Image {
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub px: Vec<u32> = []
+    pub alpha: Vec<u8> = []
+    pub stencil: bool = false
+}
+
+const LUT: u64 = 1024
+const SUBX: [f64; 4] = [0.125, 0.625, 0.375, 0.875]
+const SUBY: [f64; 4] = [0.375, 0.125, 0.875, 0.625]
+
+/// Premultiplied row of paint `id` in columns x0..x1.
+pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+    let p = s.paints[id.to_u64()]
+    if p.under != 0 { s.paint_row(p.under - 1, y, x0, x1, mut row) }
+    let m = p.inv
+    let py = y.to_f64() + 0.5
+    if p.kind == PT_GRID {
+        let im = s.images[p.image.to_u64()]
+        let iy = y - im.y
+        if iy < 0 || iy >= im.h {
+            fill(mut row.slice_mut(x0, x1), 0)
+            return
+        }
+        let at = iy.to_i64() * im.w.to_i64() - im.x.to_i64()
+        for x in x0..x1 {
+            let ix = x.to_i32() - im.x
+            if ix < 0 || ix >= im.w { row[x] = 0
+                continue }
+            let k = (at + x.to_i64()).to_u64()
+            if im.stencil { row[x] = mul8(if p.under != 0 { row[x] } else { p.tint }, im.alpha[k].to_u32()) } else { row[x] = im.px[k] }
+        }
+        return
+    }
+    if p.kind == PT_WARP || p.kind == PT_TILE {
+        let im = s.images[p.image.to_u64()]
+        let w = im.w.to_f64()
+        let h = im.h.to_f64()
+        for x in x0..x1 {
+            let acc: [u32; 4] = [0; 4]
+            // four samples on a turned grid
+            for k in 0..4 {
+                let px = x.to_f64() + SUBX[k]
+                let qy = y.to_f64() + SUBY[k]
+                let u = m.x(px, qy)
+                let v = m.y(px, qy)
+                if p.kind == PT_TILE {
+                    u -= w * std.f64.floor(u / w)
+                    v -= h * std.f64.floor(v / h)
+                }
+                let iu = std.num.clamp<i64>(std.f64.floor(u).to_i64(), 0, im.w.to_i64() - 1)
+                let iv = std.num.clamp<i64>(std.f64.floor(v).to_i64(), 0, im.h.to_i64() - 1)
+                let at = (iv * im.w.to_i64() + iu).to_u64()
+                if im.stencil { acc[3] += im.alpha[at].to_u32() } else {
+                    let c = im.px[at]
+                    acc[0] += c & 255
+                    acc[1] += (c >> 8) & 255
+                    acc[2] += (c >> 16) & 255
+                    acc[3] += c >> 24
+                }
+            }
+            if im.stencil { row[x] = mul8(if p.under != 0 { row[x] } else { p.tint }, (acc[3] + 2) / 4) } else {
+                row[x] = ((acc[0] + 2) / 4) | (((acc[1] + 2) / 4) << 8) | (((acc[2] + 2) / 4) << 16) | (((acc[3] + 2) / 4) << 24)
+            }
+        }
+        return
+    }
+    if p.kind == PT_FUNC {
+        s.func_row(p, y, x0, x1, mut row)
+        return
+    }
+    let top = (LUT - 1).to_f64()
+    if p.kind == PT_AXIAL {
+        let dx = p.c[2] - p.c[0]
+        let dy = p.c[3] - p.c[1]
+        let d2 = dx * dx + dy * dy
+        if d2 <= 0.0 {
+            fill(mut row.slice_mut(x0, x1), p.back)
+            return
+        }
+        // t is linear along the row
+        let gx = (m.a * dx + m.b * dy) / d2
+        let g0 = ((m.c * py + m.e - p.c[0]) * dx + (m.d * py + m.f - p.c[1]) * dy) / d2
+        for x in x0..x1 {
+            let t = g0 + gx * (x.to_f64() + 0.5)
+            row[x] = if t < 0.0 { if p.e0 { p.lut[0] } else { p.back } } else if t > 1.0 { if p.e1 { p.lut[LUT - 1] } else { p.back } } else { p.lut[(t * top + 0.5).to_u64()] }
+        }
+        return
+    }
+    // radial: the largest circle parameter that covers the point and has a radius
+    let cx = p.c[3] - p.c[0]
+    let cy = p.c[4] - p.c[1]
+    let r0 = p.c[2]
+    let dr = p.c[5] - r0
+    let a = cx * cx + cy * cy - dr * dr
+    for x in x0..x1 {
+        let qx = m.x(x.to_f64() + 0.5, py) - p.c[0]
+        let qy = m.y(x.to_f64() + 0.5, py) - p.c[1]
+        let b = qx * cx + qy * cy + r0 * dr
+        let c = qx * qx + qy * qy - r0 * r0
+        let s0: f64 = 0.0
+        let s1: f64 = 0.0
+        let n: u32 = 0
+        if std.f64.abs(a) < 1e-9 {
+            if b != 0.0 {
+                s0 = c / (2.0 * b)
+                n = 1
+            }
+        } else {
+            let disc = b * b - a * c
+            if disc >= 0.0 {
+                let q = disc.sqrt()
+                s0 = (b + q) / a
+                s1 = (b - q) / a
+                if s1 > s0 {
+                    let t = s0
+                    s0 = s1
+                    s1 = t
+                }
+                n = 2
+            }
+        }
+        let v = p.back
+        for k in 0..n {
+            let t = if k == 0 { s0 } else { s1 }
+            if r0 + t * dr < 0.0 { continue }
+            if t < 0.0 { if !p.e0 { continue }
+                v = p.lut[0] } else if t > 1.0 { if !p.e1 { continue }
+                v = p.lut[LUT - 1] } else { v = p.lut[(t * top + 0.5).to_u64()] }
+            break
+        }
+        row[x] = v
+    }
+}
+
+/// The colour of shading functions at one input.
+pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u32 {
+    let c: [f64; 32] = [0.0; 32]
+    if fun.len() == 1 { eval(s.fns, fun[0], input, mut c) } else {
+        for i in 0..std.num.min<u64>(32, fun.len()) {
+            let one: [f64; 1] = [0.0]
+            eval(s.fns, fun[i], input, mut one)
+            c[i] = one[0]
+        }
+    }
+    to_rgb(s.spaces, s.fns, space, c).pack()
+}
+
+fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+    let py = y.to_f64() + 0.5
+    for x in x0..x1 {
+        let u = p.inv.x(x.to_f64() + 0.5, py)
+        let v = p.inv.y(x.to_f64() + 0.5, py)
+        row[x] = if u < p.box[0] || u > p.box[1] || v < p.box[2] || v > p.box[3] { p.back } else { s.shade_color(p.fun, p.space, [u, v]) }
+    }
+}
+
+/// Loads a shading as a paint. `m` goes from its space to the device; `r` is what can be seen.
+pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect, pattern: bool) -> Option<u32> {
+    if sh.k != DICT && sh.k != STREAM { return .None }
+    let kind = d.get(sh, "ShadingType").int()
+    let cs = d.get2(sh, "ColorSpace", "CS")
+    let space = d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? return .None
+    let sk = s.spaces[space.to_u64()].kind
+    if sk == CS_PATTERN { return .None }
+    let inv = m.inverse() ?? return .None
+    let p = Paint { kind: kind.to_u8(), inv, space }
+    if pattern {
+        let bg = d.get(sh, "Background")
+        if bg.k == ARR {
+            let c: [f64; 32] = [0.0; 32]
+            let v = d.nums(bg)
+            for i in 0..std.num.min<u64>(32, v.len()) { c[i] = v[i] }
+            p.back = to_rgb(s.spaces, s.fns, space, c).pack()
+        }
+    }
+    let fo = d.get(sh, "Function")
+    if fo.k == ARR {
+        for i in 0..std.num.min<u64>(32, fo.a.to_u64()) {
+            let g = d.at(fo, i)
+            p.fun.push(d.func(g, mut s.fns, 0) ?? return .None)
+        }
+    } else if fo.k != NULL { p.fun.push(d.func(fo, mut s.fns, 0) ?? return .None) }
+    let dom = d.get(sh, "Domain")
+    let dv = d.nums(dom)
+    if kind == 1 {
+        if p.fun.len() == 0 { return .None }
+        if dv.len() == 4 { for i in 0..4 { p.box[i] = dv[i] } }
+        let mo = d.get(sh, "Matrix")
+        if d.matrix(mo) is .Some(q) { p.inv = q.then(m).inverse() ?? return .None }
+        s.paints.push(p)
+        return .Some((s.paints.len() - 1).to_u32())
+    }
+    if dv.len() == 2 {
+        p.t0 = dv[0]
+        p.t1 = dv[1]
+    }
+    if kind == 2 || kind == 3 {
+        if p.fun.len() == 0 { return .None }
+        let co = d.get(sh, "Coords")
+        let c = d.nums(co)
+        if c.len() < (if kind == 2 { 4 } else { 6 }) { return .None }
+        for i in 0..std.num.min<u64>(6, c.len()) { p.c[i] = c[i] }
+        if kind == 3 {
+            if p.c[2] < 0.0 || p.c[5] < 0.0 { return .None }
+        }
+        let e = d.get(sh, "Extend")
+        if e.k == ARR {
+            p.e0 = d.at(e, 0).truth()
+            p.e1 = d.at(e, 1).truth()
+        }
+        for i in 0..LUT { p.lut.push(s.shade_color(p.fun, space, [p.t0 + (p.t1 - p.t0) * i.to_f64() / (LUT - 1).to_f64()])) }
+        s.paints.push(p)
+        return .Some((s.paints.len() - 1).to_u32())
+    }
+    if kind >= 4 && kind <= 7 && sh.k == STREAM { return d.mesh(mut s, sh, move p, kind, m, r) }
+    .None
+}
+
+pub fn Doc.matrix(mut d: Doc, o: Obj) -> Option<Mat> {
+    let v = d.nums(o)
+    if v.len() < 6 { return .None }
+    for i in 0..6 { if !std.f64.is_finite(v[i]) { return .None } }
+    .Some(Mat { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] })
+}
+
+// ---------------------------------------------------------------- meshes
+
+/// A vertex on the device: with functions, only the first component is used, and it is t.
+@derive(Copy)
+struct Vert { x: f64 = 0.0, y: f64 = 0.0, c: [f32; 4] = [0.0; 4] }
+
+struct Canvas {
+    r: Rect
+    px: Vec<u32>
+    lut: Vec<u32>
+    /// Triangles left before giving up.
+    fuel: u64 = 60000000
+}
+
+priv fn Canvas.color(q: Canvas, c: [f32; 4]) -> u32 {
+    if q.lut.len() > 0 { return q.lut[(std.f32.clamp(c[0], 0.0, 1.0) * (LUT - 1).to_f32() + 0.5).to_u64()] }
+    Rgb { r: c[0], g: c[1], b: c[2] }.pack()
+}
+
+/// Gouraud triangle, at pixel centres.
+priv fn Canvas.tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
+    let ylo = std.f64.min(a.y, std.f64.min(b.y, c.y))
+    let yhi = std.f64.max(a.y, std.f64.max(b.y, c.y))
+    if !(yhi >= q.r.y0.to_f64() && ylo <= q.r.y1.to_f64()) { return }
+    let y0 = std.f64.max(std.f64.ceil(ylo - 0.5), q.r.y0.to_f64()).to_i32()
+    let y1 = std.f64.min(std.f64.floor(yhi - 0.5), q.r.y1.to_f64() - 1.0).to_i32()
+    let det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    if std.f64.abs(det) < 1e-12 { return }
+    let w = (q.r.x1 - q.r.x0).to_u64()
+    for y in y0..y1 + 1 {
+        let py = y.to_f64() + 0.5
+        let lo = 1e30
+        let hi = -1e30
+        for k in 0..3 {
+            let p = if k == 0 { a } else if k == 1 { b } else { c }
+            let s = if k == 0 { b } else if k == 1 { c } else { a }
+            if (p.y <= py && s.y >= py) || (s.y <= py && p.y >= py) {
+                if p.y == s.y {
+                    lo = std.f64.min(lo, std.f64.min(p.x, s.x))
+                    hi = std.f64.max(hi, std.f64.max(p.x, s.x))
+                } else {
+                    let x = p.x + (py - p.y) * (s.x - p.x) / (s.y - p.y)
+                    lo = std.f64.min(lo, x)
+                    hi = std.f64.max(hi, x)
+                }
+            }
+        }
+        let x0 = std.f64.max(std.f64.ceil(lo - 0.5), q.r.x0.to_f64())
+        let x1 = std.f64.min(std.f64.floor(hi - 0.5), q.r.x1.to_f64() - 1.0)
+        if !(x1 >= x0) { continue }
+        let x = x0.to_i32()
+        let at = (y - q.r.y0).to_u64() * w + (x - q.r.x0).to_u64()
+        for _i in 0..(x1 - x0).to_u64() + 1 {
+            let px = x.to_f64() + 0.5
+            let u = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / det
+            let v = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / det
+            let m: [f32; 4] = [0.0; 4]
+            for k in 0..3 { m[k] = a.c[k] + u.to_f32() * (b.c[k] - a.c[k]) + v.to_f32() * (c.c[k] - a.c[k]) }
+            q.px[at] = q.color(m)
+            at += 1
+            x += 1
+        }
+    }
+}
+
+priv fn mixv(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let o: [f32; 4] = [0.0; 4]
+    for i in 0..4 { o[i] = a[i] + (b[i] - a[i]) * t }
+    o
+}
+
+/// A tensor patch of 16 points, row by row, and its corner colours: at (0,0), (0,1), (1,1) and (1,0) of (row, column).
+priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
+    let b = Bounds {}
+    for v in p { b.add(v.x.to_f32(), v.y.to_f32()) }
+    if b.x1 < q.r.x0.to_f32() || b.y1 < q.r.y0.to_f32() || b.x0 > q.r.x1.to_f32() || b.y0 > q.r.y1.to_f32() { return }
+    // the grid follows the length of the control polygon
+    let len: f64 = 0.0
+    for i in 0..4 {
+        let l: f64 = 0.0
+        let k: f64 = 0.0
+        for j in 0..3 {
+            l += std.f64.hypot(p[i * 4 + j + 1].x - p[i * 4 + j].x, p[i * 4 + j + 1].y - p[i * 4 + j].y)
+            k += std.f64.hypot(p[j * 4 + 4 + i].x - p[j * 4 + i].x, p[j * 4 + 4 + i].y - p[j * 4 + i].y)
+        }
+        len = std.f64.max(len, std.f64.max(l, k))
+    }
+    let n = std.f64.clamp(std.f64.ceil(len / 5.0), 1.0, 128.0).to_u64()
+    if q.fuel < n * n { return }
+    q.fuel -= n * n
+    let prev: Vec<Vert> = []
+    for i in 0..n + 1 {
+        let u = i.to_f64() / n.to_f64()
+        let bu = bern(u)
+        let col: [Vert; 4] = [Vert {}; 4]
+        for j in 0..4 { for k in 0..4 {
+            col[j].x += bu[k] * p[k * 4 + j].x
+            col[j].y += bu[k] * p[k * 4 + j].y
+        } }
+        let line: Vec<Vert> = []
+        let ca = mixv(c[0], c[3], u.to_f32())
+        let cb = mixv(c[1], c[2], u.to_f32())
+        for j in 0..n + 1 {
+            let v = j.to_f64() / n.to_f64()
+            let bv = bern(v)
+            let z = Vert { c: mixv(ca, cb, v.to_f32()) }
+            for k in 0..4 {
+                z.x += bv[k] * col[k].x
+                z.y += bv[k] * col[k].y
+            }
+            line.push(z)
+        }
+        if i > 0 {
+            for j in 0..n {
+                q.tri(prev[j], prev[j + 1], line[j])
+                q.tri(prev[j + 1], line[j + 1], line[j])
+            }
+        }
+        prev = line
+    }
+}
+
+priv fn bern(t: f64) -> [f64; 4] {
+    let u = 1.0 - t
+    [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]
+}
+
+/// Where each point of the stream goes in the 4x4 grid (row * 4 + column).
+const ORDER: [u8; 16] = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 5, 6, 10, 9]
+
+/// How the numbers of a mesh are packed.
+struct Mesh { m: Mat, bc: u64, bp: u64, n: u64, dv: Vec<f64>, func: bool, t0: f64, span: f64, space: u32 }
+
+priv fn Mesh.point(f: Mesh, mut b: Bits) -> Vert {
+    let top = ((1u64 << f.bc.to_u32()) - 1).to_f64()
+    let x = f.dv[0] + b.get(f.bc).to_f64() / top * (f.dv[1] - f.dv[0])
+    let y = f.dv[2] + b.get(f.bc).to_f64() / top * (f.dv[3] - f.dv[2])
+    Vert { x: std.f64.clamp(f.m.x(x, y), -1e7, 1e7), y: std.f64.clamp(f.m.y(x, y), -1e7, 1e7) }
+}
+
+priv fn Mesh.color(f: Mesh, s: Scene, mut b: Bits) -> [f32; 4] {
+    let top = ((1u64 << f.bp.to_u32()) - 1).to_f64()
+    let c: [f64; 32] = [0.0; 32]
+    for i in 0..f.n { c[i] = f.dv[4 + i * 2] + b.get(f.bp).to_f64() / top * (f.dv[5 + i * 2] - f.dv[4 + i * 2]) }
+    if f.func { return [((c[0] - f.t0) / f.span).to_f32(), 0.0, 0.0, 0.0] }
+    let v = to_rgb(s.spaces, s.fns, f.space, c)
+    [v.r, v.g, v.b, 0.0]
+}
+
+fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat, r: Rect) -> Option<u32> {
+    let bc = d.get(sh, "BitsPerCoordinate").int()
+    let bp = d.get(sh, "BitsPerComponent").int()
+    let bf = d.get(sh, "BitsPerFlag").int()
+    let dec = d.get(sh, "Decode")
+    let dv = d.nums(dec)
+    let n: u64 = if p.fun.len() > 0 { 1 } else { s.spaces[p.space.to_u64()].n }
+    if bc < 1 || bc > 32 || bp < 1 || bp > 16 || dv.len() < 4 + n * 2 || n > 32 { return .None }
+    if kind != 5 && (bf < 1 || bf > 8) { return .None }
+    let data = d.decode(sh).data
+    let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
+    if p.fun.len() > 0 { for i in 0..LUT { q.lut.push(s.shade_color(p.fun, p.space, [p.t0 + (p.t1 - p.t0) * i.to_f64() / (LUT - 1).to_f64()])) } }
+    let b = Bits { s: data.view_of() }
+    let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func: p.fun.len() > 0, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space }
+    if kind == 4 {
+        let va = Vert {}
+        let vb = Vert {}
+        let vc = Vert {}
+        while b.at < data.len() {
+            let flag = b.get(bf.to_u64()) & 3
+            let v = f.point(mut b)
+            v.c = f.color(s, mut b)
+            b.align()
+            if flag == 0 {
+                va = v
+                let _f = b.get(bf.to_u64())
+                vb = f.point(mut b)
+                vb.c = f.color(s, mut b)
+                b.align()
+                let _g = b.get(bf.to_u64())
+                vc = f.point(mut b)
+                vc.c = f.color(s, mut b)
+                b.align()
+            } else {
+                if flag == 1 { va = vb }
+                vb = vc
+                vc = v
+            }
+            if b.over() { break }
+            q.tri(va, vb, vc)
+        }
+    } else if kind == 5 {
+        let per = d.get(sh, "VerticesPerRow").int()
+        if per < 2 || per > 1000000 { return .None }
+        let prev: Vec<Vert> = []
+        while b.at < data.len() {
+            let line: Vec<Vert> = []
+            for _i in 0..per {
+                if b.at >= data.len() { break }
+                let v = f.point(mut b)
+                v.c = f.color(s, mut b)
+                b.align()
+                line.push(v)
+            }
+            if line.len() < per.to_u64() { break }
+            if prev.len() > 0 {
+                for i in 0..per.to_u64() - 1 {
+                    q.tri(prev[i], prev[i + 1], line[i])
+                    q.tri(prev[i + 1], line[i + 1], line[i])
+                }
+            }
+            prev = line
+        }
+    } else {
+        let g: [Vert; 16] = [Vert {}; 16]
+        let c: [[f32; 4]; 4] = [[0.0; 4]; 4]
+        let total: u64 = if kind == 6 { 12 } else { 16 }
+        while b.at < data.len() {
+            let flag = b.get(bf.to_u64()) & 3
+            let from: u64 = 0
+            let cf: u64 = 0
+            if flag != 0 {
+                // the side it shares with the one before
+                let o = g
+                let oc = c
+                let i = flag.to_u64() * 3
+                for k in 0..4 { g[ORDER[k].to_u64()] = o[ORDER[(i + k) % 12].to_u64()] }
+                c[0] = oc[flag.to_u64()]
+                c[1] = oc[(flag.to_u64() + 1) % 4]
+                from = 4
+                cf = 2
+            }
+            for k in from..total { g[ORDER[k].to_u64()] = f.point(mut b) }
+            for k in cf..4 { c[k] = f.color(s, mut b) }
+            b.align()
+            if b.over() { break }
+            if kind == 6 { coons(mut g) }
+            q.patch(g, c)
+        }
+    }
+    s.images.push(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px: q.px })
+    s.paints.push(Paint { kind: PT_GRID, image: (s.images.len() - 1).to_u32() })
+    .Some((s.paints.len() - 1).to_u32())
+}
+
+priv fn inner(a: f64, b: f64, c: f64, d: f64, e: f64, h: f64, i: f64, j: f64) -> f64 { (-4.0 * a + 6.0 * (b + c) - 2.0 * (d + e) + 3.0 * (h + i) - j) / 9.0 }
+
+/// The four inner points that make a tensor patch the same as a Coons one.
+priv fn coons(mut g: [Vert; 16]) {
+    let o = g
+    let at: [[u64; 9]; 4] = [[5, 0, 1, 4, 3, 12, 13, 7, 15], [6, 3, 2, 7, 0, 15, 14, 4, 12], [9, 12, 13, 8, 15, 0, 1, 11, 3], [10, 15, 14, 11, 12, 3, 2, 8, 0]]
+    for q in at {
+        g[q[0]].x = inner(o[q[1]].x, o[q[2]].x, o[q[3]].x, o[q[4]].x, o[q[5]].x, o[q[6]].x, o[q[7]].x, o[q[8]].x)
+        g[q[0]].y = inner(o[q[1]].y, o[q[2]].y, o[q[3]].y, o[q[4]].y, o[q[5]].y, o[q[6]].y, o[q[7]].y, o[q[8]].y)
+    }
+}

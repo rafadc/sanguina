@@ -1,0 +1,211 @@
+/// Colour spaces. Every colour ends as RGB between 0 and 1.
+namespace sg
+
+pub const CS_GRAY: u8 = 0
+pub const CS_RGB: u8 = 1
+pub const CS_CMYK: u8 = 2
+pub const CS_LAB: u8 = 3
+pub const CS_INDEXED: u8 = 4
+pub const CS_TINT: u8 = 5
+pub const CS_PATTERN: u8 = 6
+
+pub const NONE: u32 = 0xffffffff
+
+pub struct Space {
+    pub kind: u8 = 0
+    pub n: u64 = 1
+    /// Indexed, tint: the space underneath. Pattern: the space of uncoloured patterns.
+    pub base: u32 = 0xffffffff
+    pub fun: Vec<u32> = []
+    pub hival: u64 = 0
+    /// Indexed: RGB per entry.
+    pub table: Vec<u8> = []
+    /// Lab: white point, then a and b ranges.
+    lab: [f64; 7] = [0.9505, 1.0, 1.089, -100.0, 100.0, -100.0, 100.0]
+    /// Tint of a Separation /None: paints nothing.
+    pub nothing: bool = false
+}
+
+@derive(Copy)
+pub struct Rgb { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0 }
+
+pub fn Rgb.byte(v: f32) -> u32 { if !(v > 0.0) { 0 } else if v >= 1.0 { 255 } else { (v * 255.0 + 0.5).to_u32() } }
+/// 0xAABBGGRR with alpha 255: the bytes in memory are R, G, B, A.
+pub fn Rgb.pack(c: Rgb) -> u32 { Rgb.byte(c.r) | (Rgb.byte(c.g) << 8) | (Rgb.byte(c.b) << 16) | 0xff000000 }
+
+/// Loads a colour space. `res` is where names are looked up. The first three entries of `all` are the device ones.
+pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
+    if all.len() == 0 {
+        all.push(Space {})
+        all.push(Space { kind: CS_RGB, n: 3 })
+        all.push(Space { kind: CS_CMYK, n: 4 })
+    }
+    if depth > 8 || all.len() > 100000 { return .None }
+    if o.k == NAME {
+        if d.is(o, "DeviceGray") || d.is(o, "G") || d.is(o, "CalGray") { return .Some(0) }
+        if d.is(o, "DeviceRGB") || d.is(o, "RGB") || d.is(o, "CalRGB") { return .Some(1) }
+        if d.is(o, "DeviceCMYK") || d.is(o, "CMYK") { return .Some(2) }
+        if d.is(o, "Pattern") {
+            all.push(Space { kind: CS_PATTERN, n: 0 })
+            return .Some((all.len() - 1).to_u32())
+        }
+        let list = d.get(res, "ColorSpace")
+        let v = d.resolve(d.st.raw_name(list, o))
+        if v.k == NULL || (v.k == NAME && d.same(v, o)) { return .None }
+        return d.space(v, res, mut all, mut fns, depth + 1)
+    }
+    if o.k != ARR || o.a == 0 { return .None }
+    let name = d.at(o, 0)
+    if d.is(name, "ICCBased") {
+        let s = d.at(o, 1)
+        let n = d.get(s, "N").int()
+        let alt = d.get(s, "Alternate")
+        if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
+        if n == 1 { return .Some(0) }
+        if n == 3 { return .Some(1) }
+        if n == 4 { return .Some(2) }
+        return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
+    }
+    if d.is(name, "Indexed") || d.is(name, "I") {
+        let bo = d.at(o, 1)
+        let base = d.space(bo, res, mut all, mut fns, depth + 1) ?? NONE
+        if base == NONE { return .None }
+        let bk = all[base.to_u64()].kind
+        if bk == CS_INDEXED || bk == CS_PATTERN { return .None }
+        let hv = d.at(o, 2)
+        let hi = std.num.clamp<i64>(hv.int(), 0, 255).to_u64()
+        let t = d.at(o, 3)
+        let raw = if t.k == STREAM { d.decode(t).data } else { d.st.bytes(t).to_vec() }
+        let n = all[base.to_u64()].n
+        let s = Space { kind: CS_INDEXED, n: 1, base, hival: hi }
+        for i in 0..hi + 1 {
+            let c: [f64; 32] = [0.0; 32]
+            for j in 0..std.num.min<u64>(n, 32) {
+                let v: u8 = if i * n + j < raw.len() { raw[i * n + j] } else { 0 }
+                c[j] = all[base.to_u64()].from_byte(j, v.to_f64() / 255.0)
+            }
+            let rgb = to_rgb(all, fns, base, c)
+            s.table.push(Rgb.byte(rgb.r).to_u8())
+            s.table.push(Rgb.byte(rgb.g).to_u8())
+            s.table.push(Rgb.byte(rgb.b).to_u8())
+        }
+        all.push(s)
+        return .Some((all.len() - 1).to_u32())
+    }
+    if d.is(name, "Separation") || d.is(name, "DeviceN") {
+        let names = d.at(o, 1)
+        let n: u64 = if names.k == ARR { names.a.to_u64() } else { 1 }
+        if n == 0 || n > 32 { return .None }
+        let bo = d.at(o, 2)
+        let base = d.space(bo, res, mut all, mut fns, depth + 1) ?? NONE
+        if base == NONE { return .None }
+        let fo = d.at(o, 3)
+        let s = Space { kind: CS_TINT, n, base, nothing: d.is(names, "None") }
+        if fo.k == ARR {
+            for i in 0..std.num.min<u64>(32, fo.a.to_u64()) {
+                let g = d.at(fo, i)
+                if d.func(g, mut fns, 0) is .Some(k) { s.fun.push(k) }
+            }
+        } else if d.func(fo, mut fns, 0) is .Some(k) { s.fun.push(k) }
+        all.push(s)
+        return .Some((all.len() - 1).to_u32())
+    }
+    if d.is(name, "Lab") {
+        let dict = d.at(o, 1)
+        let s = Space { kind: CS_LAB, n: 3 }
+        let wo = d.get(dict, "WhitePoint")
+        let w = d.nums(wo)
+        if w.len() == 3 && w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0 { for i in 0..3 { s.lab[i] = w[i] } }
+        let ro = d.get(dict, "Range")
+        let r = d.nums(ro)
+        if r.len() == 4 { for i in 0..4 { s.lab[3 + i] = r[i] } }
+        all.push(s)
+        return .Some((all.len() - 1).to_u32())
+    }
+    if d.is(name, "Pattern") {
+        let bo = d.at(o, 1)
+        let base = d.space(bo, res, mut all, mut fns, depth + 1) ?? NONE
+        all.push(Space { kind: CS_PATTERN, n: 0, base })
+        return .Some((all.len() - 1).to_u32())
+    }
+    d.space(name, res, mut all, mut fns, depth + 1)
+}
+
+pub fn Doc.same(d: Doc, a: Obj, b: Obj) -> bool { a.k == b.k && d.st.bytes(a).eq(d.st.bytes(b)) }
+
+/// A component from its fraction of the default Decode range.
+@inline
+pub fn Space.from_byte(s: Space, i: u64, v: f64) -> f64 {
+    if s.kind != CS_LAB { return v }
+    if i == 0 { v * 100.0 } else { s.lab[i * 2 + 1] + v * (s.lab[i * 2 + 2] - s.lab[i * 2 + 1]) }
+}
+
+/// The colour a space starts with.
+pub fn Space.initial(s: Space, i: u64) -> f64 {
+    if s.kind == CS_TINT { 1.0 } else if s.kind == CS_CMYK && i == 3 { 1.0 } else if s.kind == CS_LAB && i > 0 {
+        std.f64.clamp(0.0, s.lab[i * 2 + 1], std.f64.max(s.lab[i * 2 + 1], s.lab[i * 2 + 2]))
+    } else { 0.0 }
+}
+
+@inline
+priv fn unit(v: f64) -> f64 { if !(v > 0.0) { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+
+pub fn cmyk(c0: f64, m0: f64, y0: f64, k0: f64) -> Rgb {
+    let c = unit(c0)
+    let m = unit(m0)
+    let y = unit(y0)
+    let k = unit(k0)
+    Rgb { r: ((1.0 - c) * (1.0 - k)).to_f32(), g: ((1.0 - m) * (1.0 - k)).to_f32(), b: ((1.0 - y) * (1.0 - k)).to_f32() }
+}
+
+priv fn srgb(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
+
+pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
+    let s = id
+    let v = c
+    let hops: u32 = 0
+    while true {
+        let sp = all[s.to_u64()]
+        if sp.kind == CS_GRAY {
+            let g = unit(v[0]).to_f32()
+            return Rgb { r: g, g, b: g }
+        }
+        if sp.kind == CS_RGB { return Rgb { r: unit(v[0]).to_f32(), g: unit(v[1]).to_f32(), b: unit(v[2]).to_f32() } }
+        if sp.kind == CS_CMYK { return cmyk(v[0], v[1], v[2], v[3]) }
+        if sp.kind == CS_INDEXED {
+            let i = std.f64.clamp(v[0], 0.0, sp.hival.to_f64()).to_u64() * 3
+            return Rgb { r: sp.table[i].to_f32() / 255.0, g: sp.table[i + 1].to_f32() / 255.0, b: sp.table[i + 2].to_f32() / 255.0 }
+        }
+        if sp.kind == CS_LAB { return sp.from_lab(v) }
+        hops += 1
+        if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
+        let out: [f64; 32] = [0.0; 32]
+        if sp.fun.len() == 1 { eval(fns, sp.fun[0], v, mut out) } else {
+            for i in 0..sp.fun.len() {
+                let one: [f64; 1] = [0.0]
+                eval(fns, sp.fun[i], v, mut one)
+                out[i] = one[0]
+            }
+        }
+        v = out
+        s = sp.base
+    }
+    Rgb {}
+}
+
+priv fn cube(x: f64) -> f64 { if x >= 6.0 / 29.0 { x * x * x } else { 108.0 / 841.0 * (x - 4.0 / 29.0) } }
+
+priv fn Space.from_lab(s: Space, v: [f64; 32]) -> Rgb {
+    let m = (std.f64.clamp(v[0], 0.0, 100.0) + 16.0) / 116.0
+    let l = m + v[1] / 500.0
+    let n = m - v[2] / 200.0
+    // the white of the space goes to the white of the screen
+    let x = 0.9505 * cube(l)
+    let y = cube(m)
+    let z = 1.089 * cube(n)
+    Rgb {
+        r: srgb(unit(3.2406 * x - 1.5372 * y - 0.4986 * z)).to_f32()
+        g: srgb(unit(-0.9689 * x + 1.8758 * y + 0.0415 * z)).to_f32()
+        b: srgb(unit(0.0557 * x - 0.2040 * y + 1.0570 * z)).to_f32()
+    }
+}

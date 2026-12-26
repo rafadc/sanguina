@@ -1,0 +1,1223 @@
+/// Font programs: TrueType, CFF and Type 1. Outlines come out in em units, y upwards.
+namespace sg
+
+pub const FACE_NONE: u8 = 0
+pub const FACE_TT: u8 = 1
+pub const FACE_CFF: u8 = 2
+pub const FACE_T1: u8 = 3
+
+/// A run of variable-size pieces of a CFF file.
+@derive(Copy)
+struct Index { off: u64 = 0, n: u64 = 0, size: u64 = 1, data: u64 = 0, end: u64 = 0 }
+
+pub struct Face {
+    pub kind: u8 = 0
+    data: Vec<u8> = []
+    pub glyphs: u64 = 0
+    m: Mat = Mat { a: 0.001, d: 0.001 }
+    // TrueType
+    loca: u64 = 0
+    glyf: u64 = 0
+    glyf_len: u64 = 0
+    long: bool = false
+    hmtx: u64 = 0
+    nhm: u64 = 0
+    /// Offsets of the character maps, by (platform, encoding).
+    pub uni: u64 = 0
+    pub sym: u64 = 0
+    pub mac: u64 = 0
+    pub other: u64 = 0
+    // CFF
+    chars: Index = Index {}
+    gsub: Index = Index {}
+    subs: Vec<Index> = []
+    /// Default and nominal width of each part.
+    wd: Vec<[f64; 2]> = []
+    fdm: Vec<Mat> = []
+    fdsel: u64 = 0
+    pub cid: bool = false
+    /// CID or string number of each glyph, and back.
+    charset: Vec<u32> = []
+    by_cid: Map<u64, u32> = Map.new()
+    /// Glyphs by the hash of their name.
+    pub names: Map<u64, u32> = Map.new()
+    /// Names of the glyphs behind the built-in encoding, or their number if there is no name.
+    pub enc: Vec<u32> = []
+    // Type 1: pieces already deciphered
+    t1chars: Vec<Vec<u8>> = []
+    t1subs: Vec<Vec<u8>> = []
+}
+
+pub impl std.Default for Face { fn default() -> Face { Face {} } }
+
+@inline
+fn u8at(s: [u8], i: u64) -> u64 { if i < s.len() { s[i].to_u64() } else { 0 } }
+@inline
+fn u16at(s: [u8], i: u64) -> u64 { u8at(s, i) * 256 + u8at(s, i + 1) }
+@inline
+fn i16at(s: [u8], i: u64) -> i64 {
+    let v = u16at(s, i).to_i64()
+    if v >= 32768 { v - 65536 } else { v }
+}
+@inline
+fn u32at(s: [u8], i: u64) -> u64 { u16at(s, i) * 65536 + u16at(s, i + 2) }
+
+/// FNV-1a, for names.
+@overflow(wrap)
+pub fn name_key(s: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for c in s { h = (h ^ c.to_u64()) * 0x100000001b3 }
+    h
+}
+
+pub fn Face.open(move data: Vec<u8>) -> Face {
+    let f = Face {}
+    let n = data.len()
+    if n < 4 { return f }
+    let tag = u32at(data, 0)
+    if tag == 0x4f54544f || tag == 0x00010000 || tag == 0x74727565 || tag == 0x74746366 {
+        f.data = data
+        let base: u64 = if tag == 0x74746366 { u32at(f.data, 12) } else { 0 }
+        f.sfnt(base)
+        return f
+    }
+    if data[0] == 1 && data[1] <= 5 && data[2] >= 4 {
+        f.data = data
+        f.cff(0)
+        return f
+    }
+    if data[0] == 0x80 || (data[0] == '%' && data[1] == '!') || std.bytes.find(data, 0, std.num.min<u64>(n, 2000), b"FontName") < std.num.min<u64>(n, 2000) { f.type1(data) }
+    f
+}
+
+// ---------------------------------------------------------------- TrueType
+
+fn Face.sfnt(mut f: Face, base: u64) {
+    let n = u16at(f.data, base + 4)
+    let cff: u64 = 0
+    let head: u64 = 0
+    let cmap: u64 = 0
+    let post: u64 = 0
+    let post_len: u64 = 0
+    for i in 0..n {
+        let e = base + 12 + i * 16
+        let tag = u32at(f.data, e)
+        let off = u32at(f.data, e + 8)
+        let len = u32at(f.data, e + 12)
+        if off >= f.data.len() { continue }
+        match tag {
+            0x43464620 => { cff = off }
+            0x68656164 => { head = off }
+            0x6d617870 => { f.glyphs = u16at(f.data, off + 4) }
+            0x6c6f6361 => { f.loca = off }
+            0x676c7966 => {
+                f.glyf = off
+                f.glyf_len = std.num.min<u64>(len, f.data.len() - off)
+            }
+            0x68686561 => { f.nhm = u16at(f.data, off + 34) }
+            0x686d7478 => { f.hmtx = off }
+            0x636d6170 => { cmap = off }
+            0x706f7374 => {
+                post = off
+                post_len = len
+            }
+            _ => {}
+        }
+    }
+    if cmap != 0 {
+        for i in 0..std.num.min<u64>(u16at(f.data, cmap + 2), 64) {
+            let e = cmap + 4 + i * 8
+            let p = u16at(f.data, e)
+            let q = u16at(f.data, e + 2)
+            let at = cmap + u32at(f.data, e + 4)
+            if at >= f.data.len() || u16at(f.data, at) == 14 { continue }
+            if p == 3 && q == 0 { f.sym = at } else if (p == 3 && q == 1 && f.uni == 0) || (p == 3 && q == 10) || (p == 0 && f.uni == 0) { f.uni = at } else if p == 1 { f.mac = at } else { f.other = at }
+        }
+    }
+    if cff != 0 {
+        f.cff(cff)
+        return
+    }
+    if f.loca == 0 || f.glyf == 0 { return }
+    let em = u16at(f.data, head + 18)
+    if head == 0 || em == 0 { em = 1000 }
+    f.long = head != 0 && i16at(f.data, head + 50) != 0
+    f.m = Mat { a: 1.0 / em.to_f64(), d: 1.0 / em.to_f64() }
+    f.kind = FACE_TT
+    if f.glyphs == 0 { f.glyphs = 65535 }
+    if post != 0 && u32at(f.data, post) == 0x00020000 { f.post(post, post + post_len) }
+}
+
+/// The names of format 2 of the `post` table.
+fn Face.post(mut f: Face, at: u64, end: u64) {
+    let n = u16at(f.data, at + 32)
+    let strs: Vec<u64> = []
+    let p = at + 34 + n * 2
+    let stop = std.num.min<u64>(end, f.data.len())
+    while p < stop && strs.len() < 65536 {
+        strs.push(p)
+        p += f.data[p].to_u64() + 1
+    }
+    for g in 0..n {
+        let k = u16at(f.data, at + 34 + g * 2)
+        if k < 258 || k - 258 >= strs.len() { continue }
+        let q = strs[k - 258]
+        let len = f.data[q].to_u64()
+        if q + 1 + len > f.data.len() { continue }
+        let key = name_key(f.data[q + 1..q + 1 + len])
+        if !f.names.contains(key) { f.names.insert(key, g.to_u32()) }
+    }
+}
+
+/// Glyph of a character in the map at `at`; 0 if there is none.
+pub fn Face.look(f: Face, at: u64, c: u32) -> u32 {
+    let d = f.data.view_of()
+    if at == 0 { return 0 }
+    let x = c.to_u64()
+    let fmt = u16at(d, at)
+    if fmt == 0 { return if x < 256 { u8at(d, at + 6 + x).to_u32() } else { 0 } }
+    if fmt == 6 {
+        let first = u16at(d, at + 6)
+        let n = u16at(d, at + 8)
+        return if x >= first && x < first + n { u16at(d, at + 10 + (x - first) * 2).to_u32() } else { 0 }
+    }
+    if fmt == 4 {
+        if x > 65535 { return 0 }
+        let n = u16at(d, at + 6) / 2
+        for i in 0..n {
+            if u16at(d, at + 14 + i * 2) < x { continue }
+            let start = u16at(d, at + 16 + n * 2 + i * 2)
+            if start > x { return 0 }
+            let delta = u16at(d, at + 16 + n * 4 + i * 2)
+            let ro = at + 16 + n * 6 + i * 2
+            let r = u16at(d, ro)
+            if r == 0 || r == 65535 { return ((x + delta) & 65535).to_u32() }
+            let g = u16at(d, ro + r + (x - start) * 2)
+            return if g == 0 { 0 } else { ((g + delta) & 65535).to_u32() }
+        }
+        return 0
+    }
+    if fmt == 12 || fmt == 13 {
+        let n = std.num.min<u64>(u32at(d, at + 12), 1000000)
+        let lo: u64 = 0
+        let hi = n
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let e = at + 16 + mid * 12
+            if u32at(d, e + 4) < x { lo = mid + 1 } else { hi = mid }
+        }
+        let e = at + 16 + lo * 12
+        if lo < n && u32at(d, e) <= x { return (u32at(d, e + 8) + if fmt == 12 { x - u32at(d, e) } else { 0 }).to_u32() }
+    }
+    if fmt == 2 && x < 256 { return u16at(d, at + 6 + 512 + 8 + x * 2).to_u32() }
+    0
+}
+
+/// Horizontal advance in em units, or a negative number if the font does not say.
+pub fn Face.advance(f: Face, gid: u32) -> f64 {
+    if f.hmtx == 0 || f.nhm == 0 { return -1.0 }
+    let i = std.num.min<u64>(gid.to_u64(), f.nhm - 1)
+    u16at(f.data, f.hmtx + i * 4).to_f64() * f.m.a
+}
+
+fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u64) {
+    if gid >= f.glyphs || depth > 6 || fuel == 0 { return }
+    fuel -= 1
+    let d = f.data.view_of()
+    let a = if f.long { u32at(d, f.loca + gid * 4) } else { u16at(d, f.loca + gid * 2) * 2 }
+    let b = if f.long { u32at(d, f.loca + gid * 4 + 4) } else { u16at(d, f.loca + gid * 2 + 2) * 2 }
+    if b <= a || a + 10 > f.glyf_len { return }
+    let q = f.glyf + a
+    let end = f.glyf + std.num.min<u64>(b, f.glyf_len)
+    let nc = i16at(d, q)
+    q += 10
+    if nc < 0 {
+        while q + 4 <= end {
+            let flags = u16at(d, q)
+            let g = u16at(d, q + 2)
+            q += 4
+            let t = Mat {}
+            if flags & 1 != 0 {
+                t.e = i16at(d, q).to_f64()
+                t.f = i16at(d, q + 2).to_f64()
+                q += 4
+            } else {
+                t.e = (u8at(d, q) ^ 128).to_f64() - 128.0
+                t.f = (u8at(d, q + 1) ^ 128).to_f64() - 128.0
+                q += 2
+            }
+            // matching points instead of offsets: rare, and there is nothing to match against here
+            if flags & 2 == 0 {
+                t.e = 0.0
+                t.f = 0.0
+            }
+            let k = 1.0 / 16384.0
+            if flags & 8 != 0 {
+                t.a = i16at(d, q).to_f64() * k
+                t.d = t.a
+                q += 2
+            } else if flags & 0x40 != 0 {
+                t.a = i16at(d, q).to_f64() * k
+                t.d = i16at(d, q + 2).to_f64() * k
+                q += 4
+            } else if flags & 0x80 != 0 {
+                t.a = i16at(d, q).to_f64() * k
+                t.b = i16at(d, q + 2).to_f64() * k
+                t.c = i16at(d, q + 4).to_f64() * k
+                t.d = i16at(d, q + 6).to_f64() * k
+                q += 8
+            }
+            f.tt_glyph(g, t.then(m), mut p, depth + 1, mut fuel)
+            if flags & 0x20 == 0 { break }
+        }
+        return
+    }
+    if nc == 0 { return }
+    let ends: Vec<u64> = []
+    for i in 0..nc.to_u64() { ends.push(u16at(d, q + i * 2)) }
+    q += nc.to_u64() * 2
+    let np = ends[ends.len() - 1] + 1
+    q += 2 + u16at(d, q)
+    let flag: Vec<u8> = []
+    while flag.len() < np && q < end {
+        let c = d[q]
+        q += 1
+        flag.push(c)
+        if c & 8 != 0 {
+            for _i in 0..u8at(d, q) { if flag.len() < np { flag.push(c) } }
+            q += 1
+        }
+    }
+    if flag.len() < np { return }
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    for axis in 0..2 {
+        let v: i64 = 0
+        let short: u8 = if axis == 0 { 2 } else { 4 }
+        let same: u8 = if axis == 0 { 16 } else { 32 }
+        for c in flag {
+            if c & short != 0 {
+                let k = u8at(d, q).to_i64()
+                q += 1
+                v += if c & same != 0 { k } else { -k }
+            } else if c & same == 0 {
+                v += i16at(d, q)
+                q += 2
+            }
+            if axis == 0 { xs.push(v.to_f64()) } else { ys.push(v.to_f64()) }
+        }
+    }
+    let from: u64 = 0
+    for e in ends {
+        if e < from || e >= np { continue }
+        let n = e - from + 1
+        contour(m, xs[from..e + 1], ys[from..e + 1], flag[from..e + 1], n, mut p)
+        from = e + 1
+    }
+}
+
+/// A closed chain of quadratic curves with implied points.
+priv fn contour(m: Mat, x: [f64], y: [f64], fl: [u8], n: u64, mut p: Path) {
+    if n < 2 { return }
+    // start at a point on the curve, or in the middle of two that are not
+    let s: u64 = 0
+    while s < n && fl[s] & 1 == 0 { s += 1 }
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    if s == n {
+        s = 0
+        sx = (x[0] + x[n - 1]) * 0.5
+        sy = (y[0] + y[n - 1]) * 0.5
+    } else {
+        sx = x[s]
+        sy = y[s]
+        s += 1
+    }
+    p.move_to(m.x(sx, sy), m.y(sx, sy))
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    let px = sx
+    let py = sy
+    let have = false
+    for i in 0..n + 1 {
+        let k = (s + i) % n
+        let last = i == n
+        // the last turn closes on the start
+        let on = last || fl[k] & 1 != 0
+        let qx = if last { sx } else { x[k] }
+        let qy = if last { sy } else { y[k] }
+        if i == n - 1 && on && !have && qx == sx && qy == sy { continue }
+        if on {
+            if have {
+                quad(m, px, py, cx, cy, qx, qy, mut p)
+                have = false
+            } else if !last { p.line_to(m.x(qx, qy), m.y(qx, qy)) }
+            px = qx
+            py = qy
+        } else {
+            if have {
+                let mx = (cx + qx) * 0.5
+                let my = (cy + qy) * 0.5
+                quad(m, px, py, cx, cy, mx, my, mut p)
+                px = mx
+                py = my
+            }
+            cx = qx
+            cy = qy
+            have = true
+        }
+    }
+    p.close()
+}
+
+@inline
+priv fn quad(m: Mat, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, mut p: Path) {
+    let ax = x0 + (x1 - x0) * 2.0 / 3.0
+    let ay = y0 + (y1 - y0) * 2.0 / 3.0
+    let bx = x2 + (x1 - x2) * 2.0 / 3.0
+    let by = y2 + (y1 - y2) * 2.0 / 3.0
+    p.curve_to(m.x(ax, ay), m.y(ax, ay), m.x(bx, by), m.y(bx, by), m.x(x2, y2), m.y(x2, y2))
+}
+
+// ---------------------------------------------------------------- CFF
+
+priv fn read_index(d: [u8], at: u64) -> Index {
+    let n = u16at(d, at)
+    if n == 0 || at + 3 > d.len() { return Index { end: at + 2 } }
+    let size = u8at(d, at + 2)
+    if size < 1 || size > 4 { return Index { end: at + 2 } }
+    let i = Index { off: at + 3, n, size, data: at + 2 + (n + 1) * size }
+    i.end = i.data + i.offset(d, n)
+    i
+}
+@inline
+priv fn Index.offset(i: Index, d: [u8], k: u64) -> u64 {
+    let v: u64 = 0
+    for j in 0..i.size { v = v * 256 + u8at(d, i.off + k * i.size + j) }
+    v
+}
+priv fn Index.at(i: Index, d: [u8], k: u64) -> (u64, u64) {
+    if k >= i.n { return (0, 0) }
+    let a = i.data + i.offset(d, k)
+    let b = i.data + i.offset(d, k + 1)
+    if a > b || b > d.len() { return (0, 0) }
+    (a, b)
+}
+
+/// Operators of a DICT with their operands.
+struct Dict { ops: Vec<u32> = [], from: Vec<u64> = [], vals: Vec<f64> = [] }
+
+priv fn read_dict(d: [u8], a: u64, b: u64) -> Dict {
+    let r = Dict {}
+    let p = a
+    let start: u64 = 0
+    while p < b {
+        let c = d[p].to_u32()
+        p += 1
+        if c <= 21 {
+            let op = c
+            if c == 12 {
+                op = 1200 + u8at(d, p).to_u32()
+                p += 1
+            }
+            r.ops.push(op)
+            r.from.push(start)
+            start = r.vals.len()
+        } else if c == 28 {
+            r.vals.push(i16at(d, p).to_f64())
+            p += 2
+        } else if c == 29 {
+            let v = u32at(d, p)
+            r.vals.push(if v >= 0x80000000 { v.to_f64() - 4294967296.0 } else { v.to_f64() })
+            p += 4
+        } else if c == 30 {
+            let txt: Vec<u8> = []
+            let go = true
+            while go && p < b {
+                for h in [d[p] >> 4, d[p] & 15] {
+                    if !go { break }
+                    if h < 10 { txt.push_byte('0' + h) } else if h == 10 { txt.push_byte('.') } else if h == 11 { txt.push_byte('E') } else if h == 12 {
+                        txt.push_byte('E')
+                        txt.push_byte('-')
+                    } else if h == 14 { txt.push_byte('-') } else { go = false }
+                }
+                p += 1
+            }
+            let v: f64 = 0.0
+            let q: u64 = 0
+            let e = std.bytes.find_byte(txt, 0, txt.len(), 'E')
+            v = read_number(txt[0..e], mut q).num()
+            if e < txt.len() {
+                q = 0
+                v = v * std.f64.pow(10.0, read_number(txt[e + 1..txt.len()], mut q).num())
+            }
+            r.vals.push(v)
+        } else if c >= 32 && c <= 246 { r.vals.push(c.to_f64() - 139.0) } else if c >= 247 && c <= 250 {
+            r.vals.push((c.to_f64() - 247.0) * 256.0 + u8at(d, p).to_f64() + 108.0)
+            p += 1
+        } else if c >= 251 && c <= 254 {
+            r.vals.push(-(c.to_f64() - 251.0) * 256.0 - u8at(d, p).to_f64() - 108.0)
+            p += 1
+        }
+    }
+    r
+}
+priv fn Dict.get(r: Dict, op: u32, i: u64) -> Option<f64> {
+    for k in 0..r.ops.len() {
+        if r.ops[k] == op {
+            let e = if k + 1 < r.ops.len() { r.from[k + 1] } else { r.vals.len() }
+            if r.from[k] + i < e { return .Some(r.vals[r.from[k] + i]) }
+            return .None
+        }
+    }
+    .None
+}
+priv fn Dict.pos(r: Dict, op: u32) -> u64 {
+    let v = r.get(op, 0) ?? 0.0
+    if v > 0.0 { v.to_u64() } else { 0 }
+}
+priv fn Dict.matrix(r: Dict) -> Option<Mat> {
+    if r.get(1207, 5) is .None { return .None }
+    let v: [f64; 6] = [0.0; 6]
+    for i in 0..6 { v[i] = r.get(1207, i) ?? 0.0 }
+    .Some(Mat { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] })
+}
+
+fn Face.cff(mut f: Face, base: u64) {
+    if base != 0 {
+        // offsets are from the start of the table
+        let cut = f.data[base..f.data.len()].to_vec()
+        let maps = Vec.filled(0, 0u8)
+        let _m = maps.len()
+        let old = std.mem.replace(mut f.data, cut)
+        f.cff(0)
+        // the character maps of the wrapper still point to the whole file
+        f.keep_maps(old, base)
+        return
+    }
+    let d = f.data.clone()
+    let names = read_index(d, u8at(d, 2))
+    let tops = read_index(d, names.end)
+    let strings = read_index(d, tops.end)
+    f.gsub = read_index(d, strings.end)
+    let (ta, tb) = tops.at(d, 0)
+    let top = read_dict(d, ta, tb)
+    f.chars = read_index(d, top.pos(17))
+    if top.pos(17) == 0 || f.chars.n == 0 { return }
+    f.glyphs = f.chars.n
+    f.kind = FACE_CFF
+    f.cid = top.get(1230, 0) is .Some(_)
+    let tm = top.matrix()
+    f.m = tm ?? Mat { a: 0.001, d: 0.001 }
+    if f.cid {
+        let fds = read_index(d, top.pos(1236))
+        f.fdsel = top.pos(1237)
+        for i in 0..std.num.min<u64>(fds.n, 256) {
+            let (a, b) = fds.at(d, i)
+            let q = read_dict(d, a, b)
+            f.private(d, q)
+            // the matrix of each part goes before the common one
+            let qm = q.matrix()
+            f.fdm.push(if qm is .Some(x) { if tm is .Some(y) { x.then(y) } else { x } } else { f.m })
+        }
+    } else { f.private(d, top) }
+    // charset
+    let cs = top.pos(15)
+    f.charset.push(0)
+    let n = f.glyphs
+    if cs <= 2 {
+        for i in 1..n {
+            let v: u64 = if cs == 0 || f.cid { i } else if cs == 1 { if i < EXPERT_SIDS.len() { EXPERT_SIDS[i].to_u64() } else { 0 } } else { if i < EXPERT_SUB_SIDS.len() { EXPERT_SUB_SIDS[i].to_u64() } else { 0 } }
+            f.charset.push(v.to_u32())
+        }
+    } else {
+        let fmt = u8at(d, cs)
+        let p = cs + 1
+        while f.charset.len() < n && p < d.len() {
+            let v = u16at(d, p)
+            p += 2
+            let more: u64 = 0
+            if fmt == 1 {
+                more = u8at(d, p)
+                p += 1
+            } else if fmt == 2 {
+                more = u16at(d, p)
+                p += 2
+            }
+            for k in 0..more + 1 { if f.charset.len() < n { f.charset.push((v + k).to_u32()) } }
+        }
+    }
+    if f.cid {
+        for i in 0..f.charset.len() { f.by_cid.insert(f.charset[i].to_u64(), i.to_u32()) }
+        return
+    }
+    let std_names = split_words(CFF_STRINGS)
+    for i in 0..f.charset.len() {
+        let sid = f.charset[i].to_u64()
+        let key: u64 = if sid < 391 { std_names[sid] } else {
+            let (a, b) = strings.at(d, sid - 391)
+            name_key(d[a..b])
+        }
+        if !f.names.contains(key) { f.names.insert(key, i.to_u32()) }
+    }
+    f.enc = Vec.filled(256, 0)
+    let en = top.pos(16)
+    if en == 0 {
+        for c in 0..256 { f.enc[c] = f.names.get_cloned(std_names[STANDARD[c].to_u64()]) ?? 0 }
+    } else if en > 1 {
+        let fmt = u8at(d, en)
+        let cnt = u8at(d, en + 1)
+        let p = en + 2
+        let g: u32 = 1
+        for _i in 0..cnt {
+            let c = u8at(d, p)
+            p += 1
+            let more: u64 = 0
+            if fmt & 127 == 1 {
+                more = u8at(d, p)
+                p += 1
+            }
+            for k in 0..more + 1 {
+                if c + k < 256 { f.enc[c + k] = g }
+                g += 1
+            }
+        }
+        if fmt & 128 != 0 {
+            let k = u8at(d, p)
+            for i in 0..k {
+                let sid = u16at(d, p + 2 + i * 3)
+                for g in 0..f.charset.len() { if f.charset[g].to_u64() == sid { f.enc[u8at(d, p + 1 + i * 3)] = g.to_u32() } }
+            }
+        }
+    }
+}
+
+/// Copies the character map of an OpenType wrapper behind the CFF data, where `look` can find it.
+fn Face.keep_maps(mut f: Face, old: [u8], base: u64) {
+    let _b = base
+    let at = f.data.len()
+    let lo = std.u64.MAX
+    for v in [f.uni, f.sym, f.mac, f.other] { if v != 0 && v < lo { lo = v } }
+    if lo != std.u64.MAX {
+        f.data.push_bytes(old[lo..old.len()])
+        if f.uni != 0 { f.uni = f.uni - lo + at }
+        if f.sym != 0 { f.sym = f.sym - lo + at }
+        if f.mac != 0 { f.mac = f.mac - lo + at }
+        if f.other != 0 { f.other = f.other - lo + at }
+    }
+    f.hmtx = 0
+}
+
+priv fn Face.private(mut f: Face, d: [u8], q: Dict) {
+    let size = (q.get(18, 0) ?? 0.0)
+    let off = (q.get(18, 1) ?? 0.0)
+    let s = Index {}
+    let wd: [f64; 2] = [0.0, 0.0]
+    if size > 0.0 && off > 0.0 {
+        let a = off.to_u64()
+        let b = std.num.min<u64>(a + size.to_u64(), d.len())
+        if a < b {
+            let p = read_dict(d, a, b)
+            let so = p.pos(19)
+            wd = [p.get(20, 0) ?? 0.0, p.get(21, 0) ?? 0.0]
+            if so != 0 { s = read_index(d, a + so) }
+        }
+    }
+    f.subs.push(s)
+    f.wd.push(wd)
+}
+
+/// Hashes of the words of a list.
+fn split_words(s: str) -> Vec<u64> {
+    let b: [u8] = s
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < b.len() {
+        let e = std.bytes.find_byte(b, i, b.len(), ' ')
+        out.push(name_key(b[i..e]))
+        i = e + 1
+    }
+    out
+}
+
+pub fn Face.cid_gid(f: Face, cid: u32) -> u32 { f.by_cid.get_cloned(cid.to_u64()) ?? 0 }
+
+/// State of a charstring.
+struct Pencil {
+    m: Mat
+    x: f64 = 0.0
+    y: f64 = 0.0
+    st: [f64; 520] = [0.0; 520]
+    n: u64 = 0
+    hints: u64 = 0
+    first: bool = true
+    /// What the charstring says of the width, if it does.
+    extra: Option<f64> = .None
+    open: bool = false
+    done: bool = false
+    fuel: u64 = 2000000
+    // Type 1
+    flex: bool = false
+    fx: Vec<f64> = []
+    ps: Vec<f64> = []
+    sbx: f64 = 0.0
+}
+
+priv fn Pencil.move_by(mut q: Pencil, dx: f64, dy: f64, mut p: Path) {
+    if q.open { p.close() }
+    q.open = true
+    q.x += dx
+    q.y += dy
+    p.move_to(q.m.x(q.x, q.y), q.m.y(q.x, q.y))
+}
+priv fn Pencil.line_by(mut q: Pencil, dx: f64, dy: f64, mut p: Path) {
+    q.x += dx
+    q.y += dy
+    p.line_to(q.m.x(q.x, q.y), q.m.y(q.x, q.y))
+}
+priv fn Pencil.curve_by(mut q: Pencil, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, mut p: Path) {
+    let x1 = q.x + a
+    let y1 = q.y + b
+    let x2 = x1 + c
+    let y2 = y1 + d
+    q.x = x2 + e
+    q.y = y2 + f
+    p.curve_to(q.m.x(x1, y1), q.m.y(x1, y1), q.m.x(x2, y2), q.m.y(x2, y2), q.m.x(q.x, q.y), q.m.y(q.x, q.y))
+}
+
+/// Draws a glyph and returns its width in em units.
+fn Face.cff_glyph(f: Face, gid: u64, mut p: Path, dx: f64, dy: f64, depth: u32) -> f64 {
+    let d = f.data.view_of()
+    let (a, b) = f.chars.at(d, gid)
+    if a == b { return 0.0 }
+    let fd: u64 = 0
+    if f.cid && f.fdsel != 0 {
+        if u8at(d, f.fdsel) == 0 { fd = u8at(d, f.fdsel + 1 + gid) } else {
+            let n = u16at(d, f.fdsel + 1)
+            let lo: u64 = 0
+            let hi = n
+            while lo + 1 < hi {
+                let mid = (lo + hi) / 2
+                if u16at(d, f.fdsel + 3 + mid * 3) <= gid { lo = mid } else { hi = mid }
+            }
+            fd = u8at(d, f.fdsel + 5 + lo * 3)
+        }
+    }
+    if fd >= f.subs.len() { fd = 0 }
+    let q = Pencil { m: if f.cid && fd < f.fdm.len() { f.fdm[fd] } else { f.m }, x: dx, y: dy }
+    let ls = if f.subs.len() > 0 { f.subs[fd] } else { Index {} }
+    f.type2(d, a, b, ls, mut q, mut p, 0, depth)
+    if q.open { p.close() }
+    let k: f64 = if q.m.a != 0.0 { q.m.a } else { 0.001 }
+    if fd >= f.wd.len() { return 0.0 }
+    k * if q.extra is .Some(w) { f.wd[fd][1] + w } else { f.wd[fd][0] }
+}
+
+priv fn bias(n: u64) -> i64 { if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 } }
+
+fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p: Path, deep: u32, seac: u32) {
+    let i = a
+    while i < b && !q.done {
+        if q.fuel == 0 { return }
+        q.fuel -= 1
+        let c = d[i].to_u32()
+        i += 1
+        if c >= 32 || c == 28 {
+            let v: f64 = 0.0
+            if c == 28 {
+                v = i16at(d, i).to_f64()
+                i += 2
+            } else if c <= 246 { v = c.to_f64() - 139.0 } else if c <= 250 {
+                v = (c.to_f64() - 247.0) * 256.0 + u8at(d, i).to_f64() + 108.0
+                i += 1
+            } else if c <= 254 {
+                v = -(c.to_f64() - 251.0) * 256.0 - u8at(d, i).to_f64() - 108.0
+                i += 1
+            } else {
+                v = i16at(d, i).to_f64() + u16at(d, i + 2).to_f64() / 65536.0
+                i += 4
+            }
+            if q.n < 513 {
+                q.st[q.n] = v
+                q.n += 1
+            }
+            continue
+        }
+        let n = q.n
+        if q.first {
+            // the first operator that empties the stack may carry the width below its operands
+            let odd = ((c == 1 || c == 3 || c == 18 || c == 23 || c == 19 || c == 20) && n & 1 == 1) || (c == 21 && n > 2) || ((c == 22 || c == 4) && n > 1) || (c == 14 && (n == 1 || n == 5))
+            if odd { q.extra = .Some(q.st[0]) }
+            if c != 10 && c != 29 && c != 11 { q.first = false }
+        }
+        match c {
+            1 | 3 | 18 | 23 => {
+                q.hints += n / 2
+                q.n = 0
+            }
+            19 | 20 => {
+                q.hints += n / 2
+                q.n = 0
+                i += (q.hints + 7) / 8
+            }
+            21 => {
+                if n >= 2 { q.move_by(q.st[n - 2], q.st[n - 1], mut p) }
+                q.n = 0
+            }
+            22 => {
+                if n >= 1 { q.move_by(q.st[n - 1], 0.0, mut p) }
+                q.n = 0
+            }
+            4 => {
+                if n >= 1 { q.move_by(0.0, q.st[n - 1], mut p) }
+                q.n = 0
+            }
+            5 => {
+                let k: u64 = 0
+                while k + 1 < n {
+                    q.line_by(q.st[k], q.st[k + 1], mut p)
+                    k += 2
+                }
+                q.n = 0
+            }
+            6 | 7 => {
+                let hor = c == 6
+                for k in 0..n {
+                    if hor { q.line_by(q.st[k], 0.0, mut p) } else { q.line_by(0.0, q.st[k], mut p) }
+                    hor = !hor
+                }
+                q.n = 0
+            }
+            8 | 24 => {
+                let k: u64 = 0
+                while k + 5 < n {
+                    q.curve_by(q.st[k], q.st[k + 1], q.st[k + 2], q.st[k + 3], q.st[k + 4], q.st[k + 5], mut p)
+                    k += 6
+                }
+                if c == 24 && k + 1 < n { q.line_by(q.st[k], q.st[k + 1], mut p) }
+                q.n = 0
+            }
+            25 => {
+                let k: u64 = 0
+                while k + 7 < n {
+                    q.line_by(q.st[k], q.st[k + 1], mut p)
+                    k += 2
+                }
+                if k + 5 < n { q.curve_by(q.st[k], q.st[k + 1], q.st[k + 2], q.st[k + 3], q.st[k + 4], q.st[k + 5], mut p) }
+                q.n = 0
+            }
+            26 => {
+                let k = n & 1
+                let x: f64 = if k == 1 { q.st[0] } else { 0.0 }
+                while k + 3 < n {
+                    q.curve_by(x, q.st[k], q.st[k + 1], q.st[k + 2], 0.0, q.st[k + 3], mut p)
+                    x = 0.0
+                    k += 4
+                }
+                q.n = 0
+            }
+            27 => {
+                let k = n & 1
+                let y: f64 = if k == 1 { q.st[0] } else { 0.0 }
+                while k + 3 < n {
+                    q.curve_by(q.st[k], y, q.st[k + 1], q.st[k + 2], q.st[k + 3], 0.0, mut p)
+                    y = 0.0
+                    k += 4
+                }
+                q.n = 0
+            }
+            30 | 31 => {
+                let hor = c == 31
+                let k: u64 = 0
+                while k + 3 < n {
+                    let last = if n - k == 5 { q.st[k + 4] } else { 0.0 }
+                    if hor { q.curve_by(q.st[k], 0.0, q.st[k + 1], q.st[k + 2], last, q.st[k + 3], mut p) } else { q.curve_by(0.0, q.st[k], q.st[k + 1], q.st[k + 2], q.st[k + 3], last, mut p) }
+                    hor = !hor
+                    k += 4
+                }
+                q.n = 0
+            }
+            10 | 29 => {
+                if n == 0 { return }
+                q.n -= 1
+                let s = if c == 10 { ls } else { f.gsub }
+                let k = q.st[n - 1].to_i64() + bias(s.n)
+                if k >= 0 && deep < 12 {
+                    let (x, y) = s.at(d, k.to_u64())
+                    f.type2(d, x, y, ls, mut q, mut p, deep + 1, seac)
+                }
+            }
+            11 => { return }
+            14 => {
+                q.done = true
+                if n >= 4 && seac < 2 {
+                    if q.open { p.close() }
+                    q.open = false
+                    f.accent(q.st[n - 4], q.st[n - 3], q.st[n - 2], q.st[n - 1], mut p, seac + 1)
+                }
+            }
+            12 => {
+                let e = u8at(d, i)
+                i += 1
+                let s = q.st
+                if e == 34 && n >= 7 {
+                    q.curve_by(s[0], 0.0, s[1], s[2], s[3], 0.0, mut p)
+                    q.curve_by(s[4], 0.0, s[5], -s[2], s[6], 0.0, mut p)
+                } else if e == 35 && n >= 12 {
+                    q.curve_by(s[0], s[1], s[2], s[3], s[4], s[5], mut p)
+                    q.curve_by(s[6], s[7], s[8], s[9], s[10], s[11], mut p)
+                } else if e == 36 && n >= 9 {
+                    q.curve_by(s[0], s[1], s[2], s[3], s[4], 0.0, mut p)
+                    q.curve_by(s[5], 0.0, s[6], s[7], s[8], -(s[1] + s[3] + s[7]), mut p)
+                } else if e == 37 && n >= 11 {
+                    let x = s[0] + s[2] + s[4] + s[6] + s[8]
+                    let y = s[1] + s[3] + s[5] + s[7] + s[9]
+                    q.curve_by(s[0], s[1], s[2], s[3], s[4], s[5], mut p)
+                    if std.f64.abs(x) > std.f64.abs(y) { q.curve_by(s[6], s[7], s[8], s[9], s[10], -y, mut p) } else { q.curve_by(s[6], s[7], s[8], s[9], -x, s[10], mut p) }
+                } else if e == 12 && n >= 2 {
+                    q.st[n - 2] = if s[n - 1] != 0.0 { s[n - 2] / s[n - 1] } else { 0.0 }
+                    q.n = n - 1
+                    continue
+                }
+                q.n = 0
+            }
+            _ => { q.n = 0 }
+        }
+    }
+}
+
+/// Two glyphs of the standard encoding, one on top of the other.
+fn Face.accent(f: Face, dx: f64, dy: f64, base: f64, mark: f64, mut p: Path, depth: u32) {
+    let w = split_words(CFF_STRINGS)
+    for k in 0..2 {
+        let c = if k == 0 { base } else { mark }
+        if !(c >= 0.0 && c < 256.0) { continue }
+        let g = f.names.get_cloned(w[STANDARD[c.to_u64()].to_u64()]) ?? 0
+        if g == 0 { continue }
+        let x: f64 = if k == 0 { 0.0 } else { dx }
+        let y: f64 = if k == 0 { 0.0 } else { dy }
+        if f.kind == FACE_CFF { let _w = f.cff_glyph(g.to_u64(), mut p, x, y, depth) } else { let _w = f.t1_glyph(g.to_u64(), mut p, x, y, depth) }
+    }
+}
+
+// ---------------------------------------------------------------- Type 1
+
+@overflow(wrap)
+priv fn decipher(s: [u8], key: u32, skip: u64) -> Vec<u8> {
+    let r = key
+    let out: Vec<u8> = []
+    for i in 0..s.len() {
+        let c = s[i].to_u32()
+        if i >= skip { out.push_byte((c ^ (r >> 8)).to_u8()) }
+        r = ((c + r) * 52845 + 22719) & 65535
+    }
+    out
+}
+
+fn Face.type1(mut f: Face, data: [u8]) {
+    // segments of the PC format lose their headers
+    let s: Vec<u8> = []
+    if data[0] == 0x80 {
+        let p: u64 = 0
+        while p + 6 <= data.len() && data[p] == 0x80 && data[p + 1] < 3 {
+            let n = data[p + 2].to_u64() | (data[p + 3].to_u64() << 8) | (data[p + 4].to_u64() << 16) | (data[p + 5].to_u64() << 24)
+            let e = std.num.min<u64>(p + 6 + n, data.len())
+            s.push_bytes(data[p + 6..e])
+            p = e
+        }
+    } else { s.push_bytes(data) }
+    let n = s.len()
+    let ee = std.bytes.find(s, 0, n, b"eexec")
+    let clear = s[0..ee]
+    let i = std.bytes.find(clear, 0, clear.len(), b"/FontMatrix")
+    if i < clear.len() {
+        let p = std.bytes.find_byte(clear, i, clear.len(), '[') + 1
+        let v: [f64; 6] = [0.0; 6]
+        for k in 0..6 {
+            skip_ws(clear, mut p)
+            if p < clear.len() {
+                let e = p
+                while e < clear.len() && !is_space(clear[e]) && clear[e] != ']' { e += 1 }
+                v[k] = parse_real(clear[p..e])
+                p = e
+            }
+        }
+        if v[0] != 0.0 { f.m = Mat { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] } }
+    }
+    let priv_: Vec<u8> = []
+    if ee < n {
+        let p = ee + 5
+        while p < n && is_space(s[p]) { p += 1 }
+        let hex = p + 4 <= n
+        for k in p..std.num.min<u64>(p + 4, n) { if hexval(s[k]) == 255 { hex = false } }
+        let body = if hex { ascii_hex(s[p..n]) } else { s[p..n].to_vec() }
+        priv_ = decipher(body, 55665, 4)
+    } else { priv_ = s.clone() }
+    f.t1_private(priv_)
+    f.enc = Vec.filled(256, 0)
+    let en = std.bytes.find(clear, 0, clear.len(), b"/Encoding")
+    if en < clear.len() {
+        let after = clear[en..clear.len()]
+        let stdenc = std.bytes.find(after, 0, std.num.min<u64>(60, after.len()), b"StandardEncoding")
+        if stdenc < std.num.min<u64>(60, after.len()) {
+            let w = split_words(CFF_STRINGS)
+            for c in 0..256 { f.enc[c] = f.names.get_cloned(w[STANDARD[c].to_u64()]) ?? 0 }
+        } else {
+            let p: u64 = 0
+            while true {
+                p = std.bytes.find(after, p, after.len(), b"dup")
+                if p >= after.len() { break }
+                p += 3
+                skip_ws(after, mut p)
+                if p >= after.len() || !is_digit(after[p]) { continue }
+                let c = read_number(after, mut p).int()
+                skip_ws(after, mut p)
+                if p < after.len() && after[p] == '/' && c >= 0 && c < 256 {
+                    let e = p + 1
+                    while e < after.len() && is_regular(after[e]) { e += 1 }
+                    f.enc[c.to_u64()] = f.names.get_cloned(name_key(after[p + 1..e])) ?? 0
+                    p = e
+                }
+            }
+        }
+    }
+    if f.t1chars.len() > 0 { f.kind = FACE_T1 }
+    f.glyphs = f.t1chars.len()
+}
+
+/// A number that may have an exponent.
+priv fn parse_real(s: [u8]) -> f64 {
+    let e: u64 = 0
+    while e < s.len() && s[e] != 'e' && s[e] != 'E' { e += 1 }
+    let p: u64 = 0
+    let v = read_number(s[0..e], mut p).num()
+    if e + 1 < s.len() {
+        p = 0
+        v = v * std.f64.pow(10.0, read_number(s[e + 1..s.len()], mut p).num())
+    }
+    v
+}
+
+fn Face.t1_private(mut f: Face, s: [u8]) {
+    let n = s.len()
+    let skip: u64 = 4
+    let i = std.bytes.find(s, 0, n, b"/lenIV")
+    if i < n {
+        let p = i + 6
+        skip_ws(s, mut p)
+        let v = read_number(s, mut p).int()
+        skip = if v < 0 { 1000 } else { v.to_u64() }
+    }
+    let cs = std.bytes.find(s, 0, n, b"/CharStrings")
+    let su = std.bytes.find(s, 0, n, b"/Subrs")
+    if su < n {
+        let p = su + 6
+        let end = if cs > su { cs } else { n }
+        while p < end {
+            p = std.bytes.find(s, p, end, b"dup")
+            if p >= end { break }
+            p += 3
+            skip_ws(s, mut p)
+            if p >= end || !is_digit(s[p]) { continue }
+            let k = read_number(s, mut p).int().to_u64()
+            skip_ws(s, mut p)
+            if p >= end || !is_digit(s[p]) { continue }
+            let len = read_number(s, mut p).int().to_u64()
+            let a = after_token(s, p)
+            if len > n || a + len > n || k > 65535 { continue }
+            while f.t1subs.len() <= k { f.t1subs.push([]) }
+            f.t1subs[k] = if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) }
+            p = a + len
+        }
+    }
+    // glyph 0 is the missing one
+    f.t1chars.push([])
+    let p = cs
+    while p < n {
+        p = std.bytes.find_byte(s, p, n, '/')
+        if p >= n { break }
+        let e = p + 1
+        while e < n && is_regular(s[e]) { e += 1 }
+        let q = e
+        skip_ws(s, mut q)
+        if q >= n || !is_digit(s[q]) || cs == p { p = e
+            continue }
+        let len = read_number(s, mut q).int().to_u64()
+        let a = after_token(s, q)
+        if len > n || a + len > n || f.t1chars.len() > 65535 { p = e
+            continue }
+        f.names.insert(name_key(s[p + 1..e]), f.t1chars.len().to_u32())
+        f.t1chars.push(if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) })
+        p = a + len
+    }
+}
+
+/// Past `RD` or `-|` and the single space behind it.
+priv fn after_token(s: [u8], at: u64) -> u64 {
+    let p = at
+    while p < s.len() && is_space(s[p]) { p += 1 }
+    while p < s.len() && !is_space(s[p]) { p += 1 }
+    p + 1
+}
+
+fn Face.t1_glyph(f: Face, gid: u64, mut p: Path, dx: f64, dy: f64, depth: u32) -> f64 {
+    if gid >= f.t1chars.len() { return 0.0 }
+    let q = Pencil { m: f.m, x: dx, y: dy }
+    f.type1_run(f.t1chars[gid], mut q, mut p, 0, depth)
+    if q.open { p.close() }
+    (q.extra ?? 0.0) * f.m.a
+}
+
+fn Face.type1_run(f: Face, s: [u8], mut q: Pencil, mut p: Path, deep: u32, seac: u32) {
+    let i: u64 = 0
+    while i < s.len() && !q.done {
+        if q.fuel == 0 { return }
+        q.fuel -= 1
+        let c = s[i].to_u32()
+        i += 1
+        if c >= 32 {
+            let v: f64 = 0.0
+            if c <= 246 { v = c.to_f64() - 139.0 } else if c <= 250 {
+                v = (c.to_f64() - 247.0) * 256.0 + u8at(s, i).to_f64() + 108.0
+                i += 1
+            } else if c <= 254 {
+                v = -(c.to_f64() - 251.0) * 256.0 - u8at(s, i).to_f64() - 108.0
+                i += 1
+            } else {
+                let w = u32at(s, i)
+                v = if w >= 0x80000000 { w.to_f64() - 4294967296.0 } else { w.to_f64() }
+                i += 4
+            }
+            if q.n < 500 {
+                q.st[q.n] = v
+                q.n += 1
+            }
+            continue
+        }
+        let n = q.n
+        let a = if n >= 1 { q.st[n - 1] } else { 0.0 }
+        let b = if n >= 2 { q.st[n - 2] } else { 0.0 }
+        match c {
+            13 => {
+                // side bearing and width
+                if n >= 2 { q.x += q.st[0]
+                    q.sbx = q.st[0]
+                    q.extra = .Some(q.st[1]) }
+                q.n = 0
+            }
+            21 => {
+                if q.flex { q.flex_by(b, a) } else { q.move_by(b, a, mut p) }
+                q.n = 0
+            }
+            22 => {
+                if q.flex { q.flex_by(a, 0.0) } else { q.move_by(a, 0.0, mut p) }
+                q.n = 0
+            }
+            4 => {
+                if q.flex { q.flex_by(0.0, a) } else { q.move_by(0.0, a, mut p) }
+                q.n = 0
+            }
+            5 => {
+                q.line_by(b, a, mut p)
+                q.n = 0
+            }
+            6 => {
+                q.line_by(a, 0.0, mut p)
+                q.n = 0
+            }
+            7 => {
+                q.line_by(0.0, a, mut p)
+                q.n = 0
+            }
+            8 => {
+                if n >= 6 { q.curve_by(q.st[n - 6], q.st[n - 5], q.st[n - 4], q.st[n - 3], b, a, mut p) }
+                q.n = 0
+            }
+            30 => {
+                if n >= 4 { q.curve_by(0.0, q.st[n - 4], q.st[n - 3], b, a, 0.0, mut p) }
+                q.n = 0
+            }
+            31 => {
+                if n >= 4 { q.curve_by(q.st[n - 4], 0.0, q.st[n - 3], b, 0.0, a, mut p) }
+                q.n = 0
+            }
+            9 => {
+                if q.open { p.close() }
+                q.open = false
+                q.n = 0
+            }
+            10 => {
+                if n == 0 { return }
+                q.n -= 1
+                if a >= 0.0 && a.to_u64() < f.t1subs.len() && deep < 12 { f.type1_run(f.t1subs[a.to_u64()], mut q, mut p, deep + 1, seac) }
+            }
+            11 => { return }
+            14 => { q.done = true }
+            12 => {
+                let e = u8at(s, i)
+                i += 1
+                if e == 12 {
+                    if n >= 2 {
+                        q.st[n - 2] = if a != 0.0 { b / a } else { 0.0 }
+                        q.n -= 1
+                    }
+                } else if e == 16 {
+                    q.other(b, a, mut p)
+                } else if e == 17 {
+                    let v = q.ps.try_pop() ?? 0.0
+                    q.st[q.n] = v
+                    q.n += 1
+                } else if e == 6 && n >= 5 {
+                    q.done = true
+                    if seac < 2 { f.accent(q.st[n - 4] + q.sbx - q.st[n - 5], q.st[n - 3], b, a, mut p, seac + 1) }
+                } else if e == 7 {
+                    if n >= 4 {
+                        q.x += q.st[0]
+                        q.y += q.st[1]
+                    }
+                    q.n = 0
+                } else { q.n = 0 }
+            }
+            _ => { q.n = 0 }
+        }
+    }
+}
+
+priv fn Pencil.flex_by(mut q: Pencil, dx: f64, dy: f64) {
+    q.x += dx
+    q.y += dy
+    q.fx.push(q.x)
+    q.fx.push(q.y)
+}
+
+/// `callothersubr`: flex, hint replacement, and passing the operands of any other.
+priv fn Pencil.other(mut q: Pencil, count: f64, which: f64, mut p: Path) {
+    q.n = if q.n >= 2 { q.n - 2 } else { 0 }
+    let k = std.num.min<u64>(count.to_u64(), q.n)
+    q.ps.clear()
+    if which == 1.0 {
+        q.flex = true
+        q.fx.clear()
+    } else if which == 0.0 {
+        q.flex = false
+        if q.fx.len() >= 14 {
+            let v = q.fx.clone()
+            let m = q.m
+            // the first point is only a reference
+            p.curve_to(m.x(v[2], v[3]), m.y(v[2], v[3]), m.x(v[4], v[5]), m.y(v[4], v[5]), m.x(v[6], v[7]), m.y(v[6], v[7]))
+            p.curve_to(m.x(v[8], v[9]), m.y(v[8], v[9]), m.x(v[10], v[11]), m.y(v[10], v[11]), m.x(v[12], v[13]), m.y(v[12], v[13]))
+        }
+        q.ps.push(q.y)
+        q.ps.push(q.x)
+    } else if which == 3.0 { q.ps.push(3.0) } else if which != 2.0 { for i in 0..k { q.ps.push(q.st[q.n - 1 - i]) } }
+    q.n -= k
+}
+
+/// The outline of a glyph, in em units, and its width if the outline says it.
+pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
+    let p = Path {}
+    let fuel: u64 = 256
+    let w: f64 = 0.0
+    if f.kind == FACE_TT { f.tt_glyph(gid.to_u64(), f.m, mut p, 0, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
+    (p, w)
+}

@@ -1,0 +1,8 @@
+namespace sg
+
+/// What a picture codec gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
+pub struct Coded { pub w: u64 = 0, pub h: u64 = 0, pub n: u64 = 0, pub data: Vec<u8> = [], pub alpha: Vec<u8> = [] }
+pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded { Coded {} }
+pub fn jpx(s: [u8]) -> Coded { Coded {} }
+pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool) -> Vec<u8> { [] }
+pub fn jbig2(globals: [u8], s: [u8], w: u64, h: u64) -> Vec<u8> { [] }

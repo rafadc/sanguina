@@ -70,7 +70,7 @@ pub fn Doc.forget(mut d: Doc) {
     for i in 0..d.cache.len() { d.cache[i] = Obj { k: UNSET } }
 }
 
-priv fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
+fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
     if num >= MAX_OBJECTS { return }
     while d.xref.len() <= num { d.xref.push(Xref {}) }
     if d.xref[num].kind == 255 { d.xref[num] = x }
@@ -87,12 +87,12 @@ pub fn Doc.open(file: [u8]) -> Doc {
     d
 }
 
-priv fn Doc.fit_cache(mut d: Doc) {
+fn Doc.fit_cache(mut d: Doc) {
     d.cache.reserve(d.xref.len())
     while d.cache.len() < d.xref.len() { d.cache.push(Obj { k: UNSET }) }
 }
 
-priv fn Doc.read_xref_chain(mut d: Doc) -> bool {
+fn Doc.read_xref_chain(mut d: Doc) -> bool {
     let from = if d.file.len() > 2048 { d.file.len() - 2048 } else { 0 }
     let at: u64 = 0
     if std.bytes.rfind(d.file[from..], b"startxref") is .Some(i) {
@@ -123,7 +123,7 @@ priv fn Doc.read_xref_chain(mut d: Doc) -> bool {
 }
 
 /// One section, table or stream. Returns its trailer dictionary.
-priv fn Doc.read_xref(mut d: Doc, at: u64) -> Obj {
+fn Doc.read_xref(mut d: Doc, at: u64) -> Obj {
     let p = at
     skip_ws(d.file, mut p)
     if !has_at(d.file, p, b"xref") { return d.read_xref_stream(p) }
@@ -161,7 +161,7 @@ priv fn field(s: [u8], p: u64, w: u64) -> u64 {
     v
 }
 
-priv fn Doc.read_xref_stream(mut d: Doc, at: u64) -> Obj {
+fn Doc.read_xref_stream(mut d: Doc, at: u64) -> Obj {
     let o = d.object_at(at, 0xffffffff)
     if o.k != STREAM { return Obj {} }
     let dict = d.st.streams[o.b].dict
@@ -204,7 +204,7 @@ priv fn Doc.read_xref_stream(mut d: Doc, at: u64) -> Obj {
 }
 
 /// Parses `num gen obj ...` at an offset. `want` is the number it must have (all ones: any).
-priv fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
+fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
     let p = at
     if p >= d.file.len() { return Obj { k: UNSET } }
     skip_ws(d.file, mut p)
@@ -276,7 +276,7 @@ pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
 }
 
 /// Parses every object of an object stream at once: they are small and usually wanted together.
-priv fn Doc.load_objstm(mut d: Doc, stm: u32) {
+fn Doc.load_objstm(mut d: Doc, stm: u32) {
     if stm.to_u64() >= d.xref.len() || d.xref[stm.to_u64()].kind == 2 { return }
     let s = d.load(stm)
     if s.k != STREAM { return }
@@ -425,7 +425,7 @@ pub fn Doc.raw_stream(d: Doc, s: Obj) -> [u8] {
     d.file[e.off..std.num.min<u64>(d.file.len(), e.off + e.len)]
 }
 
-priv fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
+fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
     let w = d.st.bytes(f)
     if w.eq(b"FlateDecode") || w.eq(b"Fl") { return 10 }
     if w.eq(b"LZWDecode") || w.eq(b"LZW") { return 11 }
@@ -449,7 +449,7 @@ pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
     d.unfilter(e.dict, move raw)
 }
 
-priv fn Doc.has_crypt_filter(mut d: Doc, dict: Obj) -> bool {
+fn Doc.has_crypt_filter(mut d: Doc, dict: Obj) -> bool {
     let f = d.get(dict, "Filter")
     let g = d.at(f, 0)
     d.is(f, "Crypt") || d.is(g, "Crypt")
@@ -723,7 +723,7 @@ pub struct Page {
     pub res: Obj = Obj {}
 }
 
-priv fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
+fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
     let q = p
     let m = d.get(node, "MediaBox")
     if m.k == ARR { q.media = m }
@@ -737,7 +737,7 @@ priv fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
     q
 }
 
-priv fn Doc.is_tree_node(mut d: Doc, o: Obj) -> bool { d.get(o, "Kids").k == ARR && !d.has(o, "Type", "Page") }
+fn Doc.is_tree_node(mut d: Doc, o: Obj) -> bool { d.get(o, "Kids").k == ARR && !d.has(o, "Type", "Page") }
 
 /// How many pages. Small trees are walked, because /Count often lies; for the huge ones it is trusted.
 pub fn Doc.page_count(mut d: Doc) -> u64 {
@@ -761,7 +761,7 @@ pub fn Doc.page_count(mut d: Doc) -> u64 {
 @derive(Copy)
 struct Step { node: Obj, page: Page }
 
-priv fn Doc.walk_pages(mut d: Doc) {
+fn Doc.walk_pages(mut d: Doc) {
     d.pages.walked = true
     d.pages.list.clear()
     let root = d.trail("Root")

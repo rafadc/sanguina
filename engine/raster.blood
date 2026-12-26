@@ -1,0 +1,300 @@
+/// Geometry, and coverage by signed area.
+namespace sg
+
+@derive(Copy)
+pub struct Mat {
+    pub a: f64 = 1.0
+    pub b: f64 = 0.0
+    pub c: f64 = 0.0
+    pub d: f64 = 1.0
+    pub e: f64 = 0.0
+    pub f: f64 = 0.0
+}
+
+/// First `m`, then `n`.
+pub fn Mat.then(m: Mat, n: Mat) -> Mat {
+    Mat {
+        a: m.a * n.a + m.b * n.c
+        b: m.a * n.b + m.b * n.d
+        c: m.c * n.a + m.d * n.c
+        d: m.c * n.b + m.d * n.d
+        e: m.e * n.a + m.f * n.c + n.e
+        f: m.e * n.b + m.f * n.d + n.f
+    }
+}
+@inline
+pub fn Mat.x(m: Mat, x: f64, y: f64) -> f64 { m.a * x + m.c * y + m.e }
+@inline
+pub fn Mat.y(m: Mat, x: f64, y: f64) -> f64 { m.b * x + m.d * y + m.f }
+/// A number for the pair of a matrix and `seed`, to find again what was made with them.
+@overflow(wrap)
+pub fn Mat.key(m: Mat, seed: u64) -> u64 {
+    let h = seed
+    for v in [m.a, m.b, m.c, m.d, m.e, m.f] {
+        h = (h ^ v.to_bits()) * 0x9e3779b97f4a7c15
+        h ^= h >> 29
+    }
+    h
+}
+pub fn Mat.det(m: Mat) -> f64 { m.a * m.d - m.b * m.c }
+/// How much lengths grow, on average.
+pub fn Mat.scale(m: Mat) -> f64 { std.f64.abs(m.det()).sqrt() }
+
+pub fn Mat.inverse(m: Mat) -> Option<Mat> {
+    let det = m.det()
+    if !(std.f64.abs(det) > 1e-30) || !std.f64.is_finite(det) { return .None }
+    let k = 1.0 / det
+    .Some(Mat { a: m.d * k, b: -m.b * k, c: -m.c * k, d: m.a * k, e: (m.c * m.f - m.d * m.e) * k, f: (m.b * m.e - m.a * m.f) * k })
+}
+
+@derive(Copy)
+pub struct Box4 { pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64 }
+
+pub fn Mat.box(m: Mat, r: Box4) -> Box4 {
+    let xs: [f64; 4] = [m.x(r.x0, r.y0), m.x(r.x1, r.y0), m.x(r.x0, r.y1), m.x(r.x1, r.y1)]
+    let ys: [f64; 4] = [m.y(r.x0, r.y0), m.y(r.x1, r.y0), m.y(r.x0, r.y1), m.y(r.x1, r.y1)]
+    let q = Box4 { x0: xs[0], y0: ys[0], x1: xs[0], y1: ys[0] }
+    for i in 1..4 {
+        q.x0 = std.f64.min(q.x0, xs[i])
+        q.y0 = std.f64.min(q.y0, ys[i])
+        q.x1 = std.f64.max(q.x1, xs[i])
+        q.y1 = std.f64.max(q.y1, ys[i])
+    }
+    q
+}
+
+pub fn Box4.meet(a: Box4, b: Box4) -> Box4 {
+    Box4 { x0: std.f64.max(a.x0, b.x0), y0: std.f64.max(a.y0, b.y0), x1: std.f64.min(a.x1, b.x1), y1: std.f64.min(a.y1, b.y1) }
+}
+pub fn Box4.empty(a: Box4) -> bool { !(a.x1 > a.x0 && a.y1 > a.y0) }
+
+/// A straight side in device space, in its drawing direction.
+@derive(Copy)
+pub struct Edge { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32 }
+
+/// Whole pixels: x0 <= x < x1.
+@derive(Copy)
+pub struct Rect { pub x0: i32 = 0, pub y0: i32 = 0, pub x1: i32 = 0, pub y1: i32 = 0 }
+pub fn Rect.empty(r: Rect) -> bool { r.x1 <= r.x0 || r.y1 <= r.y0 }
+pub fn Rect.meet(a: Rect, b: Rect) -> Rect {
+    Rect { x0: std.num.max<i32>(a.x0, b.x0), y0: std.num.max<i32>(a.y0, b.y0), x1: std.num.min<i32>(a.x1, b.x1), y1: std.num.min<i32>(a.y1, b.y1) }
+}
+pub fn Box4.out(b: Box4) -> Rect {
+    Rect { x0: std.f64.floor(b.x0).to_i32(), y0: std.f64.floor(b.y0).to_i32(), x1: std.f64.ceil(b.x1).to_i32(), y1: std.f64.ceil(b.y1).to_i32() }
+}
+
+/// Signed area per pixel over a rectangle. After `row`, the cells of that row are zero again.
+pub struct Acc {
+    cells: Vec<f32> = []
+    lo: Vec<i32> = []
+    hi: Vec<i32> = []
+    stride: i32 = 0
+    r: Rect = Rect {}
+}
+
+pub fn Acc.begin(mut a: Acc, r: Rect) {
+    a.r = r
+    a.stride = r.x1 - r.x0 + 3
+    let h = (r.y1 - r.y0).to_u64()
+    let n = a.stride.to_u64() * h
+    while a.cells.len() < n { a.cells.append_move(Vec.filled(n - a.cells.len(), 0.0)) }
+    a.lo.clear()
+    a.hi.clear()
+    for _i in 0..h {
+        a.lo.push(2147483647)
+        a.hi.push(-1)
+    }
+}
+
+pub fn Acc.add(mut a: Acc, edges: [Edge]) {
+    let ox = a.r.x0.to_f32()
+    let oy = a.r.y0.to_f32()
+    let w = (a.r.x1 - a.r.x0).to_f32()
+    let h = (a.r.y1 - a.r.y0).to_f32()
+    for e in edges {
+        let x0 = e.x0 - ox
+        let y0 = e.y0 - oy
+        let x1 = e.x1 - ox
+        let y1 = e.y1 - oy
+        let dir: f32 = 1.0
+        if y0 > y1 {
+            let t = x0
+            x0 = x1
+            x1 = t
+            t = y0
+            y0 = y1
+            y1 = t
+            dir = -1.0
+        }
+        if !(y1 > 0.0 && y0 < h && y1 > y0) { continue }
+        let k = (x1 - x0) / (y1 - y0)
+        if y0 < 0.0 {
+            x0 -= k * y0
+            y0 = 0.0
+        }
+        if y1 > h {
+            x1 = x0 + k * (h - y0)
+            y1 = h
+        }
+        if x0 >= 0.0 && x1 >= 0.0 && x0 <= w && x1 <= w {
+            a.line(x0, y0, x1, y1, k, dir)
+            continue
+        }
+        if x0 >= w && x1 >= w {
+            a.beyond(y0, y1)
+            continue
+        }
+        if x0 <= 0.0 && x1 <= 0.0 {
+            a.line(0.0, y0, 0.0, y1, 0.0, dir)
+            continue
+        }
+        // it crosses a side: cut where it does
+        let ya = if x0 < 0.0 || x1 < 0.0 { std.f32.clamp(y0 - x0 / k, y0, y1) } else { -1.0 }
+        let yb = if x0 > w || x1 > w { std.f32.clamp(y0 + (w - x0) / k, y0, y1) } else { -1.0 }
+        let c0 = y0
+        let cx = x0
+        let first = ya
+        let second = yb
+        if ya < 0.0 || (yb >= 0.0 && yb < ya) {
+            first = yb
+            second = ya
+        }
+        for i in 0..3 {
+            let c1 = if i == 0 { first } else if i == 1 { second } else { y1 }
+            if c1 < 0.0 { continue }
+            let nx = if i == 2 { x1 } else if c1 == ya { 0.0 } else { w }
+            let mid = (cx + nx) * 0.5
+            if c1 > c0 {
+                if mid <= 0.0 { a.line(0.0, c0, 0.0, c1, 0.0, dir) } else if mid >= w { a.beyond(c0, c1) } else {
+                    a.line(std.f32.clamp(cx, 0.0, w), c0, std.f32.clamp(nx, 0.0, w), c1, k, dir)
+                }
+                c0 = c1
+            }
+            cx = nx
+        }
+    }
+}
+
+/// A side past the right end adds nothing, but the row stays covered up to there.
+priv fn Acc.beyond(mut a: Acc, y0: f32, y1: f32) {
+    let to = std.num.min<u64>(std.f32.ceil(y1).to_u64(), a.hi.len())
+    for y in y0.to_u64()..to { a.hi[y] = a.stride - 2 }
+}
+
+@overflow(wrap)
+priv fn Acc.line(mut a: Acc, x0: f32, y0: f32, x1: f32, y1: f32, k: f32, dir: f32) {
+    let stride = a.stride.to_u64()
+    let w = (a.stride - 3).to_f32()
+    let rows = a.lo.len()
+    let y = y0.to_u64()
+    let x = x0
+    let top = y0
+    while y < rows {
+        let yf = y.to_f32()
+        let end = if y1 < yf + 1.0 { y1 } else { yf + 1.0 }
+        let dy = end - top
+        if dy <= 0.0 { break }
+        let next = x + k * dy
+        if next < 0.0 { next = 0.0 }
+        if next > w { next = w }
+        let d = dy * dir
+        let l = if x < next { x } else { next }
+        let r = if x < next { next } else { x }
+        let li = l.to_i32()
+        let lf = li.to_f32()
+        let ri = r.to_i32()
+        if ri.to_f32() < r { ri += 1 }
+        if a.lo[y] > li { a.lo[y] = li }
+        let base = y * stride + li.to_u64()
+        if ri <= li + 1 {
+            let xm = d * (0.5 * (x + next) - lf)
+            a.cells[base] += d - xm
+            a.cells[base + 1] += xm
+            if a.hi[y] < li + 2 { a.hi[y] = li + 2 }
+        } else {
+            let s = 1.0 / (r - l)
+            let f0 = l - lf
+            let a0 = 0.5 * s * (1.0 - f0) * (1.0 - f0)
+            let f1 = r - ri.to_f32() + 1.0
+            let am = 0.5 * s * f1 * f1
+            let n = (ri - li).to_u64()
+            a.cells[base] += d * a0
+            if n == 2 { a.cells[base + 1] += d * (1.0 - a0 - am) } else {
+                let a1 = s * (1.5 - f0)
+                a.cells[base + 1] += d * (a1 - a0)
+                for i in 2..n - 1 { a.cells[base + i] += d * s }
+                let a2 = a1 + (n - 3).to_f32() * s
+                a.cells[base + n - 1] += d * (1.0 - a2 - am)
+            }
+            a.cells[base + n] += d * am
+            if a.hi[y] < ri + 1 { a.hi[y] = ri + 1 }
+        }
+        x = next
+        top = end
+        y += 1
+    }
+}
+
+/// Coverage of row `y` (from the top of the rectangle) into `out`, one byte per pixel. Returns the range that may
+/// be other than zero, and clears the row.
+pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
+    let lo = a.lo[y]
+    let w = a.stride - 3
+    if a.hi[y] < 0 { return (0, 0) }
+    if lo > w {
+        return (0, 0)
+    }
+    let from = lo.to_u64()
+    let to = std.num.min<i32>(a.hi[y], w).to_u64()
+    let base = y * a.stride.to_u64()
+    let sum: f32 = 0.0
+    if eo {
+        for x in from..to {
+            sum += a.cells[base + x]
+            a.cells[base + x] = 0.0
+            let v = std.f32.abs(sum)
+            v = v - 2.0 * std.f32.floor(v * 0.5)
+            if v > 1.0 { v = 2.0 - v }
+            out[x] = (v * 255.0 + 0.5).to_u8()
+        }
+    } else {
+        for x in from..to {
+            sum += a.cells[base + x]
+            a.cells[base + x] = 0.0
+            let v = std.f32.abs(sum)
+            if v > 1.0 { v = 1.0 }
+            out[x] = (v * 255.0 + 0.5).to_u8()
+        }
+    }
+    let end = a.stride.to_u64()
+    let x = to
+    while x < end && x <= a.hi[y].to_u64() {
+        a.cells[base + x] = 0.0
+        x += 1
+    }
+    (from, to)
+}
+
+/// Coverage of a whole small shape, for glyph and cell masks and tests.
+pub fn cover(edges: [Edge], r: Rect, eo: bool) -> Vec<u8> {
+    let a = Acc {}
+    let w = (r.x1 - r.x0).to_u64()
+    let h = (r.y1 - r.y0).to_u64()
+    let out: Vec<u8> = Vec.filled(w * h, 0)
+    a.begin(r)
+    a.add(edges)
+    for y in 0..h {
+        let line = out.slice_mut(y * w, y * w + w)
+        let _r = a.row(y, eo, mut line)
+    }
+    out
+}
+
+test "coverage of a square with fractional sides" {
+    let e: Vec<Edge> = [Edge { x0: 1.5, y0: 0.5, x1: 1.5, y1: 2.0 }, Edge { x0: 1.5, y0: 2.0, x1: 3.0, y1: 2.0 }, Edge { x0: 3.0, y0: 2.0, x1: 3.0, y1: 0.5 }, Edge { x0: 3.0, y0: 0.5, x1: 1.5, y1: 0.5 }]
+    let c = cover(e, Rect { x0: 0, y0: 0, x1: 4, y1: 2 }, false)
+    assert c == [0, 64, 128, 0, 0, 128, 255, 0]
+    // cut by the left and right ends of the window
+    let d = cover(e, Rect { x0: 2, y0: 0, x1: 3, y1: 2 }, false)
+    assert d == [128, 255]
+}

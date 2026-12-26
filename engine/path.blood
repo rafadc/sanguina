@@ -1,0 +1,536 @@
+/// Paths: flattening, strokes and dashes. Everything ends as edges in device space.
+namespace sg
+
+pub const P_MOVE: u8 = 0
+pub const P_LINE: u8 = 1
+pub const P_CURVE: u8 = 2
+pub const P_CLOSE: u8 = 3
+
+/// Points are in user space as they were given.
+pub struct Path {
+    pub verbs: Vec<u8> = []
+    pub pts: Vec<f64> = []
+    pub cx: f64 = 0.0
+    pub cy: f64 = 0.0
+    sx: f64 = 0.0
+    sy: f64 = 0.0
+}
+
+pub fn Path.clear(mut p: Path) {
+    p.verbs.clear()
+    p.pts.clear()
+}
+@inline
+priv fn Path.pt(mut p: Path, x: f64, y: f64) {
+    p.pts.push(x)
+    p.pts.push(y)
+    p.cx = x
+    p.cy = y
+}
+pub fn Path.move_to(mut p: Path, x: f64, y: f64) {
+    p.verbs.push(P_MOVE)
+    p.pt(x, y)
+    p.sx = x
+    p.sy = y
+}
+pub fn Path.line_to(mut p: Path, x: f64, y: f64) {
+    if p.verbs.len() == 0 { p.move_to(x, y)
+        return }
+    if p.verbs[p.verbs.len() - 1] == P_CLOSE { p.move_to(p.sx, p.sy) }
+    p.verbs.push(P_LINE)
+    p.pt(x, y)
+}
+pub fn Path.curve_to(mut p: Path, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
+    if p.verbs.len() == 0 { p.move_to(x1, y1) }
+    if p.verbs[p.verbs.len() - 1] == P_CLOSE { p.move_to(p.sx, p.sy) }
+    p.verbs.push(P_CURVE)
+    p.pts.push(x1)
+    p.pts.push(y1)
+    p.pts.push(x2)
+    p.pts.push(y2)
+    p.pt(x, y)
+}
+pub fn Path.close(mut p: Path) {
+    if p.verbs.len() == 0 || p.verbs[p.verbs.len() - 1] == P_CLOSE { return }
+    p.verbs.push(P_CLOSE)
+    p.cx = p.sx
+    p.cy = p.sy
+}
+pub fn Path.rect(mut p: Path, x: f64, y: f64, w: f64, h: f64) {
+    p.move_to(x, y)
+    p.line_to(x + w, y)
+    p.line_to(x + w, y + h)
+    p.line_to(x, y + h)
+    p.close()
+}
+
+/// Coordinates beyond this mean nothing at any zoom, and keep f32 honest.
+const FAR: f64 = 1e7
+
+@inline
+priv fn near(v: f64) -> f32 { if v > FAR { FAR.to_f32() } else if v < -FAR { (-FAR).to_f32() } else if v != v { 0.0 } else { v.to_f32() } }
+
+/// How many straight pieces a curve needs so that it strays less than about 0.1 pixels.
+@inline
+pub fn curve_steps(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> u64 {
+    let ax = std.f64.max(std.f64.abs(x0 - 2.0 * x1 + x2), std.f64.abs(x1 - 2.0 * x2 + x3))
+    let ay = std.f64.max(std.f64.abs(y0 - 2.0 * y1 + y2), std.f64.abs(y1 - 2.0 * y2 + y3))
+    let n = ((ax + ay) * 7.5).sqrt()
+    if n < 1.0 { 1 } else if n > 500.0 { 500 } else { std.f64.ceil(n).to_u64() }
+}
+
+/// What a run of edges covers.
+@derive(Copy)
+pub struct Bounds { pub x0: f32 = 1e30, pub y0: f32 = 1e30, pub x1: f32 = -1e30, pub y1: f32 = -1e30 }
+@inline
+pub fn Bounds.add(mut b: Bounds, x: f32, y: f32) {
+    if x < b.x0 { b.x0 = x }
+    if x > b.x1 { b.x1 = x }
+    if y < b.y0 { b.y0 = y }
+    if y > b.y1 { b.y1 = y }
+}
+pub fn Bounds.rect(b: Bounds) -> Rect {
+    if b.x1 < b.x0 { return Rect {} }
+    Rect { x0: std.f32.floor(b.x0).to_i32(), y0: std.f32.floor(b.y0).to_i32(), x1: std.f32.ceil(b.x1).to_i32(), y1: std.f32.ceil(b.y1).to_i32() }
+}
+
+/// The outline of the path as closed polygons.
+pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
+    let b = Bounds {}
+    let i: u64 = 0
+    let sx: f32 = 0.0
+    let sy: f32 = 0.0
+    let px: f32 = 0.0
+    let py: f32 = 0.0
+    for v in p.verbs {
+        if v == P_CLOSE {
+            if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+            px = sx
+            py = sy
+            continue
+        }
+        if v == P_CURVE {
+            let x0 = px.to_f64()
+            let y0 = py.to_f64()
+            let x1 = m.x(p.pts[i], p.pts[i + 1])
+            let y1 = m.y(p.pts[i], p.pts[i + 1])
+            let x2 = m.x(p.pts[i + 2], p.pts[i + 3])
+            let y2 = m.y(p.pts[i + 2], p.pts[i + 3])
+            let x3 = m.x(p.pts[i + 4], p.pts[i + 5])
+            let y3 = m.y(p.pts[i + 4], p.pts[i + 5])
+            i += 6
+            let n = curve_steps(x0, y0, x1, y1, x2, y2, x3, y3)
+            for k in 1..n + 1 {
+                let t = k.to_f64() / n.to_f64()
+                let u = 1.0 - t
+                let c0 = u * u * u
+                let c1 = 3.0 * u * u * t
+                let c2 = 3.0 * u * t * t
+                let c3 = t * t * t
+                let x = near(c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3)
+                let y = near(c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3)
+                out.push(Edge { x0: px, y0: py, x1: x, y1: y })
+                b.add(x, y)
+                px = x
+                py = y
+            }
+            continue
+        }
+        let x = near(m.x(p.pts[i], p.pts[i + 1]))
+        let y = near(m.y(p.pts[i], p.pts[i + 1]))
+        i += 2
+        if v == P_MOVE {
+            if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+            sx = x
+            sy = y
+        } else {
+            out.push(Edge { x0: px, y0: py, x1: x, y1: y })
+        }
+        b.add(x, y)
+        px = x
+        py = y
+    }
+    if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+    b
+}
+
+/// If the path is one rectangle with sides along the axes of the device, that rectangle.
+pub fn Path.as_box(p: Path, m: Mat) -> Option<Box4> {
+    let n = p.verbs.len()
+    if n < 4 || n > 6 || p.verbs[0] != P_MOVE { return .None }
+    let k: u64 = 1
+    while k < n && p.verbs[k] == P_LINE { k += 1 }
+    if k < 4 || (k < n && (p.verbs[k] != P_CLOSE || k + 1 != n)) { return .None }
+    let x: [f64; 5] = [0.0; 5]
+    let y: [f64; 5] = [0.0; 5]
+    for i in 0..k {
+        x[i] = m.x(p.pts[i * 2], p.pts[i * 2 + 1])
+        y[i] = m.y(p.pts[i * 2], p.pts[i * 2 + 1])
+        if !(std.f64.abs(x[i]) < FAR && std.f64.abs(y[i]) < FAR) { return .None }
+    }
+    if k == 5 && (x[4] != x[0] || y[4] != y[0]) { return .None }
+    let e = 1e-6
+    let a = std.f64.abs(y[0] - y[1]) < e && std.f64.abs(x[1] - x[2]) < e && std.f64.abs(y[2] - y[3]) < e && std.f64.abs(x[3] - x[0]) < e
+    let b = std.f64.abs(x[0] - x[1]) < e && std.f64.abs(y[1] - y[2]) < e && std.f64.abs(x[2] - x[3]) < e && std.f64.abs(y[3] - y[0]) < e
+    if !a && !b { return .None }
+    .Some(Box4 { x0: std.f64.min(x[0], x[2]), y0: std.f64.min(y[0], y[2]), x1: std.f64.max(x[0], x[2]), y1: std.f64.max(y[0], y[2]) })
+}
+
+@derive(Copy)
+pub struct Pen {
+    pub width: f64 = 1.0
+    pub cap: i64 = 0
+    pub join: i64 = 0
+    pub miter: f64 = 10.0
+    pub phase: f64 = 0.0
+}
+
+/// The pen in device space: offsets are made in user space, where the pen is round, and then transformed.
+struct Stroker {
+    m: Mat
+    h: f64
+    pen: Pen
+    /// Angle between points of a round join, in radians.
+    step: f64
+    flip: bool
+    b: Bounds = Bounds {}
+}
+
+@inline
+priv fn Stroker.put(mut s: Stroker, mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let ax = near(s.m.x(x0, y0))
+    let ay = near(s.m.y(x0, y0))
+    let bx = near(s.m.x(x1, y1))
+    let by = near(s.m.y(x1, y1))
+    s.b.add(ax, ay)
+    s.b.add(bx, by)
+    out.push(if s.flip { Edge { x0: bx, y0: by, x1: ax, y1: ay } } else { Edge { x0: ax, y0: ay, x1: bx, y1: by } })
+}
+
+/// An arc around (cx, cy) from offset (ax, ay) turning by `sweep`; ends exactly on (bx, by).
+priv fn Stroker.arc(mut s: Stroker, mut out: Vec<Edge>, cx: f64, cy: f64, ax: f64, ay: f64, bx: f64, by: f64, sweep: f64) {
+    let n = std.f64.ceil(std.f64.abs(sweep) / s.step)
+    let k: f64 = 1.0
+    let co = std.f64.cos(sweep / std.f64.max(n, 1.0))
+    let si = std.f64.sin(sweep / std.f64.max(n, 1.0))
+    let x = ax
+    let y = ay
+    while k < n {
+        let nx = x * co - y * si
+        let ny = x * si + y * co
+        s.put(mut out, cx + x, cy + y, cx + nx, cy + ny)
+        x = nx
+        y = ny
+        k += 1.0
+    }
+    s.put(mut out, cx + x, cy + y, cx + bx, cy + by)
+}
+
+/// From the left side of one segment to the left side of the next, and the same on the right, going back.
+/// `u` are unit directions; `soft` marks the inside of a flattened curve, where the join is always round.
+priv fn Stroker.join(mut s: Stroker, mut out: Vec<Edge>, x: f64, y: f64, ux: f64, uy: f64, vx: f64, vy: f64, soft: bool) {
+    let h = s.h
+    let cross = ux * vy - uy * vx
+    let dot = ux * vx + uy * vy
+    // offsets on the left are (-uy, ux) * h
+    let ax = -uy * h
+    let ay = ux * h
+    let bx = -vy * h
+    let by = vx * h
+    if std.f64.abs(cross) < 1e-9 && dot > 0.0 {
+        s.put(mut out, x + ax, y + ay, x + bx, y + by)
+        s.put(mut out, x - bx, y - by, x - ax, y - ay)
+        return
+    }
+    let left_out = cross < 0.0
+    // the inner side goes through the vertex, so that the pieces add up exactly
+    if left_out {
+        s.put(mut out, x - bx, y - by, x, y)
+        s.put(mut out, x, y, x - ax, y - ay)
+    } else {
+        s.put(mut out, x + ax, y + ay, x, y)
+        s.put(mut out, x, y, x + bx, y + by)
+    }
+    let ox = if left_out { ax } else { -bx }
+    let oy = if left_out { ay } else { -by }
+    let px = if left_out { bx } else { -ax }
+    let py = if left_out { by } else { -ay }
+    if soft || s.pen.join == 1 {
+        let ang = std.f64.atan2(std.f64.abs(cross), dot)
+        s.arc(mut out, x, y, ox, oy, px, py, -ang)
+        return
+    }
+    // miter length over width is 1 / sin(half the angle between the segments)
+    let sin2 = (1.0 + dot) * 0.5
+    if s.pen.join == 0 && sin2 > 1e-12 && 1.0 <= s.pen.miter * s.pen.miter * sin2 {
+        let k = 1.0 / (1.0 + dot)
+        let mx = (ox + px) * k
+        let my = (oy + py) * k
+        s.put(mut out, x + ox, y + oy, x + mx, y + my)
+        s.put(mut out, x + mx, y + my, x + px, y + py)
+        return
+    }
+    s.put(mut out, x + ox, y + oy, x + px, y + py)
+}
+
+/// Closes an end: from the left side to the right one, around direction `u` (pointing outwards).
+priv fn Stroker.cap(mut s: Stroker, mut out: Vec<Edge>, x: f64, y: f64, ux: f64, uy: f64) {
+    let ax = -uy * s.h
+    let ay = ux * s.h
+    if s.pen.cap == 1 {
+        s.arc(mut out, x, y, ax, ay, -ax, -ay, -std.f64.PI)
+    } else if s.pen.cap == 2 {
+        let ex = ux * s.h
+        let ey = uy * s.h
+        s.put(mut out, x + ax, y + ay, x + ax + ex, y + ay + ey)
+        s.put(mut out, x + ax + ex, y + ay + ey, x - ax + ex, y - ay + ey)
+        s.put(mut out, x - ax + ex, y - ay + ey, x - ax, y - ay)
+    } else {
+        s.put(mut out, x + ax, y + ay, x - ax, y - ay)
+    }
+}
+
+/// One subpath as a polyline: points without repeats, and whether each vertex is inside a curve.
+struct Line {
+    x: Vec<f64> = []
+    y: Vec<f64> = []
+    soft: Vec<bool> = []
+    closed: bool = false
+}
+priv fn Line.add(mut l: Line, x: f64, y: f64, soft: bool) {
+    let n = l.x.len()
+    if n > 0 && l.x[n - 1] == x && l.y[n - 1] == y { return }
+    l.x.push(x)
+    l.y.push(y)
+    l.soft.push(soft)
+}
+priv fn Line.clear(mut l: Line) {
+    l.x.clear()
+    l.y.clear()
+    l.soft.clear()
+    l.closed = false
+}
+
+priv fn Stroker.line(mut s: Stroker, l: Line, mut out: Vec<Edge>) {
+    let n = l.x.len()
+    if n == 0 { return }
+    if n > 1 && l.closed && l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1] { n -= 1 }
+    if n == 1 {
+        // a point: only the round and square caps show
+        if s.pen.cap == 0 && !l.closed { return }
+        if s.pen.cap == 1 || (l.closed && s.pen.join == 1) {
+            let c = s.pen.cap
+            s.pen.cap = 1
+            s.cap(mut out, l.x[0], l.y[0], 1.0, 0.0)
+            s.cap(mut out, l.x[0], l.y[0], -1.0, 0.0)
+            s.pen.cap = c
+        } else if s.pen.cap == 2 {
+            s.cap(mut out, l.x[0], l.y[0], 1.0, 0.0)
+            s.cap(mut out, l.x[0], l.y[0], -1.0, 0.0)
+        }
+        return
+    }
+    let segs = if l.closed { n } else { n - 1 }
+    let pux: f64 = 0.0
+    let puy: f64 = 0.0
+    let fux: f64 = 0.0
+    let fuy: f64 = 0.0
+    for i in 0..segs {
+        let x0 = l.x[i]
+        let y0 = l.y[i]
+        let j = if i + 1 == n { 0 } else { i + 1 }
+        let x1 = l.x[j]
+        let y1 = l.y[j]
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let len = std.f64.hypot(dx, dy)
+        let ux = if len > 0.0 { dx / len } else { 1.0 }
+        let uy = if len > 0.0 { dy / len } else { 0.0 }
+        if i == 0 {
+            fux = ux
+            fuy = uy
+            if !l.closed { s.cap(mut out, x0, y0, -ux, -uy) }
+        } else { s.join(mut out, x0, y0, pux, puy, ux, uy, l.soft[i]) }
+        let ox = -uy * s.h
+        let oy = ux * s.h
+        s.put(mut out, x0 + ox, y0 + oy, x1 + ox, y1 + oy)
+        s.put(mut out, x1 - ox, y1 - oy, x0 - ox, y0 - oy)
+        pux = ux
+        puy = uy
+    }
+    if l.closed { s.join(mut out, l.x[0], l.y[0], pux, puy, fux, fuy, l.soft[0]) } else { s.cap(mut out, l.x[n - 1], l.y[n - 1], pux, puy) }
+}
+
+/// Cuts a polyline into dashes. Returns false if there were too many to be worth it.
+priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>, limit: u64) -> bool {
+    let total: f64 = 0.0
+    for v in dash { total += v }
+    let n = l.x.len()
+    if n < 2 {
+        s.line(l, mut out)
+        return true
+    }
+    let i: u64 = 0
+    let left = s.pen.phase
+    let cycle = if dash.len() & 1 == 1 { total * 2.0 } else { total }
+    left = left - cycle * std.f64.floor(left / cycle)
+    while left >= dash[i % dash.len()] {
+        left -= dash[i % dash.len()]
+        i += 1
+        if i > dash.len() * 2 { break }
+    }
+    let on = i & 1 == 0
+    left = dash[i % dash.len()] - left
+    let part = Line {}
+    let first = Line {}
+    let whole = l.closed && on
+    let start_on = on
+    if on { part.add(l.x[0], l.y[0], l.soft[0]) }
+    let segs = if l.closed && !(l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1]) { n } else { n - 1 }
+    let count: u64 = 0
+    for k in 0..segs {
+        let j = if k + 1 == n { 0 } else { k + 1 }
+        let x0 = l.x[k]
+        let y0 = l.y[k]
+        let dx = l.x[j] - x0
+        let dy = l.y[j] - y0
+        let len = std.f64.hypot(dx, dy)
+        if len <= 0.0 { continue }
+        let at: f64 = 0.0
+        while left <= len - at {
+            at += left
+            let x = x0 + dx * (at / len)
+            let y = y0 + dy * (at / len)
+            if on {
+                part.add(x, y, false)
+                if whole {
+                    first = std.mem.take(mut part)
+                    whole = false
+                } else {
+                    // a dash of zero length keeps the direction of the line for its square cap
+                    if part.x.len() == 1 && s.pen.cap == 2 {
+                        s.cap(mut out, x, y, dx / len, dy / len)
+                        s.cap(mut out, x, y, -dx / len, -dy / len)
+                    } else { s.line(part, mut out) }
+                }
+                part.clear()
+            } else { part.add(x, y, false) }
+            on = !on
+            i += 1
+            left = dash[i % dash.len()]
+            count += 1
+            if count > limit { return false }
+        }
+        left -= len - at
+        if on { part.add(l.x[j], l.y[j], l.soft[j]) }
+    }
+    if l.closed && start_on {
+        if on && first.x.len() > 0 {
+            // the last dash runs into the first one
+            for k in 0..first.x.len() { part.add(first.x[k], first.y[k], first.soft[k]) }
+            s.line(part, mut out)
+        } else if first.x.len() > 0 { s.line(first, mut out) } else {
+            part.closed = on && whole
+            s.line(part, mut out)
+        }
+    } else if on { s.line(part, mut out) }
+    true
+}
+
+priv impl std.Default for Line { fn default() -> Line { Line {} } }
+
+/// The outline of a stroke. `dash` is empty for a solid line.
+pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], mut out: Vec<Edge>) -> Bounds {
+    let k = m.scale()
+    let h = pen.width * 0.5
+    // chord error of about 0.08 pixels at the rim
+    let r = std.f64.max(h * k, 0.05)
+    let step = if r < 0.35 { 1.6 } else { 2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)) }
+    let s = Stroker { m, h, pen, step, flip: m.det() < 0.0 }
+    let l = Line {}
+    let i: u64 = 0
+    let use_dash = false
+    let sum: f64 = 0.0
+    for v in dash { if v > 0.0 { sum += v } }
+    if sum * k > 0.02 { use_dash = true }
+    let from = out.len()
+    let n = p.verbs.len()
+    let vi: u64 = 0
+    let ends = false
+    while vi <= n {
+        let v = if vi < n { p.verbs[vi] } else { P_MOVE }
+        vi += 1
+        if v == P_MOVE || v == P_CLOSE {
+            if v == P_CLOSE { l.closed = true }
+            // a lone `m` draws nothing
+            if l.x.len() > 1 || (l.x.len() == 1 && ends) {
+                if use_dash {
+                    if !s.dashes(l, dash, mut out, 4000000) { out.truncate(from)
+                        use_dash = false
+                        s.line(l, mut out) }
+                } else { s.line(l, mut out) }
+            }
+            let hx = if l.x.len() > 0 { l.x[0] } else { 0.0 }
+            let hy = if l.x.len() > 0 { l.y[0] } else { 0.0 }
+            l.clear()
+            ends = false
+            if v == P_CLOSE { l.add(hx, hy, false) }
+            if v == P_MOVE && vi <= n {
+                l.add(p.pts[i], p.pts[i + 1], false)
+                i += 2
+            }
+            continue
+        }
+        ends = true
+        if v == P_LINE {
+            l.add(p.pts[i], p.pts[i + 1], false)
+            i += 2
+            continue
+        }
+        let x0 = p.pts[i - 2]
+        let y0 = p.pts[i - 1]
+        let x1 = p.pts[i]
+        let y1 = p.pts[i + 1]
+        let x2 = p.pts[i + 2]
+        let y2 = p.pts[i + 3]
+        let x3 = p.pts[i + 4]
+        let y3 = p.pts[i + 5]
+        i += 6
+        let q = curve_steps(m.x(x0, y0), m.y(x0, y0), m.x(x1, y1), m.y(x1, y1), m.x(x2, y2), m.y(x2, y2), m.x(x3, y3), m.y(x3, y3))
+        // wide pens turn the error of the angle into error at the rim
+        if h * k > 2.0 { q = std.num.min<u64>(500, q + (q.to_f64() * (h * k * 0.25).sqrt()).to_u64()) }
+        for j in 1..q + 1 {
+            let t = j.to_f64() / q.to_f64()
+            let u = 1.0 - t
+            let c0 = u * u * u
+            let c1 = 3.0 * u * u * t
+            let c2 = 3.0 * u * t * t
+            let c3 = t * t * t
+            if j == q { l.add(x3, y3, false) } else { l.add(c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3, c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3, true) }
+        }
+    }
+    s.b
+}
+
+test "a stroked line is a rectangle of its width" {
+    let p = Path {}
+    p.move_to(2.0, 5.0)
+    p.line_to(8.0, 5.0)
+    let e: Vec<Edge> = []
+    let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [], mut e)
+    let c = cover(e, Rect { x0: 0, y0: 0, x1: 10, y1: 10 }, false)
+    let sum: u64 = 0
+    for v in c { sum += v.to_u64() }
+    assert sum == 12 * 255
+    assert c[4 * 10 + 2] == 255 && c[4 * 10 + 1] == 0
+}
+
+test "dashes cover their part of the line" {
+    let p = Path {}
+    p.move_to(0.0, 5.0)
+    p.line_to(12.0, 5.0)
+    let e: Vec<Edge> = []
+    let _b = p.stroke(Mat {}, Pen { width: 2.0, phase: 1.0 }, [2.0, 1.0], mut e)
+    let c = cover(e, Rect { x0: 0, y0: 4, x1: 12, y1: 5 }, false)
+    assert c == [255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 0, 255]
+}

@@ -1,0 +1,546 @@
+/// Pictures: from the stream to pixels on the grid of the device.
+namespace sg
+
+/// Decoded samples: whole in `data`, or row by row out of a Flate stream so that huge pictures never sit in memory.
+struct Rows {
+    data: Vec<u8> = []
+    /// Bytes per row, without the predictor tag.
+    row: u64 = 0
+    at: u64 = 0
+    flow: bool = false
+    pred: i64 = 1
+    bpp: u64 = 1
+    prev: Vec<u8> = []
+}
+
+/// What is needed to read a picture's samples.
+struct Pic {
+    w: u64 = 0
+    h: u64 = 0
+    bits: u64 = 8
+    n: u64 = 1
+    space: u32 = 0
+    decode: Vec<f64> = []
+    /// Colour key: a range per component.
+    key: Vec<i64> = []
+    /// Alpha that came inside the picture (JPEG 2000).
+    alpha: Vec<u8> = []
+}
+
+const MAX_SIDE: i64 = 1000000
+
+/// Average of the samples under each cell of a grid of dw x dh, for `ch` channels of f32.
+struct Shrink {
+    w: u64
+    h: u64
+    ch: u64
+    dw: u64
+    dh: u64
+    /// Where the grid starts and the size of a cell, in samples.
+    x0: f64
+    y0: f64
+    sx: f64
+    sy: f64
+    /// For each cell: first sample, how many, and the weight of the first and last ones.
+    from: Vec<u32> = []
+    upto: Vec<u32> = []
+    wa: Vec<f32> = []
+    wb: Vec<f32> = []
+    line: Vec<f32> = []
+    out: Vec<f32> = []
+}
+
+priv fn Shrink.new(w: u64, h: u64, ch: u64, dw: u64, dh: u64, x0: f64, y0: f64, sx: f64, sy: f64) -> Shrink {
+    let s = Shrink { w, h, ch, dw, dh, x0, y0, sx, sy }
+    s.out = Vec.filled(dw * dh * ch, 0.0)
+    s.line = Vec.filled(dw * ch, 0.0)
+    for i in 0..dw {
+        let (a, b, p, q) = span(x0 + i.to_f64() * sx, sx, w)
+        s.from.push(a)
+        s.upto.push(b)
+        s.wa.push(p)
+        s.wb.push(q)
+    }
+    s
+}
+
+/// Samples under [at, at + size) and the weights of both ends, adding up to one.
+priv fn span(at: f64, size: f64, n: u64) -> (u32, u32, f32, f32) {
+    let lo = std.f64.clamp(at, 0.0, n.to_f64())
+    let hi = std.f64.clamp(at + size, 0.0, n.to_f64())
+    if hi - lo < 1e-9 {
+        let k = std.num.min<u64>(std.f64.clamp(at + size * 0.5, 0.0, n.to_f64()).to_u64(), n - 1).to_u32()
+        return (k, k + 1, 1.0, 1.0)
+    }
+    let a = std.num.min<u64>(lo.to_u64(), n - 1)
+    let b = std.num.min<u64>(std.f64.ceil(hi - 1e-9).to_u64(), n)
+    if b <= a + 1 { return (a.to_u32(), a.to_u32() + 1, 1.0, 1.0) }
+    let t = 1.0 / (hi - lo)
+    (a.to_u32(), b.to_u32(), ((a.to_f64() + 1.0 - lo) * t).to_f32(), ((hi - b.to_f64() + 1.0) * t).to_f32())
+}
+
+/// Adds source row `y`.
+priv fn Shrink.add(mut s: Shrink, y: u64, src: [u8]) {
+    // rows of the grid that this sample row touches
+    let a = std.f64.floor((y.to_f64() - s.y0) / s.sy - 1e-9)
+    let b = std.f64.ceil((y.to_f64() + 1.0 - s.y0) / s.sy + 1e-9)
+    if b <= 0.0 || a >= s.dh.to_f64() { return }
+    let ready = false
+    for j in std.f64.max(a, 0.0).to_u64()..std.num.min<u64>(b.to_u64(), s.dh) {
+        let (p, q, wa, wb) = span(s.y0 + j.to_f64() * s.sy, s.sy, s.h)
+        if y < p.to_u64() || y >= q.to_u64() { continue }
+        let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { std.f64.abs(1.0 / s.sy).to_f32() }
+        if !ready {
+            s.squash(src)
+            ready = true
+        }
+        let n = s.dw * s.ch
+        let at = j * n
+        let dst = s.out.slice_mut(at, at + n)
+        let line = s.line.view_of()
+        for i in 0..n { dst[i] = dst[i] + line[i] * k }
+    }
+}
+
+@overflow(wrap)
+priv fn Shrink.squash(mut s: Shrink, src: [u8]) {
+    let mid = (1.0 / s.sx).to_f32()
+    let ch = s.ch
+    for i in 0..s.dw {
+        let a = s.from[i].to_u64()
+        let b = s.upto[i].to_u64()
+        if b == a + 1 {
+            for c in 0..ch { s.line[i * ch + c] = src[a * ch + c].to_f32() }
+            continue
+        }
+        let wa = s.wa[i]
+        let wb = s.wb[i]
+        if ch == 1 {
+            let t: u32 = 0
+            for v in src[a + 1..b - 1] { t += v.to_u32() }
+            s.line[i] = src[a].to_f32() * wa + src[b - 1].to_f32() * wb + t.to_f32() * mid
+        } else {
+            let t: [u32; 4] = [0; 4]
+            let k = (a + 1) * 4
+            let e = (b - 1) * 4
+            while k < e {
+                t[0] += src[k].to_u32()
+                t[1] += src[k + 1].to_u32()
+                t[2] += src[k + 2].to_u32()
+                t[3] += src[k + 3].to_u32()
+                k += 4
+            }
+            for c in 0..4 { s.line[i * 4 + c] = src[a * 4 + c].to_f32() * wa + src[(b - 1) * 4 + c].to_f32() * wb + t[c].to_f32() * mid }
+        }
+    }
+}
+
+/// Where a picture lands: the grid of cells and how to go from it to the samples.
+@derive(Copy)
+struct Place {
+    /// Straight: the cells are device pixels. Otherwise they are samples of a smaller copy.
+    grid: bool
+    turned: bool = false
+    x: i32 = 0
+    y: i32 = 0
+    dw: u64
+    dh: u64
+    x0: f64 = 0.0
+    y0: f64 = 0.0
+    sx: f64
+    sy: f64
+}
+
+priv fn place(m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
+    let e = 1e-3
+    let fw = w.to_f64()
+    let fh = h.to_f64()
+    let straight = std.f64.abs(m.b) < e && std.f64.abs(m.c) < e && std.f64.abs(m.a) > 1e-9 && std.f64.abs(m.d) > 1e-9
+    let turned = std.f64.abs(m.a) < e && std.f64.abs(m.d) < e && std.f64.abs(m.b) > 1e-9 && std.f64.abs(m.c) > 1e-9
+    if straight || turned {
+        let r = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }).out().meet(vis)
+        if r.empty() { return .None }
+        if straight {
+            // u = (X - e) / a; row 0 of the samples is at v = 1
+            let sx = fw / m.a
+            let sy = -fh / m.d
+            let p = Place { grid: true, x: r.x0, y: r.y0, dw: (r.x1 - r.x0).to_u64(), dh: (r.y1 - r.y0).to_u64(), sx, sy }
+            p.x0 = (r.x0.to_f64() - m.e) * sx
+            p.y0 = fh + (r.y0.to_f64() - m.f) * sy
+            return .Some(p)
+        }
+        // X depends on v and Y on u
+        let sx = fw / m.b
+        let sy = -fh / m.c
+        let p = Place { grid: true, turned: true, x: r.x0, y: r.y0, dw: (r.y1 - r.y0).to_u64(), dh: (r.x1 - r.x0).to_u64(), sx, sy }
+        p.x0 = (r.y0.to_f64() - m.f) * sx
+        p.y0 = fh + (r.x0.to_f64() - m.e) * sy
+        return .Some(p)
+    }
+    let lw = std.f64.clamp(std.f64.ceil(std.f64.hypot(m.a, m.b)), 1.0, 20000.0).to_u64()
+    let lh = std.f64.clamp(std.f64.ceil(std.f64.hypot(m.c, m.d)), 1.0, 20000.0).to_u64()
+    let dw = std.num.min<u64>(lw, w)
+    let dh = std.num.min<u64>(lh, h)
+    if dw * dh > 100000000 { return .None }
+    .Some(Place { grid: false, dw, dh, sx: fw / dw.to_f64(), sy: fh / dh.to_f64() })
+}
+
+/// Cells upside down or mirrored are read from the other end, with positive steps.
+priv fn shrinker(p: Place, w: u64, h: u64, ch: u64) -> Shrink {
+    let x0 = if p.sx < 0.0 { p.x0 + p.dw.to_f64() * p.sx } else { p.x0 }
+    let y0 = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
+    Shrink.new(w, h, ch, p.dw, p.dh, x0, y0, std.f64.abs(p.sx), std.f64.abs(p.sy))
+}
+
+/// Index in the result of the shrinker for output column x and row y.
+@inline
+priv fn Place.cell(p: Place, x: u64, y: u64) -> u64 {
+    let i = if p.turned { y } else { x }
+    let j = if p.turned { x } else { y }
+    if p.sx < 0.0 { i = p.dw - 1 - i }
+    if p.sy < 0.0 { j = p.dh - 1 - j }
+    j * p.dw + i
+}
+
+/// Loads the samples of a picture. JPEG, JPEG 2000, JBIG2 and CCITT come whole; Flate comes in rows.
+fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool {
+    let w = d.get2(o, "Width", "W").int()
+    let h = d.get2(o, "Height", "H").int()
+    if w < 0 || h < 0 || w > MAX_SIDE || h > MAX_SIDE { return false }
+    pic.w = w.to_u64()
+    pic.h = h.to_u64()
+    let bo = d.get2(o, "BitsPerComponent", "BPC")
+    pic.bits = if mask { 1 } else if bo.is_num() { std.num.clamp<i64>(bo.int(), 1, 16).to_u64() } else { 8 }
+    let cs = d.get2(o, "ColorSpace", "CS")
+    pic.space = NONE
+    if !mask && cs.k != NULL { pic.space = d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? NONE }
+    if pic.space != NONE {
+        pic.n = s.spaces[pic.space.to_u64()].n
+        if s.spaces[pic.space.to_u64()].kind == CS_PATTERN { return false }
+    }
+    let dec = d.get2(o, "Decode", "D")
+    pic.decode = d.nums(dec)
+    let key = d.get(o, "Mask")
+    if key.k == ARR && !mask {
+        for v in d.nums(key) { pic.key.push(v.to_i64()) }
+    }
+    let flat = d.space(Obj {}, res, mut s.spaces, mut s.fns, 0)
+    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && pic.w * pic.h * pic.n * pic.bits / 8 > 4000000 && d.plain_flate(o) {
+        let pm = d.get2(o, "DecodeParms", "DP")
+        if pm.k == ARR { pm = d.at(pm, 0) }
+        rows.flow = true
+        rows.row = (pic.w * pic.n * pic.bits + 7) / 8
+        if pm.k == DICT && d.get(pm, "Predictor").int() > 1 {
+            let pr = d.get(pm, "Predictor").int()
+            let p1 = d.get(pm, "Colors")
+            let p2 = d.get(pm, "BitsPerComponent")
+            let p3 = d.get(pm, "Columns")
+            let q = Predictor.new(pr, p1, p2, p3)
+            rows.pred = pr
+            rows.bpp = q.bpp
+            if pr == 2 || q.row != rows.row { rows.flow = false }
+        }
+        if rows.flow { return true }
+    }
+    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else { d.decode(o) }
+    if got.rest == F_DCT {
+        let j = jpeg(got.data, d.get(got.parms, "ColorTransform"), want)
+        if j.n == 0 { return false }
+        pic.w = j.w
+        pic.h = j.h
+        pic.bits = 8
+        if pic.space == NONE || pic.n != j.n {
+            pic.space = if j.n == 1 { 0 } else if j.n == 3 { 1 } else { 2 }
+            pic.n = j.n
+            if pic.decode.len() < j.n * 2 { pic.decode.clear() }
+        }
+        rows.data = j.data
+    } else if got.rest == F_JPX {
+        let j = jpx(got.data)
+        if j.n == 0 { return false }
+        pic.w = j.w
+        pic.h = j.h
+        pic.bits = 8
+        pic.alpha = j.alpha
+        if pic.space == NONE || pic.n != j.n {
+            pic.space = if j.n == 1 { 0 } else if j.n == 4 { 2 } else { 1 }
+            pic.n = j.n
+        }
+        rows.data = j.data
+    } else if got.rest == F_CCITT {
+        rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth())
+        pic.bits = 1
+        if pic.space == NONE { pic.space = 0 }
+    } else if got.rest == F_JBIG2 {
+        let g = d.get(got.parms, "JBIG2Globals")
+        let extra: Vec<u8> = if g.k == STREAM { d.decode(g).data } else { [] }
+        rows.data = jbig2(extra, got.data, pic.w, pic.h)
+        pic.bits = 1
+        if pic.space == NONE { pic.space = 0 }
+    } else {
+        rows.data = got.data
+        if pic.space == NONE && !mask {
+            // no colour space: guess by size
+            if pic.w == 0 || pic.h == 0 { return false }
+            let n = rows.data.len() * 8 / (pic.w * pic.h * pic.bits)
+            pic.n = if n >= 4 { 4 } else if n >= 3 { 3 } else { 1 }
+            pic.space = if n >= 4 { 2 } else if n >= 3 { 1 } else { 0 }
+        }
+    }
+    if pic.w == 0 || pic.h == 0 { return false }
+    rows.row = (pic.w * pic.n * pic.bits + 7) / 8
+    rows.data.len() > 0
+}
+
+fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
+    let c = d.get(p, "Columns")
+    if c.is_num() { std.num.clamp<i64>(c.int(), 1, 100000).to_u64() } else { 1728 }
+}
+
+/// Turns rows of samples into RGBA, a byte each and premultiplied by the colour key.
+struct Convert {
+    /// One component of 8 bits or less.
+    lut: Vec<u32> = []
+    /// RGB of 8 bits as it is.
+    plain: bool = false
+    lo: [f64; 32] = [0.0; 32]
+    step: [f64; 32] = [0.0; 32]
+    memo_key: Vec<u64> = []
+    memo: Vec<u32> = []
+}
+
+priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
+    let c = Convert {}
+    let sp = pic.space.to_u64()
+    let top = ((1u64 << pic.bits.to_u32()) - 1).to_f64()
+    let n = pic.n
+    let same = true
+    for i in 0..std.num.min<u64>(n, 32) {
+        let a = if s.spaces[sp].kind == CS_INDEXED { 0.0 } else { s.spaces[sp].from_byte(i, 0.0) }
+        let b = if s.spaces[sp].kind == CS_INDEXED { top } else { s.spaces[sp].from_byte(i, 1.0) }
+        if pic.decode.len() >= n * 2 {
+            if pic.decode[i * 2] != a || pic.decode[i * 2 + 1] != b { same = false }
+            a = pic.decode[i * 2]
+            b = pic.decode[i * 2 + 1]
+        }
+        c.lo[i] = a
+        c.step[i] = (b - a) / top
+    }
+    if n == 1 && pic.bits <= 8 {
+        for v in 0..(1u64 << pic.bits.to_u32()) {
+            let x: [f64; 32] = [0.0; 32]
+            x[0] = c.lo[0] + v.to_f64() * c.step[0]
+            c.lut.push(to_rgb(s.spaces, s.fns, pic.space, x).pack())
+        }
+    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
+        c.memo_key = Vec.filled(4096, 0xffffffffffffffff)
+        c.memo = Vec.filled(4096, 0)
+    }
+    c
+}
+
+@inline(always)
+priv fn put(mut o: [u8], i: u64, c: u32) {
+    o[i] = c.to_u8()
+    o[i + 1] = (c >> 8).to_u8()
+    o[i + 2] = (c >> 16).to_u8()
+    o[i + 3] = (c >> 24).to_u8()
+}
+
+@overflow(wrap)
+priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]) {
+    let w = pic.w
+    let n = pic.n
+    let key = pic.key.len() >= n * 2
+    if !key && c.plain {
+        for x in 0..w {
+            out[x * 4] = src[x * 3]
+            out[x * 4 + 1] = src[x * 3 + 1]
+            out[x * 4 + 2] = src[x * 3 + 2]
+            out[x * 4 + 3] = 255
+        }
+        return
+    }
+    if !key && c.lut.len() > 0 && pic.bits == 8 {
+        for x in 0..w { put(mut out, x * 4, c.lut[src[x].to_u64()]) }
+        return
+    }
+    let b = Bits { s: src }
+    let v: [u32; 32] = [0; 32]
+    for x in 0..w {
+        let h: u64 = 0
+        for i in 0..n {
+            let q = b.get(pic.bits)
+            if i < 32 { v[i] = q }
+            h = h * 65599 + q.to_u64()
+        }
+        if key {
+            let hit = true
+            for i in 0..std.num.min<u64>(n, 32) { if v[i].to_i64() < pic.key[i * 2] || v[i].to_i64() > pic.key[i * 2 + 1] { hit = false } }
+            if hit { put(mut out, x * 4, 0)
+                continue }
+        }
+        if c.lut.len() > 0 { put(mut out, x * 4, c.lut[v[0].to_u64()])
+            continue }
+        if c.plain { put(mut out, x * 4, v[0] | (v[1] << 8) | (v[2] << 16) | 0xff000000)
+            continue }
+        // exact key when it fits in 64 bits
+        if n * pic.bits <= 64 {
+            h = 0
+            for i in 0..n { h = (h << pic.bits) | v[i].to_u64() }
+        }
+        let slot = (h.wrapping_mul(0x9e3779b97f4a7c15)) >> 52
+        if c.memo_key[slot] != h || n * pic.bits > 64 {
+            let q: [f64; 32] = [0.0; 32]
+            for i in 0..std.num.min<u64>(n, 32) { q[i] = c.lo[i] + v[i].to_f64() * c.step[i] }
+            c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+            c.memo_key[slot] = h
+        }
+        put(mut out, x * 4, c.memo[slot])
+    }
+}
+
+/// Goes through every row of samples: `out` gets them one by one.
+fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
+    if !rows.flow {
+        let blank: Vec<u8> = Vec.filled(rows.row, 0)
+        for y in 0..h {
+            let at = y * rows.row
+            if at + rows.row <= rows.data.len() { f(y, rows.data[at..at + rows.row]) } else if at < rows.data.len() {
+                blank.copy_from_slice(0, rows.data, at, rows.data.len() - at)
+                f(y, blank[0..rows.row])
+            } else { break }
+        }
+        return
+    }
+    let z = Inflate.zlib(d.raw_stream(o))
+    let tag: u64 = if rows.pred >= 10 { 1 } else { 0 }
+    let full = rows.row + tag
+    let prev: Vec<u8> = Vec.filled(rows.row, 0)
+    let cur: Vec<u8> = Vec.filled(rows.row, 0)
+    let at: u64 = 0
+    for y in 0..h {
+        if z.n < at + full {
+            at -= z.drop(at)
+            z.fill(at + std.num.max<u64>(full, 1048576))
+        }
+        if z.n < at + full { break }
+        if tag == 0 { f(y, z.buf[at..at + full]) } else {
+            cur.copy_from_slice(0, z.buf, at + 1, rows.row)
+            png_row(z.buf[at], rows.bpp, mut cur, prev)
+            f(y, cur[0..rows.row])
+            std.mem.swap(mut prev, mut cur)
+        }
+        at += full
+    }
+}
+
+@inline
+priv fn byte_of(v: f32) -> u32 { if v >= 255.0 { 255 } else if v > 0.0 { (v + 0.5).to_u32() } else { 0 } }
+
+/// Loads a picture and leaves it as a paint. `m` maps the unit square to the device. A stencil takes `tint` or `under`.
+pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> {
+    let stencil = d.get2(o, "ImageMask", "IM").truth()
+    let pic = Pic {}
+    let rows = Rows {}
+    let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
+    if !d.samples(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
+    let p = place(m, pic.w, pic.h, vis) ?? return .None
+    let im = Image { stencil, x: p.x, y: p.y }
+    im.w = (if p.turned { p.dh } else { p.dw }).to_i32()
+    im.h = (if p.turned { p.dw } else { p.dh }).to_i32()
+    let total = im.w.to_u64() * im.h.to_u64()
+    if stencil {
+        let q = shrinker(p, pic.w, pic.h, 1)
+        let line: Vec<u8> = Vec.filled(pic.w, 0)
+        let on: u8 = if pic.decode.len() >= 2 && pic.decode[0] > pic.decode[1] { 1 } else { 0 }
+        d.each_row(o, mut rows, pic.h) { y, src =>
+            for x in 0..pic.w { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == on { 255 } else { 0 } }
+            q.add(y, line)
+        }
+        im.alpha.reserve(total)
+        for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() { im.alpha.push(byte_of(q.out[p.cell(x, y)]).to_u8()) } }
+    } else {
+        let q = shrinker(p, pic.w, pic.h, 4)
+        let c = Convert.new(s, pic)
+        let line: Vec<u8> = Vec.filled(pic.w * 4, 0)
+        d.each_row(o, mut rows, pic.h) { y, src =>
+            c.row(s, pic, src, mut line)
+            q.add(y, line)
+        }
+        im.px.reserve(total)
+        for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() {
+            let k = p.cell(x, y) * 4
+            im.px.push(byte_of(q.out[k]) | (byte_of(q.out[k + 1]) << 8) | (byte_of(q.out[k + 2]) << 16) | (byte_of(q.out[k + 3]) << 24))
+        } }
+        let sm = d.get(o, "SMask")
+        let mk = d.get(o, "Mask")
+        if sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0 {
+            let a = if pic.alpha.len() > 0 && sm.k != STREAM {
+                let r = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
+                d.veil_of(sm, mut r, pic.w, pic.h, [], p, m, im, vis)
+            } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
+            if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i].to_u32()) } }
+        }
+    }
+    s.images.push(im)
+    let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, image: (s.images.len() - 1).to_u32(), tint, under }
+    if !p.grid {
+        // device to unit square to cells, with row 0 on top
+        let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
+        paint.inv = (m.inverse() ?? return .None).then(cells)
+    }
+    s.paints.push(paint)
+    .Some((s.paints.len() - 1).to_u32())
+}
+
+/// The mask of a picture on the same grid as the picture.
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, hard: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
+    let pic = Pic {}
+    let rows = Rows {}
+    if !d.samples(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }
+    let lut: Vec<u8> = []
+    let bits = std.num.min<u64>(pic.bits, 8)
+    let top = ((1u64 << bits.to_u32()) - 1).to_f64()
+    let a = if pic.decode.len() >= 2 { pic.decode[0] } else { 0.0 }
+    let b = if pic.decode.len() >= 2 { pic.decode[1] } else { 1.0 }
+    for v in 0..(1u64 << bits.to_u32()) {
+        let t = a + (b - a) * v.to_f64() / top
+        if hard { t = 1.0 - t }
+        lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+    }
+    // samples of 16 bits keep their high byte
+    if pic.bits != 8 && !rows.flow {
+        let flat: Vec<u8> = Vec.filled(pic.w * pic.h, 0)
+        let k: u64 = 0
+        d.each_row(o, mut rows, pic.h) { _y, src =>
+            let r = Bits { s: src }
+            for _x in 0..pic.w {
+                let v = r.get(pic.bits)
+                flat[k] = (if pic.bits == 16 { v >> 8 } else { v }).to_u8()
+                k += 1
+            }
+        }
+        rows = Rows { data: flat, row: pic.w }
+    } else if pic.bits != 8 { return [] }
+    d.veil_of(o, mut rows, pic.w, pic.h, lut, p, m, im, vis)
+}
+
+fn Doc.veil_of(d: Doc, o: Obj, mut rows: Rows, w: u64, h: u64, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
+    let q = p
+    if p.grid { q = place(m, w, h, vis) ?? p } else {
+        q.sx = w.to_f64() / p.dw.to_f64()
+        q.sy = h.to_f64() / p.dh.to_f64()
+    }
+    let k = shrinker(q, w, h, 1)
+    let line: Vec<u8> = Vec.filled(w, 0)
+    d.each_row(o, mut rows, h) { y, src =>
+        if lut.len() == 0 { k.add(y, src) } else {
+            for x in 0..w { line[x] = lut[src[x].to_u64()] }
+            k.add(y, line)
+        }
+    }
+    let out: Vec<u8> = []
+    for y in 0..im.h.to_u64() { for x in 0..im.w.to_u64() { out.push(byte_of(k.out[q.cell(x, y)]).to_u8()) } }
+    out
+}

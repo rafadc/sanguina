@@ -1,0 +1,455 @@
+/// PDF functions: sampled, exponential, stitching and PostScript calculator.
+namespace sg
+
+pub struct Func {
+    pub kind: u8 = 255
+    pub nin: u64 = 1
+    pub nout: u64 = 1
+    domain: Vec<f64> = []
+    range: Vec<f64> = []
+    /// Type 0: samples as fractions of their maximum. Types 0 and 3: encode. Types 0 and 2: decode or C0, C1.
+    samples: Vec<f32> = []
+    size: Vec<u64> = []
+    encode: Vec<f64> = []
+    decode: Vec<f64> = []
+    c0: Vec<f64> = []
+    c1: Vec<f64> = []
+    n: f64 = 1.0
+    subs: Vec<u32> = []
+    bounds: Vec<f64> = []
+    pub code: Vec<Ins> = []
+}
+
+/// A calculator instruction. `if` and `ifelse` become jumps.
+@derive(Copy)
+pub struct Ins { pub op: u8, pub v: f64 = 0.0, pub to: u32 = 0 }
+
+pub const I_PUSH: u8 = 0
+pub const I_INT: u8 = 1
+pub const I_JZ: u8 = 2
+pub const I_JMP: u8 = 3
+pub const I_FIRST: u8 = 4
+const WORDS: str = "abs add atan ceiling cos cvi cvr div exp floor idiv ln log mod mul neg round sin sqrt sub truncate and bitshift eq false ge gt le lt ne not or true xor copy dup exch index pop roll"
+pub const I_ABS: u8 = 4
+pub const I_ADD: u8 = 5
+pub const I_ATAN: u8 = 6
+pub const I_CEIL: u8 = 7
+pub const I_COS: u8 = 8
+pub const I_CVI: u8 = 9
+pub const I_CVR: u8 = 10
+pub const I_DIV: u8 = 11
+pub const I_EXP: u8 = 12
+pub const I_FLOOR: u8 = 13
+pub const I_IDIV: u8 = 14
+pub const I_LN: u8 = 15
+pub const I_LOG: u8 = 16
+pub const I_MOD: u8 = 17
+pub const I_MUL: u8 = 18
+pub const I_NEG: u8 = 19
+pub const I_ROUND: u8 = 20
+pub const I_SIN: u8 = 21
+pub const I_SQRT: u8 = 22
+pub const I_SUB: u8 = 23
+pub const I_TRUNC: u8 = 24
+pub const I_AND: u8 = 25
+pub const I_SHIFT: u8 = 26
+pub const I_EQ: u8 = 27
+pub const I_FALSE: u8 = 28
+pub const I_GE: u8 = 29
+pub const I_GT: u8 = 30
+pub const I_LE: u8 = 31
+pub const I_LT: u8 = 32
+pub const I_NE: u8 = 33
+pub const I_NOT: u8 = 34
+pub const I_OR: u8 = 35
+pub const I_TRUE: u8 = 36
+pub const I_XOR: u8 = 37
+pub const I_COPY: u8 = 38
+pub const I_DUP: u8 = 39
+pub const I_EXCH: u8 = 40
+pub const I_INDEX: u8 = 41
+pub const I_POP: u8 = 42
+pub const I_ROLL: u8 = 43
+
+pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if o.k != ARR { return out }
+    for i in 0..std.num.min<u64>(o.a.to_u64(), 100000) {
+        let v = d.at(o, i)
+        out.push(v.num())
+    }
+    out
+}
+
+/// Loads a function into `fns` and returns its index, or .None if it makes no sense.
+pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
+    if (o.k != DICT && o.k != STREAM) || depth > 8 || fns.len() > 20000 { return .None }
+    let t = d.get(o, "FunctionType")
+    if !t.is_num() { return .None }
+    let f = Func { kind: t.int().to_u8() }
+    let dom = d.get(o, "Domain")
+    f.domain = d.nums(dom)
+    let ran = d.get(o, "Range")
+    f.range = d.nums(ran)
+    f.nin = f.domain.len() / 2
+    if f.nin == 0 || f.nin > 32 { return .None }
+    f.nout = f.range.len() / 2
+    if f.nout > 64 { return .None }
+    if f.kind == 0 {
+        let sz = d.get(o, "Size")
+        let sizes = d.nums(sz)
+        let bps = d.get(o, "BitsPerSample").int()
+        if o.k != STREAM || f.nout == 0 || sizes.len() < f.nin || bps < 1 || bps > 32 { return .None }
+        let total = f.nout
+        for i in 0..f.nin {
+            let s = sizes[i].to_i64()
+            if s < 1 || s > 1000000 { return .None }
+            f.size.push(s.to_u64())
+            total *= s.to_u64()
+            if total > 64000000 { return .None }
+        }
+        let enc = d.get(o, "Encode")
+        f.encode = d.nums(enc)
+        if f.encode.len() < f.nin * 2 {
+            f.encode.clear()
+            for i in 0..f.nin {
+                f.encode.push(0.0)
+                f.encode.push((f.size[i] - 1).to_f64())
+            }
+        }
+        let dec = d.get(o, "Decode")
+        f.decode = d.nums(dec)
+        if f.decode.len() < f.nout * 2 { f.decode = f.range.clone() }
+        let data = d.decode(o).data
+        let r = Bits { s: data.view_of() }
+        let top = ((1u64 << bps.to_u32()) - 1).to_f64()
+        if data.len() < (total * bps.to_u64() + 7) / 8 { total = data.len() * 8 / bps.to_u64() }
+        f.samples.reserve(total)
+        for _i in 0..total { f.samples.push((r.get(bps.to_u64()).to_f64() / top).to_f32()) }
+        let want = f.nout
+        for s in f.size { want *= s }
+        while f.samples.len() < want { f.samples.push(0.0) }
+    } else if f.kind == 2 {
+        let c0 = d.get(o, "C0")
+        f.c0 = d.nums(c0)
+        let c1 = d.get(o, "C1")
+        f.c1 = d.nums(c1)
+        if f.c0.len() == 0 { f.c0.push(0.0) }
+        if f.c1.len() == 0 { f.c1.push(1.0) }
+        f.n = d.get(o, "N").num()
+        f.nout = std.num.min<u64>(f.c0.len(), f.c1.len())
+        if f.nout > 64 || f.nin != 1 { return .None }
+    } else if f.kind == 3 {
+        let list = d.get(o, "Functions")
+        if list.k != ARR || list.a == 0 || list.a > 4096 || f.nin != 1 { return .None }
+        for i in 0..list.a.to_u64() {
+            let s = d.at(list, i)
+            let id = d.func(s, mut fns, depth + 1)
+            if id is .Some(k) {
+                if fns[k.to_u64()].nin != 1 { return .None }
+                f.nout = if i == 0 { fns[k.to_u64()].nout } else { std.num.min<u64>(f.nout, fns[k.to_u64()].nout) }
+                f.subs.push(k)
+            } else { return .None }
+        }
+        let b = d.get(o, "Bounds")
+        f.bounds = d.nums(b)
+        let e = d.get(o, "Encode")
+        f.encode = d.nums(e)
+        while f.encode.len() < f.subs.len() * 2 { f.encode.push((f.encode.len() & 1).to_f64()) }
+        if f.bounds.len() + 1 < f.subs.len() { return .None }
+    } else if f.kind == 4 {
+        if o.k != STREAM || f.nout == 0 { return .None }
+        let data = d.decode(o).data
+        if !compile_ps(data, mut f.code) { return .None }
+    } else { return .None }
+    fns.push(f)
+    .Some((fns.len() - 1).to_u32())
+}
+
+/// Reads numbers of any number of bits, most significant first.
+pub struct Bits { pub s: [u8], pub at: u64 = 0, acc: u64 = 0, n: u64 = 0 }
+@inline
+pub fn Bits.get(mut b: Bits, k: u64) -> u32 {
+    while b.n < k {
+        let c: u64 = if b.at < b.s.len() { b.s[b.at].to_u64() } else { 0 }
+        b.at += 1
+        b.acc = ((b.acc & 0xffffffffff) << 8) | c
+        b.n += 8
+    }
+    b.n -= k
+    ((b.acc >> b.n) & ((1u64 << k) - 1)).to_u32()
+}
+pub fn Bits.align(mut b: Bits) { b.n = 0 }
+pub fn Bits.over(b: Bits) -> bool { b.at > b.s.len() + 8 }
+
+priv fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
+    let p: u64 = 0
+    // where each open brace started, and the last two closed ones
+    let open: Vec<u64> = []
+    let a0: Vec<u64> = []
+    let words: [u8] = WORDS
+    while true {
+        skip_ws(s, mut p)
+        if p >= s.len() { break }
+        let c = s[p]
+        if c == '{' {
+            p += 1
+            open.push(code.len())
+            // room for the jump that `if` or `ifelse` will need
+            if open.len() > 1 { code.push(Ins { op: I_JMP }) }
+            continue
+        }
+        if c == '}' {
+            p += 1
+            if open.try_pop() is .Some(at) {
+                if open.len() == 0 { return true }
+                a0.push(at)
+                code.push(Ins { op: I_JMP, to: code.len().to_u32() + 1 })
+            } else { return false }
+            continue
+        }
+        if is_digit(c) || c == '-' || c == '.' || c == '+' {
+            let v = read_number(s, mut p)
+            code.push(Ins { op: if v.k == INT { I_INT } else { I_PUSH }, v: v.num() })
+            continue
+        }
+        let from = p
+        while p < s.len() && is_regular(s[p]) && s[p] != '{' && s[p] != '}' { p += 1 }
+        if p == from { return false }
+        let w = s[from..p]
+        if w.eq(b"if") {
+            if a0.try_pop() is .Some(b) { code[b] = Ins { op: I_JZ, to: code.len().to_u32() } } else { return false }
+            continue
+        }
+        if w.eq(b"ifelse") {
+            let y = a0.try_pop() ?? 0
+            if a0.try_pop() is .Some(x) {
+                code[x] = Ins { op: I_JZ, to: y.to_u32() + 1 }
+                code[y - 1] = Ins { op: I_JMP, to: code.len().to_u32() }
+                code[y] = Ins { op: I_JMP, to: y.to_u32() + 1 }
+            } else { return false }
+            continue
+        }
+        let k: u8 = I_FIRST
+        let i: u64 = 0
+        let hit = false
+        while i < words.len() {
+            let e = std.bytes.find_byte(words, i, words.len(), ' ')
+            if words[i..e].eq(w) { hit = true
+                break }
+            i = e + 1
+            k += 1
+        }
+        if !hit { return false }
+        code.push(Ins { op: k })
+        if code.len() > 4000000 { return false }
+    }
+    false
+}
+
+priv fn int_of(v: f64) -> i64 { if v > 2147483647.0 { 2147483647 } else if v < -2147483648.0 { -2147483648 } else { v.to_i64() } }
+
+/// Runs the calculator for one point. The stack has 100 places, as the format asks.
+priv fn run_ps(code: [Ins], mut st: [f64; 104], n: u64) -> u64 {
+    let sp = n
+    let pc: u64 = 0
+    while pc < code.len() {
+        let i = code[pc]
+        pc += 1
+        if sp > 100 { return 0 }
+        let op = i.op
+        if op <= I_INT { st[sp] = i.v
+            sp += 1
+            continue }
+        if op == I_JMP { pc = i.to.to_u64()
+            continue }
+        if op == I_TRUE || op == I_FALSE { st[sp] = if op == I_TRUE { 1.0 } else { 0.0 }
+            sp += 1
+            continue }
+        if sp < 1 { return 0 }
+        let a = st[sp - 1]
+        if op == I_JZ { sp -= 1
+            if a == 0.0 { pc = i.to.to_u64() }
+            continue }
+        if op == I_DUP { st[sp] = a
+            sp += 1
+            continue }
+        if op == I_POP { sp -= 1
+            continue }
+        if op == I_COPY {
+            let k = int_of(a)
+            sp -= 1
+            if k < 0 || k.to_u64() > sp || sp + k.to_u64() > 100 { return 0 }
+            for j in 0..k.to_u64() { st[sp + j] = st[sp + j - k.to_u64()] }
+            sp += k.to_u64()
+            continue
+        }
+        if op == I_INDEX {
+            let k = int_of(a)
+            if k < 0 || k.to_u64() + 2 > sp { return 0 }
+            st[sp - 1] = st[sp - 2 - k.to_u64()]
+            continue
+        }
+        if op == I_NOT { st[sp - 1] = if a == 0.0 { 1.0 } else if a == 1.0 { 0.0 } else { (-int_of(a) - 1).to_f64() }
+            continue }
+        if op == I_ABS || op == I_CEIL || op == I_COS || op == I_CVI || op == I_CVR || op == I_FLOOR || op == I_LN || op == I_LOG || op == I_NEG || op == I_ROUND || op == I_SIN || op == I_SQRT || op == I_TRUNC {
+            st[sp - 1] = ps_one(op, a)
+            continue
+        }
+        if sp < 2 { return 0 }
+        let b = st[sp - 2]
+        if op == I_EXCH { st[sp - 1] = b
+            st[sp - 2] = a
+            continue }
+        if op == I_ROLL {
+            let j = int_of(a)
+            let k = int_of(b)
+            sp -= 2
+            if k < 0 || k.to_u64() > sp { return 0 }
+            if k < 2 { continue }
+            let r = ((j % k) + k) % k
+            let t: [f64; 104] = [0.0; 104]
+            let base = sp - k.to_u64()
+            for q in 0..k.to_u64() { t[(q + r.to_u64()) % k.to_u64()] = st[base + q] }
+            for q in 0..k.to_u64() { st[base + q] = t[q] }
+            continue
+        }
+        sp -= 1
+        st[sp - 1] = ps_two(op, b, a)
+    }
+    sp
+}
+
+pub fn ps_one(op: u8, a: f64) -> f64 {
+    if op == I_ABS { return std.f64.abs(a) }
+    if op == I_CEIL { return std.f64.ceil(a) }
+    if op == I_COS { return std.f64.cos(a * std.f64.PI / 180.0) }
+    if op == I_CVI || op == I_TRUNC { return std.f64.trunc(a) }
+    if op == I_FLOOR { return std.f64.floor(a) }
+    if op == I_LN { return if a > 0.0 { std.f64.ln(a) } else { 0.0 } }
+    if op == I_LOG { return if a > 0.0 { std.f64.ln(a) / 2.302585092994046 } else { 0.0 } }
+    if op == I_NEG { return -a }
+    if op == I_ROUND { return std.f64.floor(a + 0.5) }
+    if op == I_SIN { return std.f64.sin(a * std.f64.PI / 180.0) }
+    if op == I_SQRT { return if a > 0.0 { a.sqrt() } else { 0.0 } }
+    a
+}
+
+/// `b` is the first operand and `a` the second (the top).
+pub fn ps_two(op: u8, b: f64, a: f64) -> f64 {
+    if op == I_ADD { return b + a }
+    if op == I_SUB { return b - a }
+    if op == I_MUL { return b * a }
+    if op == I_DIV { return if a == 0.0 { 0.0 } else { b / a } }
+    if op == I_EQ { return if b == a { 1.0 } else { 0.0 } }
+    if op == I_NE { return if b != a { 1.0 } else { 0.0 } }
+    if op == I_GT { return if b > a { 1.0 } else { 0.0 } }
+    if op == I_GE { return if b >= a { 1.0 } else { 0.0 } }
+    if op == I_LT { return if b < a { 1.0 } else { 0.0 } }
+    if op == I_LE { return if b <= a { 1.0 } else { 0.0 } }
+    if op == I_ATAN {
+        let v = std.f64.atan2(b, a) * 180.0 / std.f64.PI
+        return if v < 0.0 { v + 360.0 } else { v }
+    }
+    if op == I_EXP {
+        let v = std.f64.pow(b, a)
+        return if v != v { 0.0 } else { v }
+    }
+    let x = int_of(b)
+    let y = int_of(a)
+    if op == I_IDIV { return if y == 0 { 0.0 } else { (x / y).to_f64() } }
+    if op == I_MOD { return if y == 0 { 0.0 } else { (x % y).to_f64() } }
+    if op == I_AND { return (x & y).to_f64() }
+    if op == I_OR { return (x | y).to_f64() }
+    if op == I_XOR { return (x ^ y).to_f64() }
+    if op == I_SHIFT {
+        if y >= 32 || y <= -32 { return 0.0 }
+        return if y >= 0 { ((((x & 0xffffffff) << y) & 0xffffffff) ^ 0x80000000).to_f64() - 2147483648.0 } else { ((x & 0xffffffff) >> (-y)).to_f64() }
+    }
+    0.0
+}
+
+@inline
+priv fn lerp(x: f64, a: f64, b: f64, c: f64, d: f64) -> f64 { if b == a { c } else { c + (x - a) * (d - c) / (b - a) } }
+
+pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
+    let f = fns[id.to_u64()]
+    let x: [f64; 32] = [0.0; 32]
+    for i in 0..f.nin {
+        let v = if i < input.len() { input[i] } else { 0.0 }
+        if v != v { v = 0.0 }
+        let lo = f.domain[i * 2]
+        let hi = f.domain[i * 2 + 1]
+        x[i] = if v < lo { lo } else if v > hi { hi } else { v }
+    }
+    let n = std.num.min<u64>(f.nout, out.len())
+    if f.kind == 2 {
+        let t = if f.n == 1.0 { x[0] } else if x[0] == 0.0 && f.n <= 0.0 { if f.n == 0.0 { 1.0 } else { 0.0 } } else { std.f64.pow(x[0], f.n) }
+        for i in 0..n { out[i] = f.c0[i] + t * (f.c1[i] - f.c0[i]) }
+    } else if f.kind == 3 {
+        let k: u64 = 0
+        let last = f.subs.len() - 1
+        while k < last && x[0] >= f.bounds[k] { k += 1 }
+        let lo = if k == 0 { f.domain[0] } else { f.bounds[k - 1] }
+        let hi = if k == last { f.domain[1] } else { f.bounds[k] }
+        let v: [f64; 1] = [lerp(x[0], lo, hi, f.encode[k * 2], f.encode[k * 2 + 1])]
+        eval(fns, f.subs[k], v, mut out)
+    } else if f.kind == 4 {
+        let st: [f64; 104] = [0.0; 104]
+        for i in 0..f.nin { st[i] = x[i] }
+        let sp = run_ps(f.code.view_of(), mut st, f.nin)
+        for i in 0..n { out[i] = if sp >= f.nout { st[sp - f.nout + i] } else { 0.0 } }
+    } else {
+        f.sampled(x, mut out, n)
+    }
+    if f.range.len() > 0 {
+        for i in 0..std.num.min<u64>(n, f.range.len() / 2) {
+            let v = out[i]
+            let lo = f.range[i * 2]
+            let hi = f.range[i * 2 + 1]
+            out[i] = if !(v > lo) { lo } else if v > hi { hi } else { v }
+        }
+    }
+}
+
+priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
+    let at: [u64; 32] = [0; 32]
+    let fr: [f64; 32] = [0.0; 32]
+    let m = f.nin
+    for i in 0..m {
+        let top = (f.size[i] - 1).to_f64()
+        let e = lerp(x[i], f.domain[i * 2], f.domain[i * 2 + 1], f.encode[i * 2], f.encode[i * 2 + 1])
+        e = if !(e > 0.0) { 0.0 } else if e > top { top } else { e }
+        at[i] = e.to_u64()
+        if at[i] + 1 >= f.size[i] && at[i] > 0 { at[i] -= 1 }
+        fr[i] = e - at[i].to_f64()
+    }
+    for j in 0..n { out[j] = 0.0 }
+    // with many inputs, only the nearest sample: 2^m corners would never end
+    let corners: u64 = if m > 12 { 1 } else { 1u64 << m }
+    for c in 0..corners {
+        let w: f64 = 1.0
+        let idx: u64 = 0
+        let step: u64 = 1
+        for i in 0..m {
+            let up = c >> i & 1
+            w *= if up == 1 { fr[i] } else if corners == 1 { 1.0 } else { 1.0 - fr[i] }
+            idx += (at[i] + if up == 1 && f.size[i] > 1 { 1 } else { 0 }) * step
+            step *= f.size[i]
+        }
+        if w == 0.0 { continue }
+        for j in 0..n { out[j] += w * f.samples[idx * f.nout + j].to_f64() }
+    }
+    for j in 0..n { out[j] = f.decode[j * 2] + out[j] * (f.decode[j * 2 + 1] - f.decode[j * 2]) }
+}
+
+test "calculator functions branch and roll" {
+    let c: Vec<Ins> = []
+    assert compile_ps(b"{ 2 copy gt { exch pop } { pop } ifelse 3 1 roll 2 mul }", mut c)
+    let f = Func { kind: 4, nin: 4, nout: 3, domain: [0.0, 9.0, 0.0, 9.0, 0.0, 9.0, 0.0, 9.0], range: [0.0, 100.0, 0.0, 100.0, 0.0, 100.0], code: c }
+    let fns: Vec<Func> = []
+    fns.push(f)
+    let out: [f64; 3] = [0.0; 3]
+    eval(fns, 0, [1.0, 2.0, 7.0, 4.0], mut out)
+    assert out == [4.0, 1.0, 4.0]
+}
