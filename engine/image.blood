@@ -372,6 +372,20 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         for x in 0..w { put(mut out, x * 4, c.lut[src[x].to_u64()]) }
         return
     }
+    if !key && n == 4 && pic.bits == 8 && c.lut.len() == 0 {
+        for x in 0..w {
+            let k = (src[x * 4].to_u64() << 24) | (src[x * 4 + 1].to_u64() << 16) | (src[x * 4 + 2].to_u64() << 8) | src[x * 4 + 3].to_u64()
+            let slot = (k * 0x9e3779b97f4a7c15) >> 52
+            if c.memo_key[slot] != k {
+                let q: [f64; 32] = [0.0; 32]
+                for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
+                c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+                c.memo_key[slot] = k
+            }
+            put(mut out, x * 4, c.memo[slot])
+        }
+        return
+    }
     let b = Bits { s: src }
     let v: [u32; 32] = [0; 32]
     for x in 0..w {
@@ -538,30 +552,35 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
     out
 }
 
-/// Turns bytes in the order of the grid into the order of the device.
+/// Turns bytes in the order of the grid into pixels in the order of the device. One channel stays alone in the low
+/// byte, or becomes a grey.
 @overflow(wrap)
-priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
+priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64, gray: bool) -> Vec<u32> needs { std.tasks.Tasks } {
     let out: Vec<u32> = Vec.filled(c.len() / ch, 0)
     if out.len() == 0 { return out }
-    let share = if c.len() > HELP { w * CHUNK } else { out.len() }
-    std.tasks.par_for_chunks_mut(mut out, share) { i, mut to =>
-        let y = if c.len() > HELP { i * CHUNK } else { 0u64 }
-        let at: u64 = 0
-        if ch == 4 && !p.turned && p.sx > 0.0 && p.sy > 0.0 {
-            let from = c[y * w * 4..y * w * 4 + to.len() * 4]
-            for x in 0..to.len() { to[x] = from[x * 4].to_u32() | (from[x * 4 + 1].to_u32() << 8) | (from[x * 4 + 2].to_u32() << 16) | (from[x * 4 + 3].to_u32() << 24) }
-            at = to.len()
-        }
-        while at < to.len() {
-            for x in 0..w {
-                let k = p.cell(x, y) * ch
-                to[at + x] = if ch == 1 { c[k].to_u32() } else { c[k].to_u32() | (c[k + 1].to_u32() << 8) | (c[k + 2].to_u32() << 16) | (c[k + 3].to_u32() << 24) }
-            }
-            at += w
-            y += 1
-        }
+    let lines = if c.len() > HELP { CHUNK } else { out.len() / w }
+    std.tasks.par_for_chunks_mut(mut out, w * lines) { i, mut to =>
+        for j in 0..to.len() / w { upright_row(c, p, i * lines + j, ch, gray, mut to[j * w..(j + 1) * w]) }
     }
     out
+}
+
+@overflow(wrap)
+priv fn upright_row(c: [u8], p: Place, y: u64, ch: u64, gray: bool, mut line: [u32]) {
+    let w = line.len()
+    if p.turned || p.sx < 0.0 {
+        for x in 0..w {
+            let k = p.cell(x, y) * ch
+            line[x] = if ch == 1 { c[k].to_u32() } else { c[k].to_u32() | (c[k + 1].to_u32() << 8) | (c[k + 2].to_u32() << 16) | (c[k + 3].to_u32() << 24) }
+        }
+    } else {
+        let at = p.cell(0, y) * ch
+        let from = c[at..at + w * ch]
+        if ch == 1 { for x in 0..std.num.min<u64>(line.len(), from.len()) { line[x] = from[x].to_u32() } } else {
+            for x in 0..std.num.min<u64>(line.len(), from.len() / 4) { line[x] = from[x * 4].to_u32() | (from[x * 4 + 1].to_u32() << 8) | (from[x * 4 + 2].to_u32() << 16) | (from[x * 4 + 3].to_u32() << 24) }
+        }
+    }
+    if gray { for x in 0..line.len() { line[x] = (line[x] * 0x010101) | 0xff000000 } }
 }
 
 @overflow(wrap)
@@ -600,9 +619,8 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         }
     }
     let c = d.cells(s, o, mut rows, pic, r, p)
-    im.px = upright(c, p, im.w.to_u64(), r.ch)
+    im.px = upright(c, p, im.w.to_u64(), r.ch, gray)
     let total = im.px.len()
-    if gray { for i in 0..total { im.px[i] = (im.px[i] * 0x010101) | 0xff000000 } }
     if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
         let a = if pic.alpha.len() > 0 && sm.k != STREAM {
             let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
@@ -682,7 +700,7 @@ fn Doc.veil_of(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>,
         q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
     let c = d.cells(s, o, mut rows, pic, Reader { lut: lut.clone() }, q)
-    upright(c, q, im.w.to_u64(), 1)
+    upright(c, q, im.w.to_u64(), 1, false)
 }
 
 priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }
