@@ -13,6 +13,8 @@ pub struct Doc {
     pub file: [u8]
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
+    /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
+    pub batch: u64 = 4000000
     pub st: Store = Store {}
     pub xref: Vec<Xref> = []
     pub cache: Vec<Obj> = []

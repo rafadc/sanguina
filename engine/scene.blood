@@ -75,6 +75,8 @@ pub struct Scene {
     pub fns: Vec<Func> = []
     parts: Vec<Part> = []
     part_of: Map<u64, u32> = Map.new()
+    /// What earlier batches painted, with their own alpha; nothing if there were none.
+    below: Vec<Vec<u32>> = []
     /// When to stop painting, and whether that happened.
     pub deadline: u64 = 0
     pub late: bool = false
@@ -180,6 +182,29 @@ pub fn Scene.finish(mut s: Scene) {
     }
 }
 
+/// Paints what there is and forgets it, so that a page of millions of elements does not hold them all at once.
+/// Only between elements: with a group open or a soft mask made, their numbers are still in use.
+pub fn Scene.batch(mut s: Scene) needs { std.tasks.Tasks } {
+    s.finish()
+    s.below = s.render(false)
+    s.ops.clear()
+    s.parts.clear()
+    s.part_of = Map.new()
+    let kept: Vec<Edge> = []
+    for i in 0..s.clips.len() {
+        let c = s.clips[i]
+        let a = kept.len().to_u32()
+        for e in c.a..c.b { kept.push(s.edges[e.to_u64()]) }
+        s.clips[i].a = a
+        s.clips[i].b = kept.len().to_u32()
+        s.clips[i].last = 0
+        s.clips[i].used = 0
+        s.clips[i].kids = 0
+    }
+    s.edges.clear()
+    for e in kept { s.edges.push(e) }
+}
+
 /// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
 pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     let w = s.w.to_u64()
@@ -188,7 +213,7 @@ pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Ta
     let lists: Vec<Vec<u32>> = []
     for _i in 0..bands { lists.push([]) }
     // blending has to see that there is nothing below yet; the rest can start from the paper
-    let bare = !white
+    let bare = !white || s.below.len() > 0
     for i in 0..s.ops.len() {
         let o = s.ops[i]
         if o.r.empty() || o.level != 0 { continue }
@@ -206,7 +231,7 @@ pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Ta
         for j in 0..out.len() {
             b.y0 = ((i * run + j) * BAND).to_i32()
             b.y1 = std.num.min<i32>(b.y0 + BAND.to_i32(), s.h)
-            b.layers.push(Layer { px: Vec.filled(w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }), r: Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }, op: NONE })
+            b.layers.push(Layer { px: if s.below.len() > 0 { s.below[i * run + j].clone() } else { Vec.filled(w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }, op: NONE })
             b.run(s, lists[i * run + j])
             let done = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
             if white && bare { for k in 0..done.px.len() { done.px[k] = over(done.px[k], 0xffffffff) } }

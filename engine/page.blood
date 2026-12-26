@@ -141,13 +141,21 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     g.form(mut d, n, Obj {}, false)
 }
 
-/// Draws a page of 100 by 100 points at one pixel per point. `objects` starts at object 5; `res` is its resources.
-fn drawn(res: str, content: str, objects: str) -> Vec<u32> needs { std.tasks.Tasks } {
+/// A page of 100 by 100 points. `objects` starts at object 5; `res` is its resources.
+fn page_of(res: str, content: str, objects: str) -> Vec<u8> {
     let file: Vec<u8> = []
     file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n")
     file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<$res>>/Contents 4 0 R>>endobj\n")
     file.push_bytes("4 0 obj<</Length ${content.len}>>stream\n$content\nendstream endobj\n${objects}trailer<</Root 1 0 R>>\n")
+    file
+}
+
+/// Draws that page at one pixel per point.
+fn drawn(res: str, content: str, objects: str) -> Vec<u32> needs { std.tasks.Tasks } { pixels(page_of(res, content, objects), 4000000) }
+
+fn pixels(file: [u8], batch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
     let d = Doc.open(file)
+    d.batch = batch
     let out: Vec<u32> = []
     if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
         assert p.w == 100 && p.h == 100 && !p.partial
@@ -187,14 +195,21 @@ test "a shading whose function takes other inputs paints nothing" {
 }
 
 test "letters of a font that is nowhere leave the page partial" {
-    let page = "BT /F 20 Tf 10 50 Td <65e5> Tj ET"
-    let file: Vec<u8> = []
-    file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>endobj\n")
-    file.push_bytes("4 0 obj<</Length ${page.len}>>stream\n$page\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X>>]>>endobj\ntrailer<</Root 1 0 R>>\n")
+    let file = page_of("/Font<</F 5 0 R>>", "BT /F 20 Tf 10 50 Td <65e5> Tj ET", "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X>>]>>endobj\n")
     provide { std.tasks.PoolTasks } {
         let d = Doc.open(file)
         let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
         assert got is .Some(p) && p.partial
+    }
+}
+
+test "a page painted in batches is the same page" {
+    // a clip that is not a rectangle, transparency and blending, across the batches
+    let page = "q 5 5 m 95 10 l 50 95 l h W n 1 0 0 rg 0 0 60 60 re f /G gs 0 1 0 rg 30 20 60 60 re f 0 0 1 rg 20 30 50 9 re f Q 0 1 1 rg 0 40 100 20 re f 1 1 0 RG 3 w 0 0 m 100 90 l S"
+    let file = page_of("/ExtGState<</G<</ca .5/CA .7/BM/Multiply>>>>", page, "")
+    provide { std.tasks.PoolTasks } {
+        let all = pixels(file, 4000000)
+        for n in 1u64..5 { assert pixels(file, n) == all }
     }
 }
 

@@ -496,6 +496,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
         tokens.items.clear()
         tokens.pool.clear()
         if !g.tick(1) { break }
+        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8) { g.s.batch() }
     }
     g.tokens = tokens
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
