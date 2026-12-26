@@ -281,7 +281,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
             v.button("open", "Open", .Open)
             v.button("less", "-", .Zoom { by: 0.8 })
-            v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 48.0 }, .Hug, ui.StyleId.none())
+            v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
             v.button("more", "+", .Zoom { by: 1.25 })
             v.button("fit", "Fit width", .Fit)
             v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
