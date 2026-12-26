@@ -592,6 +592,8 @@ priv fn Work.lay(mut k: Work, c: u64, st: Coding, q: Steps, bits: u64, dx: u64, 
     let cy0 = up(y0, dy)
     let cx1 = up(x1, dx)
     let cy1 = up(y1, dy)
+    // no marker said how it is coded
+    if st.prec.len() <= st.levels { return false }
     for r in 0..st.levels + 1 {
         let d = st.levels - r
         let rx0 = up(cx0, 1u64 << d)
@@ -1091,4 +1093,11 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
         }
     }
     out
+}
+
+test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
+    // SOC, SIZ of 8 by 8 with one component, SOT, SOD and the end
+    let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1,
+        0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
+    provide { std.tasks.PoolTasks } { for v in jpx(b, 0, false).data { assert v == 128 } }
 }

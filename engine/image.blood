@@ -532,7 +532,9 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
         for x in 0..w { line[x] = r.lut[src[x].to_u64()] }
     } else if pic.bits == 16 { for x in 0..w { line[x] = r.lut[src[x * 2].to_u64()] } } else {
         let b = Bits { s: src }
-        for x in 0..w { line[x] = r.lut[b.get(pic.bits).to_u64()] }
+        // sizes over 8 other than 16 do not exist, but a file may ask for them
+        let extra = pic.bits.saturating_sub(8)
+        for x in 0..w { line[x] = r.lut[(b.get(pic.bits) >> extra.to_u32()).to_u64()] }
     }
 }
 
