@@ -316,15 +316,8 @@ priv fn Stroker.line(mut s: Stroker, l: Line, mut out: Vec<Edge>) {
     if n == 0 { return }
     if n > 1 && l.closed && l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1] { n -= 1 }
     if n == 1 {
-        // a point: only the round and square caps show
-        if s.pen.cap == 0 && !l.closed { return }
-        if s.pen.cap == 1 || (l.closed && s.pen.join == 1) {
-            let c = s.pen.cap
-            s.pen.cap = 1
-            s.cap(mut out, l.x[0], l.y[0], 1.0, 0.0)
-            s.cap(mut out, l.x[0], l.y[0], -1.0, 0.0)
-            s.pen.cap = c
-        } else if s.pen.cap == 2 {
+        // a point: only round caps show, as a disc
+        if s.pen.cap == 1 {
             s.cap(mut out, l.x[0], l.y[0], 1.0, 0.0)
             s.cap(mut out, l.x[0], l.y[0], -1.0, 0.0)
         }
@@ -464,7 +457,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], mut out: Vec<Edge>) -
         if v == P_MOVE || v == P_CLOSE {
             if v == P_CLOSE { l.closed = true }
             // a lone `m` draws nothing
-            if l.x.len() > 1 || (l.x.len() == 1 && ends) {
+            if l.x.len() > 1 || (l.x.len() == 1 && (ends || l.closed)) {
                 if use_dash {
                     if !s.dashes(l, dash, mut out, 4000000) { out.truncate(from)
                         use_dash = false

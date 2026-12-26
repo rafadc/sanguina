@@ -1,0 +1,936 @@
+/// JBIG2: bilevel images with generic, refinement, symbol, text and halftone regions.
+namespace sg
+
+const OOB: i64 = -0x7fffffffffffffff
+/// Pixels that one image may use in all its bitmaps.
+const JB_PIXELS: u64 = 400000000
+
+/// A byte per pixel, 0 or 1.
+struct Bitmap { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
+
+@inline
+priv fn Bitmap.at(b: Bitmap, x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= b.w.to_i64() || y >= b.h.to_i64() { return 0 }
+    b.px[y.to_u64() * b.w + x.to_u64()].to_u32()
+}
+
+priv fn Bitmap.put(mut b: Bitmap, s: Bitmap, x: i64, y: i64, op: u32) {
+    let x0 = std.num.max<i64>(0, -x)
+    let x1 = std.num.min<i64>(s.w.to_i64(), b.w.to_i64() - x)
+    let y0 = std.num.max<i64>(0, -y)
+    let y1 = std.num.min<i64>(s.h.to_i64(), b.h.to_i64() - y)
+    let j = y0
+    while j < y1 {
+        let from = j.to_u64() * s.w
+        let to = (j + y).to_u64() * b.w
+        let i = x0
+        while i < x1 {
+            let v = s.px[from + i.to_u64()]
+            let k = to + (i + x).to_u64()
+            let old = b.px[k]
+            b.px[k] = if op == 0 { old | v } else if op == 1 { old & v } else if op == 2 { old ^ v } else if op == 3 { 1 - (old ^ v) } else { v }
+            i += 1
+        }
+        j += 1
+    }
+}
+
+priv fn Bitmap.part(b: Bitmap, x: u64, w: u64) -> Bitmap {
+    let o = Bitmap { w, h: b.h, px: Vec.filled(w * b.h, 0) }
+    for j in 0..b.h { for i in 0..w { if x + i < b.w { o.px[j * w + i] = b.px[j * b.w + x + i] } } }
+    o
+}
+
+priv fn unpack(rows: Vec<u8>, w: u64, h: u64) -> Bitmap {
+    let o = Bitmap { w, h, px: Vec.filled(w * h, 0) }
+    let row = (w + 7) / 8
+    for j in 0..h {
+        for i in 0..w {
+            let k = j * row + i / 8
+            if k < rows.len() { o.px[j * w + i] = (rows[k] >> (7 - (i & 7)).to_u8()) & 1 }
+        }
+    }
+    o
+}
+
+/// Statistics of the arithmetic decoder.
+struct Stats {
+    gb: Vec<u8> = []
+    gr: Vec<u8> = []
+    /// 512 for each kind of integer.
+    ints: Vec<u8> = []
+    id: Vec<u8> = []
+}
+
+const IA_DH: u64 = 0
+const IA_DW: u64 = 1
+const IA_EX: u64 = 2
+const IA_AI: u64 = 3
+const IA_DT: u64 = 4
+const IA_FS: u64 = 5
+const IA_DS: u64 = 6
+const IA_IT: u64 = 7
+const IA_RI: u64 = 8
+const IA_RDW: u64 = 9
+const IA_RDH: u64 = 10
+const IA_RDX: u64 = 11
+const IA_RDY: u64 = 12
+
+priv fn Stats.new(idbits: u64) -> Stats {
+    Stats { gb: Vec.filled(65536, 0), gr: Vec.filled(8192, 0), ints: Vec.filled(13 * 512, 0), id: Vec.filled(1u64 << (idbits + 1), 0) }
+}
+
+priv fn Mq.int(mut m: Mq, mut st: Stats, kind: u64) -> i64 {
+    let base = kind * 512
+    let prev: u64 = 1
+    let v: i64 = 0
+    let n: u64 = 0
+    let add: i64 = 0
+    let sign = step(mut m, mut st, base, mut prev)
+    let sizes: [u64; 6] = [2, 4, 6, 8, 12, 32]
+    let adds: [i64; 6] = [0, 4, 20, 84, 340, 4436]
+    let k: u64 = 0
+    while k < 5 && step(mut m, mut st, base, mut prev) == 1 { k += 1 }
+    n = sizes[k]
+    add = adds[k]
+    for _i in 0..n { v = v * 2 + step(mut m, mut st, base, mut prev).to_i64() }
+    v += add
+    if sign == 0 { v } else if v == 0 { OOB } else { -v }
+}
+
+@inline
+priv fn step(mut m: Mq, mut st: Stats, base: u64, mut prev: u64) -> u32 {
+    let b = m.bit(mut st.ints[base + prev])
+    prev = if prev < 256 { prev * 2 + b.to_u64() } else { ((prev * 2 + b.to_u64()) & 511) | 256 }
+    b
+}
+
+priv fn Mq.symbol(mut m: Mq, mut st: Stats, bits: u64) -> u64 {
+    let prev: u64 = 1
+    for _i in 0..bits { prev = prev * 2 + m.bit(mut st.id[prev]).to_u64() }
+    prev - (1u64 << bits)
+}
+
+struct HLine { len: u64 = 0, bits: u64 = 0, low: i64 = 0, kind: u64 = 0 }
+
+/// A prefix code: its lines in order of code, with the first code and line of each length.
+struct HTable { lines: Vec<HLine> = [], first: [u64; 40] = [0; 40], from: [u64; 40] = [0; 40], count: [u64; 40] = [0; 40] }
+
+/// Line kinds: 1 counts down from `low`, 2 is out of band.
+priv fn HTable.new(all: Vec<HLine>) -> HTable {
+    let t = HTable {}
+    for l in all { if l.len > 0 && l.len < 40 { t.count[l.len] = t.count[l.len] + 1 } }
+    let code: u64 = 0
+    for n in 1u64..40 {
+        code = (code << 1) & 0xffffffffffff
+        t.first[n] = code
+        t.from[n] = t.lines.len()
+        if t.count[n] == 0 { continue }
+        for l in all { if l.len == n { t.lines.push(HLine { len: l.len, bits: l.bits, low: l.low, kind: l.kind }) } }
+        code += t.count[n]
+    }
+    t
+}
+
+/// The standard tables: length, bits and lowest value of each line; `<` counts down and `x` is out of band.
+const HUFFS: str = "1 4 0,2 8 16,3 16 272,3 32 65808;1 0 0,2 0 1,3 0 2,4 3 3,5 6 11,6 32 75,6 0 0x;8 8 -256,1 0 0,2 0 1,3 0 2,4 3 3,5 6 11,8 32 -257<,7 32 75,6 0 0x;1 0 1,2 0 2,3 0 3,4 3 4,5 6 12,5 32 76;7 8 -255,1 0 1,2 0 2,3 0 3,4 3 4,5 6 12,7 32 -256<,6 32 76;5 10 -2048,4 9 -1024,4 8 -512,4 7 -256,5 6 -128,5 5 -64,4 5 -32,2 7 0,3 7 128,3 8 256,4 9 512,4 10 1024,6 32 -2049<,6 32 2048;4 9 -1024,3 8 -512,4 7 -256,5 6 -128,5 5 -64,4 5 -32,4 5 0,5 5 32,5 6 64,4 7 128,3 8 256,3 9 512,3 10 1024,5 32 -1025<,5 32 2048;8 3 -15,9 1 -7,8 1 -5,9 0 -3,7 0 -2,4 0 -1,2 1 0,5 0 2,6 0 3,3 4 4,6 1 20,4 4 22,4 5 38,5 6 70,5 7 134,6 7 262,7 8 390,6 10 646,9 32 -16<,9 32 1670,2 0 0x;8 4 -31,9 2 -15,8 2 -11,9 1 -7,7 1 -5,4 1 -3,3 1 -1,3 1 1,5 1 3,6 1 5,3 5 7,6 2 39,4 5 43,4 6 75,5 7 139,5 8 267,6 8 523,7 9 779,6 11 1291,9 32 -32<,9 32 3339,2 0 0x;7 4 -21,8 0 -5,7 0 -4,5 0 -3,2 2 -2,5 0 2,6 0 3,7 0 4,8 0 5,2 6 6,5 5 70,6 5 102,6 6 134,6 7 198,6 8 326,6 9 582,6 10 1094,7 11 2118,8 32 -22<,8 32 4166,2 0 0x;1 0 1,2 1 2,4 0 4,4 1 5,5 1 7,5 2 9,6 2 13,7 2 17,7 3 21,7 4 29,7 5 45,7 6 77,7 32 141;1 0 1,2 0 2,3 1 3,5 0 5,5 1 6,6 1 8,7 0 10,7 1 11,7 2 13,7 3 17,7 4 25,8 5 41,8 32 73;1 0 1,3 0 2,4 0 3,5 0 4,4 1 5,3 3 7,6 1 15,6 2 17,6 3 21,6 4 29,6 5 45,7 6 77,7 32 141;3 0 -2,3 0 -1,1 0 0,3 0 1,3 0 2;7 4 -24,6 2 -8,5 1 -4,4 0 -2,3 0 -1,1 0 0,3 0 1,4 0 2,5 1 3,6 2 5,7 4 9,7 32 -25<,7 32 25"
+
+/// Standard table `n`, from 1.
+priv fn huff_std(n: u64) -> HTable {
+    let s: [u8] = HUFFS
+    let lines: Vec<HLine> = []
+    let at: u64 = 0
+    let table: u64 = 1
+    let v: [i64; 3] = [0, 0, 0]
+    let k: u64 = 0
+    let kind: u64 = 0
+    let neg = false
+    while at <= s.len() {
+        let c: u8 = if at < s.len() { s[at] } else { ';' }
+        at += 1
+        if c == '-' { neg = true } else if c == '<' { kind = 1 } else if c == 'x' { kind = 2 } else if c >= '0' && c <= '9' {
+            v[k] = v[k] * 10 + (c - '0').to_i64()
+        } else {
+            if neg { v[k] = -v[k] }
+            neg = false
+            k += 1
+            if c == ' ' { continue }
+            if table == n { lines.push(HLine { len: v[0].to_u64(), bits: v[1].to_u64(), low: v[2], kind }) }
+            v = [0, 0, 0]
+            k = 0
+            kind = 0
+            if c == ';' {
+                if table == n { break }
+                table += 1
+            }
+        }
+    }
+    HTable.new(lines)
+}
+
+priv fn Bits.huff(mut b: Bits, t: HTable) -> i64 {
+    let code: u64 = 0
+    for n in 1u64..40 {
+        code = code * 2 + b.get(1).to_u64()
+        if t.count[n] > 0 && code >= t.first[n] && code - t.first[n] < t.count[n] {
+            let l = t.lines[t.from[n] + code - t.first[n]]
+            if l.kind == 2 { return OOB }
+            let x = if l.bits > 0 { b.get(l.bits).to_i64() } else { 0 }
+            return if l.kind == 1 { l.low - x } else { l.low + x }
+        }
+    }
+    OOB
+}
+
+struct Segment { num: u64 = 0, kind: u64 = 0, refs: Vec<u64> = [], from: u64 = 0, to: u64 = 0, open: bool = false }
+
+/// What a segment leaves for the ones after it.
+struct Kept {
+    num: u64 = 0
+    /// Symbols or patterns.
+    syms: Vec<Bitmap> = []
+    is_symbols: bool = false
+    table: Vec<HLine> = []
+    made: Vec<Bitmap> = []
+    gb: Vec<u8> = []
+    gr: Vec<u8> = []
+}
+
+struct Jb2 {
+    kept: Vec<Kept> = []
+    page: Bitmap = Bitmap {}
+    /// The height was not known: rows are added as they come.
+    grows: bool = false
+    blank: u8 = 0
+    budget: u64 = JB_PIXELS
+    done: bool = false
+}
+
+struct Region { w: u64 = 0, h: u64 = 0, x: i64 = 0, y: i64 = 0, op: u32 = 0 }
+
+/// Asks for a bitmap; one that is too big comes back empty.
+priv fn Jb2.bitmap(mut j: Jb2, w: u64, h: u64, v: u8) -> Bitmap {
+    if w > 1000000 || h > 10000000 || w * h > j.budget { return Bitmap {} }
+    j.budget -= w * h
+    Bitmap { w, h, px: Vec.filled(w * h, v) }
+}
+
+priv fn i8_at(s: [u8], at: u64) -> i64 {
+    if at >= s.len() { return 0 }
+    let v = s[at].to_i64()
+    if v > 127 { v - 256 } else { v }
+}
+priv fn be(s: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..n { v = v * 256 + if at + i < s.len() { s[at + i].to_u64() } else { 0 } }
+    v
+}
+priv fn be_i32(s: [u8], at: u64) -> i64 {
+    let v = be(s, at, 4).to_i64()
+    if v > 0x7fffffff { v - 0x100000000 } else { v }
+}
+
+/// A generic region. `at` has the adaptive pixels as x, y pairs; `skip` may be empty.
+priv fn generic(mut j: Jb2, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u64, tpgd: bool, at: [i64; 8], skip: Bitmap) -> Bitmap {
+    let out = j.bitmap(w, h, 0)
+    if out.w == 0 || out.h == 0 { return out }
+    // for each row: how far to the right it looks, how many pixels, and where they go in the context
+    let r2: u64 = if t == 0 || t == 1 { 2 } else { 1 }
+    let n2: u32 = if t == 0 { 31 } else if t == 1 { 15 } else if t == 2 { 7 } else { 0 }
+    let s2: u32 = if t == 0 { 11 } else if t == 1 { 9 } else { 7 }
+    let r1: u64 = if t < 2 { 3 } else { 2 }
+    let n1: u32 = if t == 0 { 127 } else if t == 2 { 31 } else { 63 }
+    let s1: u32 = if t == 0 || t == 3 { 4 } else if t == 1 { 3 } else { 2 }
+    let n0: u32 = if t == 0 || t == 3 { 15 } else if t == 1 { 7 } else { 3 }
+    let slot: [u32; 4] = if t == 0 { [4, 10, 11, 15] } else if t == 1 { [3, 0, 0, 0] } else if t == 2 { [2, 0, 0, 0] } else { [4, 0, 0, 0] }
+    let usual: [i64; 8] = [if t < 2 { 3 } else { 2 }, -1, -3, -1, 2, -2, -2, -2]
+    let moved: Vec<u64> = []
+    for k in 0..(if t == 0 { 4u64 } else { 1u64 }) { if at[k * 2] != usual[k * 2] || at[k * 2 + 1] != usual[k * 2 + 1] { moved.push(k) } }
+    let typical: u64 = if t == 0 { 0x9b25 } else if t == 1 { 0x0795 } else if t == 2 { 0x00e5 } else { 0x0195 }
+    let same = false
+    let masked = skip.w == w && skip.h == h
+    for y in 0..h {
+        if m.over > 100000 { break }
+        let row = y * w
+        if tpgd {
+            if m.bit(mut gb[typical]) == 1 { same = !same }
+            if same {
+                if y > 0 { out.px.copy_within(row, row - w, w) }
+                continue
+            }
+        }
+        let a: u32 = 0
+        let b: u32 = 0
+        let c: u32 = 0
+        // pixels to the right of the first one
+        for k in 0..r2 { a = a * 2 + if y > 1 && k < w { out.px[row - 2 * w + k].to_u32() } else { 0 } }
+        for k in 0..r1 { b = b * 2 + if y > 0 && k < w { out.px[row - w + k].to_u32() } else { 0 } }
+        for x in 0..w {
+            a = ((a << 1) & n2) | if y > 1 && x + r2 < w { out.px[row - 2 * w + x + r2].to_u32() } else { 0 }
+            b = ((b << 1) & n1) | if y > 0 && x + r1 < w { out.px[row - w + x + r1].to_u32() } else { 0 }
+            let ctx = ((a & n2) << s2) | (b << s1) | c
+            for k in moved {
+                let p = out.at(x.to_i64() + at[k * 2], y.to_i64() + at[k * 2 + 1])
+                ctx = (ctx & ~(1u32 << slot[k])) | (p << slot[k])
+            }
+            let v: u32 = 0
+            if !masked || skip.px[row + x] == 0 {
+                v = m.bit(mut gb[ctx.to_u64()])
+                out.px[row + x] = v.to_u8()
+            }
+            c = ((c << 1) | v) & n0
+        }
+    }
+    out
+}
+
+/// A refinement of `r`, moved by dx, dy.
+priv fn refine(mut j: Jb2, mut m: Mq, mut gr: Vec<u8>, w: u64, h: u64, t: u64, tpgr: bool, r: Bitmap, dx: i64, dy: i64, at: [i64; 4]) -> Bitmap {
+    let out = j.bitmap(w, h, 0)
+    if out.w == 0 || out.h == 0 { return out }
+    let same = false
+    for yy in 0..h {
+        if m.over > 100000 { break }
+        if tpgr { if m.bit(mut gr[if t == 0 { 0x100u64 } else { 0x080u64 }]) == 1 { same = !same } }
+        let y = yy.to_i64()
+        let v = y - dy
+        for xx in 0..w {
+            let x = xx.to_i64()
+            let u = x - dx
+            if same {
+                let p = r.at(u, v)
+                if p == r.at(u - 1, v - 1) && p == r.at(u, v - 1) && p == r.at(u + 1, v - 1) && p == r.at(u - 1, v) && p == r.at(u + 1, v) && p == r.at(u - 1, v + 1) && p == r.at(u, v + 1) && p == r.at(u + 1, v + 1) {
+                    out.px[yy * w + xx] = p.to_u8()
+                    continue
+                }
+            }
+            let c = out.at(x - 1, y) | (out.at(x + 1, y - 1) << 1) | (out.at(x, y - 1) << 2)
+            if t == 0 {
+                c |= (out.at(x + at[0], y + at[1]) << 3) | (r.at(u + 1, v + 1) << 4) | (r.at(u, v + 1) << 5) | (r.at(u - 1, v + 1) << 6)
+                c |= (r.at(u + 1, v) << 7) | (r.at(u, v) << 8) | (r.at(u - 1, v) << 9) | (r.at(u + 1, v - 1) << 10) | (r.at(u, v - 1) << 11) | (r.at(u + at[2], v + at[3]) << 12)
+            } else {
+                c |= (out.at(x - 1, y - 1) << 3) | (r.at(u + 1, v + 1) << 4) | (r.at(u, v + 1) << 5) | (r.at(u + 1, v) << 6)
+                c |= (r.at(u, v) << 7) | (r.at(u - 1, v) << 8) | (r.at(u, v - 1) << 9)
+            }
+            out.px[yy * w + xx] = m.bit(mut gr[c.to_u64()]).to_u8()
+        }
+    }
+    out
+}
+
+struct Text {
+    huff: bool = false
+    refine: bool = false
+    n: u64 = 0
+    log: u64 = 0
+    corner: u64 = 1
+    turned: bool = false
+    op: u32 = 0
+    blank: u8 = 0
+    offset: i64 = 0
+    rt: u64 = 0
+    rat: [i64; 4] = [-1, -1, -1, -1]
+    bits: u64 = 0
+    /// Codes of the symbols, then the tables FS, DS, DT, RDW, RDH, RDX, RDY and RSIZE.
+    ids: HTable = HTable {}
+    tables: Vec<HTable> = []
+}
+
+/// Reads an integer in the way the segment is coded.
+@inline
+priv fn number(huffman: bool, mut b: Bits, mut m: Mq, mut st: Stats, t: HTable, kind: u64) -> i64 {
+    if huffman { b.huff(t) } else { m.int(mut st, kind) }
+}
+
+priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: Vec<Bitmap>, w: u64, h: u64) -> Bitmap {
+    let out = j.bitmap(w, h, t.blank)
+    if out.w == 0 || out.h == 0 { return out }
+    let strips = 1i64 << t.log.to_i64()
+    let top = -number(t.huff, mut b, mut m, mut st, t.tables[2], IA_DT) * strips
+    let first: i64 = 0
+    let n: u64 = 0
+    while n < t.n {
+        let dt = number(t.huff, mut b, mut m, mut st, t.tables[2], IA_DT)
+        if dt == OOB || m.over > 1000 || b.over() { break }
+        top += dt * strips
+        let dfs = number(t.huff, mut b, mut m, mut st, t.tables[0], IA_FS)
+        if dfs == OOB { break }
+        first += dfs
+        let s = first
+        let fresh = true
+        while true {
+            if !fresh {
+                let ds = number(t.huff, mut b, mut m, mut st, t.tables[1], IA_DS)
+                if ds == OOB { break }
+                s += ds + t.offset
+            }
+            fresh = false
+            if n >= t.n || m.over > 1000 || b.over() { return out }
+            let cur: i64 = 0
+            if t.log > 0 { cur = if t.huff { b.get(t.log).to_i64() } else { m.int(mut st, IA_IT) } }
+            if cur == OOB { return out }
+            let y = top + cur
+            let raw = if t.huff { b.huff(t.ids) } else { m.symbol(mut st, t.bits).to_i64() }
+            if raw < 0 || raw.to_u64() >= syms.len() { return out }
+            let id = raw.to_u64()
+            let better = false
+            if t.refine { better = if t.huff { b.get(1) == 1 } else { m.int(mut st, IA_RI) != 0 } }
+            let own = Bitmap {}
+            if better {
+                let q: [i64; 4] = [0, 0, 0, 0]
+                for k in 0..4 {
+                    q[k] = number(t.huff, mut b, mut m, mut st, t.tables[3 + k], IA_RDW + k)
+                    if q[k] == OOB { return out }
+                }
+                let ww = syms[id].w.to_i64() + q[0]
+                let hh = syms[id].h.to_i64() + q[1]
+                if ww < 0 || hh < 0 { return out }
+                let dx = (q[0] >> 1) + q[2]
+                let dy = (q[1] >> 1) + q[3]
+                if t.huff {
+                    let size = b.huff(t.tables[7])
+                    b.align()
+                    let from = std.num.min<u64>(b.at, b.s.len())
+                    let m2 = Mq.new(b.s[from..])
+                    own = refine(mut j, mut m2, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, syms[id], dx, dy, t.rat)
+                    b.at = from + if size > 0 { size.to_u64() } else { 0 }
+                } else {
+                    own = refine(mut j, mut m, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, syms[id], dx, dy, t.rat)
+                }
+            }
+            let sw = (if better { own.w } else { syms[id].w }).to_i64()
+            let sh = (if better { own.h } else { syms[id].h }).to_i64()
+            // corners: 0 bottom left, 1 top left, 2 bottom right, 3 top right
+            let along = if t.turned { sh - 1 } else { sw - 1 }
+            let before = if t.turned { t.corner == 0 || t.corner == 2 } else { t.corner >= 2 }
+            if before { s += along }
+            let px = if t.turned { y } else { s }
+            let py = if t.turned { s } else { y }
+            if t.corner >= 2 { px -= sw - 1 }
+            if t.corner == 0 || t.corner == 2 { py -= sh - 1 }
+            if px.abs() < 100000000 && py.abs() < 100000000 {
+                if better { out.put(own, px, py, t.op) } else { out.put(syms[id], px, py, t.op) }
+            }
+            if !before { s += along }
+            n += 1
+        }
+    }
+    out
+}
+
+priv fn log2_up(n: u64) -> u64 {
+    let k: u64 = 0
+    while (1u64 << k) < n { k += 1 }
+    k
+}
+
+/// The next custom table the segment refers to.
+priv fn Jb2.custom(j: Jb2, g: Segment, mut nth: u64) -> HTable {
+    let k: u64 = 0
+    for r in g.refs {
+        for i in 0..j.kept.len() {
+            if j.kept[i].num == r && j.kept[i].table.len() > 0 {
+                if k == nth {
+                    nth += 1
+                    return HTable.new(j.kept[i].table)
+                }
+                k += 1
+            }
+        }
+    }
+    nth += 1
+    HTable {}
+}
+
+priv fn Jb2.symbols(j: Jb2, g: Segment) -> Vec<Bitmap> {
+    let out: Vec<Bitmap> = []
+    for r in g.refs {
+        for i in 0..j.kept.len() {
+            if j.kept[i].num == r && j.kept[i].is_symbols { for b in j.kept[i].syms { out.push(Bitmap { w: b.w, h: b.h, px: b.px.clone() }) } }
+        }
+    }
+    out
+}
+
+priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
+    let flags = be(s, 0, 2)
+    let huffman = flags & 1 == 1
+    let agg = flags & 2 != 0
+    let t = (flags >> 10) & 3
+    let rt = (flags >> 12) & 1
+    let p: u64 = 2
+    let at: [i64; 8] = [3, -1, -3, -1, 2, -2, -2, -2]
+    let rat: [i64; 4] = [-1, -1, -1, -1]
+    if !huffman { for k in 0..(if t == 0 { 8u64 } else { 2u64 }) {
+        at[k] = i8_at(s, p)
+        p += 1
+    } }
+    if agg && rt == 0 { for k in 0..4 {
+        rat[k] = i8_at(s, p)
+        p += 1
+    } }
+    let exported = be(s, p, 4)
+    let fresh = be(s, p + 4, 4)
+    p += 8
+    if p > s.len() || fresh > 1000000 { return }
+    let syms = j.symbols(g)
+    let old = syms.len()
+    let nth: u64 = 0
+    let dh = if !huffman { HTable {} } else if (flags >> 2) & 3 == 3 { j.custom(g, mut nth) } else { huff_std(4 + ((flags >> 2) & 1)) }
+    let dw = if !huffman { HTable {} } else if (flags >> 4) & 3 == 3 { j.custom(g, mut nth) } else { huff_std(2 + ((flags >> 4) & 1)) }
+    let size = if !huffman { HTable {} } else if (flags >> 6) & 1 == 1 { j.custom(g, mut nth) } else { huff_std(1) }
+    let count = if !huffman { HTable {} } else if (flags >> 7) & 1 == 1 { j.custom(g, mut nth) } else { huff_std(1) }
+    let bits = log2_up(old + fresh)
+    if huffman && bits == 0 { bits = 1 }
+    let st = Stats.new(bits)
+    if flags & 0x100 != 0 {
+        // statistics of the last dictionary it refers to
+        for i in 0..j.kept.len() {
+            if j.kept[i].gb.len() > 0 && g.refs.contains(j.kept[i].num) {
+                st.gb = j.kept[i].gb.clone()
+                st.gr = j.kept[i].gr.clone()
+            }
+        }
+    }
+    let inner = Text { huff: huffman, refine: true, rt, rat, bits }
+    if huffman && agg {
+        let codes: Vec<HLine> = []
+        for k in 0..(old + fresh) { codes.push(HLine { len: bits, low: k.to_i64() }) }
+        inner.ids = HTable.new(codes)
+    }
+    for k in [6u64, 8, 11, 15, 15, 15, 15, 1] { inner.tables.push(huff_std(k)) }
+    let one = huff_std(1)
+    let shift = huff_std(15)
+    let b = Bits { s: s[p..] }
+    let m = Mq.new(s[p..])
+    let none = Bitmap {}
+    let height: i64 = 0
+    let good = true
+    while good && syms.len() < old + fresh {
+        let d = number(huffman, mut b, mut m, mut st, dh, IA_DH)
+        if d == OOB || m.over > 1000 || b.over() { break }
+        height += d
+        if height < 0 || height > 1000000 { break }
+        let width: i64 = 0
+        let total: u64 = 0
+        let widths: Vec<u64> = []
+        while true {
+            let d = number(huffman, mut b, mut m, mut st, dw, IA_DW)
+            if d == OOB { break }
+            width += d
+            if width < 0 || width > 1000000 || syms.len() + widths.len() >= old + fresh || m.over > 1000 || b.over() {
+                good = false
+                break
+            }
+            if huffman && !agg {
+                widths.push(width.to_u64())
+                total += width.to_u64()
+                continue
+            }
+            if !agg {
+                syms.push(generic(mut j, mut m, mut st.gb, width.to_u64(), height.to_u64(), t, false, at, none))
+                continue
+            }
+            let n = number(huffman, mut b, mut m, mut st, count, IA_AI)
+            if n < 1 {
+                good = false
+                break
+            }
+            if n > 1 {
+                inner.n = n.to_u64()
+                let made = text(mut j, inner, mut b, mut m, mut st, syms, width.to_u64(), height.to_u64())
+                syms.push(made)
+                continue
+            }
+            let id = if huffman { b.get(bits).to_u64() } else { m.symbol(mut st, bits) }
+            let dx = number(huffman, mut b, mut m, mut st, shift, IA_RDX)
+            let dy = number(huffman, mut b, mut m, mut st, shift, IA_RDY)
+            if id >= syms.len() || dx == OOB || dy == OOB {
+                good = false
+                break
+            }
+            if huffman {
+                let len = b.huff(one)
+                b.align()
+                let from = std.num.min<u64>(b.at, b.s.len())
+                let m2 = Mq.new(b.s[from..])
+                let made = refine(mut j, mut m2, mut st.gr, width.to_u64(), height.to_u64(), rt, false, syms[id], dx, dy, rat)
+                syms.push(made)
+                b.at = from + if len > 0 { len.to_u64() } else { 0 }
+            } else {
+                let made = refine(mut j, mut m, mut st.gr, width.to_u64(), height.to_u64(), rt, false, syms[id], dx, dy, rat)
+                syms.push(made)
+            }
+        }
+        if huffman && !agg && good {
+            let len = b.huff(size)
+            if len < 0 { break }
+            b.align()
+            let from = std.num.min<u64>(b.at, b.s.len())
+            let hh = height.to_u64()
+            let row = (total + 7) / 8
+            if total * hh > j.budget { break }
+            j.budget -= total * hh
+            let used = if len == 0 { row * hh } else { len.to_u64() }
+            let upto = std.num.min<u64>(from + used, b.s.len())
+            let all = if len == 0 { unpack(b.s[from..upto].to_vec(), total, hh) } else {
+                let (rows, _n) = mmr(b.s[from..upto], total, hh)
+                unpack(rows, total, hh)
+            }
+            b.at = from + used
+            let x: u64 = 0
+            for w in widths {
+                syms.push(all.part(x, w))
+                x += w
+            }
+        }
+    }
+    let kept = Kept { num: g.num, is_symbols: true }
+    let i: u64 = 0
+    let on = false
+    let dull: u64 = 0
+    while i < old + fresh && kept.syms.len() < exported && dull < 5 {
+        let run = number(huffman, mut b, mut m, mut st, one, IA_EX)
+        if run < 0 { break }
+        dull = if run == 0 { dull + 1 } else { 0 }
+        for _k in 0..run.to_u64() {
+            if i >= syms.len() { break }
+            if on { kept.syms.push(Bitmap { w: syms[i].w, h: syms[i].h, px: syms[i].px.clone() }) }
+            i += 1
+        }
+        if i >= syms.len() { break }
+        on = !on
+    }
+    if flags & 0x200 != 0 {
+        kept.gb = st.gb
+        kept.gr = st.gr
+    }
+    j.kept.push(kept)
+}
+
+priv fn Jb2.text_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
+    let flags = be(s, 17, 2)
+    let p: u64 = 19
+    let t = Text { huff: flags & 1 == 1, refine: flags & 2 != 0, log: (flags >> 2) & 3, corner: (flags >> 4) & 3, turned: flags & 0x40 != 0 }
+    t.op = ((flags >> 7) & 3).to_u32()
+    t.blank = ((flags >> 9) & 1).to_u8()
+    t.offset = ((flags >> 10) & 31).to_i64()
+    if t.offset > 15 { t.offset -= 32 }
+    t.rt = (flags >> 15) & 1
+    let which: u64 = 0
+    if t.huff {
+        which = be(s, p, 2)
+        p += 2
+    }
+    if t.refine && t.rt == 0 { for k in 0..4 {
+        t.rat[k] = i8_at(s, p)
+        p += 1
+    } }
+    t.n = be(s, p, 4)
+    p += 4
+    if p > s.len() { return Bitmap {} }
+    let syms = j.symbols(g)
+    t.bits = log2_up(syms.len())
+    let b = Bits { s: s[p..] }
+    if t.huff {
+        let nth: u64 = 0
+        let base: [u64; 8] = [6, 8, 11, 14, 14, 14, 14, 1]
+        for k in 0..8 {
+            let c = (which >> (k * 2)) & if k == 7 { 1u64 } else { 3u64 }
+            t.tables.push(if c == 3 || (k == 7 && c == 1) { j.custom(g, mut nth) } else { huff_std(base[k] + c) })
+        }
+        let runs: Vec<HLine> = []
+        for k in 0i64..35 { runs.push(HLine { len: b.get(4).to_u64(), low: k }) }
+        let run = HTable.new(runs)
+        let codes: Vec<HLine> = []
+        let last: u64 = 0
+        while codes.len() < syms.len() {
+            let c = b.huff(run)
+            if c < 0 || b.over() { return Bitmap {} }
+            let times: u64 = 1
+            if c < 32 { last = c.to_u64() } else if c == 32 { times = b.get(2).to_u64() + 3 } else {
+                times = if c == 33 { b.get(3).to_u64() + 3 } else { b.get(7).to_u64() + 11 }
+                last = 0
+            }
+            for _k in 0..times { codes.push(HLine { len: last, low: codes.len().to_i64() }) }
+        }
+        b.align()
+        t.ids = HTable.new(codes)
+    } else { for _k in 0..8 { t.tables.push(HTable {}) } }
+    let m = Mq.new(s[p..])
+    let st = Stats.new(t.bits)
+    text(mut j, t, mut b, mut m, mut st, syms, r.w, r.h)
+}
+
+priv fn Jb2.patterns(mut j: Jb2, g: Segment, s: [u8]) {
+    if s.len() < 7 { return }
+    let t = (s[0].to_u64() >> 1) & 3
+    let w = s[1].to_u64()
+    let h = s[2].to_u64()
+    let n = be(s, 3, 4) + 1
+    if n > 1000000 || n * w * h > j.budget { return }
+    let at: [i64; 8] = [-w.to_i64(), 0, -3, -1, 2, -2, -2, -2]
+    let all = if s[0] & 1 == 1 {
+        let (rows, _n) = mmr(s[7..], n * w, h)
+        unpack(rows, n * w, h)
+    } else {
+        let m = Mq.new(s[7..])
+        let gb: Vec<u8> = Vec.filled(65536, 0)
+        generic(mut j, mut m, mut gb, n * w, h, t, false, at, Bitmap {})
+    }
+    let kept = Kept { num: g.num }
+    for i in 0..n { kept.syms.push(all.part(i * w, w)) }
+    j.kept.push(kept)
+}
+
+priv fn Jb2.halftone(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
+    if s.len() < 38 { return Bitmap {} }
+    let flags = s[17].to_u64()
+    let t = (flags >> 1) & 3
+    let gw = be(s, 18, 4)
+    let gh = be(s, 22, 4)
+    let gx = be_i32(s, 26)
+    let gy = be_i32(s, 30)
+    let rx = be(s, 34, 2).to_i64()
+    let ry = be(s, 36, 2).to_i64()
+    let out = j.bitmap(r.w, r.h, ((flags >> 7) & 1).to_u8())
+    let pats: Vec<Bitmap> = []
+    for f in g.refs { for i in 0..j.kept.len() { if j.kept[i].num == f && !j.kept[i].is_symbols {
+        for b in j.kept[i].syms { pats.push(Bitmap { w: b.w, h: b.h, px: b.px.clone() }) }
+    } } }
+    if pats.len() == 0 || gw > 100000 || gh > 100000 || gw * gh > j.budget { return out }
+    let skip = Bitmap {}
+    if flags & 8 != 0 {
+        skip = j.bitmap(gw, gh, 0)
+        if skip.w == 0 { return out }
+        for y in 0..gh { for x in 0..gw {
+            let px = (gx + y.to_i64() * ry + x.to_i64() * rx) >> 8
+            let py = (gy + y.to_i64() * rx - x.to_i64() * ry) >> 8
+            if px + pats[0].w.to_i64() <= 0 || px >= r.w.to_i64() || py + pats[0].h.to_i64() <= 0 || py >= r.h.to_i64() { skip.px[y * gw + x] = 1 }
+        } }
+    }
+    let gray: Vec<u32> = Vec.filled(gw * gh, 0)
+    let above = Bitmap {}
+    let rest = s[38..]
+    let m = Mq.new(rest)
+    let gb: Vec<u8> = Vec.filled(65536, 0)
+    let at: [i64; 8] = [if t < 2 { 3 } else { 2 }, -1, -3, -1, 2, -2, -2, -2]
+    let used: u64 = 0
+    for k in 0..log2_up(pats.len()) {
+        let plane = if flags & 1 == 1 {
+            let (rows, n) = mmr(rest[std.num.min<u64>(used, rest.len())..], gw, gh)
+            used += n
+            unpack(rows, gw, gh)
+        } else { generic(mut j, mut m, mut gb, gw, gh, t, false, at, skip) }
+        if plane.px.len() != gray.len() { return out }
+        if k > 0 { for i in 0..plane.px.len() { plane.px[i] = plane.px[i] ^ above.px[i] } }
+        for i in 0..plane.px.len() { gray[i] = gray[i] * 2 + plane.px[i].to_u32() }
+        above = plane
+    }
+    let op = ((flags >> 4) & 7).to_u32()
+    for y in 0..gh { for x in 0..gw {
+        let px = (gx + y.to_i64() * ry + x.to_i64() * rx) >> 8
+        let py = (gy + y.to_i64() * rx - x.to_i64() * ry) >> 8
+        let id = std.num.min<u64>(gray[y * gw + x].to_u64(), pats.len() - 1)
+        out.put(pats[id], px, py, op)
+    } }
+    out
+}
+
+priv fn Jb2.generic_region(mut j: Jb2, s: [u8], r: Region) -> Bitmap {
+    let flags = be(s, 17, 1)
+    let t = (flags >> 1) & 3
+    let p: u64 = 18
+    let at: [i64; 8] = [0; 8]
+    if flags & 1 == 0 { for k in 0..(if t == 0 { 8u64 } else { 2u64 }) {
+        at[k] = i8_at(s, p)
+        p += 1
+    } }
+    if p > s.len() || r.w * r.h > j.budget { return Bitmap {} }
+    if flags & 1 == 1 {
+        let (rows, _n) = mmr(s[p..], r.w, r.h)
+        return unpack(rows, r.w, r.h)
+    }
+    let m = Mq.new(s[p..])
+    let gb: Vec<u8> = Vec.filled(65536, 0)
+    generic(mut j, mut m, mut gb, r.w, r.h, t, flags & 8 != 0, at, Bitmap {})
+}
+
+priv fn Jb2.refine_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
+    let flags = be(s, 17, 1)
+    let p: u64 = 18
+    let at: [i64; 4] = [-1, -1, -1, -1]
+    if flags & 1 == 0 { for k in 0..4 {
+        at[k] = i8_at(s, p)
+        p += 1
+    } }
+    if p > s.len() || r.w * r.h > j.budget { return Bitmap {} }
+    let from = Bitmap {}
+    let found = false
+    for i in 0..j.kept.len() {
+        if g.refs.contains(j.kept[i].num) && j.kept[i].made.len() > 0 {
+            from = j.kept[i].made.try_pop() ?? Bitmap {}
+            found = true
+            break
+        }
+    }
+    if !found {
+        from = Bitmap { w: r.w, h: r.h, px: Vec.filled(r.w * r.h, 0) }
+        from.put(j.page, -r.x, -r.y, 4)
+    }
+    let m = Mq.new(s[p..])
+    let gr: Vec<u8> = Vec.filled(8192, 0)
+    refine(mut j, mut m, mut gr, r.w, r.h, flags & 1, flags & 2 != 0, from, 0, 0, at)
+}
+
+priv fn Jb2.table(mut j: Jb2, g: Segment, s: [u8]) {
+    if s.len() < 9 { return }
+    let flags = s[0].to_u64()
+    let hp = ((flags >> 1) & 7) + 1
+    let hr = ((flags >> 4) & 7) + 1
+    let low = be_i32(s, 1)
+    let high = be_i32(s, 5)
+    let b = Bits { s: s[9..] }
+    let kept = Kept { num: g.num }
+    let at = low
+    while at < high && !b.over() {
+        let len = b.get(hp).to_u64()
+        let bits = b.get(hr).to_u64()
+        if bits > 32 { return }
+        kept.table.push(HLine { len, bits, low: at })
+        at += 1i64 << bits.to_i64()
+    }
+    kept.table.push(HLine { len: b.get(hp).to_u64(), bits: 32, low: low - 1, kind: 1 })
+    kept.table.push(HLine { len: b.get(hp).to_u64(), bits: 32, low: high })
+    if flags & 1 == 1 { kept.table.push(HLine { len: b.get(hp).to_u64(), kind: 2 }) }
+    j.kept.push(kept)
+}
+
+/// Header of the segment at `p`, which moves to its data.
+priv fn segment(s: [u8], mut p: u64) -> Segment {
+    let g = Segment { num: be(s, p, 4) }
+    let flags = be(s, p + 4, 1)
+    g.kind = flags & 63
+    p += 5
+    let n = be(s, p, 1) >> 5
+    if n == 7 {
+        n = be(s, p, 4) & 0x1fffffff
+        p += 4 + (n + 8) / 8
+    } else { p += 1 }
+    let size: u64 = if g.num <= 256 { 1 } else if g.num <= 65536 { 2 } else { 4 }
+    if n * size > s.len() {
+        p = s.len() + 1
+        return g
+    }
+    for _k in 0..n {
+        g.refs.push(be(s, p, size))
+        p += size
+    }
+    p += if flags & 64 != 0 { 4 } else { 1 }
+    let len = be(s, p, 4)
+    p += 4
+    g.from = p
+    g.to = p + len
+    if len == 0xffffffff {
+        // only for a generic region: ends with a mark and its number of rows
+        g.open = true
+        let mmr = be(s, p + 17, 1) & 1 == 1
+        let q = p + 18
+        while q + 2 <= s.len() {
+            if (mmr && s[q] == 0 && s[q + 1] == 0) || (!mmr && s[q] == 255 && s[q + 1] == 0xac) { break }
+            q += 1
+        }
+        g.to = q + 6
+    }
+    g
+}
+
+priv fn Jb2.run(mut j: Jb2, g: Segment, s: [u8]) {
+    match g.kind {
+        0 => j.dictionary(g, s)
+        16 => j.patterns(g, s)
+        53 => j.table(g, s)
+        48 => {
+            let w = be(s, 0, 4)
+            let h = be(s, 4, 4)
+            let flags = be(s, 16, 1)
+            j.blank = ((flags >> 2) & 1).to_u8()
+            j.grows = h == 0xffffffff
+            if j.page.w == 0 { j.page = j.bitmap(w, if j.grows { 1 } else { h }, j.blank) }
+        }
+        49 | 51 => { j.done = true }
+        4 | 6 | 7 | 20 | 22 | 23 | 36 | 38 | 39 | 40 | 42 | 43 => {
+            if s.len() < 18 { return }
+            let r = Region { w: be(s, 0, 4), h: be(s, 4, 4), x: be_i32(s, 8), y: be_i32(s, 12), op: (s[16] & 7).to_u32() }
+            if g.open { r.h = std.num.min<u64>(r.h, be(s, s.len() - 4, 4)) }
+            if r.w > 1000000 || r.h > 10000000 || r.w * r.h > j.budget { return }
+            let made = if g.kind < 8 { j.text_region(g, s, r) } else if g.kind < 24 { j.halftone(g, s, r) } else if g.kind < 40 { j.generic_region(s, r) } else { j.refine_region(g, s, r) }
+            if g.kind == 4 || g.kind == 20 || g.kind == 36 || g.kind == 40 {
+                let kept = Kept { num: g.num }
+                kept.made.push(made)
+                j.kept.push(kept)
+                return
+            }
+            let end = r.y + r.h.to_i64()
+            if j.grows && end > j.page.h.to_i64() && end.to_u64() * j.page.w <= j.budget {
+                j.page.px.append_move(Vec.filled((end.to_u64() - j.page.h) * j.page.w, j.blank))
+                j.page.h = end.to_u64()
+            }
+            j.page.put(made, r.x, r.y, r.op)
+        }
+        _ => {}
+    }
+}
+
+/// Rows of one bit per pixel where 0 is black, as PDF wants them.
+pub fn jbig2(globals: [u8], data: [u8], w: u64, h: u64) -> Vec<u8> {
+    let j = Jb2 {}
+    for part in 0..2 {
+        let s = if part == 0 { globals } else { data }
+        let p: u64 = 0
+        // a whole file, with its header
+        let spread = false
+        if s.len() > 13 && be(s, 0, 4) == 0x974a4232 {
+            spread = s[8] & 1 == 0
+            p = if s[8] & 2 == 0 { 13 } else { 9 }
+        }
+        let all: Vec<Segment> = []
+        while p + 11 <= s.len() && !j.done {
+            let g = segment(s, mut p)
+            if p > s.len() { break }
+            if spread {
+                let last = g.kind == 51
+                all.push(g)
+                if last { break }
+                continue
+            }
+            p = g.to
+            let to = std.num.min<u64>(g.to, s.len())
+            j.run(g, s[g.from..to])
+        }
+        for g in all {
+            // the data comes after all the headers
+            let to = std.num.min<u64>(p + g.to - g.from, s.len())
+            if p < to && !j.done { j.run(g, s[p..to]) }
+            p = to
+        }
+    }
+    let row = (w + 7) / 8
+    if j.page.w == 0 || row * h > JB_PIXELS { return [] }
+    let out: Vec<u8> = Vec.filled(row * h, 255)
+    for y in 0..std.num.min<u64>(h, j.page.h) {
+        for x in 0..std.num.min<u64>(w, j.page.w) {
+            if j.page.px[y * j.page.w + x] == 1 { out[y * row + x / 8] = out[y * row + x / 8] & ~(0x80u8 >> (x & 7).to_u8()) }
+        }
+    }
+    out
+}
+
+test "the standard Huffman tables are complete codes" {
+    for n in 1u64..16 {
+        let t = huff_std(n)
+        let sum: u64 = 0
+        for l in t.lines { sum += 1u64 << (20 - l.len) }
+        assert sum == 1u64 << 20
+    }
+}
