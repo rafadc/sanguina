@@ -758,6 +758,8 @@ pub struct Pages {
     pub list: Vec<Page> = []
     pub walked: bool = false
     pub count: u64 = 0
+    /// In a tree that is not walked, the last page asked for: going down to it again can take a million steps.
+    last: Option<(u64, Page)> = .None
 }
 
 /// A page and the attributes it inherits.
@@ -853,6 +855,7 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
     let total = d.page_count()
     if n >= total { return .None }
     if d.pages.walked { return .Some(d.pages.list[n]) }
+    if d.pages.last is .Some((k, p)) { if k == n { return .Some(p) } }
     let root = d.trail("Root")
     let node = d.get(root, "Pages")
     let q = d.inherit(Page {}, node)
@@ -879,5 +882,6 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
         if n < d.pages.list.len() { return .Some(d.pages.list[n]) }
         return .None
     }
+    d.pages.last = .Some((n, q))
     .Some(q)
 }
