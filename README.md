@@ -19,6 +19,21 @@ You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
 The command follows the arena's adapter protocol. `"parcial":true` in its output means that something was
 left undrawn because of a limit.
 
+## The reader
+
+A small window over the engine, made with Blood's own `ui` library:
+
+    sh reader/build.sh                     # macOS
+    BLOOD_SRC=/path/to/blood-0.0.23 sh reader/build.sh          # Linux
+    ./sanguina-reader FILE.pdf
+
+Wheel, arrows, Page Up/Down, Home/End and dragging move the page. Ctrl or Cmd with `+`, `-` or the wheel changes
+the zoom; with `0` it fits the width and with `1` it goes back to 100%. The box in the bar goes to a page. If a page could not be drawn whole, the reader says so.
+
+On Linux it needs clang 19, a Vulkan driver, the development packages of Wayland, XCB, xkbcommon, FreeType,
+HarfBuzz and Fontconfig, [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 in `/usr/local`, and a checkout
+of Blood at v0.0.23: Blood does not accept the assembly in its own `ui` package when it comes as a download.
+
 ## Results
 
 Measured on Linux x86-64 (8 threads, container capped at 12 GB), seed 525608750. PDFKit, one of the arena's

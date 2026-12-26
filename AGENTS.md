@@ -6,12 +6,15 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     blood build sanguina.main -o sanguina      # the command the arena drives
     blood test                                 # unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
+    sh reader/build.sh [test]                  # the reader (see the README for Linux)
 
 Needs clang 16 or newer.
 
 ## Layout
 
 - `app/main.blood`: the arena's adapter protocol. `engine/`: everything else, namespace `sg`.
+- `reader/`: the desktop reader, a package of its own that `reader/build.sh` puts next to the engine in a temporary
+  folder. In the same package or workspace, `blood build sanguina.main` would have to download `ui` first.
 - `obj` lexer and values; `doc` cross-references, repair, object cache; `crypt`, `flate` and the image
   codecs (`jpeg`, `jpx`, `jbig2`, `ccitt`, `mq`); `page` page tree and `Doc.draw`.
 - `interp` runs a content stream (one thread) and writes a `Scene`: flat lists of edges, clips, paints

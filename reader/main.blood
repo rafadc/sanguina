@@ -275,6 +275,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25 })
         v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8 })
         v.key(.Char { ch: 48 }, cmd, .Fit)
+        v.key(.Char { ch: 49 }, cmd, .Whole)
         v.key(.Char { ch: 113 }, cmd, .Quit)
         v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
             v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
