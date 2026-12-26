@@ -140,3 +140,50 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     g.base = g.g.m
     g.form(mut d, n, Obj {}, false)
 }
+
+/// Draws a page of 100 by 100 points at one pixel per point. `objects` starts at object 5; `res` is its resources.
+fn drawn(res: str, content: str, objects: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let file: Vec<u8> = []
+    file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n")
+    file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<$res>>/Contents 4 0 R>>endobj\n")
+    file.push_bytes("4 0 obj<</Length ${content.len}>>stream\n$content\nendstream endobj\n${objects}trailer<</Root 1 0 R>>\n")
+    let d = Doc.open(file)
+    let out: Vec<u32> = []
+    if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
+        assert p.w == 100 && p.h == 100 && !p.partial
+        for strip in p.px { for c in strip { out.push(c) } }
+    }
+    assert out.len() == 10000
+    out
+}
+
+test "turned cells side by side show nothing between them" {
+    provide { std.tasks.PoolTasks } {
+        let cell = "0 0 1 rg 0 0 20 20 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 10 10 80 80 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 20]/XStep 20/YStep 20/Matrix[.8 .6 -.6 .8 3 4]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+        for y in 10u64..90 { for x in 10u64..90 { assert px[y * 100 + x] == 0xffff0000 } }
+        assert px[0] == 0xffffffff
+    }
+}
+
+test "a cell wider than its step reaches all the cells it falls on" {
+    provide { std.tasks.PoolTasks } {
+        // each cell only paints six steps away from its own corner
+        let cell = "1 0 0 rg 12 0 2 2 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 14 2]/XStep 2/YStep 2/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+        for c in px { assert c == 0xff0000ff }
+    }
+}
+
+test "a picture shrunk to the page keeps its mean" {
+    provide { std.tasks.PoolTasks } {
+        // 400 by 400 grey pixels, black and white by columns, in hexadecimal
+        let row: Vec<u8> = []
+        for _x in 0..200 { row.push_bytes("00ff") }
+        let hex: Vec<u8> = []
+        for _y in 0..400 { hex.push_bytes(row) }
+        let text = str.from_utf8(hex) ?? ""
+        let px = drawn("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 400/Height 400/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length ${text.len}>>stream\n$text\nendstream endobj\n")
+        for c in px { assert (c & 255) >= 126 && (c & 255) <= 129 }
+    }
+}
