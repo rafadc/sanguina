@@ -1,0 +1,28 @@
+"""When round.py uses a stored result again, and when it does not: python3 test/arena/test_round.py"""
+import round as T
+
+now = {'scripts': 's', 'seed': 1, 'machine': 'm', 'macos': 'o', 'judges': {'mupdf': '1'}, 'consensus': 'c'}
+old = {**now, 'engine': 'e', 'date': '1', 'arena': 'a'}
+new = {**old, 'date': '2', 'arena': 'b'}        # another commit of the arena, with the same scripts
+assert T.stored([old, new], 'e', now) is new
+assert T.stored([old], 'other', now) is None and T.stored([], 'e', now) is None
+for k in T.KEYS:
+    changed = {**now, k: {'mupdf': '2'} if k == 'judges' else 2}
+    assert T.stored([old, new], 'e', changed) is None, k
+    assert k == 'seed' and 'never' in T.why_not([old], 'e', changed) or T.why_not([old], 'e', changed).endswith(': ' + k)
+
+# The arena with one more reader is the same arena; with another limit it is not.
+arena = "'''doc'''\nLIMITE = 90\nX_TAG = 'v1'\nTEXTO_LECTORES = 'x'\ndef compilar(a):\n    return X_TAG\ndef medir():\n    return LIMITE\n"
+reader = arena.replace('v1', 'v2').replace("'x'", "'x, y'").replace('return X_TAG', 'return X_TAG, Y_TAG').replace(
+    'LIMITE = 90\n', "LIMITE = 90\n# another reader\nY_TAG = 'v1'\n")
+assert T.code(arena) == T.code(reader) != T.code(arena.replace('90', '80'))
+assert T.code("PDFJS_COMMIT = 'a'") != T.code("PDFJS_COMMIT = 'b'")
+
+# The clock: the same speed, 20 % slower (measure again), and passes so different that the machine is busy (measure nothing).
+steady, slower = [{'p': 10, 'q': 20}, {'p': 10.1, 'q': 20.2}, {'p': 9.9, 'q': 19.9}], [{'p': 12, 'q': 24}] * 3
+shaky = [{'p': 10, 'q': 20}, {'p': 13, 'q': 26}, {'p': 10, 'q': 20}]
+stored = T.mean([10, 20])
+assert T.same_speed([T.drift(steady, stored)]) is True
+assert T.same_speed([T.drift(steady, stored), T.drift(slower, stored)]) is False
+assert T.same_speed([T.drift(shaky, stored)]) is None
+print('round.py decides well')
