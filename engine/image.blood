@@ -1,9 +1,11 @@
 /// Pictures: from the stream to pixels on the grid of the device.
 namespace sg
 
-/// Decoded samples: whole in `data`, or row by row out of a Flate stream so that huge pictures never sit in memory.
+/// Decoded samples: whole in `data` or `planes`, or row by row out of a Flate stream so that huge pictures never sit in memory.
 struct Rows {
     data: Vec<u8> = []
+    /// Out of a JPEG: the rows are joined when they are asked for.
+    planes: Planes = Planes {}
     /// Bytes per row, without the predictor tag.
     row: u64 = 0
     at: u64 = 0
@@ -259,7 +261,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
             pic.n = j.n
             if pic.decode.len() < j.n * 2 { pic.decode.clear() }
         }
-        rows.data = j.data
+        rows.planes = j
     } else if got.rest == F_JPX {
         let j = jpx(got.data, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED)
         if j.n == 0 { return false }
@@ -294,7 +296,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     }
     if pic.w == 0 || pic.h == 0 { return false }
     rows.row = (pic.w * pic.n * pic.bits + 7) / 8
-    rows.data.len() > 0
+    rows.data.len() > 0 || rows.planes.n > 0
 }
 
 fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
@@ -405,19 +407,8 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
     }
 }
 
-/// Goes through every row of samples: `out` gets them one by one.
+/// Goes through every row of samples as they come out of the stream.
 fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
-    if !rows.flow {
-        let blank: Vec<u8> = Vec.filled(rows.row, 0)
-        for y in 0..h {
-            let at = y * rows.row
-            if at + rows.row <= rows.data.len() { f(y, rows.data[at..at + rows.row]) } else if at < rows.data.len() {
-                blank.copy_from_slice(0, rows.data, at, rows.data.len() - at)
-                f(y, blank[0..rows.row])
-            } else { break }
-        }
-        return
-    }
     let z = Inflate.zlib(d.raw_stream(o))
     let tag: u64 = if rows.pred >= 10 { 1 } else { 0 }
     let full = rows.row + tag
@@ -457,6 +448,7 @@ struct Reader {
     conv: Convert = Convert {}
     /// Channels that come out: 1 or 4.
     ch: u64 = 1
+    joined: Joined = Joined {}
 }
 
 @overflow(wrap)
@@ -474,6 +466,25 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
         let b = Bits { s: src }
         for x in 0..w { line[x] = r.lut[b.get(pic.bits).to_u64()] }
     }
+}
+
+/// Row `y` of samples that are at hand. False if they end before.
+priv fn Reader.at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut line: [u8]) -> bool {
+    if rows.planes.n > 0 {
+        let t = std.mem.take(mut r.joined)
+        rows.planes.row(y, mut t)
+        r.row(s, pic, t.row, mut line)
+        r.joined = t
+        return true
+    }
+    let at = y * rows.row
+    if at >= rows.data.len() { return false }
+    if at + rows.row <= rows.data.len() { r.row(s, pic, rows.data[at..at + rows.row], mut line) } else {
+        let blank: Vec<u8> = Vec.filled(rows.row, 0)
+        blank.copy_from_slice(0, rows.data, at, rows.data.len() - at)
+        r.row(s, pic, blank, mut line)
+    }
+    true
 }
 
 /// Rows that a worker takes at a time, and how many bytes make it worth to call for help.
@@ -495,20 +506,13 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
         to_bytes(k.out, mut out)
         return out
     }
-    let data = rows.data.view_of()
-    let wide = rows.row
     let lines = if pic.w * pic.h * r.ch + out.len() > HELP { CHUNK } else { p.dh }
     if p.sx == 1.0 && p.sy == 1.0 && p.x0 == 0.0 && p.y0 == 0.0 && p.dw == pic.w && p.dh == pic.h {
         // the same samples
         std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
             let q = r.clone()
             for j in 0..to.len() / n {
-                let at = (i * lines + j) * wide
-                if at + wide <= data.len() { q.row(s, pic, data[at..at + wide], mut to[j * n..(j + 1) * n]) } else if at < data.len() {
-                    let blank: Vec<u8> = Vec.filled(wide, 0)
-                    blank.copy_from_slice(0, data, at, data.len() - at)
-                    q.row(s, pic, blank, mut to[j * n..(j + 1) * n])
-                }
+                if !q.at(s, pic, rows, i * lines + j, mut to[j * n..(j + 1) * n]) { break }
             }
         }
         return out
@@ -525,15 +529,8 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let first = std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64()
         let last = std.f64.clamp(std.f64.ceil(k.y0 + k.dh.to_f64() * sy) + 1.0, 0.0, pic.h.to_f64()).to_u64()
-        let blank: Vec<u8> = []
         for y in first..last {
-            let at = y * wide
-            if at >= data.len() { break }
-            if at + wide <= data.len() { q.row(s, pic, data[at..at + wide], mut line) } else {
-                blank = Vec.filled(wide, 0)
-                blank.copy_from_slice(0, data, at, data.len() - at)
-                q.row(s, pic, blank, mut line)
-            }
+            if !q.at(s, pic, rows, y, mut line) { break }
             k.add(y, line)
         }
         to_bytes(k.out, mut to)
@@ -687,3 +684,5 @@ fn Doc.veil_of(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>,
     let c = d.cells(s, o, mut rows, pic, Reader { lut: lut.clone() }, q)
     upright(c, q, im.w.to_u64(), 1)
 }
+
+priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }

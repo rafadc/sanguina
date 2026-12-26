@@ -1,7 +1,7 @@
 /// JPEG: baseline, extended and progressive, with Huffman coding. Damaged files give what could be read.
 namespace sg
 
-/// What a picture codec gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
+/// What JPEG 2000 gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
 pub struct Coded { pub w: u64 = 0, pub h: u64 = 0, pub n: u64 = 0, pub data: Vec<u8> = [], pub alpha: Vec<u8> = [] }
 
 const ZIGZAG: [u8; 80] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63]
@@ -28,6 +28,18 @@ struct Comp {
     bh: u64 = 0
     coef: Vec<i16> = []
     px: Vec<u8> = []
+}
+
+/// What JPEG gives: its components apart, joined row by row when they are needed. `n` is 0 if it could not be read.
+struct Planes {
+    w: u64 = 0
+    h: u64 = 0
+    n: u64 = 0
+    ycc: bool = false
+    hmax: u64 = 1
+    vmax: u64 = 1
+    size: u64 = 8
+    comps: Vec<Comp> = []
 }
 
 struct Jpeg {
@@ -297,7 +309,7 @@ priv fn pass(s0: f32, s1: f32, s2: f32, s3: f32, s4: f32, s5: f32, s6: f32, s7: 
     [e0 + o0, e1 + o1, e2 + o2, e3 + o3, e3 - o3, e2 - o2, e1 - o1, e0 - o0]
 }
 
-priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, ss: u64, se: u64, ah: u32, al: u32) {
+priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, ss: u64, se: u64, ah: u32, al: u32) needs { std.tasks.Tasks } {
     j.acc = 0
     j.n = 0
     j.dry = 0
@@ -315,7 +327,13 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
     let left = j.restart
     let comps = std.mem.take(mut j.comps)
     let my: u64 = 0
+    let base: u64 = 0
     while my < mh {
+        if !j.prog && my - base == GROUP {
+            for c in which { comps[c].pixels(j.q[comps[c].tq], j.size, j.shift, base * if one { 1 } else { comps[c].v }) }
+            base = my
+        }
+        let first = if j.prog { 0 } else { base }
         let mx: u64 = 0
         while mx < mw {
             if j.restart != 0 && left == 0 {
@@ -330,7 +348,7 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
                     let bx = mx * hn + h
                     let by = my * vn + v
                     let pred = comps[c].pred
-                    let at = (by * comps[c].bw + bx) * 64
+                    let at = ((by - first * vn) * comps[c].bw + bx) * 64
                     if j.prog {
                         let tab = if ss == 0 { comps[c].dc } else { comps[c].ac }
                         if ss == 0 { j.refine(dct[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) } else { j.refine(act[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) }
@@ -345,6 +363,7 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
         if j.dry > 64 && j.restart == 0 { break }
         my += 1
     }
+    if !j.prog { for c in which { comps[c].pixels(j.q[comps[c].tq], j.size, j.shift, base * if one { 1 } else { comps[c].v }) } }
     j.comps = comps
 }
 
@@ -366,7 +385,7 @@ priv fn Jpeg.resync(mut j: Jpeg) {
 }
 
 /// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs.
-pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded needs { std.tasks.Tasks } {
+fn jpeg(s: [u8], transform: Obj, want: u64) -> Planes needs { std.tasks.Tasks } {
     let j = Jpeg { s }
     let dct: Vec<Huff> = []
     let act: Vec<Huff> = []
@@ -416,11 +435,11 @@ pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded needs { std.tasks.Tasks
             j.w = u16at(s, a + 3)
             let n = u8at(s, a + 5)
             if j.h == 0 { j.h = lines_of(s, p) }
-            if n == 0 || n > 4 || a + 6 + n * 3 > s.len() || j.w == 0 || j.h == 0 || bits > 12 { return Coded {} }
+            if n == 0 || n > 4 || a + 6 + n * 3 > s.len() || j.w == 0 || j.h == 0 || bits > 12 { return Planes {} }
             for i in 0..n {
                 let e = a + 6 + i * 3
                 let c = Comp { id: s[e], h: (s[e + 1] >> 4).to_u64(), v: (s[e + 1] & 15).to_u64(), tq: (s[e + 2] & 3).to_u64() }
-                if c.h == 0 || c.v == 0 || c.h > 4 || c.v > 4 { return Coded {} }
+                if c.h == 0 || c.v == 0 || c.h > 4 || c.v > 4 { return Planes {} }
                 j.hmax = std.num.max<u64>(j.hmax, c.h)
                 j.vmax = std.num.max<u64>(j.vmax, c.v)
                 j.comps.push(c)
@@ -437,12 +456,13 @@ pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded needs { std.tasks.Tasks
             let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
             let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
             // a header that promises far more than the file can hold
-            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 { return Coded {} }
+            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 { return Planes {} }
             for i in 0..n {
                 j.comps[i].bw = mw * j.comps[i].h
                 j.comps[i].bh = mh * j.comps[i].v
                 let blocks = j.comps[i].bw * j.comps[i].bh
-                j.comps[i].coef = Vec.filled(blocks * 64, 0)
+                j.comps[i].px = Vec.filled(blocks * j.size * j.size, 128)
+                j.comps[i].coef = Vec.filled(if j.prog { blocks } else { std.num.min<u64>(blocks, j.comps[i].bw * j.comps[i].v * GROUP) } * 64, 0)
             }
             seen = true
         } else if m == 0xda && seen {
@@ -469,11 +489,11 @@ pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded needs { std.tasks.Tasks
             if j.prog && ss > 0 && which.len() > 1 { continue }
             j.scan(dct, act, which, ss, se, (ap >> 4).to_u32(), std.num.min<u32>((ap & 15).to_u32(), 13))
             p = j.at
-        } else if m == 0xc9 || m == 0xca || m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Coded {} }
+        } else if m == 0xc9 || m == 0xca || m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Planes {} }
     }
-    if !seen { return Coded {} }
-    j.finish()
-    j.join(transform, adobe)
+    if !seen { return Planes {} }
+    if j.prog { for c in 0..j.comps.len() { j.comps[c].pixels(j.q[j.comps[c].tq], j.size, j.shift, 0) } }
+    j.planes(transform, adobe)
 }
 
 /// The number of lines, when it comes after the first scan.
@@ -482,71 +502,72 @@ priv fn lines_of(s: [u8], from: u64) -> u64 {
     if i < s.len() { u16at(s, i + 4) } else { 0 }
 }
 
-/// Coefficients to pixels, by rows of blocks.
-priv fn Jpeg.finish(mut j: Jpeg) needs { std.tasks.Tasks } {
-    let scale = 1.0f32 / (1u32 << j.shift).to_f32()
-    let size = j.size
-    for c in 0..j.comps.len() {
-        let st = j.comps[c].bw * size
-        let px: Vec<u8> = Vec.filled(j.comps[c].bh * size * st, 128)
-        let q = j.q[j.comps[c].tq]
-        let wide = j.comps[c].bw
-        let rows = if px.len() > HELP { 4u64 } else { j.comps[c].bh }
-        let coef = j.comps[c].coef.view_of()
-        std.tasks.par_for_chunks_mut(mut px, rows * size * st) { i, mut to =>
-            for by in 0..to.len() / (size * st) { for bx in 0..wide {
-                let b: [i16; 64] = [0; 64]
-                let at = ((i * rows + by) * wide + bx) * 64
-                let from = coef[at..at + 64]
-                let any: i16 = 0
-                for i in 0..64 {
-                    b[i] = from[i]
-                    if i > 0 { any |= from[i] }
-                }
-                idct(b, q, if any == 0 { 0 } else { 1 }, size, mut to, by * size * st + bx * size, st, scale)
-            } }
-        }
-        j.comps[c].px = px
-        j.comps[c].coef = []
+/// Rows of units whose coefficients wait together for their transform.
+const GROUP: u64 = 8
+
+/// The coefficients at hand become pixels from row of blocks `top` on, and are cleared.
+priv fn Comp.pixels(mut c: Comp, q: [f32; 64], size: u64, shift: u32, top: u64) needs { std.tasks.Tasks } {
+    let scale = 1.0f32 / (1u32 << shift).to_f32()
+    let wide = c.bw
+    let st = wide * size
+    let from = top * size * st
+    let to = std.num.min<u64>(from + c.coef.len() / 64 * size * size, c.px.len())
+    if to <= from { return }
+    let rows = if to - from > HELP { 4u64 } else { c.bh }
+    let coef = std.mem.take(mut c.coef)
+    std.tasks.par_for_chunks_mut(mut c.px[from..to], rows * size * st) { i, mut to =>
+        for by in 0..to.len() / (size * st) { for bx in 0..wide {
+            let b: [i16; 64] = [0; 64]
+            let at = ((i * rows + by) * wide + bx) * 64
+            let from = coef[at..at + 64]
+            let any: i16 = 0
+            for i in 0..64 {
+                b[i] = from[i]
+                if i > 0 { any |= from[i] }
+            }
+            idct(b, q, if any == 0 { 0 } else { 1 }, size, mut to, by * size * st + bx * size, st, scale)
+        } }
     }
+    for i in 0..coef.len() { coef[i] = 0 }
+    c.coef = coef
 }
 
-/// Planes to interleaved samples, in RGB, grey or CMYK.
-@overflow(wrap)
-priv fn Jpeg.join(j: Jpeg, transform: Obj, adobe: i64) -> Coded needs { std.tasks.Tasks } {
+priv fn Jpeg.planes(mut j: Jpeg, transform: Obj, adobe: i64) -> Planes {
     let n = j.comps.len()
     let div = 8 / j.size
-    let w = (j.w + div - 1) / div
-    let h = (j.h + div - 1) / div
     let ycc = if adobe >= 0 { adobe != 0 } else if transform.is_num() { transform.int() != 0 } else { n == 3 && !(j.comps[0].id == 'R' && j.comps[1].id == 'G' && j.comps[2].id == 'B') }
-    if n < 3 { ycc = false }
-    let out: Vec<u8> = Vec.filled(w * h * n, 0)
-    let wide = w * n
-    let rows = if out.len() > HELP { CHUNK } else { h }
-    std.tasks.par_for_chunks_mut(mut out, rows * wide) { i, mut out => for k in 0..out.len() / wide {
-        let y = i * rows + k
-        let line: Vec<Vec<u8>> = []
-        let rgb: Vec<u32> = Vec.filled(w, 0)
-        for _c in 0..n { line.push(Vec.filled(w + 8, 0)) }
-        for c in 0..n {
-            let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, w, h, mut line[c])
+    for c in 0..n { j.comps[c].coef = [] }
+    Planes { w: (j.w + div - 1) / div, h: (j.h + div - 1) / div, n, ycc: ycc && n >= 3, hmax: j.hmax, vmax: j.vmax, size: j.size, comps: std.mem.take(mut j.comps) }
+}
+
+/// Room to join rows.
+struct Joined { line: Vec<Vec<u8>> = [], rgb: Vec<u32> = [], row: Vec<u8> = [] }
+
+/// Row `y` as interleaved samples, in RGB, grey or CMYK, in `t.row`.
+@overflow(wrap)
+fn Planes.row(j: Planes, y: u64, mut t: Joined) {
+    let n = j.n
+    let w = j.w
+    if t.row.len() == 0 {
+        t.row = Vec.filled(w * n, 0)
+        t.rgb = Vec.filled(w, 0)
+        for _c in 0..n { t.line.push(Vec.filled(w + 8, 0)) }
+    }
+    for c in 0..n {
+        let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, w, j.h, mut t.line[c])
+    }
+    if n == 1 { t.row.copy_from_slice(0, t.line[0], 0, w) } else if n == 3 && j.ycc {
+        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb, mut t.row)
+    } else if n == 4 && j.ycc {
+        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb, mut t.row)
+        for x in 0..w {
+            let c = 0xffffff - (t.rgb[x] & 0xffffff)
+            t.row[x * 4] = c.to_u8()
+            t.row[x * 4 + 1] = (c >> 8).to_u8()
+            t.row[x * 4 + 2] = (c >> 16).to_u8()
+            t.row[x * 4 + 3] = t.line[3][x]
         }
-        let at = k * wide
-        if n == 1 { for x in 0..w { out[at + x] = line[0][x] } } else if n == 3 && ycc {
-            ycc_row(line[0], line[1], line[2], mut rgb, mut out[at..at + wide])
-        } else if n == 4 && ycc {
-            for x in 0..w {
-                let l = line[0][x].to_i32() * 65536 + 32768
-                let cb = line[1][x].to_i32() - 128
-                let cr = line[2][x].to_i32() - 128
-                out[at + x * 4] = 255 - clip8((l + 91881 * cr) >> 16)
-                out[at + x * 4 + 1] = 255 - clip8((l - 22554 * cb - 46802 * cr) >> 16)
-                out[at + x * 4 + 2] = 255 - clip8((l + 116130 * cb) >> 16)
-                out[at + x * 4 + 3] = line[3][x]
-            }
-        } else { for x in 0..w { for c in 0..n { out[at + x * n + c] = line[c][x] } } }
-    } }
-    Coded { w, h, n, data: out }
+    } else { for x in 0..w { for c in 0..n { t.row[x * n + c] = t.line[c][x] } } }
 }
 
 /// A row of YCbCr as RGB, going through whole pixels in `rgb` so that the sums are done many at a time.
@@ -569,9 +590,6 @@ priv fn ycc_row(y: [u8], cb: [u8], cr: [u8], mut rgb: [u32], mut out: [u8]) {
 
 @inline(always)
 priv fn clip(v: i32) -> u32 { std.num.max<i32>(std.num.min<i32>(v, 255), 0).to_u32() }
-
-@inline
-priv fn clip8(v: i32) -> u8 { if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u8() } }
 
 /// Twice as many samples as `a` and `b`, of which `a` is the nearer row: each one is three parts of the nearer column.
 @overflow(wrap)
