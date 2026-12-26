@@ -25,6 +25,9 @@ pub struct Space {
     lab: [f64; 7] = [0.9505, 1.0, 1.089, -100.0, 100.0, -100.0, 100.0]
     /// CalRGB: gammas, then the matrix to XYZ with the white of the space moved to the one of the screen.
     cal: [f64; 12] = [0.0; 12]
+    /// Curves of a profile instead of the gammas, 256 values each, and the stream it came from.
+    curves: Vec<f32> = []
+    icc: u64 = 0
     /// Tint of a Separation /None: paints nothing.
     pub nothing: bool = false
 }
@@ -65,7 +68,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let alt = d.get(s, "Alternate")
         if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
         if n == 1 { return .Some(0) }
-        if n == 3 { return .Some(1) }
+        if n == 3 { return .Some(d.profile(s, mut all)) }
         if n == 4 { return .Some(2) }
         return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
     }
@@ -148,6 +151,72 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         return .Some((all.len() - 1).to_u32())
     }
     d.space(name, res, mut all, mut fns, depth + 1)
+}
+
+/// A profile made of curves and a matrix. Most are sRGB in disguise and end as the device space.
+priv fn Doc.profile(mut d: Doc, o: Obj, mut all: Vec<Space>) -> u32 {
+    if o.k != STREAM { return 1 }
+    for i in 0..all.len() { if all[i].icc == o.b + 1 { return if all[i].kind == CS_CAL { i.to_u32() } else { 1 } } }
+    let p = d.decode(o).data
+    let s = Space { kind: CS_CAL, n: 3, icc: o.b + 1 }
+    let tags: [u64; 6] = [0x7258595a, 0x6758595a, 0x6258595a, 0x72545243, 0x67545243, 0x62545243]
+    let good = be(p, 16, 4) == 0x52474220
+    for t in 0..6 {
+        let at: u64 = 0
+        for i in 0..std.num.min<u64>(be(p, 128, 4), 100) { if be(p, 132 + i * 12, 4) == tags[t] { at = be(p, 136 + i * 12, 4) } }
+        if at == 0 || !good {
+            good = false
+            break
+        }
+        if t < 3 {
+            // from the white of profiles, D50, to the one of the screen
+            let x = fixed(p, at + 8)
+            let y = fixed(p, at + 12)
+            let z = fixed(p, at + 16)
+            s.cal[3 + t * 3] = 0.9555766 * x - 0.0230393 * y + 0.0631636 * z
+            s.cal[4 + t * 3] = -0.0282895 * x + 1.0099416 * y + 0.0210077 * z
+            s.cal[5 + t * 3] = 0.0122982 * x - 0.0204830 * y + 1.3299098 * z
+        } else { for i in 0..256 { s.curves.push(icc_curve(p, at, i.to_f64() / 255.0).to_f32()) } }
+    }
+    if good {
+        good = false
+        for i in 0..125 {
+            let v: [f64; 32] = [0.0; 32]
+            v[0] = (i % 5).to_f64() / 4.0
+            v[1] = (i / 5 % 5).to_f64() / 4.0
+            v[2] = (i / 25).to_f64() / 4.0
+            let c = s.from_cal(v)
+            let far = std.f64.abs(c.r.to_f64() - v[0]) + std.f64.abs(c.g.to_f64() - v[1]) + std.f64.abs(c.b.to_f64() - v[2])
+            if far > 0.03 { good = true }
+        }
+    }
+    if !good { s.kind = CS_RGB }
+    all.push(s)
+    if good { (all.len() - 1).to_u32() } else { 1 }
+}
+
+priv fn fixed(p: [u8], at: u64) -> f64 { be_i32(p, at).to_f64() / 65536.0 }
+
+priv fn icc_curve(p: [u8], at: u64, x: f64) -> f64 {
+    if be(p, at, 4) == 0x70617261 {
+        let f = be(p, at + 8, 2)
+        let v: [f64; 7] = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let n: [u64; 5] = [1, 3, 4, 5, 7]
+        if f > 4 { return x }
+        for i in 0..n[f] { v[i] = fixed(p, at + 12 + i * 4) }
+        let up = std.f64.pow(std.f64.max(v[1] * x + v[2], 0.0), v[0])
+        if f == 0 { return up }
+        if f < 3 { return if v[1] * x + v[2] >= 0.0 { up + v[3] } else { v[3] } }
+        return if x >= v[4] { up + v[5] } else { v[3] * x + v[6] }
+    }
+    let n = be(p, at + 8, 4)
+    if n == 0 { return x }
+    if n == 1 { return std.f64.pow(x, be(p, at + 12, 2).to_f64() / 256.0) }
+    let t = x * (n - 1).to_f64()
+    let i = std.num.min<u64>(t.to_u64(), n - 2)
+    let a = be(p, at + 12 + i * 2, 2).to_f64()
+    let b = be(p, at + 14 + i * 2, 2).to_f64()
+    (a + (b - a) * (t - i.to_f64())) / 65535.0
 }
 
 pub fn Doc.same(d: Doc, a: Obj, b: Obj) -> bool { a.k == b.k && d.st.bytes(a).eq(d.st.bytes(b)) }
@@ -243,10 +312,18 @@ priv fn Space.from_lab(s: Space, v: [f64; 32]) -> Rgb {
     from_xyz(0.9505 * cube(l), cube(m), 1.089 * cube(n))
 }
 
+priv fn Space.linear(s: Space, v: f64, i: u64) -> f64 {
+    if s.curves.len() == 0 { return std.f64.pow(unit(v), s.cal[i]) }
+    let t = unit(v) * 255.0
+    let k = std.num.min<u64>(t.to_u64(), 254)
+    let a = s.curves[i * 256 + k].to_f64()
+    a + (s.curves[i * 256 + k + 1].to_f64() - a) * (t - k.to_f64())
+}
+
 priv fn Space.from_cal(s: Space, v: [f64; 32]) -> Rgb {
-    let a = std.f64.pow(unit(v[0]), s.cal[0])
-    let b = std.f64.pow(unit(v[1]), s.cal[1])
-    let c = std.f64.pow(unit(v[2]), s.cal[2])
+    let a = s.linear(v[0], 0)
+    let b = s.linear(v[1], 1)
+    let c = s.linear(v[2], 2)
     from_xyz(s.cal[3] * a + s.cal[6] * b + s.cal[9] * c, s.cal[4] * a + s.cal[7] * b + s.cal[10] * c, s.cal[5] * a + s.cal[8] * b + s.cal[11] * c)
 }
 

@@ -478,7 +478,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         if sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0 {
             let a = if pic.alpha.len() > 0 && sm.k != STREAM {
                 let r = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
-                d.veil_of(sm, mut r, pic.w, pic.h, [], p, m, im, vis)
+                d.veil_of(sm, mut r, pic.w, pic.h, 8, [], p, m, im, vis)
             } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
             let mo = d.get(sm, "Matte")
             let matte = d.nums(mo)
@@ -528,24 +528,10 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
         if hard { t = 1.0 - t }
         lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
     }
-    // samples of 16 bits keep their high byte
-    if pic.bits != 8 && !rows.flow {
-        let flat: Vec<u8> = Vec.filled(pic.w * pic.h, 0)
-        let k: u64 = 0
-        d.each_row(o, mut rows, pic.h) { _y, src =>
-            let r = Bits { s: src }
-            for _x in 0..pic.w {
-                let v = r.get(pic.bits)
-                flat[k] = (if pic.bits == 16 { v >> 8 } else { v }).to_u8()
-                k += 1
-            }
-        }
-        rows = Rows { data: flat, row: pic.w }
-    } else if pic.bits != 8 { return [] }
-    d.veil_of(o, mut rows, pic.w, pic.h, lut, p, m, im, vis)
+    d.veil_of(o, mut rows, pic.w, pic.h, pic.bits, lut, p, m, im, vis)
 }
 
-fn Doc.veil_of(d: Doc, o: Obj, mut rows: Rows, w: u64, h: u64, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
+fn Doc.veil_of(d: Doc, o: Obj, mut rows: Rows, w: u64, h: u64, bits: u64, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
     let q = p
     if p.grid { q = place(m, w, h, vis) ?? p } else {
         q.sx = w.to_f64() / p.dw.to_f64()
@@ -555,7 +541,12 @@ fn Doc.veil_of(d: Doc, o: Obj, mut rows: Rows, w: u64, h: u64, lut: Vec<u8>, p: 
     let line: Vec<u8> = Vec.filled(w, 0)
     d.each_row(o, mut rows, h) { y, src =>
         if lut.len() == 0 { k.add(y, src) } else {
-            for x in 0..w { line[x] = lut[src[x].to_u64()] }
+            if bits == 8 { for x in 0..w { line[x] = lut[src[x].to_u64()] } } else if bits == 16 {
+                for x in 0..w { line[x] = lut[src[x * 2].to_u64()] }
+            } else {
+                let r = Bits { s: src }
+                for x in 0..w { line[x] = lut[r.get(bits).to_u64()] }
+            }
             k.add(y, line)
         }
     }

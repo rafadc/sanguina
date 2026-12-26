@@ -220,12 +220,12 @@ priv fn i8_at(s: [u8], at: u64) -> i64 {
     let v = s[at].to_i64()
     if v > 127 { v - 256 } else { v }
 }
-priv fn be(s: [u8], at: u64, n: u64) -> u64 {
+fn be(s: [u8], at: u64, n: u64) -> u64 {
     let v: u64 = 0
     for i in 0..n { v = v * 256 + if at + i < s.len() { s[at + i].to_u64() } else { 0 } }
     v
 }
-priv fn be_i32(s: [u8], at: u64) -> i64 {
+fn be_i32(s: [u8], at: u64) -> i64 {
     let v = be(s, at, 4).to_i64()
     if v > 0x7fffffff { v - 0x100000000 } else { v }
 }

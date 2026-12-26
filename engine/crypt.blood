@@ -8,6 +8,8 @@ pub struct Crypt {
     pub streams: u8 = 0
     pub v: i64 = 0
     pub meta: bool = true
+    /// It needs a password: whatever is encrypted reads as nothing.
+    pub locked: bool = false
 }
 
 const C_NONE: u8 = 0
@@ -223,7 +225,7 @@ fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
     C_NONE
 }
 
-/// Sets up decryption from the trailer. A document that needs a password stays unreadable (`false`).
+/// Sets up decryption from the trailer. If it needs a password (`false`), only what is not encrypted can be drawn.
 pub fn Doc.open_crypt(mut d: Doc) -> bool {
     let enc = d.trail("Encrypt")
     if enc.k != DICT { return true }
@@ -242,11 +244,12 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
         c.strings = C_RC4
         c.streams = C_RC4
     }
+    if c.strings == C_NONE && c.streams == C_NONE { return true }
     if r >= 5 {
         let ue: Vec<u8> = d.st.bytes(d.get(enc, "UE")).to_vec()
-        if u.len() < 48 || ue.len() < 32 { return false }
+        if u.len() < 48 || ue.len() < 32 { return d.lock(move c) }
         let h = hash_r6(b"", u[32..40], r)
-        if !h.view_of().eq(u[0..32]) { return false }
+        if !h.view_of().eq(u[0..32]) { return d.lock(move c) }
         let k = hash_r6(b"", u[40..48], r)
         c.key = aes_cbc_decrypt(k, ue[0..32], true)
         d.st.crypt = c
@@ -286,9 +289,17 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
         }
         ok = u.len() >= 16 && w.view_of().eq(u[0..16])
     }
+    if !ok { return d.lock(move c) }
     d.st.crypt = c
     d.forget()
-    ok
+    true
+}
+
+priv fn Doc.lock(mut d: Doc, move c: Crypt) -> bool {
+    c.locked = true
+    d.st.crypt = c
+    d.forget()
+    false
 }
 
 priv fn Crypt.object_key(c: Crypt, num: u32, gen: u32, aes: bool) -> Vec<u8> {
@@ -306,6 +317,7 @@ priv fn Crypt.object_key(c: Crypt, num: u32, gen: u32, aes: bool) -> Vec<u8> {
 }
 
 pub fn Crypt.apply(c: Crypt, how: u8, data: [u8], num: u32, gen: u32) -> Vec<u8> {
+    if c.locked { return [] }
     if how == C_AES256 { return aes_cbc_decrypt(c.key, data, false) }
     let k = c.object_key(num, gen, how == C_AES)
     if how == C_AES { return aes_cbc_decrypt(k, data, false) }

@@ -962,7 +962,7 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
         planes.push(p)
         j.comps[c].px.clear()
     }
-    if pal.1 > 0 {
+    if pal.1 > 0 && !raw {
         let size = be(data, pal.0, 2)
         let cols = be(data, pal.0 + 2, 1)
         let real: Vec<Vec<u8>> = []

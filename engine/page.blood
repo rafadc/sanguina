@@ -52,6 +52,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     let m = to.then(if turn == 0 { Mat { a: fw, d: -fh, f: fh } } else if turn == 1 { Mat { a: 0.0, b: fh, c: fw, d: 0.0 } } else if turn == 2 { Mat { a: -fw, d: fh, e: fw } } else { Mat { a: 0.0, b: -fh, c: -fw, d: 0.0, e: fw, f: fh } })
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
+    g.partial = d.st.crypt.locked
     g.g.m = m
     g.base = m
     g.page_res = p.res

@@ -79,7 +79,7 @@ fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
 pub fn Doc.open(file: [u8]) -> Doc {
     let d = Doc { file }
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
-    if !d.open_crypt() { d.trailer = Obj {} }
+    let _ok = d.open_crypt()
     if d.trailer.k == DICT && !d.repaired {
         let root = d.trail("Root")
         if d.get(root, "Pages").k != DICT { d.repair() }
