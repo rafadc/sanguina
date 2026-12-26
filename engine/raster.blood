@@ -309,6 +309,9 @@ pub struct Dense {
     dir: Vec<i32> = []
     turns: Vec<i32> = []
     hits: Vec<u32> = []
+    // the sides that reach each row of pixels: `sides[from[y]..from[y + 1]]`
+    from: Vec<u32> = []
+    sides: Vec<u32> = []
     w: u64 = 0
 }
 
@@ -355,6 +358,19 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect) {
         q.b.push(hi.to_u32())
         q.dir.push(if y1 > y0 { 1 } else { -1 })
     }
+    let h = (r.y1 - r.y0).to_u64()
+    q.from = Vec.filled(h + 2, 0)
+    for i in 0..q.a.len() {
+        for y in q.a[i].to_u64() / DOWN..(q.b[i].to_u64() - 1) / DOWN + 1 { q.from[y + 2] += 1 }
+    }
+    for y in 2..h + 2 { q.from[y] += q.from[y - 1] }
+    q.sides = Vec.filled(q.from[h + 1].to_u64(), 0)
+    for i in 0..q.a.len() {
+        for y in q.a[i].to_u64() / DOWN..(q.b[i].to_u64() - 1) / DOWN + 1 {
+            q.sides[q.from[y + 1].to_u64()] = i.to_u32()
+            q.from[y + 1] += 1
+        }
+    }
 }
 
 @overflow(wrap)
@@ -362,10 +378,13 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
     let n = q.w * ACROSS
     let top = n.to_f32()
     for i in 0..q.w { q.hits[i] = 0 }
+    let first = q.from[y].to_u64()
+    let last = q.from[y + 1].to_u64()
     for s in y * DOWN..(y + 1) * DOWN {
         let row = s.to_u32()
         let at = s.to_f32()
-        for i in 0..q.x.len() {
+        for l in first..last {
+            let i = q.sides[l].to_u64()
             if q.a[i] > row || q.b[i] <= row { continue }
             let x = std.f32.clamp(q.x[i] + q.k[i] * at, 0.0, top)
             q.turns[x.to_u64()] += q.dir[i]

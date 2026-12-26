@@ -37,6 +37,8 @@ pub struct Font {
     paths: Vec<Path> = []
     boxes: Vec<Box4> = []
     wides: Vec<f64> = []
+    /// Area of each outline, in units of the em squared.
+    inks: Vec<f64> = []
     have: Map<u64, u32> = Map.new()
     // Type 3
     procs: Vec<Obj> = []
@@ -518,6 +520,12 @@ fn Font.path_of(mut q: Font, gid: u32) -> u64 {
         i += 2
     }
     let id = q.paths.len()
+    // at a size where curves keep their shape
+    let sides: Vec<Edge> = []
+    let _b = p.fill(Mat { a: 100.0, d: 100.0 }, mut sides)
+    let area: f64 = 0.0
+    for e in sides { area += (e.x0.to_f64() * e.y1.to_f64() - e.x1.to_f64() * e.y0.to_f64()) * 0.5 }
+    q.inks.push(std.f64.abs(area) / 10000.0)
     q.paths.push(p)
     q.boxes.push(b)
     q.have.insert(gid.to_u64(), id.to_u32())
@@ -552,6 +560,31 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
     g.flush_text(mut d, a, b)
 }
 
+/// A string whose letters are far smaller than a pixel is only a faint smear: a bar with the same ink.
+fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
+    let x1 = g.g.m.x(g.tm.e, g.tm.f)
+    let y1 = g.g.m.y(g.tm.e, g.tm.f)
+    let n = std.f64.hypot(x1 - x0, y1 - y0)
+    if !(n > 0.0 && ink > 0.0 && std.f64.is_finite(n)) { return }
+    // the bar stands on the base line, on the side the letters rise to
+    let up = Mat { d: g.g.size }.then(g.tm).then(g.g.m)
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let k = ink / n / n
+    if dx * up.d - dy * up.c < 0.0 { k = -k }
+    let px = -dy * k
+    let py = dx * k
+    let p = Path {}
+    p.move_to(x0, y0)
+    p.line_to(x1, y1)
+    p.line_to(x1 + px, y1 + py)
+    p.line_to(x0 + px, y0 + py)
+    p.close()
+    let c = p.fill(Mat {}, mut g.s.edges)
+    b.add(c.x0, c.y0)
+    b.add(c.x1, c.y1)
+}
+
 /// The glyphs gathered since `a` become one element.
 fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
     // type 3 glyphs have painted themselves
@@ -568,6 +601,12 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     let mode = g.g.tr
     let seen = g.hide == 0
     let clip = g.s.clips[g.g.clip.to_u64()].r
+    // letters this small run together
+    let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
+    let tiny = seen && q.face.kind != FACE_NONE && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.1 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.1
+    let ink: f64 = 0.0
+    let ax = g.g.m.x(g.tm.e, g.tm.f)
+    let ay = g.g.m.y(g.tm.e, g.tm.f)
     // edges of text used as a clip pile up apart
     let i: u64 = 0
     while i < s.len() && !g.stop {
@@ -617,11 +656,15 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             let real = g.own_width(mut q, gid)
             if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
         }
-        if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
+        if tiny {
+            let k = q.path_of(gid)
+            ink += q.inks[k] * std.f64.abs(em.det())
+        } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
         let space = if n == 1 && code == 32 { g.g.tw } else { 0.0 }
         g.tm = (if q.cmap.vertical { Mat { f: wy * 0.001 * size + g.g.tc + space } } else { Mat { e: (w * 0.001 * size + g.g.tc + space) * g.g.tz } }).then(g.tm)
         if !g.tick(1) { break }
     }
+    if tiny { g.smear(ax, ay, ink, mut b) }
     g.fonts.list[id] = q
 }
 

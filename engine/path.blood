@@ -229,6 +229,8 @@ struct Stroker {
     /// Angle between points of a round join, in radians.
     step: f64
     flip: bool
+    /// So thin that the shape of its joins cannot be told.
+    thin: bool = false
     b: Bounds = Bounds {}
 }
 
@@ -273,7 +275,7 @@ priv fn Stroker.join(mut s: Stroker, mut out: Vec<Edge>, x: f64, y: f64, ux: f64
     let ay = ux * h
     let bx = -vy * h
     let by = vx * h
-    if std.f64.abs(cross) < 1e-9 && dot > 0.0 {
+    if s.thin || (std.f64.abs(cross) < 1e-9 && dot > 0.0) {
         s.put(mut out, x + ax, y + ay, x + bx, y + by)
         s.put(mut out, x - bx, y - by, x - ax, y - ay)
         return
@@ -532,7 +534,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
     // chord error of about 0.08 pixels at the rim
     let r = std.f64.max(h * k, 0.05)
     let step = if r < 0.35 { 1.6 } else { std.f64.max(2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)), 0.002) }
-    let s = Stroker { m, h, pen, step, flip: m.det() < 0.0 }
+    let s = Stroker { m, h, pen, step, thin: h * k < 0.05, flip: m.det() < 0.0 }
     let l = Line {}
     let i: u64 = 0
     let use_dash = false
