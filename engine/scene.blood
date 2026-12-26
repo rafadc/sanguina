@@ -91,6 +91,7 @@ struct Band {
     y1: i32
     w: u64
     acc: Acc = Acc {}
+    dense: Dense = Dense {}
     cov: Vec<u8> = []
     row: Vec<u32> = []
     layers: Vec<Layer> = []
@@ -341,15 +342,17 @@ fn overlap(a: f32, b: f32, x: f32) -> f32 {
 fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     let o = s.ops[id.to_u64()]
     let m = b.clip_mask(s, o.clip, id)
-    if o.kind == O_FILL {
+    let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
+    let deep = o.kind == O_FILL && piled(edges, r)
+    if deep { b.dense.begin(edges, r) } else if o.kind == O_FILL {
         b.acc.begin(r)
-        b.acc.add(s.edges.view_of()[o.a.to_u64()..o.b.to_u64()])
+        b.acc.add(edges)
     }
     let a = Rgb.byte(o.alpha)
     for y in r.y0..r.y1 {
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
-        if o.kind == O_FILL {
+        if deep { b.dense.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) } else if o.kind == O_FILL {
             let (lo, hi) = b.acc.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1))
             if hi <= lo { continue }
             x1 = x0 + hi

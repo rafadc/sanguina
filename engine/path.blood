@@ -354,14 +354,65 @@ priv fn Stroker.line(mut s: Stroker, l: Line, mut out: Vec<Edge>) {
     if l.closed { s.join(mut out, l.x[0], l.y[0], pux, puy, fux, fuy, l.soft[0]) } else { s.cap(mut out, l.x[n - 1], l.y[n - 1], pux, puy) }
 }
 
-/// Cuts a polyline into dashes. Returns false if there were too many to be worth it.
-priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>, limit: u64) -> bool {
-    let total: f64 = 0.0
-    for v in dash { total += v }
+/// The part of a segment, as distances from its start, that a pen around it can bring into `view`.
+priv fn Stroker.seen(s: Stroker, x0: f64, y0: f64, x1: f64, y1: f64, len: f64, view: Rect) -> (f64, f64) {
+    let ax = s.m.x(x0, y0)
+    let ay = s.m.y(x0, y0)
+    let dx = s.m.x(x1, y1) - ax
+    let dy = s.m.y(x1, y1) - ay
+    let pad = s.h * (std.f64.abs(s.m.a) + std.f64.abs(s.m.b) + std.f64.abs(s.m.c) + std.f64.abs(s.m.d)) * std.f64.max(1.0, s.pen.miter) + 1.0
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for i in 0..2 {
+        let p = if i == 0 { ax } else { ay }
+        let q = if i == 0 { dx } else { dy }
+        let a = (if i == 0 { view.x0 } else { view.y0 }).to_f64() - pad
+        let b = (if i == 0 { view.x1 } else { view.y1 }).to_f64() + pad
+        if std.f64.abs(q) < 1e-12 {
+            if p < a || p > b { hi = -1.0 }
+            continue
+        }
+        let u = (a - p) / q
+        let v = (b - p) / q
+        lo = std.f64.max(lo, std.f64.min(u, v))
+        hi = std.f64.min(hi, std.f64.max(u, v))
+    }
+    if hi < lo { return (len, len) }
+    (lo * len, hi * len)
+}
+
+/// Cuts a polyline into dashes.
+priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut out: Vec<Edge>) {
     let n = l.x.len()
     if n < 2 {
         s.line(l, mut out)
-        return true
+        return
+    }
+    let total: f64 = 0.0
+    let gap: f64 = 0.0
+    let dash: Vec<f64> = []
+    for i in 0..pattern.len() {
+        total += pattern[i]
+        dash.push(pattern[i])
+        if i & 1 == 1 || pattern.len() & 1 == 1 { gap = std.f64.max(gap, pattern[i]) }
+    }
+    // Dashes far smaller than a pixel only show as a proportion: the same one with a period of half a pixel, measured
+    // along the main axis of the line so that every pixel holds two whole periods.
+    let far: u64 = 1
+    while far + 1 < n && std.f64.hypot(l.x[far] - l.x[0], l.y[far] - l.y[0]) * s.m.scale() < 0.5 { far += 1 }
+    let vx = l.x[far] - l.x[0]
+    let vy = l.y[far] - l.y[0]
+    let main = std.f64.max(std.f64.abs(s.m.a * vx + s.m.c * vy), std.f64.abs(s.m.b * vx + s.m.d * vy)) / std.f64.max(std.f64.hypot(vx, vy), 1e-300)
+    if total * main < 0.25 {
+        if gap <= 0.0 || (s.pen.cap != 0 && s.h * 2.0 >= gap) || !(main > 0.0) {
+            // the caps close the gaps
+            s.line(l, mut out)
+            return
+        }
+        let f = 0.5 / main / total
+        for i in 0..dash.len() { dash[i] = dash[i] * f }
+        total *= f
+        s.pen.phase = 0.0
     }
     let i: u64 = 0
     let left = s.pen.phase
@@ -381,7 +432,6 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>,
     let start_on = on
     if on { part.add(l.x[0], l.y[0], l.soft[0]) }
     let segs = if l.closed && !(l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1]) { n } else { n - 1 }
-    let count: u64 = 0
     for k in 0..segs {
         let j = if k + 1 == n { 0 } else { k + 1 }
         let x0 = l.x[k]
@@ -391,7 +441,14 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>,
         let len = std.f64.hypot(dx, dy)
         if len <= 0.0 { continue }
         let at: f64 = 0.0
+        let (seen, gone) = s.seen(x0, y0, l.x[j], l.y[j], len, view)
         while left <= len - at {
+            if !on && !whole {
+                // whole periods that nobody sees
+                let skip = (if at < seen { seen } else if at >= gone { len } else { at }) - at
+                let periods = std.f64.floor(skip / cycle) - 1.0
+                if periods >= 1.0 { at += periods * cycle }
+            }
             at += left
             let x = x0 + dx * (at / len)
             let y = y0 + dy * (at / len)
@@ -412,8 +469,7 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>,
             on = !on
             i += 1
             left = dash[i % dash.len()]
-            count += 1
-            if count > limit { return false }
+            if out.len() > MAX_EDGES { return }
         }
         left -= len - at
         if on { part.add(l.x[j], l.y[j], l.soft[j]) }
@@ -428,26 +484,26 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>,
             s.line(part, mut out)
         }
     } else if on { s.line(part, mut out) }
-    true
 }
 
 priv impl std.Default for Line { fn default() -> Line { Line {} } }
 
 /// The outline of a stroke. `dash` is empty for a solid line.
-pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], mut out: Vec<Edge>) -> Bounds {
+/// Dashes out of `view`, in pixels, are left out.
+pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: Vec<Edge>) -> Bounds {
     let k = m.scale()
     let h = pen.width * 0.5
     // chord error of about 0.08 pixels at the rim
     let r = std.f64.max(h * k, 0.05)
-    let step = if r < 0.35 { 1.6 } else { 2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)) }
+    let step = if r < 0.35 { 1.6 } else { std.f64.max(2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)), 0.002) }
     let s = Stroker { m, h, pen, step, flip: m.det() < 0.0 }
     let l = Line {}
     let i: u64 = 0
     let use_dash = false
     let sum: f64 = 0.0
     for v in dash { if v > 0.0 { sum += v } }
-    if sum * k > 0.02 { use_dash = true }
-    let from = out.len()
+    if sum * k > 0.0 { use_dash = true }
+    let last = Line {}
     let n = p.verbs.len()
     let vi: u64 = 0
     let ends = false
@@ -458,12 +514,19 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], mut out: Vec<Edge>) -
             if v == P_CLOSE { l.closed = true }
             // a lone `m` draws nothing
             if l.x.len() > 1 || (l.x.len() == 1 && (ends || l.closed)) {
-                if use_dash {
-                    if !s.dashes(l, dash, mut out, 4000000) { out.truncate(from)
-                        use_dash = false
-                        s.line(l, mut out) }
-                } else { s.line(l, mut out) }
+                // the same line over itself adds nothing
+                if !(l.x == last.x && l.y == last.y && l.soft == last.soft && l.closed == last.closed) {
+                    if use_dash { s.dashes(l, dash, view, mut out) } else { s.line(l, mut out) }
+                    last.x.clear()
+                    last.y.clear()
+                    last.soft.clear()
+                    last.x.append_copy(l.x)
+                    last.y.append_copy(l.y)
+                    last.soft.append_copy(l.soft)
+                    last.closed = l.closed
+                }
             }
+            if out.len() > MAX_EDGES { break }
             let hx = if l.x.len() > 0 { l.x[0] } else { 0.0 }
             let hy = if l.x.len() > 0 { l.y[0] } else { 0.0 }
             l.clear()
@@ -511,7 +574,7 @@ test "a stroked line is a rectangle of its width" {
     p.move_to(2.0, 5.0)
     p.line_to(8.0, 5.0)
     let e: Vec<Edge> = []
-    let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [], mut e)
+    let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [], Rect { x1: 10, y1: 10 }, mut e)
     let c = cover(e, Rect { x0: 0, y0: 0, x1: 10, y1: 10 }, false)
     let sum: u64 = 0
     for v in c { sum += v.to_u64() }
@@ -524,7 +587,17 @@ test "dashes cover their part of the line" {
     p.move_to(0.0, 5.0)
     p.line_to(12.0, 5.0)
     let e: Vec<Edge> = []
-    let _b = p.stroke(Mat {}, Pen { width: 2.0, phase: 1.0 }, [2.0, 1.0], mut e)
+    let _b = p.stroke(Mat {}, Pen { width: 2.0, phase: 1.0 }, [2.0, 1.0], Rect { x1: 12, y1: 10 }, mut e)
     let c = cover(e, Rect { x0: 0, y0: 4, x1: 12, y1: 5 }, false)
     assert c == [255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 0, 255]
+}
+
+test "dashes far below a pixel leave their proportion" {
+    let p = Path {}
+    p.move_to(0.0, 1.0)
+    p.line_to(4.0, 1.0)
+    let e: Vec<Edge> = []
+    let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [1e-9, 3e-9], Rect { x1: 4, y1: 2 }, mut e)
+    let c = cover(e, Rect { x0: 0, y0: 0, x1: 4, y1: 1 }, false)
+    assert c == [64, 64, 64, 64]
 }

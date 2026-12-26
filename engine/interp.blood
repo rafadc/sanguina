@@ -635,7 +635,8 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
         let a = g.s.edges.len()
-        let b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], mut g.s.edges)
+        let b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        if g.s.edges.len() > MAX_EDGES { g.give_up() }
         g.fill_edges(mut d, a, b, false, true)
     }
     if both {
@@ -1057,7 +1058,10 @@ pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
     if o.k != DICT || depth > 8 { return false }
     if d.has(o, "Type", "OCMD") {
         let ve = d.get(o, "VE")
-        if ve.k == ARR { return !d.visible(ve, 0) }
+        if ve.k == ARR {
+            let left: u32 = 10000
+            return !d.visible(ve, 0, mut left)
+        }
         let list = d.get(o, "OCGs")
         let n: u64 = 1
         if list.k == ARR { n = list.a.to_u64() } else if list.k != DICT { return false }
@@ -1094,18 +1098,20 @@ fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
     false
 }
 
-fn Doc.visible(mut d: Doc, e: Obj, depth: u32) -> bool {
+/// `left` is how many more operands may be looked at.
+fn Doc.visible(mut d: Doc, e: Obj, depth: u32, mut left: u32) -> bool {
     if e.k == DICT { return !d.hidden(e, 1) }
-    if e.k != ARR || e.a == 0 || depth > 16 { return true }
+    if e.k != ARR || e.a == 0 || depth > 16 || left == 0 { return true }
+    left -= 1
     let op = d.at(e, 0)
     if d.is(op, "Not") {
         let x = d.at(e, 1)
-        return !d.visible(x, depth + 1)
+        return !d.visible(x, depth + 1, mut left)
     }
     let all = d.is(op, "And")
     for i in 1..std.num.min<u64>(e.a.to_u64(), 1000) {
         let x = d.at(e, i)
-        if d.visible(x, depth + 1) != all { return !all }
+        if d.visible(x, depth + 1, mut left) != all { return !all }
     }
     all
 }

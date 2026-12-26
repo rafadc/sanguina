@@ -21,12 +21,16 @@ pub struct Doc {
     pub inflated: u64 = 0
     end_from: u64 = 0
     end_at: u64 = 0
-    objstms: Vec<u32> = []
+    /// Objects being loaded, one inside the other.
+    depth: u32 = 0
+    /// Bytes of the file read as objects so far: hostile files make the same ones be read again and again.
+    scanned: u64 = 0
 }
 
 const MAX_OBJECTS: u64 = 12000000
 const MAX_STREAM: u64 = 1073741824
 const MAX_INFLATED: u64 = 6442450944
+const MAX_LOADS: u32 = 64
 
 pub fn Doc.at(mut d: Doc, a: Obj, i: u64) -> Obj {
     if a.k != ARR || i >= a.a.to_u64() { return Obj {} }
@@ -216,7 +220,10 @@ fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
     skip_ws(d.file, mut p)
     if !has_at(d.file, p, b"obj") || (want != 0xffffffff && num != want) { return Obj { k: UNSET } }
     p += 3
+    if d.scanned > d.file.len() * 64 + 100000000 { return Obj {} }
+    let from = p
     let o = d.st.parse(d.file, mut p, false, num, gen)
+    d.scanned += p - from
     if o.k == UNSET { return Obj {} }
     if o.k != DICT { return o }
     skip_ws(d.file, mut p)
@@ -254,6 +261,15 @@ pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
     if i >= d.cache.len() { return Obj {} }
     let c = d.cache[i]
     if c.k != UNSET { return c }
+    if d.depth > MAX_LOADS { return Obj {} }
+    d.depth += 1
+    let o = d.load_new(num)
+    d.depth -= 1
+    o
+}
+
+fn Doc.load_new(mut d: Doc, num: u32) -> Obj {
+    let i = num.to_u64()
     d.cache[i] = Obj {}
     let x = d.xref[i]
     if x.kind == 1 {
@@ -340,7 +356,9 @@ pub fn Doc.repair(mut d: Doc) {
         if p >= d.file.len() { break }
         p += 7
         let q = p
+        if d.scanned > d.file.len() * 64 + 100000000 { break }
         let t = d.st.parse(d.file, mut q, false, 0, 0)
+        d.scanned += q - p
         if t.k == DICT && d.st.raw(t, "Root").k == REF {
             if d.resolve(d.st.raw(t, "Root")).k == DICT || d.trailer.k != DICT { d.trailer = t }
         }

@@ -946,6 +946,11 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
     let planes: Vec<Vec<u8>> = []
     for c in 0..n {
         let k = j.comps[c]
+        // more channels than any picture uses: nobody will look at them
+        if c > 5 {
+            planes.push([])
+            continue
+        }
         let p: Vec<u8> = Vec.filled(w * h, 0)
         let top = ((1u64 << k.bits) - 1).to_f32()
         let shift: f32 = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
@@ -971,7 +976,7 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
             let source = if cmap.1 > 0 { be(data, cmap.0 + c * 4, 2) } else { 0 }
             let col = if cmap.1 > 0 { be(data, cmap.0 + c * 4 + 3, 1) } else { c }
             let mapped = cmap.1 == 0 || be(data, cmap.0 + c * 4 + 2, 1) == 1
-            if source >= n || size == 0 { return out }
+            if source >= std.num.min<u64>(n, 6) || size == 0 { return out }
             let wide = up((be(data, pal.0 + 3 + col, 1) & 127) + 1, 8)
             let row: u64 = 0
             let skip: u64 = 0

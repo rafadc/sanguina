@@ -275,6 +275,98 @@ pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
     (from, to)
 }
 
+/// Points per pixel, down and across, where `Dense` counts turns.
+const DOWN: u64 = 16
+const ACROSS: u64 = 32
+
+/// Coverage of outlines that pile up many times over each pixel, where adding areas would count twice what is painted
+/// twice: it follows the turns along lines finer than a pixel.
+pub struct Dense {
+    // sides that cross the band: where they are at its top, how they lean, and the rows of points they reach
+    x: Vec<f32> = []
+    k: Vec<f32> = []
+    a: Vec<u32> = []
+    b: Vec<u32> = []
+    dir: Vec<i32> = []
+    turns: Vec<i32> = []
+    hits: Vec<u32> = []
+    w: u64 = 0
+}
+
+/// Whether the edges cross each row of the rectangle more times than it has pixels.
+pub fn piled(edges: [Edge], r: Rect) -> bool {
+    if edges.len() < 2048 { return false }
+    let step = edges.len() / 1024
+    let i: u64 = 0
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    let top = r.y0.to_f32()
+    let end = r.y1.to_f32()
+    while i < edges.len() {
+        let e = edges[i]
+        let v = std.f32.min(std.f32.max(e.y0, e.y1), end) - std.f32.max(std.f32.min(e.y0, e.y1), top)
+        if v > 0.0 { sum += v }
+        n += 1.0
+        i += step
+    }
+    sum / n * edges.len().to_f32() > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+}
+
+pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect) {
+    q.w = (r.x1 - r.x0).to_u64()
+    q.x.clear()
+    q.k.clear()
+    q.a.clear()
+    q.b.clear()
+    q.dir.clear()
+    q.turns = Vec.filled(q.w * ACROSS + 1, 0)
+    q.hits = Vec.filled(q.w, 0)
+    let rows = (r.y1 - r.y0).to_f32() * DOWN.to_f32()
+    for e in edges {
+        // in rows of points, whose centres are at the halves
+        let y0 = (e.y0 - r.y0.to_f32()) * DOWN.to_f32() - 0.5
+        let y1 = (e.y1 - r.y0.to_f32()) * DOWN.to_f32() - 0.5
+        let lo = std.f32.clamp(std.f32.ceil(std.f32.min(y0, y1)), 0.0, rows)
+        let hi = std.f32.clamp(std.f32.ceil(std.f32.max(y0, y1)), 0.0, rows)
+        if hi <= lo { continue }
+        let k = (e.x1 - e.x0) / (y1 - y0)
+        q.x.push((e.x0 - r.x0.to_f32() - k * y0) * ACROSS.to_f32() + 0.5)
+        q.k.push(k * ACROSS.to_f32())
+        q.a.push(lo.to_u32())
+        q.b.push(hi.to_u32())
+        q.dir.push(if y1 > y0 { 1 } else { -1 })
+    }
+}
+
+@overflow(wrap)
+pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
+    let n = q.w * ACROSS
+    let top = n.to_f32()
+    for i in 0..q.w { q.hits[i] = 0 }
+    for s in y * DOWN..(y + 1) * DOWN {
+        let row = s.to_u32()
+        let at = s.to_f32()
+        for i in 0..q.x.len() {
+            if q.a[i] > row || q.b[i] <= row { continue }
+            let x = std.f32.clamp(q.x[i] + q.k[i] * at, 0.0, top)
+            q.turns[x.to_u64()] += q.dir[i]
+        }
+        let t: i32 = 0
+        for i in 0..q.w {
+            let c: u32 = 0
+            for j in i * ACROSS..(i + 1) * ACROSS {
+                t += q.turns[j]
+                q.turns[j] = 0
+                if (if eo { t & 1 } else { t }) != 0 { c += 1 }
+            }
+            q.hits[i] += c
+        }
+        q.turns[n] = 0
+    }
+    let all = (DOWN * ACROSS).to_u32()
+    for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
+}
+
 /// Coverage of a whole small shape, for glyph and cell masks and tests.
 pub fn cover(edges: [Edge], r: Rect, eo: bool) -> Vec<u8> {
     let a = Acc {}
@@ -297,4 +389,21 @@ test "coverage of a square with fractional sides" {
     // cut by the left and right ends of the window
     let d = cover(e, Rect { x0: 2, y0: 0, x1: 3, y1: 2 }, false)
     assert d == [128, 255]
+}
+
+test "a shape written many times covers the same as once" {
+    let e: Vec<Edge> = []
+    for _i in 0..1000 {
+        e.push(Edge { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0 })
+        e.push(Edge { x0: 0.5, y0: 1.0, x1: 2.0, y1: 1.0 })
+        e.push(Edge { x0: 2.0, y0: 1.0, x1: 2.0, y1: 0.0 })
+        e.push(Edge { x0: 2.0, y0: 0.0, x1: 0.5, y1: 0.0 })
+    }
+    let r = Rect { x1: 3, y1: 1 }
+    assert piled(e, r)
+    let q = Dense {}
+    q.begin(e, r)
+    let out: [u8; 3] = [0; 3]
+    q.row(0, false, mut out)
+    assert out == [128, 255, 0]
 }

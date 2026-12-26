@@ -673,7 +673,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
             i += 2
         }
         let a = g.s.edges.len()
-        let c = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], mut g.s.edges)
+        let c = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
         g.fill_edges(mut d, a, c, false, true)
     }
 }
