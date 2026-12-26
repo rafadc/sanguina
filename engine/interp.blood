@@ -237,14 +237,19 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     let color = if stroke { g.g.sc } else { g.g.fc }
     let ro = d.get(pat, "Resources")
     let cell = Box4 { x0, y0, x1, y1 }
-    let dev = m.box(cell)
     let area = std.f64.abs(m.det()) * xs * ys
-    if count > 16.0 && (count > 4000.0 || area < 400.0) {
+    // steps that a cell reaches over
+    let nx = std.f64.ceil((x1 - x0) / xs - 1e-6)
+    let ny = std.f64.ceil((y1 - y0) / ys - 1e-6)
+    // Turned cells side by side would show the page along their joints.
+    let turned = std.f64.min(std.f64.abs(m.a) + std.f64.abs(m.d), std.f64.abs(m.b) + std.f64.abs(m.c)) > 1e-6 * m.scale()
+    if (count > 16.0 && (count > 4000.0 || area < 400.0)) || (turned && nx * ny <= 1.0 && count > 1.0 && area < 1e6) {
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
-        let w = std.f64.clamp(std.f64.ceil(sx * 2.0 - 0.01), 4.0, 2000.0)
-        let h = std.f64.clamp(std.f64.ceil(sy * 2.0 - 0.01), 4.0, 2000.0)
+        let fine = if area < 40000.0 { 4.0 } else { 2.0 }
+        let w = std.f64.clamp(std.f64.ceil(sx * fine - 0.01), 4.0, 2000.0)
+        let h = std.f64.clamp(std.f64.ceil(sy * fine - 0.01), 4.0, 2000.0)
         let cm = Mat { a: w / xs, d: h / ys, e: -x0 * w / xs, f: -y0 * h / ys }
         // the same cell at the same size comes out the same
         let key = cm.key(pat.b)
@@ -264,8 +269,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             sub.fixed = true
         }
         // what sticks out of the step falls on the neighbours
-        let nx = std.f64.min(std.f64.ceil((x1 - x0) / xs), 4.0)
-        let ny = std.f64.min(std.f64.ceil((y1 - y0) / ys), 4.0)
+        nx = std.f64.clamp(nx, 1.0, 16.0)
+        ny = std.f64.clamp(ny, 1.0, 16.0)
         let start = sub.g
         let j = -(ny - 1.0)
         while j <= 0.0 {
@@ -319,8 +324,6 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     }
     g.knock = false
     let path = std.mem.take(mut g.path)
-    let from = g.s.ops.len()
-    let _u = dev
     let j = j0
     while j <= j1 {
         let i = i0
@@ -335,7 +338,6 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         }
         j += 1.0
     }
-    let _n = from
     g.path = path
     let _p = g.busy.try_pop()
     g.g = save
@@ -1029,7 +1031,7 @@ const DEAR: u64 = 100000
 const SMALL: f64 = 160.0
 
 /// Paints a small copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
-/// Such a group does not depend on what is below, so the picture, with twice the detail, is all there is to know.
+/// Such a group does not depend on what is below, so the picture, with some three times the detail, is all there is to know.
 fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
     if (g.spent.get_cloned(group) ?? 0) < DEAR { return false }
     let m = g.g.m
@@ -1041,7 +1043,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
     if r.empty() || g.hide > 0 { return true }
     // sizes go by powers of two, and there is an empty cell all around
     let side = 16.0
-    while side < std.f64.max(lx, ly) * 2.0 { side *= 2.0 }
+    while side < std.f64.max(lx, ly) * 3.0 { side *= 2.0 }
     let k = side / std.f64.max(lx, ly)
     let w = std.f64.max(1.0, std.f64.ceil(lx * k))
     let h = std.f64.max(1.0, std.f64.ceil(ly * k))
