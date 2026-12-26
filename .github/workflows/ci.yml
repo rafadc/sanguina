@@ -34,6 +34,10 @@ jobs:
       - run: blood build sanguina.main -o sanguina
       - name: Draw a page
         run: python3 test/smoke.py ./sanguina
+      - name: Changelog figures against the stored results
+        run: |
+          python3 test/arena/test_round.py
+          python3 test/arena/round.py --check
       # On Linux the window library comes from a checkout, see reader/build.sh. Without wgpu-native it builds all the
       # same, but opens no window.
       - name: Blood sources
