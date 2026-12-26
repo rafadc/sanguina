@@ -51,6 +51,8 @@ pub struct Fonts {
     ids: Map<u64, u32> = Map.new()
     /// Glyph name to Unicode.
     agl: Map<u64, u32> = Map.new()
+    /// The usual name for each character, by Unicode.
+    latin: Map<u64, u64> = Map.new()
 }
 
 pub impl std.Default for Fonts { fn default() -> Fonts { Fonts {} } }
@@ -173,10 +175,9 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     if known && own.len() == 0 {
         let mac = d.is(base, "MacRomanEncoding")
         if d.is(base, "StandardEncoding") { standard_names(mut names, mut uni, mut all) } else {
-            let rev = latin_names(mut all)
             for c in 32..256 {
                 uni[c] = latin(c, mac)
-                names[c] = rev.get_cloned(uni[c].to_u64()) ?? 0
+                names[c] = all.latin_name(uni[c]) ?? 0
             }
         }
     } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }
@@ -238,7 +239,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let g: u32 = 0
         if names[c] != 0 && (known || differ[c] || q.stand_in) {
             g = q.face.names.get_cloned(names[c]) ?? 0
-            if g == 0 && uni[c] != 0 { g = q.face.names.get_cloned(latin_names(mut all).get_cloned(uni[c].to_u64()) ?? 0) ?? 0 }
+            if g == 0 && uni[c] != 0 { g = q.face.names.get_cloned(all.latin_name(uni[c]) ?? 0) ?? 0 }
         }
         if g == 0 && !q.stand_in && !differ[c] && c < q.face.enc.len() { g = q.face.enc[c] }
         q.gid[c] = g
@@ -251,7 +252,11 @@ priv fn mac_code(u: u32) -> u32 {
     0
 }
 
-/// The usual name for each character, by Unicode.
+fn Fonts.latin_name(mut all: Fonts, u: u32) -> Option<u64> {
+    if all.latin.len() == 0 { all.latin = latin_names(mut all) }
+    all.latin.get_cloned(u.to_u64())
+}
+
 fn latin_names(mut all: Fonts) -> Map<u64, u64> {
     let out: Map<u64, u64> = Map.new()
     let b: [u8] = CFF_STRINGS

@@ -19,6 +19,8 @@ pub struct Doc {
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
+    /// Fonts in use, kept from one page to the next.
+    pub fonts: Fonts = Fonts {}
     end_from: u64 = 0
     end_at: u64 = 0
     /// Objects being loaded, one inside the other.

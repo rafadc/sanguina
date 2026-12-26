@@ -57,6 +57,8 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     g.g.m = m
     g.base = m
     g.page_res = p.res
+    g.fonts = std.mem.take(mut d.fonts)
+    if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
     g.run(mut d, data, p.res)
@@ -72,11 +74,14 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
             if g.stop { break }
         }
     }
+    d.fonts = std.mem.take(mut g.fonts)
     g.s.finish()
     let px = g.s.render(true)
     .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
 }
 
+/// Fonts kept from other pages before starting afresh.
+const MAX_FONTS: u64 = 200
 const MAX_CONTENT: u64 = 1600000000
 
 fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> {

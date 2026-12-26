@@ -526,20 +526,14 @@ priv fn Jpeg.join(j: Jpeg, transform: Obj, adobe: i64) -> Coded needs { std.task
     std.tasks.par_for_chunks_mut(mut out, rows * wide) { i, mut out => for k in 0..out.len() / wide {
         let y = i * rows + k
         let line: Vec<Vec<u8>> = []
+        let rgb: Vec<u32> = Vec.filled(w, 0)
         for _c in 0..n { line.push(Vec.filled(w + 8, 0)) }
         for c in 0..n {
             let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, w, h, mut line[c])
         }
         let at = k * wide
         if n == 1 { for x in 0..w { out[at + x] = line[0][x] } } else if n == 3 && ycc {
-            for x in 0..w {
-                let l = line[0][x].to_i32() * 65536 + 32768
-                let cb = line[1][x].to_i32() - 128
-                let cr = line[2][x].to_i32() - 128
-                out[at + x * 3] = clip8((l + 91881 * cr) >> 16)
-                out[at + x * 3 + 1] = clip8((l - 22554 * cb - 46802 * cr) >> 16)
-                out[at + x * 3 + 2] = clip8((l + 116130 * cb) >> 16)
-            }
+            ycc_row(line[0], line[1], line[2], mut rgb, mut out[at..at + wide])
         } else if n == 4 && ycc {
             for x in 0..w {
                 let l = line[0][x].to_i32() * 65536 + 32768
@@ -555,8 +549,50 @@ priv fn Jpeg.join(j: Jpeg, transform: Obj, adobe: i64) -> Coded needs { std.task
     Coded { w, h, n, data: out }
 }
 
+/// A row of YCbCr as RGB, going through whole pixels in `rgb` so that the sums are done many at a time.
+@overflow(wrap)
+priv fn ycc_row(y: [u8], cb: [u8], cr: [u8], mut rgb: [u32], mut out: [u8]) {
+    let n = std.num.min<u64>(rgb.len(), std.num.min<u64>(y.len(), std.num.min<u64>(cb.len(), cr.len())))
+    for x in 0..n {
+        let l = y[x].to_i32() * 65536 + 32768
+        let u = cb[x].to_i32() - 128
+        let v = cr[x].to_i32() - 128
+        rgb[x] = clip((l + 91881 * v) >> 16) | (clip((l - 22554 * u - 46802 * v) >> 16) << 8) | (clip((l + 116130 * u) >> 16) << 16)
+    }
+    for x in 0..std.num.min<u64>(n, out.len() / 3) {
+        let c = rgb[x]
+        out[x * 3] = c.to_u8()
+        out[x * 3 + 1] = (c >> 8).to_u8()
+        out[x * 3 + 2] = (c >> 16).to_u8()
+    }
+}
+
+@inline(always)
+priv fn clip(v: i32) -> u32 { std.num.max<i32>(std.num.min<i32>(v, 255), 0).to_u32() }
+
 @inline
 priv fn clip8(v: i32) -> u8 { if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u8() } }
+
+/// Twice as many samples as `a` and `b`, of which `a` is the nearer row: each one is three parts of the nearer column.
+@overflow(wrap)
+priv fn spread(a: [u8], b: [u8], mut out: [u8]) {
+    let n = std.num.min<u64>(a.len(), b.len())
+    if n == 0 { return }
+    let t: Vec<u16> = Vec.filled(n + 2, 0)
+    let mid = t.slice_mut(1, n + 1)
+    for i in 0..std.num.min<u64>(n, mid.len()) { mid[i] = a[i].to_u16() * 3 + b[i].to_u16() }
+    t[0] = t[1]
+    t[n + 1] = t[n]
+    let l = t[0..n]
+    let c = t[1..n + 1]
+    let r = t[2..n + 2]
+    let half = std.num.min<u64>(std.num.min<u64>(l.len(), std.num.min<u64>(c.len(), r.len())), out.len() / 2)
+    for i in 0..half {
+        out[i * 2] = ((c[i] * 3 + l[i] + 8) >> 4).to_u8()
+        out[i * 2 + 1] = ((c[i] * 3 + r[i] + 8) >> 4).to_u8()
+    }
+    if out.len() & 1 == 1 && half < n { out[half * 2] = ((c[half] * 3 + l[half] + 8) >> 4).to_u8() }
+}
 
 /// Row `y` of a component at full width. Halved components are interpolated.
 @overflow(wrap)
@@ -581,11 +617,7 @@ priv fn Comp.view_line(c: Comp, y: u64, hm: u64, vm: u64, size: u64, w: u64, h: 
             for x in 0..w { out[x] = ((a[x].to_u32() * 3 + b[x].to_u32() + 2) >> 2).to_u8() }
             return true
         }
-        for x in 0..w {
-            let i = x >> 1
-            let k = if x & 1 == 1 { if i + 1 < cw { i + 1 } else { i } } else if i > 0 { i - 1 } else { i }
-            out[x] = (((a[i].to_u32() * 3 + b[i].to_u32()) * 3 + a[k].to_u32() * 3 + b[k].to_u32() + 8) >> 4).to_u8()
-        }
+        spread(a, b, mut out[0..w])
         return true
     }
     for x in 0..w { out[x] = c.px[sy * st + x * c.h / hm] }
