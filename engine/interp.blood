@@ -32,7 +32,7 @@ struct Gs {
     soft: u32 = 0
 }
 
-const MAX_DEPTH: u32 = 28
+const MAX_DEPTH: u32 = 110
 const MAX_EDGES: u64 = 220000000
 const MAX_OPS: u64 = 30000000
 
@@ -64,6 +64,12 @@ pub struct Gen {
     space_ids: Map<u64, u32> = Map.new()
     paint_ids: Map<u64, u32> = Map.new()
     soft_ids: Map<u64, u32> = Map.new()
+    /// Pictures of cells and of groups that repeat, shared by all the lists, and where each one is in this list.
+    pics: Vec<Image> = []
+    pic_ids: Map<u64, u32> = Map.new()
+    used_pics: Map<u64, u32> = Map.new()
+    /// Edges and ops spent so far on each group.
+    spent: Map<u64, u64> = Map.new()
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
@@ -240,6 +246,14 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let w = std.f64.clamp(std.f64.ceil(sx * 2.0 - 0.01), 4.0, 2000.0)
         let h = std.f64.clamp(std.f64.ceil(sy * 2.0 - 0.01), 4.0, 2000.0)
         let cm = Mat { a: w / xs, d: h / ys, e: -x0 * w / xs, f: -y0 * h / ys }
+        // the same cell at the same size comes out the same
+        let key = cm.key(pat.b)
+        if plain { key = (key ^ color.to_u64()).wrapping_mul(0x9e3779b97f4a7c15) }
+        let small = sx < 1.0 && sy < 1.0
+        if small { key ^= 1 }
+        let made: u32 = NONE
+        if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
+        if made == NONE {
         let sub = g.child(w.to_i32(), h.to_i32())
         sub.busy.push(pat.b)
         sub.base = cm
@@ -267,9 +281,15 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         }
         g.take_back(mut sub)
         let px = serial(mut sub.s)
-        g.s.images.push(Image { w: w.to_i32(), h: h.to_i32(), px })
+        // of a cell smaller than a pixel only its mean is seen
+        if small { px = Vec.filled(1, mean(px)) }
+        made = g.pics.len().to_u32()
+        g.pics.push(Image { w: if small { 1 } else { w.to_i32() }, h: if small { 1 } else { h.to_i32() }, px })
+        g.pic_ids.insert(key, made)
+        }
         let q = o
-        g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image: (g.s.images.len() - 1).to_u32() })
+        let image = g.pic(made)
+        g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
         q.paint = g.s.paints.len().to_u32()
         g.push(q)
         return
@@ -325,6 +345,15 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     if group { g.end(open) }
 }
 
+priv fn mean(px: Vec<u32>) -> u32 {
+    let t: [u64; 4] = [0; 4]
+    for c in px { for i in 0u32..4 { t[i.to_u64()] += ((c >> (i * 8)) & 255).to_u64() } }
+    let n = std.num.max<u64>(px.len(), 1)
+    let out: u32 = 0
+    for i in 0u32..4 { out |= ((t[i.to_u64()] + n / 2) / n).to_u32() << (i * 8) }
+    out
+}
+
 /// Clips to a rectangle of user space, turned or not.
 fn Gen.clip_box_of(mut g: Gen, b: Box4) {
     let p = Path {}
@@ -332,6 +361,16 @@ fn Gen.clip_box_of(mut g: Gen, b: Box4) {
     std.mem.swap(mut p, mut g.path)
     g.clip_path(false)
     std.mem.swap(mut p, mut g.path)
+}
+
+/// Which image of this list is shared picture `id`.
+fn Gen.pic(mut g: Gen, id: u32) -> u32 {
+    if g.used_pics.get_cloned(id.to_u64()) is .Some(k) { return k }
+    let p = g.pics[id.to_u64()]
+    g.s.images.push(Image { w: p.w, h: p.h, px: p.px.clone() })
+    let k = (g.s.images.len() - 1).to_u32()
+    g.used_pics.insert(id.to_u64(), k)
+    k
 }
 
 /// Another list with the same resources, for a cell or a glyph.
@@ -343,6 +382,9 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.streams = std.mem.replace(mut g.streams, Map.new())
     c.decoded = std.mem.take(mut g.decoded)
     c.space_ids = std.mem.replace(mut g.space_ids, Map.new())
+    c.pics = std.mem.take(mut g.pics)
+    c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
+    c.spent = std.mem.replace(mut g.spent, Map.new())
     c.busy = g.busy.clone()
     c.depth = g.depth + 1
     c.hide = 0
@@ -355,6 +397,9 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
     g.space_ids = std.mem.replace(mut c.space_ids, Map.new())
+    g.pics = std.mem.take(mut c.pics)
+    g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
+    g.spent = std.mem.replace(mut c.spent, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
 }
@@ -923,8 +968,23 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let tlm = g.tlm
         let group = !bare && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
+        let key: u64 = 0
+        let before: u64 = 0
         if group {
             let c = g.clip_now()
+            if d.get(grp, "I").truth() && b.len() >= 4 {
+                key = g.group_key(x)
+                let knocks = d.get(grp, "K").truth()
+                let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
+                if g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, c, knocks) {
+                    g.path = path
+                    g.pend = 0
+                    g.g = save
+                    g.base = base
+                    return
+                }
+                before = g.s.edges.len() + g.s.ops.len()
+            }
             open = g.begin(g.g.fa, g.g.blend, d.get(grp, "I").truth(), c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
             g.g.fa = 1.0
@@ -938,6 +998,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let _p = g.busy.try_pop()
         g.knock = knock
         if group { g.end(open) }
+        if key != 0 {
+            let now = g.s.edges.len() + g.s.ops.len()
+            g.spent.insert(key, (g.spent.get_cloned(key) ?? 0) + (if now > before { now - before } else { 0 }) + 1)
+        }
         g.tm = tm
         g.tlm = tlm
     }
@@ -945,6 +1009,72 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
     g.pend = 0
     g.g = save
     g.base = base
+}
+
+/// A number for a group and for what it takes from outside: colours, pen and font.
+@overflow(wrap)
+fn Gen.group_key(g: Gen, x: Obj) -> u64 {
+    let s = g.g
+    let h = x.b + 1
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.dash0.to_u64(), s.dash1.to_u64(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
+        h = (h ^ v) * 0x9e3779b97f4a7c15
+        h ^= h >> 29
+    }
+    if g.fixed { h ^= 1 }
+    h | 2
+}
+
+/// Work on a group from which its next small copies come from a picture, and the longest side they can have.
+const DEAR: u64 = 100000
+const SMALL: f64 = 160.0
+
+/// Paints a small copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
+/// Such a group does not depend on what is below, so the picture, with twice the detail, is all there is to know.
+fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
+    if (g.spent.get_cloned(group) ?? 0) < DEAR { return false }
+    let m = g.g.m
+    let lx = std.f64.hypot(m.a, m.b) * (box.x1 - box.x0)
+    let ly = std.f64.hypot(m.c, m.d) * (box.y1 - box.y0)
+    if !(std.f64.max(lx, ly) <= SMALL) { return false }
+    let inv = m.inverse() ?? return false
+    let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
+    if r.empty() || g.hide > 0 { return true }
+    // sizes go by powers of two, and there is an empty cell all around
+    let side = 16.0
+    while side < std.f64.max(lx, ly) * 2.0 { side *= 2.0 }
+    let k = side / std.f64.max(lx, ly)
+    let w = std.f64.max(1.0, std.f64.ceil(lx * k))
+    let h = std.f64.max(1.0, std.f64.ceil(ly * k))
+    let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
+    let key = cm.key(group)
+    let made: u32 = NONE
+    if g.pic_ids.get_cloned(key) is .Some(n) { made = n }
+    if made == NONE {
+        let sub = g.child(w.to_i32() + 2, h.to_i32() + 2)
+        sub.busy.push(x.b)
+        sub.fixed = g.fixed
+        sub.knock = knock
+        sub.dashes = g.dashes.clone()
+        sub.g = g.g
+        sub.g.m = cm
+        sub.g.clip = 0
+        sub.g.fa = 1.0
+        sub.g.sa = 1.0
+        sub.g.blend = 0
+        sub.g.soft = 0
+        sub.base = cm
+        sub.clip_box(cm.box(box))
+        sub.stream(mut d, x, res)
+        g.take_back(mut sub)
+        let px = serial(mut sub.s)
+        made = g.pics.len().to_u32()
+        g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, px })
+        g.pic_ids.insert(key, made)
+    }
+    let image = g.pic(made)
+    g.s.paints.push(Paint { kind: PT_WARP, inv: inv.then(cm), image })
+    g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
+    true
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {

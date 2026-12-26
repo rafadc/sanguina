@@ -70,6 +70,40 @@ const FAR: f64 = 1e7
 @inline
 priv fn near(v: f64) -> f32 { if v > FAR { FAR.to_f32() } else if v < -FAR { (-FAR).to_f32() } else if v != v { 0.0 } else { v.to_f32() } }
 
+/// Adds a side given in full precision. Far ends are cut where they leave a window much larger than any page; what is
+/// out to the left or right stays as a vertical side there, which covers the same.
+@inline
+priv fn side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+    if std.f64.abs(x0) <= CUT && std.f64.abs(y0) <= CUT && std.f64.abs(x1) <= CUT && std.f64.abs(y1) <= CUT {
+        out.push(Edge { x0: x0.to_f32(), y0: y0.to_f32(), x1: x1.to_f32(), y1: y1.to_f32() })
+        return
+    }
+    far_side(mut out, x0, y0, x1, y1)
+}
+const CUT: f64 = 100000.0
+
+priv fn far_side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+    if !(std.f64.is_finite(x0) && std.f64.is_finite(y0) && std.f64.is_finite(x1) && std.f64.is_finite(y1)) || y0 == y1 { return }
+    // y at the ends and where it crosses the sides, in order
+    let k = (x1 - x0) / (y1 - y0)
+    let a = std.f64.clamp(y0, -CUT, CUT)
+    let b = std.f64.clamp(y1, -CUT, CUT)
+    if a == b { return }
+    let lo = std.f64.min(a, b)
+    let hi = std.f64.max(a, b)
+    let p = if k == 0.0 { lo } else { std.f64.clamp(y0 + (-CUT - x0) / k, lo, hi) }
+    let q = if k == 0.0 { lo } else { std.f64.clamp(y0 + (CUT - x0) / k, lo, hi) }
+    let ys: [f64; 4] = [lo, std.f64.min(p, q), std.f64.max(p, q), hi]
+    for i in 0..3 {
+        let c = ys[i]
+        let d = ys[i + 1]
+        if d <= c { continue }
+        let xc = std.f64.clamp(x0 + (c - y0) * k, -CUT, CUT).to_f32()
+        let xd = std.f64.clamp(x0 + (d - y0) * k, -CUT, CUT).to_f32()
+        out.push(if a < b { Edge { x0: xc, y0: c.to_f32(), x1: xd, y1: d.to_f32() } } else { Edge { x0: xd, y0: d.to_f32(), x1: xc, y1: c.to_f32() } })
+    }
+}
+
 /// How many straight pieces a curve needs so that it strays less than about 0.1 pixels.
 @inline
 pub fn curve_steps(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> u64 {
@@ -98,20 +132,20 @@ pub fn Bounds.rect(b: Bounds) -> Rect {
 pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
     let b = Bounds {}
     let i: u64 = 0
-    let sx: f32 = 0.0
-    let sy: f32 = 0.0
-    let px: f32 = 0.0
-    let py: f32 = 0.0
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    let px: f64 = 0.0
+    let py: f64 = 0.0
     for v in p.verbs {
         if v == P_CLOSE {
-            if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+            if px != sx || py != sy { side(mut out, px, py, sx, sy) }
             px = sx
             py = sy
             continue
         }
         if v == P_CURVE {
-            let x0 = px.to_f64()
-            let y0 = py.to_f64()
+            let x0 = px
+            let y0 = py
             let x1 = m.x(p.pts[i], p.pts[i + 1])
             let y1 = m.y(p.pts[i], p.pts[i + 1])
             let x2 = m.x(p.pts[i + 2], p.pts[i + 3])
@@ -127,32 +161,34 @@ pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
                 let c1 = 3.0 * u * u * t
                 let c2 = 3.0 * u * t * t
                 let c3 = t * t * t
-                let x = near(c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3)
-                let y = near(c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3)
-                out.push(Edge { x0: px, y0: py, x1: x, y1: y })
-                b.add(x, y)
+                let x = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3
+                let y = c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3
+                side(mut out, px, py, x, y)
+                b.add(near(x), near(y))
                 px = x
                 py = y
             }
             continue
         }
-        let x = near(m.x(p.pts[i], p.pts[i + 1]))
-        let y = near(m.y(p.pts[i], p.pts[i + 1]))
+        let x = m.x(p.pts[i], p.pts[i + 1])
+        let y = m.y(p.pts[i], p.pts[i + 1])
         i += 2
         if v == P_MOVE {
-            if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+            if px != sx || py != sy { side(mut out, px, py, sx, sy) }
             sx = x
             sy = y
         } else {
-            out.push(Edge { x0: px, y0: py, x1: x, y1: y })
+            side(mut out, px, py, x, y)
         }
-        b.add(x, y)
+        b.add(near(x), near(y))
         px = x
         py = y
     }
-    if px != sx || py != sy { out.push(Edge { x0: px, y0: py, x1: sx, y1: sy }) }
+    if px != sx || py != sy { side(mut out, px, py, sx, sy) }
     b
 }
+
+priv fn far(v: f64) -> f64 { std.f64.clamp(v, -FAR, FAR) }
 
 /// If the path is one rectangle with sides along the axes of the device, that rectangle.
 pub fn Path.as_box(p: Path, m: Mat) -> Option<Box4> {
@@ -166,14 +202,14 @@ pub fn Path.as_box(p: Path, m: Mat) -> Option<Box4> {
     for i in 0..k {
         x[i] = m.x(p.pts[i * 2], p.pts[i * 2 + 1])
         y[i] = m.y(p.pts[i * 2], p.pts[i * 2 + 1])
-        if !(std.f64.abs(x[i]) < FAR && std.f64.abs(y[i]) < FAR) { return .None }
+        if !(std.f64.is_finite(x[i]) && std.f64.is_finite(y[i])) { return .None }
     }
     if k == 5 && (x[4] != x[0] || y[4] != y[0]) { return .None }
-    let e = 1e-6
+    let e = 1e-6 * std.f64.max(1.0, std.f64.max(std.f64.abs(x[2] - x[0]), std.f64.abs(y[2] - y[0])) * 1e-6)
     let a = std.f64.abs(y[0] - y[1]) < e && std.f64.abs(x[1] - x[2]) < e && std.f64.abs(y[2] - y[3]) < e && std.f64.abs(x[3] - x[0]) < e
     let b = std.f64.abs(x[0] - x[1]) < e && std.f64.abs(y[1] - y[2]) < e && std.f64.abs(x[2] - x[3]) < e && std.f64.abs(y[3] - y[0]) < e
     if !a && !b { return .None }
-    .Some(Box4 { x0: std.f64.min(x[0], x[2]), y0: std.f64.min(y[0], y[2]), x1: std.f64.max(x[0], x[2]), y1: std.f64.max(y[0], y[2]) })
+    .Some(Box4 { x0: far(std.f64.min(x[0], x[2])), y0: far(std.f64.min(y[0], y[2])), x1: far(std.f64.max(x[0], x[2])), y1: far(std.f64.max(y[0], y[2])) })
 }
 
 @derive(Copy)
@@ -198,13 +234,13 @@ struct Stroker {
 
 @inline
 priv fn Stroker.put(mut s: Stroker, mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
-    let ax = near(s.m.x(x0, y0))
-    let ay = near(s.m.y(x0, y0))
-    let bx = near(s.m.x(x1, y1))
-    let by = near(s.m.y(x1, y1))
-    s.b.add(ax, ay)
-    s.b.add(bx, by)
-    out.push(if s.flip { Edge { x0: bx, y0: by, x1: ax, y1: ay } } else { Edge { x0: ax, y0: ay, x1: bx, y1: by } })
+    let ax = s.m.x(x0, y0)
+    let ay = s.m.y(x0, y0)
+    let bx = s.m.x(x1, y1)
+    let by = s.m.y(x1, y1)
+    s.b.add(near(ax), near(ay))
+    s.b.add(near(bx), near(by))
+    if s.flip { side(mut out, bx, by, ax, ay) } else { side(mut out, ax, ay, bx, by) }
 }
 
 /// An arc around (cx, cy) from offset (ax, ay) turning by `sweep`; ends exactly on (bx, by).
@@ -600,4 +636,12 @@ test "dashes far below a pixel leave their proportion" {
     let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [1e-9, 3e-9], Rect { x1: 4, y1: 2 }, mut e)
     let c = cover(e, Rect { x0: 0, y0: 0, x1: 4, y1: 1 }, false)
     assert c == [64, 64, 64, 64]
+}
+
+test "a side with its ends out of sight crosses the page where it must" {
+    let e: Vec<Edge> = []
+    // a line at 45 degrees, from 1e20 on one side to 1e20 on the other
+    far_side(mut e, -1e20, -1e20, 1e20, 1e20)
+    let c = cover(e, Rect { x0: 0, y0: 0, x1: 2, y1: 2 }, false)
+    assert c == [128, 255, 0, 128]
 }
