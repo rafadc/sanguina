@@ -91,6 +91,13 @@ priv fn Row.fill(mut r: Row, p: Paint, im: Image, y: u32) {
     }
 }
 
+/// Column or row `i` of a picture of `n`: tiles go round, the rest end.
+@inline(always)
+priv fn texel(i: i64, n: i32, tile: bool) -> u64 {
+    let last = n.to_i64() - 1
+    (if i < 0 { if tile { last } else { 0 } } else if i > last { if tile { 0 } else { last } } else { i }).to_u64()
+}
+
 /// Premultiplied row of paint `id` in columns x0..x1.
 pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let p = s.paints[id.to_u64()]
@@ -121,7 +128,9 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         // a pixel over many of the picture's needs more of them
         let fine = w * h > 1.0 && std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)) > 1.9
         let taps: u64 = if fine { 16 } else { 4 }
-        let n = taps.to_u32()
+        let n: u32 = if fine { 4096 } else { 4 }
+        let tile = p.kind == PT_TILE
+        let wide = im.w.to_u64()
         let half = n / 2
         for x in x0..x1 {
             let acc: [u32; 4] = [0; 4]
@@ -131,9 +140,36 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
                 let qy = y.to_f64() + if fine { FINE[k >> 2] } else { SUBY[k] }
                 let u = m.x(px, qy)
                 let v = m.y(px, qy)
-                if p.kind == PT_TILE {
+                if tile {
                     u -= w * std.f64.floor(u / w)
                     v -= h * std.f64.floor(v / h)
+                }
+                if fine {
+                    // between the four nearest: with the nearest alone, a side would only have four places to be
+                    let fu = std.f64.floor(u - 0.5)
+                    let fv = std.f64.floor(v - 0.5)
+                    let ku = ((u - 0.5 - fu) * 16.0).to_u32()
+                    let kv = ((v - 0.5 - fv) * 16.0).to_u32()
+                    let u0 = texel(fu.to_i64(), im.w, tile)
+                    let u1 = texel(fu.to_i64() + 1, im.w, tile)
+                    let v0 = texel(fv.to_i64(), im.h, tile) * wide
+                    let v1 = texel(fv.to_i64() + 1, im.h, tile) * wide
+                    let c0 = im.px[v0 + u0]
+                    let c1 = im.px[v0 + u1]
+                    let c2 = im.px[v1 + u0]
+                    let c3 = im.px[v1 + u1]
+                    let g0 = (16 - ku) * (16 - kv)
+                    let g1 = ku * (16 - kv)
+                    let g2 = (16 - ku) * kv
+                    let g3 = ku * kv
+                    // the weights add up to 256, so two channels fit in each number
+                    let a = (c0 & 0xff00ff) * g0 + (c1 & 0xff00ff) * g1 + (c2 & 0xff00ff) * g2 + (c3 & 0xff00ff) * g3
+                    let b = ((c0 >> 8) & 0xff00ff) * g0 + ((c1 >> 8) & 0xff00ff) * g1 + ((c2 >> 8) & 0xff00ff) * g2 + ((c3 >> 8) & 0xff00ff) * g3
+                    acc[if im.stencil { 3 } else { 0 }] += a & 0xffff
+                    acc[1] += b & 0xffff
+                    acc[2] += a >> 16
+                    if !im.stencil { acc[3] += b >> 16 }
+                    continue
                 }
                 let iu = std.num.clamp<i64>(std.f64.floor(u).to_i64(), 0, im.w.to_i64() - 1)
                 let iv = std.num.clamp<i64>(std.f64.floor(v).to_i64(), 0, im.h.to_i64() - 1)
