@@ -387,15 +387,6 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
     z.state = state
 }
 
-/// Forgets the first `k` bytes of output, except the window that later matches may need. Returns how many went.
-pub fn Inflate.drop(mut z: Inflate, k: u64) -> u64 {
-    if k <= 32768 { return 0 }
-    let cut = k - 32768
-    z.buf.copy_within(0, cut, z.n - cut)
-    z.n -= cut
-    cut
-}
-
 /// The whole stream, up to `limit` bytes.
 pub fn inflate_all(src: [u8], limit: u64) -> Vec<u8> {
     let z = Inflate.zlib(src)

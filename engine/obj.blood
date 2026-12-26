@@ -375,7 +375,7 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
                 // junk where a key should be
                 if has_at(s, p, b"endobj") || has_at(s, p, b"stream") { break }
                 let at = p
-                let _j = st.parse_at(s, mut p, false, num, gen, MAX_NEST)
+                if depth >= MAX_NEST { skip_nested(s, mut p) } else { let _j = st.parse_at(s, mut p, false, num, gen, depth + 1) }
                 if p == at { p += 1 }
                 continue
             }
@@ -452,6 +452,15 @@ pub fn op_code(w: [u8]) -> u64 {
         v = v * 256 + w[i].to_u64()
     }
     v
+}
+
+test "dictionaries inside dictionaries without end" {
+    let s: Vec<u8> = []
+    for _i in 0..3000000 { s.push('<') }
+    let st = Store {}
+    let p: u64 = 0
+    assert(st.parse(s, mut p, false, 0, 0).k == DICT)
+    assert(p == s.len())
 }
 
 test "plain numbers are read as the others" {
