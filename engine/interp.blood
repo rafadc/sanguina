@@ -144,7 +144,7 @@ fn Gen.clip_path(mut g: Gen, eo: bool) {
 }
 
 /// Fills the edges added since `a` with the current fill (or stroke) colour.
-fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: bool) {
+fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: bool) needs { std.tasks.Tasks } {
     let clip = g.clip_now()
     let r = b.rect().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { g.s.edges.truncate(a)
@@ -154,7 +154,7 @@ fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: b
 }
 
 /// Gives an op the current colour or pattern and adds it to the list.
-fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) {
+fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Tasks } {
     let q = o
     q.alpha = if stroke { g.g.sa } else { g.g.fa }
     if if stroke { g.g.sz } else { g.g.fz } { return }
@@ -198,7 +198,7 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> {
 }
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
-fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) {
+fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH || g.busy.contains(pat.b) || g.stop { return }
     let mo = d.get(pat, "Matrix")
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
@@ -404,7 +404,7 @@ fn Gen.has_replace(g: Gen, a: u64, b: u64) -> bool {
 fn Gen.n(g: Gen, args: Vec<Obj>, back: u64) -> f64 { if args.len() < back { 0.0 } else { args[args.len() - back].num() } }
 
 /// Runs the content of a form, a pattern or a glyph, keeping it decoded for the next time.
-pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) {
+pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Tasks } {
     if s.k != STREAM { return }
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
@@ -419,7 +419,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) {
 }
 
 /// Runs a content stream and leaves the stack as it was.
-pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) {
+pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH { g.partial = true
         return }
     g.depth += 1
@@ -453,7 +453,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) {
     g.depth -= 1
 }
 
-fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, floor: u64) {
+fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, floor: u64) needs { std.tasks.Tasks } {
     let c0 = (op & 255).to_u8()
     let c1 = ((op >> 8) & 255).to_u8()
     let c2 = ((op >> 16) & 255).to_u8()
@@ -617,7 +617,7 @@ fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
 }
 
 /// `f` and `S` in all their forms. `rule` is 0 for no fill, 1 for non-zero and 2 for even-odd.
-fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) {
+fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.Tasks } {
     if g.path.verbs.len() == 0 { g.pend = 0
         return }
     let _t = g.tick(g.path.verbs.len() / 16)
@@ -658,7 +658,7 @@ fn Gen.pen(g: Gen) -> Pen {
     p
 }
 
-fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) {
+fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
     if g.path.as_box(g.g.m) is .Some(b) {
         let clip = g.clip_now()
         let r = b.out().meet(g.s.clips[clip.to_u64()].r)
@@ -771,7 +771,7 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) {
 
 // ---------------------------------------------------------------- graphics state
 
-fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) {
+fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks } {
     if e.k != DICT { return }
     let v = d.get(e, "LW")
     if v.is_num() { g.g.pen.width = std.f64.abs(v.num()) }
@@ -831,7 +831,7 @@ fn Doc.blend_mode(d: Doc, o: Obj) -> Option<u8> {
 }
 
 /// Draws the group of a soft mask apart. Returns its number plus one, or 0 if there is none to apply.
-fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 {
+fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.Tasks } {
     let form = d.get(e, "G")
     if form.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(form.b) { return 0 }
     let key = g.g.m.key(e.b)
@@ -888,7 +888,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 {
 
 // ---------------------------------------------------------------- forms and pictures
 
-fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) {
+fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks } {
     if x.k != STREAM { return }
     let oc = d.get(x, "OC")
     if oc.k == DICT && d.hidden(oc, 0) { return }
@@ -896,7 +896,7 @@ fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) {
 }
 
 /// `bare`: the group is taken care of by the caller.
-fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) {
+fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH || g.busy.contains(x.b) || g.stop { return }
     let save = g.g
     let base = g.base
@@ -938,7 +938,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) {
     g.base = base
 }
 
-fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) {
+fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
     if g.hide > 0 { return }
     let clip = g.clip_now()
     let m = g.g.m
@@ -964,7 +964,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) {
     g.push(o)
 }
 
-fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) {
+fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) needs { std.tasks.Tasks } {
     // the dictionary goes to the document's own store, in the form the rest expects
     let kv: Vec<Obj> = []
     while true {

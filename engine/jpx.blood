@@ -1,0 +1,1026 @@
+/// JPEG 2000: boxes, codestream, packets, block decoding, wavelets and colour.
+namespace sg
+
+/// Context of a coefficient by its neighbours, 256 entries for each kind of band: LL and LH, HL, HH.
+const NEAR: str = "033457775777888813346777677788881334677767778888233467776777888813346777677788882334677767778888233467776777888823346777677788881334677767778888233467776777888823346777677788882334677767778888233467776777888823346777677788882334677767778888233467776777888805583778377847781668377837784778166837783778477826683778377847781668377837784778266837783778477826683778377847782668377837784778166837783778477826683778377847782668377837784778266837783778477826683778377847782668377837784778266837783778477826683778377847780112122212222222344545554555555534454555455555556777777777777777344545554555555567777777777777776777777777777777888888888888888834454555455555556777777777777777677777777777777788888888888888886777777777777777888888888888888888888888888888888888888888888888"
+
+const JP_MAX: u64 = 400000000
+
+struct Coding {
+    order: u64 = 0
+    layers: u64 = 1
+    mix: bool = false
+    levels: u64 = 0
+    /// Block sides as powers of two.
+    bw: u64 = 6
+    bh: u64 = 6
+    flags: u64 = 0
+    whole: bool = false
+    prec: Vec<u8> = []
+    sop: bool = false
+    eph: bool = false
+}
+
+struct Steps { kind: u64 = 0, guard: u64 = 0, exp: Vec<u64> = [], mant: Vec<u64> = [], roi: u64 = 0 }
+
+struct Comp2 { bits: u64 = 8, sign: bool = false, dx: u64 = 1, dy: u64 = 1, x0: u64 = 0, y0: u64 = 0, w: u64 = 0, h: u64 = 0, px: Vec<f32> = [] }
+
+/// A run of passes that share a codeword.
+struct Seg { bytes: u64 = 0, passes: u64 = 0, room: u64 = 0 }
+
+struct Block {
+    w: u64 = 0
+    h: u64 = 0
+    /// Where it goes: the band and the corner inside it.
+    band: u64 = 0
+    x: u64 = 0
+    y: u64 = 0
+    kind: u64 = 0
+    planes: u64 = 0
+    zero: u64 = 0
+    seen: bool = false
+    lblock: u64 = 3
+    passes: u64 = 0
+    flags: u64 = 0
+    /// Added to the end by region of interest.
+    roi: u64 = 0
+    step: f32 = 1.0
+    whole: bool = false
+    segs: Vec<Seg> = []
+    data: Vec<u8> = []
+    out: Vec<f32> = []
+}
+
+struct Tag { v: u32 = 0xffffffff, low: u32 = 0 }
+struct Tree { at: Vec<Tag> = [], w: Vec<u64> = [], h: Vec<u64> = [], from: Vec<u64> = [] }
+
+/// The part of a band that belongs to a precinct: a grid of blocks.
+struct Cell { first: u64 = 0, w: u64 = 0, h: u64 = 0, incl: Tree = Tree {}, zero: Tree = Tree {} }
+
+struct Precinct { c: u64 = 0, r: u64 = 0, x: u64 = 0, y: u64 = 0, layer: u64 = 0, cells: Vec<Cell> = [] }
+
+struct Sub { x0: u64 = 0, y0: u64 = 0, w: u64 = 0, h: u64 = 0, px: Vec<f32> = [] }
+
+struct Order { r0: u64 = 0, c0: u64 = 0, layers: u64 = 0, r1: u64 = 0, c1: u64 = 0, kind: u64 = 0 }
+
+struct Tile { body: Vec<u8> = [], heads: Vec<u8> = [], cod: Vec<Coding> = [], qcd: Vec<Steps> = [], orders: Vec<Order> = [], set: bool = false }
+
+priv fn near8(a: f32) -> u8 { std.f32.max(0.0, std.f32.min(255.0, a + 0.5)).to_u8() }
+priv fn up(a: u64, b: u64) -> u64 { (a + b - 1) / b }
+
+priv fn Tree.new(w: u64, h: u64) -> Tree {
+    let t = Tree {}
+    let a = w
+    let b = h
+    let n: u64 = 0
+    while true {
+        t.w.push(a)
+        t.h.push(b)
+        t.from.push(n)
+        n += a * b
+        if a * b <= 1 { break }
+        a = (a + 1) / 2
+        b = (b + 1) / 2
+    }
+    t.at = Vec.filled(n, Tag {})
+    t
+}
+
+/// Whether the leaf's value is below `limit`.
+priv fn Tree.below(mut t: Tree, mut b: Head, x: u64, y: u64, limit: u32) -> bool {
+    let low: u32 = 0
+    let k = t.w.len()
+    while k > 0 {
+        k -= 1
+        let i = t.from[k] + (y >> k) * t.w[k] + (x >> k)
+        let g = t.at[i]
+        if g.low > low { low = g.low }
+        while low < limit && low < g.v { if b.bit() == 1 { g.v = low } else { low += 1 } }
+        g.low = low
+        let v = g.v
+        t.at[i] = g
+        if k == 0 { return v < limit }
+    }
+    false
+}
+
+/// Bits of a packet header: after a byte of ones comes a zero bit.
+struct Head { s: [u8], at: u64 = 0, cur: u32 = 0, n: u32 = 0 }
+priv fn Head.bit(mut b: Head) -> u32 {
+    if b.n == 0 {
+        b.n = if b.cur == 255 { 7 } else { 8 }
+        b.cur = if b.at < b.s.len() { b.s[b.at].to_u32() } else { 0 }
+        b.at += 1
+    }
+    b.n -= 1
+    (b.cur >> b.n) & 1
+}
+priv fn Head.bits(mut b: Head, n: u64) -> u64 {
+    let v: u64 = 0
+    for _i in 0..n { v = v * 2 + b.bit().to_u64() }
+    v
+}
+
+const S_SELF: u32 = 0x1000
+const S_FINE: u32 = 0x2000
+const S_SEEN: u32 = 0x4000
+
+struct Tier {
+    f: Vec<u32>
+    v: Vec<u32>
+    w: u64
+    kind: u64
+    ctx: [u8; 20] = [0; 20]
+    causal: bool = false
+}
+
+priv fn Tier.reset(mut t: Tier) {
+    for i in 0..19 { t.ctx[i] = 0 }
+    t.ctx[0] = 8
+    t.ctx[17] = 6
+    t.ctx[18] = 92
+}
+
+/// Marks a coefficient as significant for its neighbours.
+@inline
+priv fn Tier.light(mut t: Tier, i: u64, neg: u32) {
+    let s = t.w + 2
+    t.f[i] = t.f[i] | S_SELF
+    t.f[i - s] = t.f[i - s] | 2 | (neg << 9)
+    t.f[i + s] = t.f[i + s] | 1 | (neg << 8)
+    t.f[i - 1] = t.f[i - 1] | 8 | (neg << 11)
+    t.f[i + 1] = t.f[i + 1] | 4 | (neg << 10)
+    t.f[i - s - 1] = t.f[i - s - 1] | 16
+    t.f[i - s + 1] = t.f[i - s + 1] | 32
+    t.f[i + s - 1] = t.f[i + s - 1] | 64
+    t.f[i + s + 1] = t.f[i + s + 1] | 128
+}
+
+/// What a coefficient sees around it; in causal mode the last row of a stripe does not see the next one.
+@inline
+priv fn Tier.around(t: Tier, i: u64, last: bool) -> u32 {
+    let f = t.f[i]
+    // below are the south bits: 1, and the diagonals that the row underneath sets (16 and 32)
+    if t.causal && last { f & ~(2u32 | 16 | 32 | 512) } else { f }
+}
+
+@inline
+priv fn side_of(f: u32, bit: u32) -> i32 { if f & (1u32 << bit) == 0 { 0 } else if f & (256u32 << bit) == 0 { 1 } else { -1 } }
+
+@inline
+priv fn Tier.sign(mut t: Tier, mut m: Mq, f: u32) -> u32 {
+    let h = std.num.clamp<i32>(side_of(f, 2) + side_of(f, 3), -1, 1)
+    let v = std.num.clamp<i32>(side_of(f, 0) + side_of(f, 1), -1, 1)
+    let k = h * 3 + v
+    let flip: u32 = if k < 0 { 1 } else { 0 }
+    let c: u64 = 9 + (if k < 0 { -k } else { k }).to_u64()
+    m.bit(mut t.ctx[c]) ^ flip
+}
+
+priv fn Block.decode(mut b: Block, zc: [u8]) {
+    let n = b.w * b.h
+    b.out = Vec.filled(n, 0.0)
+    if b.passes == 0 || b.zero >= b.planes { return }
+    let s = b.w + 2
+    let t = Tier { f: Vec.filled(s * (b.h + 2), 0), v: Vec.filled(n, 0), w: b.w, kind: b.kind, causal: b.flags & 8 != 0 }
+    t.reset()
+    let p = (b.planes - b.zero - 1).to_u32()
+    if p > 30 { return }
+    let kind: u64 = 2
+    let done: u64 = 0
+    let from: u64 = 0
+    let table = zc[b.kind * 256..b.kind * 256 + 256]
+    for g in b.segs {
+        let to = std.num.min<u64>(from + g.bytes, b.data.len())
+        let raw = b.flags & 1 != 0 && done >= 10 && kind != 2
+        let m = Mq.new(b.data[from..if raw { from } else { to }])
+        let r = Head { s: b.data[from..to] }
+        from = to
+        for _k in 0..g.passes {
+            if kind == 0 { t.spread(mut m, mut r, raw, p, b.h, table) } else if kind == 1 { t.finer(mut m, mut r, raw, p, b.h) } else {
+                t.clean(mut m, p, b.h, table)
+                if b.flags & 32 != 0 { for _i in 0..4 { m.bit(mut t.ctx[18]) } }
+            }
+            if b.flags & 2 != 0 { t.reset() }
+            done += 1
+            kind += 1
+            if kind == 3 {
+                kind = 0
+                if p == 0 { break }
+                p -= 1
+            }
+        }
+        if done >= b.passes || (p == 0 && kind == 0) { break }
+    }
+    // the plane the last pass was on
+    let low = if kind == 0 && done > 0 && p + 1 < 31 && !(p == 0 && kind == 0) { p + 1 } else { p }
+    if b.passes >= (b.planes - b.zero) * 3 - 2 { low = 0 }
+    let half: f32 = if low > 0 { (1u32 << (low - 1)).to_f32() } else if b.whole { 0.0 } else { 0.5 }
+    let floor: u32 = if b.roi > 0 && b.roi < 31 { 1u32 << b.roi.to_u32() } else { 0xffffffff }
+    for i in 0..n {
+        let v = t.v[i] & 0x7fffffff
+        if v == 0 { continue }
+        let x = v.to_f32() + half
+        if v >= floor { x = x / floor.to_f32() }
+        x *= b.step
+        b.out[i] = if t.v[i] >> 31 == 1 { -x } else { x }
+    }
+}
+
+priv fn Tier.spread(mut t: Tier, mut m: Mq, mut r: Head, raw: bool, p: u32, h: u64, zc: [u8]) {
+    let s = t.w + 2
+    let y0: u64 = 0
+    while y0 < h {
+        let y1 = std.num.min<u64>(y0 + 4, h)
+        for x in 0..t.w { for y in y0..y1 {
+            let i = (y + 1) * s + x + 1
+            let f = t.around(i, y == y0 + 3)
+            if f & S_SELF != 0 || f & 255 == 0 { continue }
+            let c = (zc[(f & 255).to_u64()] - '0').to_u64()
+            let on = if raw { r.bit() } else { m.bit(mut t.ctx[c]) }
+            if on == 1 {
+                let neg = if raw { r.bit() } else { t.sign(mut m, f) }
+                t.v[y * t.w + x] = (1u32 << p) | (neg << 31)
+                t.light(i, neg)
+            }
+            t.f[i] = t.f[i] | S_SEEN
+        } }
+        y0 = y1
+    }
+}
+
+priv fn Tier.finer(mut t: Tier, mut m: Mq, mut r: Head, raw: bool, p: u32, h: u64) {
+    let s = t.w + 2
+    let y0: u64 = 0
+    while y0 < h {
+        let y1 = std.num.min<u64>(y0 + 4, h)
+        for x in 0..t.w { for y in y0..y1 {
+            let i = (y + 1) * s + x + 1
+            let f = t.around(i, y == y0 + 3)
+            if f & (S_SELF | S_SEEN) != S_SELF { continue }
+            let c: u64 = if f & S_FINE != 0 { 16 } else if f & 255 != 0 { 15 } else { 14 }
+            let on = if raw { r.bit() } else { m.bit(mut t.ctx[c]) }
+            let k = y * t.w + x
+            t.v[k] = t.v[k] | (on << p)
+            t.f[i] = t.f[i] | S_FINE
+        } }
+        y0 = y1
+    }
+}
+
+priv fn Tier.clean(mut t: Tier, mut m: Mq, p: u32, h: u64, zc: [u8]) {
+    let s = t.w + 2
+    let y0: u64 = 0
+    while y0 < h {
+        let y1 = std.num.min<u64>(y0 + 4, h)
+        for x in 0..t.w {
+            let y = y0
+            let lit = false
+            let i = (y0 + 1) * s + x + 1
+            if y0 + 4 <= h && (t.f[i] | t.f[i + s] | t.f[i + 2 * s] | t.around(i + 3 * s, true)) & (255 | S_SELF | S_SEEN) == 0 {
+                if m.bit(mut t.ctx[17]) == 0 { continue }
+                let skip = m.bit(mut t.ctx[18]) * 2
+                skip += m.bit(mut t.ctx[18])
+                y += skip.to_u64()
+                lit = true
+            }
+            while y < y1 {
+                let i = (y + 1) * s + x + 1
+                let f = t.around(i, y == y0 + 3)
+                if lit || f & (S_SELF | S_SEEN) == 0 {
+                    let c = (zc[(f & 255).to_u64()] - '0').to_u64()
+                    if lit || m.bit(mut t.ctx[c]) == 1 {
+                        let neg = t.sign(mut m, f)
+                        t.v[y * t.w + x] = (1u32 << p) | (neg << 31)
+                        t.light(i, neg)
+                    }
+                    lit = false
+                }
+                y += 1
+            }
+            for y in y0..y1 {
+                let i = (y + 1) * s + x + 1
+                t.f[i] = t.f[i] & ~S_SEEN
+            }
+        }
+        y0 = y1
+    }
+}
+
+/// One lifting step: adds k * (sum of the neighbours) to every second row, with mirrored ends.
+/// `whole` is 0 for the 9-7 wavelet, 1 for the even step of the 5-3 and 2 for the odd one.
+priv fn lift(mut px: Vec<f32>, w: u64, n: u64, first: u64, k: f32, whole: u32) {
+    let i = first
+    while i < n {
+        let a = (if i > 0 { i - 1 } else { i + 1 }) * w
+        let b = (if i + 1 < n { i + 1 } else { i - 1 }) * w
+        let at = i * w
+        if whole == 0 {
+            for x in 0..w { px[at + x] = px[at + x] + k * (px[a + x] + px[b + x]) }
+        } else if whole == 1 {
+            for x in 0..w { px[at + x] = px[at + x] - std.f32.floor((px[a + x] + px[b + x] + 2.0) * 0.25) }
+        } else {
+            for x in 0..w { px[at + x] = px[at + x] + std.f32.floor((px[a + x] + px[b + x]) * 0.5) }
+        }
+        i += 2
+    }
+}
+
+/// Undoes the wavelet along rows of `w` values, `n` of them; `odd` if the first one is a high one.
+priv fn unwave(mut px: Vec<f32>, w: u64, n: u64, odd: bool, whole: bool) {
+    let e: u64 = if odd { 1 } else { 0 }
+    let o: u64 = 1 - e
+    if n == 1 {
+        if odd { for x in 0..w { px[x] = px[x] * 0.5 } }
+        return
+    }
+    if whole {
+        lift(mut px, w, n, e, 0.0, 1)
+        lift(mut px, w, n, o, 0.0, 2)
+        return
+    }
+    for i in 0..n {
+        let k: f32 = if i % 2 == e { 1.230174104914001 } else { 0.8128930661159609 }
+        for x in 0..w { px[i * w + x] = px[i * w + x] * k }
+    }
+    lift(mut px, w, n, e, -0.443506852043971, 0)
+    lift(mut px, w, n, o, -0.882911075530934, 0)
+    lift(mut px, w, n, e, 0.052980118572961, 0)
+    lift(mut px, w, n, o, 1.586134342059924, 0)
+}
+
+priv fn turn(px: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(w * h, 0.0)
+    let y0: u64 = 0
+    while y0 < h {
+        let y1 = std.num.min<u64>(y0 + 16, h)
+        for x in 0..w { for y in y0..y1 { out[x * h + y] = px[y * w + x] } }
+        y0 = y1
+    }
+    out
+}
+
+/// Joins a low image and its three bands into the next resolution, at (x0, y0).
+priv fn join_bands(ll: Sub, hl: Sub, lh: Sub, hh: Sub, x0: u64, y0: u64, w: u64, h: u64, whole: bool) -> Sub {
+    // held on its side, so that both directions work on whole rows
+    let px: Vec<f32> = Vec.filled(w * h, 0.0)
+    for y in 0..h {
+        let v = y + y0
+        let low = v % 2 == 0
+        let sy = if low { v / 2 - up(y0, 2) } else { v / 2 - y0 / 2 }
+        for x in 0..w {
+            let u = x + x0
+            px[y * w + x] = if u % 2 == 0 {
+                let k = u / 2 - up(x0, 2)
+                if low { ll.px[sy * ll.w + k] } else { lh.px[sy * lh.w + k] }
+            } else {
+                let k = u / 2 - x0 / 2
+                if low { hl.px[sy * hl.w + k] } else { hh.px[sy * hh.w + k] }
+            }
+        }
+    }
+    if w > 0 && h > 0 {
+        let side = turn(px, w, h)
+        unwave(mut side, h, w, x0 % 2 == 1, whole)
+        px = turn(side, h, w)
+        unwave(mut px, w, h, y0 % 2 == 1, whole)
+    }
+    Sub { x0, y0, w, h, px }
+}
+
+priv fn half_up(v: u64, o: u64, nb: u64) -> u64 { if v > o { up(v - o, 1u64 << nb) } else { 0 } }
+
+struct Jpx {
+    x0: u64 = 0
+    y0: u64 = 0
+    x1: u64 = 0
+    y1: u64 = 0
+    tw: u64 = 0
+    th: u64 = 0
+    tx: u64 = 0
+    ty: u64 = 0
+    comps: Vec<Comp2> = []
+    main: Tile = Tile {}
+    tiles: Vec<Tile> = []
+    across: u64 = 0
+    /// Resolutions left out.
+    drop: u64 = 0
+}
+
+priv fn read_style(s: [u8], p: u64, body: u64, own: u64, mut c: Coding) {
+    // `body` is where the levels are; `own` the byte that says if there are precincts
+    c.levels = std.num.min<u64>(be(s, body, 1), 32)
+    c.bw = std.num.min<u64>((be(s, body + 1, 1) & 15) + 2, 10)
+    c.bh = std.num.min<u64>((be(s, body + 2, 1) & 15) + 2, 10)
+    c.flags = be(s, body + 3, 1)
+    c.whole = be(s, body + 4, 1) == 1
+    c.prec.clear()
+    for r in 0..c.levels + 1 { c.prec.push(if own & 1 == 1 { be(s, body + 5 + r, 1).to_u8() } else { 255 }) }
+}
+
+priv fn read_steps(s: [u8], at: u64, end: u64) -> Steps {
+    let k = be(s, at, 1)
+    let q = Steps { kind: k & 31, guard: k >> 5 }
+    let p = at + 1
+    while p < end {
+        if q.kind == 0 {
+            q.exp.push(be(s, p, 1) >> 3)
+            q.mant.push(0)
+            p += 1
+        } else {
+            let v = be(s, p, 2)
+            q.exp.push(v >> 11)
+            q.mant.push(v & 2047)
+            p += 2
+        }
+    }
+    q
+}
+
+priv fn copy_style(c: Coding) -> Coding { Coding { order: c.order, layers: c.layers, mix: c.mix, levels: c.levels, bw: c.bw, bh: c.bh, flags: c.flags, whole: c.whole, prec: c.prec.clone(), sop: c.sop, eph: c.eph } }
+priv fn copy_steps(q: Steps) -> Steps { Steps { kind: q.kind, guard: q.guard, exp: q.exp.clone(), mant: q.mant.clone(), roi: q.roi } }
+
+/// A marker of the main header or of a tile. `t` starts as a copy of the main one.
+priv fn marker(s: [u8], code: u64, p: u64, end: u64, n: u64, mut t: Tile) {
+    let wide: u64 = if n > 256 { 2 } else { 1 }
+    if code == 0x52 {
+        for i in 0..n {
+            t.cod[i].order = be(s, p + 1, 1)
+            t.cod[i].layers = std.num.max<u64>(be(s, p + 2, 2), 1)
+            t.cod[i].mix = be(s, p + 4, 1) == 1
+            t.cod[i].sop = be(s, p, 1) & 2 != 0
+            t.cod[i].eph = be(s, p, 1) & 4 != 0
+            read_style(s, p, p + 5, be(s, p, 1), mut t.cod[i])
+        }
+    } else if code == 0x53 {
+        let c = be(s, p, wide)
+        if c < n { read_style(s, p, p + wide + 1, be(s, p + wide, 1), mut t.cod[c]) }
+    } else if code == 0x5c {
+        for i in 0..n {
+            let roi = t.qcd[i].roi
+            t.qcd[i] = read_steps(s, p, end)
+            t.qcd[i].roi = roi
+        }
+    } else if code == 0x5d {
+        let c = be(s, p, wide)
+        if c < n {
+            let roi = t.qcd[c].roi
+            t.qcd[c] = read_steps(s, p + wide, end)
+            t.qcd[c].roi = roi
+        }
+    } else if code == 0x5e {
+        let c = be(s, p, wide)
+        if c < n { t.qcd[c].roi = be(s, p + wide + 1, 1) }
+    } else if code == 0x5f {
+        let q = p
+        while q + 5 + 2 * wide <= end {
+            t.orders.push(Order { r0: be(s, q, 1), c0: be(s, q + 1, wide), layers: be(s, q + 1 + wide, 2), r1: be(s, q + 3 + wide, 1), c1: be(s, q + 4 + wide, wide), kind: be(s, q + 4 + 2 * wide, 1) })
+            q += 5 + 2 * wide
+        }
+    } else if code == 0x61 && end > p + 1 { t.heads.push_bytes(s[p + 1..end]) }
+}
+
+/// Reads the headers and gathers the data of each tile.
+priv fn Jpx.open(mut j: Jpx, s: [u8]) -> bool {
+    let p: u64 = 2
+    while p + 4 <= s.len() {
+        if s[p] != 255 { return j.tiles.len() > 0 }
+        let code = be(s, p + 1, 1)
+        if code == 0xd9 { break }
+        let len = be(s, p + 2, 2)
+        let from = p + 4
+        let end = std.num.min<u64>(p + 2 + len, s.len())
+        if len < 2 || from > end { return j.tiles.len() > 0 }
+        if code == 0x51 {
+            j.x1 = be(s, from + 2, 4)
+            j.y1 = be(s, from + 6, 4)
+            j.x0 = be(s, from + 10, 4)
+            j.y0 = be(s, from + 14, 4)
+            j.tw = be(s, from + 18, 4)
+            j.th = be(s, from + 22, 4)
+            j.tx = be(s, from + 26, 4)
+            j.ty = be(s, from + 30, 4)
+            let n = be(s, from + 34, 2)
+            if n == 0 || n > 64 || j.x1 <= j.x0 || j.y1 <= j.y0 || j.tw == 0 || j.th == 0 || j.tx > j.x0 || j.ty > j.y0 || j.tx + j.tw <= j.x0 || j.ty + j.th <= j.y0 || j.comps.len() > 0 { return false }
+            if (j.x1 - j.x0) * (j.y1 - j.y0) > JP_MAX || from + 36 + 3 * n > s.len() { return false }
+            for i in 0..n {
+                let b = be(s, from + 36 + i * 3, 1)
+                let c = Comp2 { bits: (b & 127) + 1, sign: b > 127, dx: be(s, from + 37 + i * 3, 1), dy: be(s, from + 38 + i * 3, 1) }
+                if c.dx == 0 || c.dy == 0 || c.bits > 38 { return false }
+                j.comps.push(c)
+                j.main.cod.push(Coding {})
+                j.main.qcd.push(Steps {})
+            }
+            j.across = up(j.x1 - j.tx, j.tw)
+            let all = j.across * up(j.y1 - j.ty, j.th)
+            if all > 65535 { return false }
+            for _i in 0..all { j.tiles.push(Tile {}) }
+        } else if code == 0x90 {
+            let id = be(s, from, 2)
+            let size = be(s, from + 2, 4)
+            let stop = if size == 0 { s.len() } else { std.num.min<u64>(p + size, s.len()) }
+            if id >= j.tiles.len() { return j.tiles.len() > 0 && id > 0 }
+            if !j.tiles[id].set {
+                j.tiles[id].set = true
+                for c in j.main.cod { j.tiles[id].cod.push(copy_style(c)) }
+                for q in j.main.qcd { j.tiles[id].qcd.push(copy_steps(q)) }
+            }
+            let q = end
+            while q + 4 <= stop && be(s, q, 2) != 0xff93 {
+                let l = be(s, q + 2, 2)
+                let e = std.num.min<u64>(q + 2 + l, stop)
+                if l < 2 || s[q] != 255 { break }
+                marker(s, be(s, q + 1, 1), q + 4, e, j.comps.len(), mut j.tiles[id])
+                q = e
+            }
+            if q + 2 <= stop && be(s, q, 2) == 0xff93 { j.tiles[id].body.push_bytes(s[q + 2..stop]) }
+            if stop <= p { break }
+            p = stop
+            continue
+        } else if j.comps.len() > 0 { marker(s, code, from, end, j.comps.len(), mut j.main) }
+        p = end
+    }
+    j.tiles.len() > 0
+}
+
+/// Everything about one tile while it is decoded.
+struct Work { bands: Vec<Sub> = [], blocks: Vec<Block> = [], cells: Vec<Precinct> = [] }
+
+/// Lays out the bands, precincts and blocks of a component of a tile.
+priv fn Work.lay(mut k: Work, c: u64, st: Coding, q: Steps, bits: u64, dx: u64, dy: u64, x0: u64, y0: u64, x1: u64, y1: u64, drop: u64) -> bool {
+    let cx0 = up(x0, dx)
+    let cy0 = up(y0, dy)
+    let cx1 = up(x1, dx)
+    let cy1 = up(y1, dy)
+    for r in 0..st.levels + 1 {
+        let d = st.levels - r
+        let rx0 = up(cx0, 1u64 << d)
+        let ry0 = up(cy0, 1u64 << d)
+        let rx1 = up(cx1, 1u64 << d)
+        let ry1 = up(cy1, 1u64 << d)
+        let px = (st.prec[r] & 15).to_u64()
+        let py = (st.prec[r] >> 4).to_u64()
+        let nw = if rx1 > rx0 { up(rx1, 1u64 << px) - (rx0 >> px) } else { 0 }
+        let nh = if ry1 > ry0 { up(ry1, 1u64 << py) - (ry0 >> py) } else { 0 }
+        let first = k.bands.len()
+        let count: u64 = if r == 0 { 1 } else { 3 }
+        let nb = if r == 0 { d } else { d + 1 }
+        for b in 0..count {
+            let kind = if r == 0 { 0u64 } else { b + 1 }
+            let ox = if kind & 1 == 1 { 1u64 << (nb - 1) } else { 0 }
+            let oy = if kind & 2 == 2 { 1u64 << (nb - 1) } else { 0 }
+            let g = Sub { x0: half_up(cx0, ox, nb), y0: half_up(cy0, oy, nb) }
+            g.w = half_up(cx1, ox, nb) - g.x0
+            g.h = half_up(cy1, oy, nb) - g.y0
+            // what is left out still has to be walked, but needs no pixels
+            if r + drop <= st.levels { g.px = Vec.filled(g.w * g.h, 0.0) }
+            k.bands.push(g)
+        }
+        if nw * nh > 1000000 || k.cells.len() + nw * nh > 2000000 { return false }
+        let sub: u64 = if r == 0 { 0 } else { 1 }
+        if r > 0 && (px == 0 || py == 0) { return false }
+        let bw = std.num.min<u64>(st.bw, px - sub)
+        let bh = std.num.min<u64>(st.bh, py - sub)
+        for i in 0..nw * nh {
+            let gx = (rx0 >> px) + i % nw
+            let gy = (ry0 >> py) + i / nw
+            let pre = Precinct { c, r }
+            pre.x = if (gx << px) >= rx0 { ((gx << px) << d) * dx } else { x0 }
+            pre.y = if (gy << py) >= ry0 { ((gy << py) << d) * dy } else { y0 }
+            for b in 0..count {
+                let n = first + b
+                let g = k.bands[n]
+                let ax = std.num.max<u64>(gx << (px - sub), g.x0)
+                let ay = std.num.max<u64>(gy << (py - sub), g.y0)
+                let bx = std.num.min<u64>((gx + 1) << (px - sub), g.x0 + g.w)
+                let by = std.num.min<u64>((gy + 1) << (py - sub), g.y0 + g.h)
+                let cell = Cell { first: k.blocks.len() }
+                if ax < bx && ay < by {
+                    let u0 = ax >> bw
+                    let v0 = ay >> bh
+                    cell.w = up(bx, 1u64 << bw) - u0
+                    cell.h = up(by, 1u64 << bh) - v0
+                    if k.blocks.len() + cell.w * cell.h > 4000000 { return false }
+                    let e: u64 = 0
+                    let mant: u64 = 0
+                    if q.exp.len() > 0 {
+                        // derived steps have only the first one
+                        let at = if r == 0 { 0u64 } else { 3 * (r - 1) + b + 1 }
+                        if q.kind == 1 {
+                            e = q.exp[0] + if r == 0 { 0 } else { 0 }
+                            let less = if r == 0 { 0u64 } else { r - 1 }
+                            e = if e > less { e - less } else { 0 }
+                            mant = q.mant[0]
+                        } else if at < q.exp.len() {
+                            e = q.exp[at]
+                            mant = q.mant[at]
+                        }
+                    }
+                    let kind = if r == 0 { 0u64 } else { b + 1 }
+                    let gain: u64 = if kind == 0 { 0 } else if kind == 3 { 2 } else { 1 }
+                    let step: f32 = 1.0
+                    if !st.whole { step = std.f32.pow(2.0, (bits + gain).to_f32() - e.to_f32()) * (1.0 + mant.to_f32() / 2048.0) }
+                    for v in v0..v0 + cell.h { for u in u0..u0 + cell.w {
+                        let lx = std.num.max<u64>(u << bw, ax)
+                        let ly = std.num.max<u64>(v << bh, ay)
+                        k.blocks.push(Block {
+                            w: std.num.min<u64>((u + 1) << bw, bx) - lx
+                            h: std.num.min<u64>((v + 1) << bh, by) - ly
+                            band: n
+                            x: lx - g.x0
+                            y: ly - g.y0
+                            kind: if kind == 3 { 2 } else if kind == 1 { 1 } else { 0 }
+                            planes: q.guard + e + q.roi - if q.guard + e + q.roi > 0 { 1u64 } else { 0u64 }
+                            flags: st.flags
+                            roi: q.roi
+                            step
+                            whole: st.whole
+                        })
+                    } }
+                    cell.incl = Tree.new(cell.w, cell.h)
+                    cell.zero = Tree.new(cell.w, cell.h)
+                }
+                pre.cells.push(cell)
+            }
+            k.cells.push(pre)
+        }
+    }
+    true
+}
+
+/// Which passes end a codeword, given how many there are already.
+priv fn room(flags: u64, done: u64) -> u64 {
+    if flags & 4 != 0 { return 1 }
+    if flags & 1 != 0 {
+        if done < 10 { return 10 - done }
+        return if done % 3 == 1 { 2 } else if done % 3 == 2 { 1 } else { 1 }
+    }
+    1000
+}
+
+/// Reads a packet: `h` has the header, and the data is at `at` of `s`. False if it cannot be right.
+priv fn Work.packet(mut k: Work, id: u64, layer: u64, mut h: Head, apart: bool, s: [u8], mut at: u64, sop: bool, eph: bool) -> bool {
+    if at + 6 <= s.len() && s[at] == 255 && s[at + 1] == 0x91 && sop { at += 6 }
+    if !apart { h.at = at }
+    if h.at >= h.s.len() { return false }
+    h.n = 0
+    h.cur = 0
+    // block, bytes
+    let got: Vec<u64> = []
+    if h.bit() == 1 {
+        for c in 0..k.cells[id].cells.len() {
+            let w = k.cells[id].cells[c].w
+            for i in 0..w * k.cells[id].cells[c].h {
+                let n = k.cells[id].cells[c].first + i
+                let x = i % w
+                let y = i / w
+                if k.blocks[n].seen { if h.bit() == 0 { continue } } else {
+                    if !k.cells[id].cells[c].incl.below(mut h, x, y, layer.to_u32() + 1) { continue }
+                    let z: u32 = 1
+                    while !k.cells[id].cells[c].zero.below(mut h, x, y, z) {
+                        z += 1
+                        if z > 80 { return false }
+                    }
+                    k.blocks[n].zero = z.to_u64() - 1
+                    k.blocks[n].seen = true
+                }
+                let more: u64 = 1
+                if h.bit() == 1 {
+                    more = 2
+                    if h.bit() == 1 {
+                        more = 3 + h.bits(2)
+                        if more == 6 {
+                            more = 6 + h.bits(5)
+                            if more == 37 { more = 37 + h.bits(7) }
+                        }
+                    }
+                }
+                while h.bit() == 1 {
+                    k.blocks[n].lblock = k.blocks[n].lblock + 1
+                    if k.blocks[n].lblock > 32 { return false }
+                }
+                while more > 0 {
+                    let last = k.blocks[n].segs.len()
+                    if last == 0 || k.blocks[n].segs[last - 1].room == 0 {
+                        k.blocks[n].segs.push(Seg { room: room(k.blocks[n].flags, k.blocks[n].passes) })
+                        last += 1
+                    }
+                    let take = std.num.min<u64>(more, k.blocks[n].segs[last - 1].room)
+                    let lg: u64 = 0
+                    while (2u64 << lg) <= take { lg += 1 }
+                    let bytes = h.bits(k.blocks[n].lblock + lg)
+                    let g = k.blocks[n].segs[last - 1]
+                    k.blocks[n].segs[last - 1] = Seg { bytes: g.bytes + bytes, passes: g.passes + take, room: g.room - take }
+                    k.blocks[n].passes = k.blocks[n].passes + take
+                    more -= take
+                    got.push(n)
+                    got.push(bytes)
+                }
+                if h.at > h.s.len() + 4 { return false }
+            }
+        }
+    }
+    // a last byte of ones is followed by a stuffed one
+    if h.n == 0 && h.cur == 255 { h.at += 1 }
+    h.n = 0
+    h.cur = 0
+    if h.at + 2 <= h.s.len() && h.s[h.at] == 255 && h.s[h.at + 1] == 0x92 { h.at += 2 }
+    if !apart { at = h.at }
+    let i: u64 = 0
+    while i < got.len() {
+        let to = at + got[i + 1]
+        if to > s.len() {
+            if at < s.len() { k.blocks[got[i]].data.push_bytes(s[at..]) }
+            at = s.len()
+            return false
+        }
+        k.blocks[got[i]].data.push_bytes(s[at..to])
+        at = to
+        i += 2
+    }
+    true
+}
+
+priv fn Work.walk(mut k: Work, o: Order, t: Tile, mut h: Head, mut at: u64) -> bool {
+    let apart = t.heads.len() > 0
+    // the packets by order: four keys and the precinct
+    let list: Vec<(u64, u64, u64)> = []
+    for i in 0..k.cells.len() {
+        let c = k.cells[i].c
+        let r = k.cells[i].r
+        if c < o.c0 || c >= o.c1 || r < o.r0 || r >= o.r1 { continue }
+        let x = k.cells[i].x
+        let y = k.cells[i].y
+        let a: u64 = 0
+        let b: u64 = 0
+        match o.kind {
+            0 | 1 => { a = (r << 32) | c }
+            2 => { a = (r << 40) | y
+                b = (x << 20) | c }
+            3 => { a = (y << 24) | (x >> 8)
+                b = ((x & 255) << 32) | (c << 8) | r }
+            _ => { a = (c << 40) | y
+                b = (x << 20) | r }
+        }
+        list.push((a, b, i))
+    }
+    list.sort_by() { p, q => if p.0 != q.0 { p.0.cmp(q.0) } else if p.1 != q.1 { p.1.cmp(q.1) } else { p.2.cmp(q.2) } }
+    let top = std.num.min<u64>(o.layers, t.cod[0].layers)
+    if o.kind == 0 {
+        for l in 0..top { for e in list { if !k.once(e.2, l, t, mut h, apart, mut at) { return false } } }
+    } else if o.kind == 1 {
+        let from: u64 = 0
+        while from < list.len() {
+            let to = from
+            while to < list.len() && list[to].0 >> 32 == list[from].0 >> 32 { to += 1 }
+            for l in 0..top { for n in from..to { if !k.once(list[n].2, l, t, mut h, apart, mut at) { return false } } }
+            from = to
+        }
+    } else {
+        for e in list { for l in 0..top { if !k.once(e.2, l, t, mut h, apart, mut at) { return false } } }
+    }
+    true
+}
+
+@inline
+priv fn Work.once(mut k: Work, id: u64, layer: u64, t: Tile, mut h: Head, apart: bool, mut at: u64) -> bool {
+    if k.cells[id].layer != layer { return true }
+    k.cells[id].layer = layer + 1
+    k.packet(id, layer, mut h, apart, t.body, mut at, t.cod[0].sop, t.cod[0].eph)
+}
+
+/// Decodes a tile into the planes of the components.
+priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
+    if !j.tiles[id].set { return }
+    let t = std.mem.replace<Tile>(mut j.tiles[id], Tile {})
+    for o in j.main.orders { if t.orders.len() < j.main.orders.len() { t.orders.push(Order { r0: o.r0, c0: o.c0, layers: o.layers, r1: o.r1, c1: o.c1, kind: o.kind }) } }
+    let p = id % j.across
+    let q = id / j.across
+    let x0 = std.num.max<u64>(j.tx + p * j.tw, j.x0)
+    let y0 = std.num.max<u64>(j.ty + q * j.th, j.y0)
+    let x1 = std.num.min<u64>(j.tx + (p + 1) * j.tw, j.x1)
+    let y1 = std.num.min<u64>(j.ty + (q + 1) * j.th, j.y1)
+    let k = Work {}
+    let starts: Vec<u64> = []
+    for c in 0..j.comps.len() {
+        starts.push(k.bands.len())
+        if !k.lay(c, t.cod[c], t.qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop) { return }
+    }
+    t.orders.push(Order { layers: 65535, r1: 33, c1: 65535, kind: t.cod[0].order })
+    let at: u64 = 0
+    let h = Head { s: if t.heads.len() > 0 { t.heads } else { t.body } }
+    for o in t.orders { if !k.walk(o, t, mut h, mut at) { break } }
+    let keep: Vec<u64> = []
+    for b in k.bands { keep.push(b.px.len()) }
+    std.tasks.par_for_chunks_mut(mut k.blocks, 8) { i, mut part =>
+        for n in 0..part.len() { if keep[part[n].band] > 0 { part[n].decode(zc) } }
+    }
+    for n in 0..k.blocks.len() {
+        let g = k.blocks[n].band
+        if keep[g] == 0 { continue }
+        let w = k.blocks[n].w
+        let x = k.blocks[n].x
+        for y in 0..k.blocks[n].h {
+            let to = (k.blocks[n].y + y) * k.bands[g].w + x
+            for i in 0..w { k.bands[g].px[to + i] = k.blocks[n].out[y * w + i] }
+        }
+    }
+    k.blocks.clear()
+    let made: Vec<Sub> = []
+    for c in 0..j.comps.len() {
+        let st = t.cod[c]
+        let first = starts[c]
+        let cur = std.mem.replace<Sub>(mut k.bands[first], Sub {})
+        for r in 1..st.levels + 1 {
+            if r + j.drop > st.levels { break }
+            let d = st.levels - r
+            let a = up(up(x0, j.comps[c].dx), 1u64 << d)
+            let b = up(up(y0, j.comps[c].dy), 1u64 << d)
+            let w = up(up(x1, j.comps[c].dx), 1u64 << d) - a
+            let hh = up(up(y1, j.comps[c].dy), 1u64 << d) - b
+            let n = first + 3 * r - 2
+            cur = join_bands(cur, k.bands[n], k.bands[n + 1], k.bands[n + 2], a, b, w, hh, st.whole)
+        }
+        made.push(cur)
+    }
+    if t.cod[0].mix && made.len() >= 3 && made[0].px.len() == made[1].px.len() && made[0].px.len() == made[2].px.len() {
+        for i in 0..made[0].px.len() {
+            let y = made[0].px[i]
+            let u = made[1].px[i]
+            let v = made[2].px[i]
+            if t.cod[0].whole {
+                let g = y - std.f32.floor((u + v) * 0.25)
+                made[0].px[i] = v + g
+                made[1].px[i] = g
+                made[2].px[i] = u + g
+            } else {
+                made[0].px[i] = y + 1.402 * v
+                made[1].px[i] = y - 0.344136 * u - 0.714136 * v
+                made[2].px[i] = y + 1.772 * u
+            }
+        }
+    }
+    for c in 0..made.len() {
+        // resolutions left out: every component gives up the same number
+        let m = made[c]
+        for y in 0..m.h {
+            let ty = m.y0 + y
+            if ty < j.comps[c].y0 || ty - j.comps[c].y0 >= j.comps[c].h { continue }
+            let to = (ty - j.comps[c].y0) * j.comps[c].w + m.x0 - j.comps[c].x0
+            for x in 0..m.w { if m.x0 - j.comps[c].x0 + x < j.comps[c].w { j.comps[c].px[to + x] = m.px[y * m.w + x] } }
+        }
+    }
+}
+
+/// Samples of 8 bits. `want` is how many pixels the longer side needs, or 0 for all of them.
+pub fn jpx(data: [u8], want: u64) -> Coded needs { std.tasks.Tasks } {
+    let out = Coded {}
+    // the boxes around the codestream
+    let from: u64 = 0
+    let to = data.len()
+    let space: u64 = 0
+    let pal: (u64, u64) = (0, 0)
+    let cmap: (u64, u64) = (0, 0)
+    let cdef: (u64, u64) = (0, 0)
+    if be(data, 0, 2) != 0xff4f {
+        let p: u64 = 0
+        let ends: u64 = data.len()
+        from = data.len()
+        while p + 8 <= data.len() {
+            let len = be(data, p, 4)
+            let kind = be(data, p + 4, 4)
+            let body = p + 8
+            if len == 1 {
+                len = be(data, p + 12, 4)
+                body = p + 16
+            }
+            let end = if len == 0 || p + len > data.len() { data.len() } else { p + len }
+            if kind == 0x6a703268 {
+                // jp2h: look inside
+                p = body
+                continue
+            }
+            if kind == 0x636f6c72 && space == 0 && be(data, body, 1) == 1 { space = be(data, body + 3, 4) }
+            if kind == 0x70636c72 { pal = (body, end) }
+            if kind == 0x636d6170 { cmap = (body, end) }
+            if kind == 0x63646566 { cdef = (body, end) }
+            if kind == 0x6a703263 {
+                from = body
+                break
+            }
+            if len < 8 && len != 0 { break }
+            p = end
+        }
+        if from >= data.len() {
+            // broken boxes: look for the codestream itself
+            let mark: [u8; 4] = [0xff, 0x4f, 0xff, 0x51]
+            from = std.bytes.find(data, 0, data.len(), mark)
+            if from >= data.len() { return out }
+        }
+    }
+    let j = Jpx {}
+    if !j.open(data[from..to]) { return out }
+    // leave out the resolutions that nobody will see
+    let least: u64 = 32
+    for t in j.tiles { if t.set { for c in t.cod { if c.levels < least { least = c.levels } } } }
+    let big = std.num.max<u64>(j.x1 - j.x0, j.y1 - j.y0)
+    if want > 0 { while j.drop < least && (big >> (j.drop + 1)) >= want { j.drop += 1 } }
+    let total: u64 = 0
+    let cut = 1u64 << j.drop
+    for c in 0..j.comps.len() {
+        let k = j.comps[c]
+        let ax = up(up(j.x0, k.dx), cut)
+        let ay = up(up(j.y0, k.dy), cut)
+        let w = up(up(j.x1, k.dx), cut) - ax
+        let h = up(up(j.y1, k.dy), cut) - ay
+        total += w * h
+        if total > JP_MAX { return out }
+        j.comps[c] = Comp2 { bits: k.bits, sign: k.sign, dx: k.dx, dy: k.dy, x0: ax, y0: ay, w, h, px: Vec.filled(w * h, 0.0) }
+    }
+    let zc: [u8] = NEAR
+    for i in 0..j.tiles.len() { j.tile(i, zc) }
+    let n = j.comps.len()
+    let w = up(j.x1 - j.x0, cut)
+    let h = up(j.y1 - j.y0, cut)
+    // each component at full size, in 8 bits
+    let planes: Vec<Vec<u8>> = []
+    for c in 0..n {
+        let k = j.comps[c]
+        let p: Vec<u8> = Vec.filled(w * h, 0)
+        let top = ((1u64 << k.bits) - 1).to_f32()
+        let shift: f32 = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
+        let by: f32 = if pal.1 > 0 { 1.0 } else { 255.0 / top }
+        if k.w > 0 && k.h > 0 {
+            for y in 0..h {
+                let sy = std.num.min<u64>(y / k.dy, k.h - 1) * k.w
+                for x in 0..w {
+                    let v = (k.px[sy + std.num.min<u64>(x / k.dx, k.w - 1)] + shift) * by + 0.5
+                    p[y * w + x] = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.to_u8() }
+                }
+            }
+        }
+        planes.push(p)
+        j.comps[c].px.clear()
+    }
+    if pal.1 > 0 {
+        let size = be(data, pal.0, 2)
+        let cols = be(data, pal.0 + 2, 1)
+        let real: Vec<Vec<u8>> = []
+        let count = if cmap.1 > cmap.0 { (cmap.1 - cmap.0) / 4 } else { cols }
+        for c in 0..std.num.min<u64>(count, 16) {
+            let source = if cmap.1 > 0 { be(data, cmap.0 + c * 4, 2) } else { 0 }
+            let col = if cmap.1 > 0 { be(data, cmap.0 + c * 4 + 3, 1) } else { c }
+            let mapped = cmap.1 == 0 || be(data, cmap.0 + c * 4 + 2, 1) == 1
+            if source >= n || size == 0 { return out }
+            let wide = up((be(data, pal.0 + 3 + col, 1) & 127) + 1, 8)
+            let row: u64 = 0
+            let skip: u64 = 0
+            for i in 0..cols {
+                let b = up((be(data, pal.0 + 3 + i, 1) & 127) + 1, 8)
+                row += b
+                if i < col { skip += b }
+            }
+            let bits = (be(data, pal.0 + 3 + col, 1) & 127) + 1
+            let p = planes[source].clone()
+            if mapped { for i in 0..p.len() {
+                let v = be(data, pal.0 + 3 + cols + std.num.min<u64>(p[i].to_u64(), size - 1) * row + skip, wide)
+                p[i] = std.num.min<u64>(if bits > 8 { v >> (bits - 8) } else { v * 255 / ((1u64 << bits) - 1) }, 255).to_u8()
+            } }
+            real.push(p)
+        }
+        planes = real
+        n = planes.len()
+    }
+    // which channel is opacity
+    let alpha = n
+    if cdef.1 > cdef.0 + 2 {
+        for i in 0..std.num.min<u64>(be(data, cdef.0, 2), 64) {
+            let ch = be(data, cdef.0 + 2 + i * 6, 2)
+            let kind = be(data, cdef.0 + 4 + i * 6, 2)
+            if (kind == 1 || kind == 2) && ch < n { alpha = ch }
+        }
+    }
+    if alpha == n && (n == 2 || (n == 4 && (space == 16 || space == 18))) { alpha = n - 1 }
+    if alpha < n && n > 1 {
+        out.alpha = planes.try_remove(alpha) ?? []
+        n -= 1
+    }
+    if n == 2 { n = 1 }
+    if n > 4 { n = 4 }
+    out.w = w
+    out.h = h
+    out.n = n
+    out.data = Vec.filled(w * h * n, 0)
+    for c in 0..n { for i in 0..w * h { out.data[i * n + c] = planes[c][i] } }
+    if space == 18 && n == 3 {
+        for i in 0..w * h {
+            let y = out.data[i * 3].to_f32()
+            let u = out.data[i * 3 + 1].to_f32() - 128.0
+            let v = out.data[i * 3 + 2].to_f32() - 128.0
+            out.data[i * 3] = near8(y + 1.402 * v)
+            out.data[i * 3 + 1] = near8(y - 0.344136 * u - 0.714136 * v)
+            out.data[i * 3 + 2] = near8(y + 1.772 * u)
+        }
+    }
+    out
+}

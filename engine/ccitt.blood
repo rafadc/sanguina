@@ -47,7 +47,8 @@ priv fn Fax.peek(f: Fax, n: u64) -> u32 {
 priv fn Fax.run(mut f: Fax, black: bool) -> Option<u32> {
     let total: u32 = 0
     while true {
-        let e = (if black { f.black } else { f.white })[f.peek(13).to_u64()].to_u32()
+        let i = f.peek(13).to_u64()
+        let e = (if black { f.black[i] } else { f.white[i] }).to_u32()
         if e == 0 { return .None }
         f.at += (e >> 12).to_u64()
         total += e & 4095

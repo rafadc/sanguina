@@ -525,14 +525,14 @@ fn Gen.next_line(mut g: Gen, x: f64, y: f64) {
     g.tm = g.tlm
 }
 
-fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) {
+fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
     let a = g.s.edges.len()
     let b = Bounds {}
     g.text(mut d, s, mut b)
     g.flush_text(mut d, a, b)
 }
 
-fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) {
+fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tasks } {
     let a = g.s.edges.len()
     let b = Bounds {}
     let vert = g.g.font > 0 && g.fonts.list[(g.g.font - 1).to_u64()].cmap.vertical
@@ -547,11 +547,11 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) {
 }
 
 /// The glyphs gathered since `a` become one element.
-fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) {
+fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
     if g.s.edges.len() > a && g.g.tr & 3 == 0 { g.fill_edges(mut d, a, b, false, false) }
 }
 
-fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) {
+fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
     if g.g.font == 0 { return }
     let id = (g.g.font - 1).to_u64()
     let q = std.mem.take(mut g.fonts.list[id])
@@ -624,7 +624,7 @@ fn Gen.own_width(g: Gen, mut q: Font, gid: u32) -> f64 {
     q.wides[k]
 }
 
-fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) {
+fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
     let k = q.path_of(gid)
     if q.paths[k].verbs.len() == 0 { return }
     let m = place.then(g.g.m)
@@ -668,7 +668,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
     }
 }
 
-fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) {
+fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.tasks.Tasks } {
     let p = q.procs[code.to_u64()]
     if p.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(p.b) { return }
     let save = g.g

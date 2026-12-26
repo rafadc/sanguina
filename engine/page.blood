@@ -95,7 +95,7 @@ fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> {
     out
 }
 
-fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) {
+fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     if a.k != DICT { return }
     let flags = d.get(a, "F").int()
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }

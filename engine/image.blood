@@ -203,7 +203,7 @@ priv fn Place.cell(p: Place, x: u64, y: u64) -> u64 {
 }
 
 /// Loads the samples of a picture. JPEG, JPEG 2000, JBIG2 and CCITT come whole; Flate comes in rows.
-fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool {
+fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
     let w = d.get2(o, "Width", "W").int()
     let h = d.get2(o, "Height", "H").int()
     if w < 0 || h < 0 || w > MAX_SIDE || h > MAX_SIDE { return false }
@@ -256,7 +256,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         rows.data = j.data
     } else if got.rest == F_JPX {
-        let j = jpx(got.data)
+        let j = jpx(got.data, want)
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
@@ -439,7 +439,7 @@ fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
 priv fn byte_of(v: f32) -> u32 { if v >= 255.0 { 255 } else if v > 0.0 { (v + 0.5).to_u32() } else { 0 } }
 
 /// Loads a picture and leaves it as a paint. `m` maps the unit square to the device. A stencil takes `tint` or `under`.
-pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> {
+pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
     let rows = Rows {}
@@ -495,7 +495,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
 }
 
 /// The mask of a picture on the same grid as the picture.
-fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, hard: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> {
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, hard: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> needs { std.tasks.Tasks } {
     let pic = Pic {}
     let rows = Rows {}
     if !d.samples(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }

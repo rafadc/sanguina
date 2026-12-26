@@ -1,3 +1,0 @@
-namespace sg
-
-pub fn jpx(s: [u8]) -> Coded { Coded {} }
