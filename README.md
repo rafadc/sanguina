@@ -85,25 +85,28 @@ Poppler 26.12.0 and PDFKit.
 | Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 |
 | Stability, hostile files | 142 / 142 | 142 / 142 | 142 / 142 |
 | Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
-| Real pages, pdf.js | 790 / 792 | the same | the same |
+| Real pages, pdf.js | 791 / 792 | the same | the same |
 | Real pages, internet | 2433 / 2433 | the same | the same |
-| Fidelity | 0.937 | 0.936 | 0.938 |
-| Interactivity | 0.926 | 0.926 | 0.925 |
-| **Overall, as the arena computes it** | **0.972** | **0.972** | **0.972** |
+| Fidelity | 0.968 | 0.960 | 0.961 |
+| Interactivity | 0.927 | 0.927 | 0.927 |
+| **Overall, as the arena computes it** | **0.979** | **0.977** | **0.977** |
+| The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 |
 | The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 |
 
-The first seed is the published one. The other two were drawn at random for this measurement, and this is the first time
-that they were run. Both engines were measured the same day, one after the other. The first run of the new one showed that
-it went down a huge tree of pages twice for each page (0.2 s in infinito); that was fixed and every suite was run again.
+The first seed is the published one. The other two were drawn at random to measure v0.1.1, and nothing was adjusted to
+them. All the engines were measured the same day, one after the other.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
-Before, they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No page that
-was accepted before is refused now. The arena's published lists have other totals: they come from other versions of PDFKit
-and Poppler, and cannot be used without the drawings of its judges, which are not published.
+Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No
+page that was accepted before is refused now. The arena's published lists have other totals: they come from other versions
+of PDFKit and Poppler, and cannot be used without the drawings of its judges, which are not published.
 
-The two that fail, `bug1050040` and `issue10542_reduced`, are one line of text each, which reads well. They ask for Times New
-Roman, with a broken copy, and for Helvetica, without one. The engine draws them with its own free fonts, as MuPDF does (its
-page is the same as ours in the first), and three judges show others of a slightly different shape.
+The one that fails, `bug1050040`, is a line of text that reads well. It asks for Times New Roman with a broken copy; the
+engine draws it with its own free font, as MuPDF does (its page is the same as ours), and three judges show another of a
+slightly different shape.
+
+Fidelity costs some time in the monsters: about 1.2 s more in cebolla, 0.2 s in ovillo, 0.9 s in the enlarged page of
+babel and 0.1 s in abismo. Ordinary pages take the same.
 
 What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
 partial.
