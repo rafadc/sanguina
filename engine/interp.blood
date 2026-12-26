@@ -655,11 +655,11 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     g.path.clear()
 }
 
-/// The current pen. Lines thinner than a pixel are drawn a pixel wide.
+/// The current pen. A width of 0 asks for the thinnest line of the device; the others get the ink they have.
 fn Gen.pen(g: Gen) -> Pen {
     let p = g.g.pen
     let k = g.g.m.scale()
-    if k > 0.0 && p.width * k < 1.0 { p.width = 1.0 / k }
+    if k > 0.0 && p.width == 0.0 { p.width = 1.0 / k }
     p
 }
 
