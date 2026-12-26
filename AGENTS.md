@@ -20,6 +20,7 @@ Needs clang 16 or newer.
   folder. In the same package or workspace, `blood build sanguina.main` would have to download `ui` first.
 - `obj` lexer and values; `doc` cross-references, repair, object cache; `crypt`, `flate` and the image
   codecs (`jpeg`, `jpx`, `jbig2`, `ccitt`, `mq`); `page` page tree and `Doc.draw`.
+- `pieces` cuts a huge content and runs the pieces in many threads; `wide` inflates a long stream in many threads.
 - `interp` runs a content stream (one thread) and writes a `Scene`: flat lists of edges, clips, paints
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),

@@ -1,0 +1,328 @@
+/// A long deflate stream inflated by many threads. Each one begins somewhere in the middle, at the first thing that looks
+/// like a block, without knowing the 32 KB before it: what it copies from there are marks, numbers of a byte of that
+/// window. When all have ended the windows are known, one after another, and the marks are changed by their bytes. Each
+/// one has to end in the very bit where the next began; if not, or if there is anything odd, one thread does it all.
+namespace sg
+
+/// Bytes from which it is worth it, bytes for each thread to begin with, and how many of those are in memory at once.
+const WIDE: u64 = 2000000
+const STRAND: u64 = 262144
+const STRANDS: u64 = 64
+/// What a strand may hold, and how many false blocks it may meet.
+const MAX_STRAND: u64 = 4000000
+const MAX_FALSE: u64 = 200
+const WINDOW: u64 = 32768
+
+struct Strand {
+    /// In bits: where it began and where it ended.
+    from: u64 = 0
+    to: u64 = 0
+    /// The marks of the window and what comes out: a byte, or 32768 plus the place in the window.
+    sym: Vec<u16> = []
+    n: u64 = 0
+    done: bool = false
+    ok: bool = false
+}
+
+/// The first bit from `at` on, before `end`, where a block with its own codes may begin.
+@overflow(wrap)
+priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
+    let p = at
+    while p < end && p / 8 + 24 < src.len() {
+        let v = std.bytes.load_u64_le(src, p / 8) >> (p & 7)
+        // not the last one, with its own codes, and counts that exist
+        if v & 7 != 4 || (v >> 3) & 31 > 29 || (v >> 8) & 31 > 29 { p += 1
+            continue }
+        // the first code has to be complete
+        let k = (v >> 13) & 15
+        let q = p + 17
+        let w = std.bytes.load_u64_le(src, q / 8) >> (q & 7)
+        let sum: u64 = 0
+        for i in 0..k + 4 {
+            // 57 bits are always there
+            let l = (w >> (i * 3)) & 7
+            if l > 0 { sum += 128 >> l }
+        }
+        if sum == 128 { return p }
+        p += 1
+    }
+    end
+}
+
+/// Goes on from the bit `t.to` to the first end of a block from `stop` on, or to the end of the stream.
+priv fn Strand.run(mut t: Strand, src: [u8], stop: u64) {
+    let z = Inflate { src, at: t.to / 8 }
+    t.ok = false
+    if !z.need(t.to & 7) { return }
+    let _d = z.take(t.to & 7)
+    while true {
+        if z.mode == 0 {
+            t.to = z.at * 8 - z.nbits
+            if t.to >= stop && !z.last { break }
+            z.block()
+            if z.done { break }
+            continue
+        }
+        if t.n + 65536 + SLACK > t.sym.len() {
+            if t.n > MAX_STRAND { return }
+            let more: Vec<u16> = Vec.filled(t.sym.len(), 0)
+            t.sym.append_copy(more)
+        }
+        if z.mode == 1 {
+            while z.stored > 0 {
+                if !z.need(8) { return }
+                t.sym[t.n] = z.take(8).to_u16()
+                t.n += 1
+                z.stored -= 1
+            }
+            z.mode = 0
+            continue
+        }
+        let r = Regs { n: t.n, at: z.at, bits: z.bits, nbits: z.nbits, state: 2 }
+        let room = t.sym.len() - SLACK
+        marked(src, z.lit.view_of(), z.dist.view_of(), mut t.sym.slice_mut(0, room + SLACK), mut r, room)
+        t.n = r.n
+        z.at = r.at
+        z.bits = r.bits
+        z.nbits = r.nbits
+        if r.state == 3 { return }
+        if r.state == 0 { z.mode = 0 }
+    }
+    t.done = z.done
+    t.ok = !z.bad
+}
+
+/// Looks for its beginning and goes on until `stop`.
+priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool) {
+    if t.sym.len() == 0 {
+        t.sym = Vec.filled(WINDOW + STRAND * 6, 0)
+        for i in 0..WINDOW { t.sym[i] = (WINDOW + i).to_u16() }
+    }
+    let p = at
+    for _i in 0..MAX_FALSE {
+        t.n = WINDOW
+        t.ok = false
+        t.done = false
+        if !sure { p = next_block(src, p, stop) }
+        if p >= stop { return }
+        t.from = p
+        t.to = p
+        t.run(src, stop)
+        if t.ok || sure { return }
+        p += 1
+    }
+}
+
+/// As `huffman`, for marks.
+@overflow(wrap)
+priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, stop: u64) {
+    let n = z.n
+    let at = z.at
+    let bits = z.bits
+    let nb = z.nbits
+    let safe = if src.len() >= 8 { src.len() - 8 } else { 0 }
+    let lmask: u64 = (1u64 << LIT_BITS) - 1
+    let dmask: u64 = (1u64 << DIST_BITS) - 1
+    let state: u8 = 2
+    while n < stop {
+        if at < safe {
+            bits |= std.bytes.load_u64_le(src, at) << nb
+            at += (63 - nb) >> 3
+            nb |= 56
+        } else {
+            while nb <= 56 && at < src.len() {
+                bits |= src[at].to_u64() << nb
+                at += 1
+                nb += 8
+            }
+        }
+        let e = lit[bits & lmask]
+        if e & 0xe000 == 0 && nb >= 15 {
+            bits >>= (e & 255).to_u64()
+            nb -= (e & 255).to_u64()
+            out[n] = (e >> 16).to_u16()
+            n += 1
+            e = lit[bits & lmask]
+            if e & 0xe000 == 0 && nb >= 15 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                out[n] = (e >> 16).to_u16()
+                n += 1
+                e = lit[bits & lmask]
+            }
+            if nb < 48 { continue }
+        }
+        let kind = (e >> 13) & 7
+        if kind == K_SUB {
+            e = lit[(e >> 16).to_u64() + ((bits >> LIT_BITS.to_u64()) & 15)]
+            kind = (e >> 13) & 7
+        }
+        let l = (e & 255).to_u64()
+        if l > nb || kind == K_BAD { state = 3
+            break }
+        bits >>= l
+        nb -= l
+        if kind == K_LIT {
+            out[n] = (e >> 16).to_u16()
+            n += 1
+            continue
+        }
+        if kind == K_END { state = 0
+            break }
+        let x = ((e >> 8) & 31).to_u64()
+        let len = (e >> 16).to_u64() + (bits & ((1u64 << x) - 1))
+        if x > nb { state = 3
+            break }
+        bits >>= x
+        nb -= x
+        let d = dist[bits & dmask]
+        if (d >> 13) & 7 == K_SUB { d = dist[(d >> 16).to_u64() + ((bits >> DIST_BITS.to_u64()) & 63)] }
+        if (d >> 13) & 7 != K_BASE { state = 3
+            break }
+        let dl = (d & 255).to_u64()
+        let dx = ((d >> 8) & 31).to_u64()
+        if dl + dx > nb { state = 3
+            break }
+        bits >>= dl
+        let back = (d >> 16).to_u64() + (bits & ((1u64 << dx) - 1))
+        bits >>= dx
+        nb -= dl + dx
+        if back > n { state = 3
+            break }
+        if back >= 16 {
+            let k: u64 = 0
+            while k < len {
+                std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(out, n - back + k), mut out, n + k)
+                k += 16
+            }
+        } else { for k in 0..len { out[n + k] = out[n - back + k] } }
+        n += len
+    }
+    bits &= if nb >= 64 { std.u64.MAX } else { (1u64 << nb) - 1 }
+    z.n = n
+    z.at = at
+    z.bits = bits
+    z.nbits = nb
+    z.state = state
+}
+
+/// What each symbol is, once the window is known.
+priv fn meaning(window: [u8], mut t: Vec<u8>) {
+    if t.len() == 0 { for i in 0..65536 { t.push(i.to_u8()) } }
+    t.copy_from_slice(WINDOW, window, 0, WINDOW)
+}
+
+/// Adds to `out` a whole zlib stream, up to `limit` bytes. False, and `out` as it was, if it has to be done by one thread.
+fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    let threads = std.tasks.Tasks.width()
+    if src.len() < WIDE || threads < 3 { return false }
+    let start = out.len()
+    let head = Inflate.zlib(src)
+    let at = head.at * 8
+    let end = src.len() * 8
+    // `out` is longer than what is in it, which is `n`
+    let n = start
+    let window: Vec<u8> = Vec.filled(WINDOW, 0)
+    let strands: Vec<Strand> = []
+    let tables: Vec<Vec<u8>> = []
+    for _i in 0..STRANDS {
+        strands.push(Strand {})
+        tables.push([])
+    }
+    let done = false
+    while !done {
+        let first = at / 8 / STRAND
+        let count = std.num.min<u64>(STRANDS, (src.len() - 1) / STRAND + 1 - first)
+        std.tasks.par_for_chunks_mut(mut strands, 1) { i, mut t =>
+            t[0].ok = false
+            if i < count { t[0].begin(src, if i == 0 { at } else { (first + i) * STRAND * 8 }, std.num.min<u64>((first + i + 1) * STRAND * 8, end), i == 0) }
+        }
+        // those that go on from one another: where each one goes in the output
+        let used: Vec<u64> = []
+        let place: Vec<u64> = []
+        let sum: u64 = 0
+        let last: u64 = 0
+        if !strands[0].ok { out.truncate(start)
+            return false }
+        for i in 0..count {
+            if i > 0 {
+                if !strands[i].ok { continue }
+                // some block that does not look like one in between
+                if strands[last].to < strands[i].from && !strands[last].done { strands[last].run(src, strands[i].from) }
+                if !strands[last].ok || strands[last].to != strands[i].from || strands[last].done { out.truncate(start)
+                    return false }
+                sum += strands[last].n - WINDOW
+            }
+            used.push(i)
+            place.push(sum)
+            last = i
+        }
+        sum += strands[last].n - WINDOW
+        done = strands[last].done
+        if strands[last].to >= end && !done || n - start + sum > limit { out.truncate(start)
+            return false }
+        for k in 0..used.len() {
+            let t = used[k]
+            meaning(window, mut tables[t])
+            let m = strands[t].n
+            // nothing can come from before the beginning
+            if n == start && k == 0 { for j in WINDOW..m { if strands[t].sym[j] >= 32768 { out.truncate(start)
+                return false } } }
+            if m - WINDOW < WINDOW && !(done && k + 1 == used.len()) { out.truncate(start)
+                return false }
+            for j in 0..std.num.min<u64>(WINDOW, m - WINDOW) { window[j] = tables[t][strands[t].sym[std.num.max<u64>(m - WINDOW, WINDOW) + j].to_u64()] }
+        }
+        if out.len() < n + sum {
+            // about what the rest will take, if it is like this
+            let gone = std.num.max<u64>(strands[last].to / 8, 1)
+            let guess = std.num.max<u64>(n + sum, std.f64.min((n + sum).to_f64() / gone.to_f64() * src.len().to_f64() * 1.05, (start + limit).to_f64()).to_u64())
+            let bigger = Vec.zeroed_u8(guess)
+            bigger.copy_from_slice(0, out, 0, n)
+            out = bigger
+        }
+        std.tasks.par_for_chunks_mut(mut out.slice_mut(n, n + sum), 1u64 << 20) { i, mut part =>
+            let from = i << 20
+            let k: u64 = 0
+            while k + 1 < used.len() && place[k + 1] <= from { k += 1 }
+            let j: u64 = 0
+            while j < part.len() {
+                let t = used[k]
+                let a = WINDOW + from + j - place[k]
+                let m = std.num.min<u64>(part.len() - j, strands[t].n - a)
+                translate(strands[t].sym.view_of()[a..a + m], tables[t], mut part[j..j + m])
+                j += m
+                k += 1
+            }
+        }
+        n += sum
+        at = strands[last].to
+    }
+    out.truncate(n)
+    true
+}
+
+@inline(never)
+priv fn translate(sym: [u16], table: [u8], mut out: [u8]) { for i in 0..std.num.min<u64>(sym.len(), out.len()) { out[i] = table[sym[i].to_u64()] } }
+
+test "a stream inflated by many threads is the same" {
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    // letters, copies from everywhere in the window, long runs and noise that is stored as it is
+    for i in 0..7000000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        let part = i / 300000 % 8
+        plain.push(if part == 5 { (v >> 23).to_u8() } else if part == 6 { 7 } else if i > 40000 && i / 90 % 2 == 0 { plain[i - 1 - i / 90 * 7919 % 32768] } else { (v >> 27).to_u8() + 65 })
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()]
+    assert src.len() > WIDE
+    provide { std.tasks.PoolTasks } {
+        let out: Vec<u8> = [1, 2, 3]
+        let did = inflate_wide(src, 1000000000, mut out)
+        assert did || std.tasks.Tasks.width() < 3
+        if did { assert out[3..out.len()].eq(plain) }
+        // cut short, or with not enough room: the other way
+        out = [1]
+        assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
+    }
+}

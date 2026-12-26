@@ -15,6 +15,10 @@ pub struct Doc {
     pub installed: [u8]
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
     pub batch: u64 = 4000000
+    /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.
+    piece: u64 = 1000000
+    /// Whether the last page was.
+    cut: bool = false
     pub st: Store = Store {}
     pub xref: Vec<Xref> = []
     pub cache: Vec<Obj> = []

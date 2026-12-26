@@ -1,0 +1,801 @@
+/// Huge contents in pieces, many at once. Three steps: each piece is read quickly to know what it leaves behind for the
+/// next ones; the main thread runs only that, to know how each piece begins; and then many threads run the pieces and
+/// their lists are put together in order. The result is the list that a single thread would have made. Pieces with
+/// pictures, forms, patterns or soft masks are run by the main thread when their turn comes, and a content that cannot be
+/// cut safely is not cut.
+namespace sg
+
+/// Pieces in memory at once.
+const AT_ONCE: u64 = 64
+/// What a piece may leave behind, states saved at a cut, and how many cuts in a bad place are taken back.
+const MAX_LEFT: u64 = 1000
+const MAX_STACK: u64 = 64
+const MAX_MOVES: u64 = 16
+/// Each thread has a copy of the objects of the document, and of the fonts of the system.
+const MAX_COPY: u64 = 1000000
+const MAX_SHELF: u64 = 64000000
+
+/// An operator that leaves something behind and its operands, by their place in the content.
+@derive(Copy)
+struct Left { kind: u32, from: u64, to: u64 }
+
+/// Kinds of what is left: only the last one of each kind counts. Those of one operator only have its code instead.
+const L_SAVE: u32 = 0
+/// All of them count, and for the others too: nothing before it is forgotten.
+const L_WALL: u32 = 1
+/// All of them count.
+const L_EACH: u32 = 2
+const L_FILL: u32 = 3
+const L_FILL_IN: u32 = 4
+const L_STROKE: u32 = 5
+const L_STROKE_IN: u32 = 6
+
+/// What is done with a path that is open where the content was cut.
+const J_BAD: u8 = 0
+const J_NONE: u8 = 1
+const J_FILL: u8 = 2
+const J_EO: u8 = 3
+const J_STROKE: u8 = 4
+/// The path goes on to the end of the piece.
+const J_ON: u8 = 5
+
+@derive(Copy)
+struct Reach {
+    from: u64 = 0
+    to: u64 = 0
+    /// It ended just where the next one begins.
+    meets: bool = false
+    /// It has something that cannot be run apart.
+    never: bool = false
+    /// Only the main thread can run it.
+    odd: bool = false
+    /// The first operator of text does not begin a text.
+    text_in: bool = false
+    /// It begins with a piece of path: whether with a new line, where its operands end, and what paints it, up to where.
+    fresh: bool = false
+    head: u8 = J_BAD
+    head_at: u64 = 0
+    head_to: u64 = 0
+    /// The path open at the end: where it begins, and its last line. It is `whole` if there is nothing else in between.
+    tail: bool = false
+    whole: bool = false
+    tail_from: u64 = 0
+    line: u64 = 0
+    /// The path of the piece before goes on in this one.
+    lead: bool = false
+    /// What paints the path open at the end.
+    ends: u8 = J_NONE
+}
+
+struct Piece {
+    r: Reach = Reach {}
+    /// States and layers of before that it closes.
+    pops: u64 = 0
+    unmarks: u64 = 0
+    left: Vec<Left> = []
+    marks: Vec<Left> = []
+}
+
+/// The state at a cut.
+struct Snap { g: Gs = Gs {}, stack: Vec<Gs> = [], marks: Vec<bool> = [], hide: u32 = 0 }
+
+/// What came out of a piece, numbered as in the list of its thread.
+struct Made {
+    n: u64 = 0
+    edges: Vec<Edge> = []
+    /// Those of the path that it goes on with, and those of the path that it leaves open.
+    head: Vec<Edge> = []
+    tail: Vec<Edge> = []
+    head_box: Bounds = Bounds {}
+    tail_box: Bounds = Bounds {}
+    ops: Vec<Op> = []
+    clips: Vec<Clip> = []
+    /// Clips that are one of those the main thread has already.
+    same: Vec<u32> = []
+    /// The main thread has to run it.
+    odd: bool = false
+    partial: bool = false
+    stop: bool = false
+}
+
+/// What a thread keeps from one round to the next: a document of its own, but for the file, and its state.
+struct Hand {
+    ready: bool = false
+    st: Store = Store {}
+    xref: Vec<Xref> = []
+    cache: Vec<Obj> = []
+    trailer: Obj = Obj {}
+    shelf: Map<u64, Vec<u8>> = Map.new()
+    g: Gen
+    made: Vec<Made> = []
+    prof: Prof = Prof {}
+}
+
+pub impl std.Default for Made { fn default() -> Made { Made {} } }
+pub impl std.Default for Prof { fn default() -> Prof { Prof {} } }
+pub impl std.Default for Piece { fn default() -> Piece { Piece {} } }
+
+/// Where to cut near `at`: after an operator that ends something. It may be wrong, inside a string for example, but then
+/// the piece before does not end there.
+priv fn cut_near(s: [u8], at: u64, size: u64) -> u64 {
+    let p = at
+    while p < s.len() && p < at + size / 2 + 100 {
+        while p < s.len() && !is_space(s[p]) { p += 1 }
+        while p < s.len() && is_space(s[p]) { p += 1 }
+        let from = p
+        while p < s.len() && is_regular(s[p]) { p += 1 }
+        if p >= s.len() || !is_space(s[p]) { continue }
+        let w = s[from..p]
+        if w.eq(b"S") || w.eq(b"f") || w.eq(b"f*") || w.eq(b"Q") || w.eq(b"ET") { return p }
+        // the path has to go on, or it could be only a rectangle
+        if w.eq(b"h") || w.eq(b"re") {
+            let q = p
+            skip_ws(s, mut q)
+            if q < s.len() && (is_digit(s[q]) || s[q] == '-') { return p }
+        }
+    }
+    s.len()
+}
+
+/// Goes over an operand. False if there is an operator.
+@inline
+priv fn skip_operand(s: [u8], mut p: u64, mut st: Store) -> bool {
+    let c = s[p]
+    if is_digit(c) || c == '-' || c == '+' || c == '.' || c == '/' {
+        p += 1
+        while p < s.len() && is_regular(s[p]) { p += 1 }
+        return true
+    }
+    if c == '(' {
+        let depth: u64 = 1
+        p += 1
+        while p < s.len() && depth > 0 {
+            let q = s[p]
+            p += 1
+            if q == '\\' { p += 1 } else if q == '(' { depth += 1 } else if q == ')' { depth -= 1 }
+        }
+        p = std.num.min<u64>(p, s.len())
+        return true
+    }
+    if c == '[' || c == '<' {
+        let _o = st.parse(s, mut p, true, 0, 0)
+        st.items.clear()
+        st.pool.clear()
+        return true
+    }
+    false
+}
+
+/// Forgets what is of the kinds `kind` and `other` since the last wall.
+priv fn Piece.forget(mut q: Piece, kind: u32, other: u32) {
+    let n = q.left.len()
+    let i = n
+    while i > 0 && q.left[i - 1].kind > L_WALL { i -= 1 }
+    let to = i
+    while i < n {
+        let x = q.left[i]
+        if x.kind != kind && x.kind != other {
+            if to != i { q.left[to] = x }
+            to += 1
+        }
+        i += 1
+    }
+    if to < n { q.left.truncate(to) }
+}
+
+priv fn Piece.leave(mut q: Piece, x: Left, other: u32) {
+    q.forget(x.kind, other)
+    q.left.push(x)
+}
+
+/// Reads a piece without running it, up to the first operator that ends in `to` or later. `known` are the colour spaces
+/// that can be chosen for sure.
+priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
+    let r = q.r
+    let st = Store {}
+    let p = r.from
+    let from = p
+    let path = false
+    let clip = false
+    // nothing but path since the piece began
+    let first = true
+    let texts = false
+    let n: u64 = 0
+    // where the last two operands begin
+    let a1: u64 = 0
+    let a2: u64 = 0
+    q.r.never = true
+    while p < r.to {
+        skip_ws(s, mut p)
+        if p >= s.len() { break }
+        let at = p
+        if skip_operand(s, mut p, mut st) {
+            a2 = a1
+            a1 = at
+            n += 1
+            continue
+        }
+        let c = s[p]
+        if is_delim(c) { return }
+        while p < s.len() && is_regular(s[p]) { p += 1 }
+        let w = s[at..p]
+        if w.eq(b"true") || w.eq(b"false") || w.eq(b"null") {
+            a2 = a1
+            a1 = at
+            n += 1
+            continue
+        }
+        let c1: u8 = if w.len() > 1 { w[1] } else { 0 }
+        let one = w.len() == 1
+        let two = w.len() == 2
+        let x = Left { kind: c.to_u32() + c1.to_u32() * 256, from, to: p }
+        if one && (c == 'm' || c == 'l' || c == 'c' || c == 'v' || c == 'y' || c == 'h') || two && c == 'r' && c1 == 'e' {
+            if n < if c == 'h' { 0 } else if c == 'm' || c == 'l' { 2 } else if c == 'c' { 6 } else { 4 } { return }
+            let begins = c == 'm' || c == 'r'
+            if first && from == r.from { r.fresh = begins }
+            if !path && !(c == 'h') {
+                // the first point may come from the path before
+                if c == 'v' { return }
+                path = true
+                r.tail_from = from
+                r.whole = begins
+            }
+            if begins { r.line = from }
+        } else if one && (c == 'f' || c == 'F' || c == 'S' || c == 's' || c == 'B' || c == 'b' || c == 'n') || two && c1 == '*' && (c == 'f' || c == 'B' || c == 'b') {
+            if first {
+                r.head = if clip { J_BAD } else if c == 'n' { J_NONE } else if c == 'S' { J_STROKE } else if c == 'F' || c == 'f' && one { J_FILL } else if c == 'f' { J_EO } else { J_BAD }
+                r.head_at = at
+                r.head_to = p
+            }
+            first = false
+            if clip && path {
+                if !r.whole { return }
+                q.left.push(Left { kind: L_EACH, from: r.tail_from, to: p })
+            }
+            path = false
+            clip = false
+        } else if c == 'W' && (one || two && c1 == '*') {
+            if !path { return }
+            clip = true
+        } else {
+            first = false
+            r.whole = false
+            if one {
+                if c == 'q' { q.left.push(Left { kind: L_SAVE, from, to: p }) } else if c == 'Q' {
+                    let i = q.left.len()
+                    while i > 0 && q.left[i - 1].kind != L_SAVE { i -= 1 }
+                    if i == 0 { q.pops += 1 }
+                    q.left.truncate(i.saturating_sub(1))
+                } else if c == 'g' || c == 'k' {
+                    if n >= if c == 'g' { 1 } else { 4 } { q.leave(Left { kind: L_FILL, from, to: p }, L_FILL_IN) }
+                } else if c == 'G' || c == 'K' {
+                    if n >= if c == 'G' { 1 } else { 4 } { q.leave(Left { kind: L_STROKE, from, to: p }, L_STROKE_IN) }
+                } else if c == 'w' || c == 'J' || c == 'j' || c == 'M' {
+                    if n >= 1 { q.leave(x, L_WALL) }
+                } else if c == 'd' {
+                    if n >= 2 && s[a2] == '[' { q.leave(x, L_WALL) }
+                } else if c == '"' { return } else if c == '\'' && !texts {
+                    r.text_in = true
+                    texts = true
+                }
+            } else if two && c == 'T' {
+                if c1 == 'c' || c1 == 'w' || c1 == 'z' || c1 == 'L' || c1 == 's' { q.leave(x, L_WALL) } else if c1 == 'f' {
+                    if n >= 2 { q.leave(x, L_WALL) }
+                } else if c1 == 'r' {
+                    // letters that clip
+                    let v: u64 = a1
+                    if n == 0 || !(read_number(s, mut v).num() < 4.0) { return }
+                    q.leave(x, L_WALL)
+                } else {
+                    if !texts { r.text_in = true }
+                    texts = true
+                    // it also sets the leading
+                    if c1 == 'D' { q.leave(Left { kind: op_code(b"TL").to_u32(), from, to: p }, L_WALL) }
+                }
+            } else if two {
+                if c == 'B' && c1 == 'T' { texts = true } else if c == 'r' && c1 == 'g' {
+                    if n >= 3 { q.leave(Left { kind: L_FILL, from, to: p }, L_FILL_IN) }
+                } else if c == 'R' && c1 == 'G' {
+                    if n >= 3 { q.leave(Left { kind: L_STROKE, from, to: p }, L_STROKE_IN) }
+                } else if c1 == 's' && c == 'c' || c1 == 'S' && c == 'C' {
+                    let e = a1 + 1
+                    while e < s.len() && is_regular(s[e]) { e += 1 }
+                    let sure = false
+                    if n >= 1 && s[a1] == '/' { for k in known { if s[a1 + 1..e].eq(k) { sure = true } } }
+                    if !sure { q.left.push(Left { kind: L_WALL, from, to: p }) } else if c == 'c' { q.leave(Left { kind: L_FILL, from, to: p }, L_FILL_IN) } else { q.leave(Left { kind: L_STROKE, from, to: p }, L_STROKE_IN) }
+                } else if c1 == 'c' && c == 's' || c1 == 'C' && c == 'S' {
+                    r.odd = q.color(x, n, n > 0 && s[a1] == '/', c == 'S') || r.odd
+                } else if c == 'c' && c1 == 'm' {
+                    if n >= 6 { q.left.push(Left { kind: L_EACH, from, to: p }) }
+                } else if c == 'g' && c1 == 's' {
+                    // the same one twice does the same as once
+                    let i = q.left.len()
+                    while i > 0 && q.left[i - 1].kind != L_SAVE && !(q.left[i - 1].kind == x.kind && s[q.left[i - 1].from..q.left[i - 1].to].eq(s[from..p])) { i -= 1 }
+                    if i > 0 && q.left[i - 1].kind == x.kind {
+                        for j in i..q.left.len() { q.left[j - 1] = q.left[j] }
+                        q.left.truncate(q.left.len() - 1)
+                    }
+                    q.left.push(x)
+                } else if c == 'D' && c1 == 'o' || c == 's' && c1 == 'h' { r.odd = true } else if c == 'd' && c1 == '1' || c == 'B' && c1 == 'I' { return }
+            } else if w.eq(b"scn") || w.eq(b"SCN") {
+                r.odd = q.color(x, n, n > 0 && s[a1] == '/', c == 'S') || r.odd
+            } else if w.eq(b"BDC") || w.eq(b"BMC") { q.marks.push(Left { kind: L_EACH, from, to: p }) } else if w.eq(b"EMC") {
+                if q.marks.len() > 0 { q.marks.truncate(q.marks.len() - 1) } else { q.unmarks += 1 }
+            }
+        }
+        if q.left.len() + q.marks.len() > MAX_LEFT { return }
+        from = p
+        n = 0
+    }
+    if first {
+        r.head = if clip { J_BAD } else { J_ON }
+        r.head_at = r.to
+        r.head_to = r.to
+    }
+    r.tail = path
+    r.whole = r.whole && !clip
+    r.meets = from == r.to || r.to == s.len()
+    r.never = false
+    q.r = r
+}
+
+/// `sc` and its family. True if it is a pattern.
+priv fn Piece.color(mut q: Piece, x: Left, n: u64, name: bool, stroke: bool) -> bool {
+    if n == 0 { return false }
+    let kind = if name { L_WALL } else if stroke { L_STROKE_IN } else { L_FILL_IN }
+    if name { q.left.push(Left { kind, from: x.from, to: x.to }) } else { q.leave(Left { kind, from: x.from, to: x.to }, L_WALL) }
+    name
+}
+
+/// The content in pieces that can be run apart. Empty if it cannot be.
+priv fn cut(s: [u8], size: u64, known: Vec<Vec<u8>>) -> Vec<Piece> needs { std.tasks.Tasks } {
+    let all: Vec<Piece> = []
+    let from: u64 = 0
+    while from < s.len() {
+        let to = if s.len() - from < size * 2 { s.len() } else { cut_near(s, from + size, size) }
+        all.push(Piece { r: Reach { from, to } })
+        from = to
+    }
+    std.tasks.par_for_chunks_mut(mut all, 1) { _i, mut out => out[0].scan(s, known) }
+    // a cut in a bad place is taken back
+    let out: Vec<Piece> = []
+    let moves: u64 = 0
+    for i in 0..all.len() {
+        let q = std.mem.take(mut all[i])
+        if out.len() > 0 {
+            let before = out[out.len() - 1].r
+            if !before.meets || before.never || q.r.text_in {
+                moves += 1
+                if moves > MAX_MOVES { return [] }
+                q = Piece { r: Reach { from: before.from, to: q.r.to } }
+                q.scan(s, known)
+                out.truncate(out.len() - 1)
+            }
+        }
+        if q.r.never && q.r.to == s.len() { return [] }
+        out.push(q)
+    }
+    // paths that go on from one to the next, from the end so that each one knows how it is painted
+    let i = out.len()
+    let ends = J_NONE
+    while i > 0 {
+        i -= 1
+        if out[i].r.never || !out[i].r.meets { return [] }
+        out[i].r.ends = ends
+        ends = J_NONE
+        if i == 0 || !out[i - 1].r.tail { continue }
+        let r = out[i].r
+        ends = if r.head == J_ON { r.ends } else { r.head }
+        if !out[i - 1].r.whole || !r.fresh || ends == J_BAD { return [] }
+        out[i].r.lead = true
+    }
+    out
+}
+
+priv fn Gen.snap(g: Gen) -> Snap { Snap { g: g.g, stack: g.stack.clone(), marks: g.marks.clone(), hide: g.hide } }
+
+priv fn Gen.back_to(mut g: Gen, s: Snap) {
+    g.g = s.g
+    g.stack = s.stack.clone()
+    g.marks = s.marks.clone()
+    g.hide = s.hide
+    g.path.clear()
+    g.pend = 0
+}
+
+/// Runs what the pieces leave behind, in a list of its own where nothing is painted. The state at each cut, or nothing if
+/// it depends on more than that.
+priv fn Gen.replay(mut g: Gen, mut d: Doc, s: [u8], res: Obj, all: Vec<Piece>) -> Vec<Snap> needs { std.tasks.Tasks } {
+    let out: Vec<Snap> = [g.snap()]
+    // hidden, so that the paths that clip do not paint
+    g.hide += 1
+    for i in 0..all.len() {
+        if all[i].pops > g.stack.len() || all[i].unmarks > g.marks.len() { return [] }
+        for _k in 0..all[i].pops { g.g = g.stack.try_pop() ?? g.g }
+        for _k in 0..all[i].unmarks { if g.marks.try_pop() ?? false { g.hide -= 1 } }
+        for x in all[i].left { g.steps(mut d, s[x.from..x.to], res, 0) }
+        for x in all[i].marks { g.steps(mut d, s[x.from..x.to], res, 0) }
+        g.s.ops.clear()
+        if g.stop || g.s.softs.len() > 0 || g.s.paints.len() > 0 || g.stack.len() > MAX_STACK || g.marks.len() > MAX_STACK || g.dashes.len() > MAX_COPY { return [] }
+        let n = g.snap()
+        n.hide -= 1
+        out.push(n)
+    }
+    g.hide -= 1
+    g.extra = g.s.edges.len()
+    out
+}
+
+/// The edges of a piece of a path, and what they cover. `line` is where the last line before it begins.
+priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: u64, to: u64, how: u8) -> Bounds needs { std.tasks.Tasks } {
+    let b = Bounds {}
+    if how == J_NONE { return b }
+    g.path.clear()
+    if how == J_STROKE {
+        let a = g.s.edges.len()
+        let clip = g.s.clips[g.g.clip.to_u64()].r
+        let skip: u64 = 0
+        // a line equal to the one before is not painted: that one goes first, and its edges are taken away
+        if line < from {
+            g.steps(mut d, s[line..from], res, 0)
+            let _b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+            skip = g.s.edges.len() - a
+            g.s.edges.truncate(a)
+        }
+        g.steps(mut d, s[from..to], res, 0)
+        let (c, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+        b = c
+        g.worked(work)
+        if skip > 0 {
+            for i in a + skip..g.s.edges.len() { g.s.edges[i - skip] = g.s.edges[i] }
+            g.s.edges.truncate(g.s.edges.len() - skip)
+        }
+    } else {
+        g.steps(mut d, s[from..to], res, 0)
+        b = g.path.fill(g.g.m, mut g.s.edges)
+    }
+    g.path.clear()
+    b
+}
+
+/// The clips made from `base` on that are still in use at the next cut: which ones they are in the state noted for it.
+priv fn Gen.same_clips(g: Gen, base: u64, next: Snap) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for _i in base..g.s.clips.len() { out.push(NONE) }
+    if g.stack.len() != next.stack.len() { return out }
+    for i in 0..g.stack.len() + 1 {
+        let a = if i < g.stack.len() { g.stack[i].clip.to_u64() } else { g.g.clip.to_u64() }
+        let b = if i < g.stack.len() { next.stack[i].clip } else { next.g.clip }
+        while a >= base && b != 0 && out[a - base] == NONE {
+            out[a - base] = b
+            a = g.s.clips[a].parent.to_u64()
+            b = g.s.clips[b.to_u64()].parent
+        }
+    }
+    out
+}
+
+/// Runs a piece in a thread.
+priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, line: u64, r: Reach, at: Snap, next: Snap) -> Made needs { std.tasks.Tasks } {
+    let m = Made {}
+    let base = g.s.clips.len()
+    g.back_to(at)
+    // the fonts have other numbers here
+    if g.g.font > 0 { g.g.font = d.font(asked[(g.g.font - 1).to_u64()], mut g.fonts) + 1 }
+    for i in 0..g.stack.len() { if g.stack[i].font > 0 { g.stack[i].font = d.font(asked[(g.stack[i].font - 1).to_u64()], mut g.fonts) + 1 } }
+    let from = r.from
+    if r.lead {
+        m.head_box = g.stretch(mut d, s, res, line, r.from, r.head_at, if r.head == J_ON { r.ends } else { r.head })
+        from = r.head_to
+    }
+    m.head = std.mem.take(mut g.s.edges)
+    let on = r.lead && r.head == J_ON
+    if !on {
+        g.steps(mut d, s[from..if r.tail && r.ends != J_NONE { r.tail_from } else { r.to }], res, 0)
+        m.edges = std.mem.take(mut g.s.edges)
+        m.same = g.same_clips(base, next)
+        if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+        m.tail = std.mem.take(mut g.s.edges)
+    }
+    m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
+    m.partial = g.partial
+    m.stop = g.stop
+    m.ops = std.mem.take(mut g.s.ops)
+    for i in base..g.s.clips.len() { m.clips.push(g.s.clips[i]) }
+    g.s.clips.truncate(base)
+    g.partial = false
+    g.stop = false
+    g.soft_clip = [0; 3]
+    if m.odd {
+        g.s.softs.clear()
+        g.s.paints.clear()
+        g.s.images.clear()
+        g.s.ready = Map.new()
+        g.paint_ids = Map.new()
+        g.soft_ids = Map.new()
+        g.used_pics = Map.new()
+        g.spent = Map.new()
+    }
+    m
+}
+
+/// Paints and forgets, as the main loop does, if the list is long enough.
+priv fn Gen.long_enough(g: Gen, d: Doc, ops: u64, edges: u64) -> bool {
+    g.s.softs.len() == 0 && (g.s.ops.len() + ops >= d.batch || g.s.edges.len() + edges >= d.batch * 8 + g.extra)
+}
+
+/// Adds the list of a piece, but for the paths that are cut. `base` is where its own clips begin.
+priv fn Gen.add_made(mut g: Gen, m: Made, base: u32) {
+    let clips = g.s.clips.len().to_u32()
+    let edges = g.s.edges.len().to_u32()
+    let ops = g.s.ops.len().to_u32()
+    for x in m.clips {
+        let c = x
+        c.parent = place_clip(c.parent, base, clips, m.same)
+        c.mask = place_clip(c.mask, base, clips, m.same)
+        if c.b > c.a {
+            c.a = c.a + edges
+            c.b = c.b + edges
+        }
+        g.s.clips.push(c)
+    }
+    for x in m.ops {
+        let o = x
+        o.clip = place_clip(o.clip, base, clips, m.same)
+        if o.kind == O_FILL {
+            o.a = o.a + edges
+            o.b = o.b + edges
+        } else if o.kind == O_BEGIN { o.b += ops } else if o.kind == O_END { o.a += ops }
+        g.s.ops.push(o)
+    }
+    g.s.edges.append_copy(m.edges)
+}
+
+@inline
+priv fn place_clip(c: u32, base: u32, clips: u32, same: Vec<u32>) -> u32 {
+    if c < base { return c }
+    let k = same[(c - base).to_u64()]
+    if k != NONE { k } else { c - base + clips }
+}
+
+/// Runs a huge content of a page in pieces. False if it did nothing, because it is not so big or cannot be cut.
+fn Gen.run_pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
+    if s.len() / 4 < d.piece || std.tasks.Tasks.width() < 2 || d.xref.len() > MAX_COPY || d.st.items.len() > MAX_COPY * 8 { return false }
+    let shelf: u64 = 0
+    for (_k, v) in d.shelf.entries() { shelf += v.len() }
+    if shelf > MAX_SHELF { return false }
+    d.prof.enter(P_CONTENT)
+    let done = g.pieces(mut d, s, res)
+    d.cut = done
+    d.prof.leave()
+    done
+}
+
+priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
+    // what is left behind is run apart: if it cannot be done, nothing happened
+    let h = Gen.new(g.s.w, g.s.h, g.deadline)
+    base_spaces(mut h.s.spaces)
+    h.g = g.g
+    h.base = g.base
+    h.page_res = g.page_res
+    h.partial = g.partial
+    h.depth = 1
+    let known: Vec<Vec<u8>> = []
+    let list = d.get(res, "ColorSpace")
+    let names: Vec<Vec<u8>> = [b"DeviceGray".to_vec(), b"DeviceRGB".to_vec(), b"DeviceCMYK".to_vec()]
+    if list.k == DICT { for i in 0..std.num.min<u64>(list.a.to_u64(), 64) { names.push(d.st.bytes(d.st.items[list.b + i * 2]).to_vec()) } }
+    for name in names {
+        let text: Vec<u8> = ['/']
+        text.push_bytes(name)
+        let plain = true
+        for c in name { if !is_regular(c) || c == '#' { plain = false } }
+        if !plain { continue }
+        text.push_bytes(b" cs")
+        h.g.fcs = NONE
+        h.steps(mut d, text, res, 0)
+        if h.g.fcs != NONE && h.s.spaces[h.g.fcs.to_u64()].kind != CS_PATTERN { known.push(name.clone()) }
+        h.g = g.g
+    }
+    let all = cut(s, d.piece, known)
+    if all.len() < 2 { return false }
+    h.fonts = std.mem.take(mut g.fonts)
+    let snaps = h.replay(mut d, s, res, all)
+    if snaps.len() == 0 {
+        g.fonts = std.mem.take(mut h.fonts)
+        return false
+    }
+    g = h
+    let base = g.s.clips.len()
+    // a list this long would be moved again and again as it grows
+    g.s.edges.reserve(std.num.min<u64>(d.batch * 8, s.len() / 8))
+    let hands: Vec<Hand> = []
+    for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), all.len()) { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
+    // the path that is open: where its edges begin and what they cover
+    let open: u64 = 0
+    let cover = Bounds {}
+    let from: u64 = 0
+    while from < all.len() && !g.stop {
+        let end = std.num.min<u64>(from + AT_ONCE, all.len())
+        let clock = d.prof.clock()
+        g.make_all(mut hands, d, s, res, all, snaps, base, from, end)
+        if d.prof.on {
+            let sum = d.prof.twin()
+            for i in 0..hands.len() {
+                sum.add(hands[i].prof)
+                hands[i].prof = d.prof.twin()
+            }
+            d.prof.join(sum, clock)
+        }
+        let made: Vec<Made> = []
+        for _i in from..end { made.push(Made { odd: true }) }
+        for i in 0..hands.len() { while hands[i].made.try_pop() is .Some(m) { made[m.n - from] = m } }
+        for i in from..end {
+            if g.stop { break }
+            let m = std.mem.take(mut made[i - from])
+            let r = all[i].r
+            let begin = r.from
+            if r.lead {
+                let how = if r.head == J_ON { r.ends } else { r.head }
+                g.s.edges.append_copy(m.head)
+                cover.meet_all(m.head_box)
+                if g.s.edges.len() > MAX_EDGES || m.stop { g.give_up() }
+                if r.head == J_ON { continue }
+                g.back_to(snaps[i])
+                if how != J_NONE { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
+                if g.long_enough(d, 0, 0) { g.s.batch(mut d.prof) }
+                begin = r.head_to
+            }
+            if m.odd || g.long_enough(d, m.ops.len(), m.edges.len()) {
+                g.back_to(snaps[i])
+                let first = g.s.clips.len()
+                g.steps(mut d, s[begin..if r.tail { r.tail_from } else { r.to }], res, 0)
+                let same = g.same_clips(first, snaps[i + 1])
+                let move_to = first.to_u32()
+                if same.len() > 0 {
+                    for k in 0..g.s.ops.len() { g.s.ops[k].clip = place_clip(g.s.ops[k].clip, move_to, move_to, same) }
+                    for k in first..g.s.clips.len() {
+                        g.s.clips[k].parent = place_clip(g.s.clips[k].parent, move_to, move_to, same)
+                        g.s.clips[k].mask = place_clip(g.s.clips[k].mask, move_to, move_to, same)
+                    }
+                }
+                open = g.s.edges.len()
+                if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+            } else {
+                g.add_made(m, base.to_u32())
+                open = g.s.edges.len()
+                g.s.edges.append_copy(m.tail)
+                cover = m.tail_box
+                g.partial = g.partial || m.partial
+                if m.stop { g.give_up() }
+            }
+            if g.s.edges.len() > MAX_EDGES || g.s.ops.len() > MAX_OPS { g.give_up() }
+        }
+        from = end
+    }
+    g.stack.clear()
+    g.marks.clear()
+    g.hide = 0
+    g.depth = 0
+    true
+}
+
+priv fn Bounds.meet_all(mut b: Bounds, c: Bounds) {
+    b.add(c.x0, c.y0)
+    b.add(c.x1, c.y1)
+}
+
+/// The pieces from `from` to `end`, each one by the first thread that is free.
+priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, base: u64, from: u64, end: u64) needs { std.tasks.Tasks } {
+    let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(from)
+    std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
+        if !out[0].ready {
+            out[0].ready = true
+            out[0].st = d.st.clone()
+            out[0].xref = d.xref.clone()
+            out[0].cache = d.cache.clone()
+            out[0].trailer = d.trailer
+            out[0].shelf = d.shelf.clone()
+            out[0].g.s.clips = g.s.clips.slice(0, base)
+            out[0].g.s.spaces = g.s.spaces.clone()
+            out[0].g.s.fns = g.s.fns.clone()
+            out[0].g.dashes = g.dashes.clone()
+            out[0].g.space_ids = g.space_ids.clone()
+            out[0].g.base = g.base
+            out[0].g.page_res = g.page_res
+            out[0].g.depth = 1
+        }
+        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned }
+        mine.st = std.mem.take(mut out[0].st)
+        mine.xref = std.mem.take(mut out[0].xref)
+        mine.cache = std.mem.take(mut out[0].cache)
+        mine.trailer = out[0].trailer
+        mine.shelf = std.mem.take(mut out[0].shelf)
+        mine.prof = std.mem.take(mut out[0].prof)
+        mine.prof.enter(P_CONTENT)
+        while true {
+            let i = turn.fetch_add(1, .Relaxed)
+            if i >= end { break }
+            let r = all[i].r
+            let g0 = snaps[i].g
+            let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1]) }
+            m.n = i
+            out[0].made.push(m)
+        }
+        mine.prof.leave()
+        out[0].st = std.mem.take(mut mine.st)
+        out[0].xref = std.mem.take(mut mine.xref)
+        out[0].cache = std.mem.take(mut mine.cache)
+        out[0].shelf = std.mem.take(mut mine.shelf)
+        out[0].prof = std.mem.take(mut mine.prof)
+    }
+}
+
+/// A page of operators taken at random, some of them wrong or out of place, but the same each time for the same `seed`.
+fn jumble(seed: u32, count: u64) -> str {
+    let parts: [str; 44] = [
+        "q", "q", "Q", "Q", "1 0 0 rg", ".2 g", "0 .5 1 RG", "/DeviceRGB cs .1 .9 .4 sc", "/N cs", "/P scn", "/Pattern cs /P scn", "g", "0 1 0 0 k",
+        ".9 0 .1 .95 2 3 cm", "3 w", ".4 w", "1 j 1 J", "[3 2] 1 d", "[] 0 d", "/G gs", "/H gs", "q /M gs 0 0 50 50 re f Q", "20 10 60 70 re W n", "5 5 m 95 20 l 40 90 l h W* n",
+        "10 10 30 40 re f", "15 50 40 9 re S", "10 10 m 60 20 l 30 70 l h f", "0 0 m 40 90 90 90 99 0 c B", "20 20 50 50 re 30 30 20 20 re f*",
+        "BT /F 12 Tf 10 40 Td (S 1 f Q) Tj ET", "BT 14 TL /F 9 Tf 5 80 Td (ab) Tj T* (h) ' ET", "BT /F 20 Tf 1 Tr 30 30 Td [(A) -90 (B)] TJ ET", "0 Tr 1 Tc",
+        "/OC /L BDC 0 0 1 rg 50 50 20 20 re f EMC", "/OC /L BDC", "EMC", "/T BMC", "/I Do", "/X Do", "% Q f S\n", "10 20 m 80 20 l S", "7 0 2 20 re f",
+        "(unused Q S) 3", "1 0 0 1 0 0 cm",
+    ]
+    let out = ""
+    let v = seed
+    let open: [u64; 2] = [0; 2]
+    for _i in 0..count {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        let k = (v >> 16) % 60
+        // nothing is closed that was not opened
+        if k == 2 || k == 3 || k == 35 {
+            let i: u64 = if k == 35 { 1 } else { 0 }
+            if open[i] == 0 { continue }
+            open[i] -= 1
+        }
+        if k < 2 { open[0] += 1 }
+        if k == 34 || k == 36 { open[1] += 1 }
+        if k < 44 { out.push("${parts[k.to_u64()]} ") } else if k > 57 {
+            // a long path, with lines that repeat, painted in some way
+            for j in 0..60 {
+                let x = (v >> 8) % 50 + (j / 2).to_u32()
+                out.push(if k == 58 { "$x ${j % 9 * 10} m ${x + 9} 50 l ${x + 20} 90 l h\n" } else { "$x ${j % 7 * 12} 8 5 re\n" })
+            }
+            out.push(if v >> 30 == 0 { "f " } else if v >> 30 == 1 { "S " } else if v >> 30 == 2 { "f* " } else { "n " })
+        } else { out.push("${(v >> 8) % 90} ${(v >> 12) % 90} 7 6 re f ") }
+    }
+    out
+}
+
+test "a page run in pieces is the same page" {
+    let form = "0 1 1 rg 30 0 20 20 re f"
+    let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</G<</ca .5/LW 2>>/H<</ca 1/CA .6/BM/Multiply>>/M<</SMask<</S/Alpha/G 5 0 R>>>>>>/Properties<</L 7 0 R>>/XObject<</X 5 0 R/I 6 0 R>>/Pattern<</P 8 0 R>>/ColorSpace<</N[/Indexed/DeviceRGB 1<ff000000ff00>]>>"
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/Group<</S/Transparency>>/BBox[0 0 100 100]/Length ${form.len}>>stream\n$form\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 5>>stream\n40c0>\nendstream endobj\n7 0 obj<</Type/OCMD/OCGs 9 0 R/P/AllOff>>endobj\n9 0 obj<</Type/OCG/Name(a)>>endobj\n8 0 obj<</Type/Pattern/PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 99 0]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[0 0 1]>>>>>>endobj\n"
+    let cuts: u64 = 0
+    provide { std.tasks.PoolTasks } {
+        for seed in 1u32..13 {
+            let page = jumble(seed * 7919, 120)
+            let file = page_of(res, page, more)
+            for batch in [4000000u64, 30] {
+                let one = in_pieces(file, batch, 1 << 40).0
+                for size in [90u64, 333] {
+                    let (px, did) = in_pieces(file, batch, size)
+                    assert px == one
+                    if did { cuts += 1 }
+                }
+            }
+        }
+        // most of them are cut, unless there is only one thread
+        assert cuts > 12 || std.tasks.Tasks.width() < 2
+    }
+}
+
+/// The page in pieces of that size, and whether it was cut.
+fn in_pieces(file: [u8], batch: u64, size: u64) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
+    let d = Doc.open(file)
+    d.batch = batch
+    d.piece = size
+    let out: Vec<u32> = []
+    if d.draw(0, 100, std.perf.now_ns() + 60000000000) is .Some(p) { for strip in p.px { for c in strip { out.push(c) } } }
+    assert out.len() == 10000
+    (out, d.cut)
+}

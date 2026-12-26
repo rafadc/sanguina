@@ -68,6 +68,8 @@ pub struct Font {
 pub struct Fonts {
     list: Vec<Font> = []
     ids: Map<u64, u32> = Map.new()
+    /// Where each one of the list came from.
+    asked: Vec<Obj> = []
     /// Glyph name to Unicode.
     agl: Map<u64, u32> = Map.new()
     /// The usual name for each character, by Unicode.
@@ -142,6 +144,7 @@ pub fn Doc.font(mut d: Doc, f: Obj, mut all: Fonts) -> u32 {
     d.prof.leave()
     let id = all.list.len().to_u32()
     all.list.push(q)
+    all.asked.push(f)
     all.ids.insert(key, id)
     id
 }

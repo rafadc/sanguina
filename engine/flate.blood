@@ -123,7 +123,7 @@ priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
 }
 
 @inline
-priv fn Inflate.need(mut z: Inflate, k: u64) -> bool {
+fn Inflate.need(mut z: Inflate, k: u64) -> bool {
     while z.nbits < k {
         if z.at >= z.src.len() { return false }
         z.bits |= z.src[z.at].to_u64() << z.nbits
@@ -134,7 +134,7 @@ priv fn Inflate.need(mut z: Inflate, k: u64) -> bool {
 }
 
 @inline
-priv fn Inflate.take(mut z: Inflate, k: u64) -> u64 {
+fn Inflate.take(mut z: Inflate, k: u64) -> u64 {
     let v = z.bits & ((1u64 << k) - 1)
     z.bits >>= k
     z.nbits -= k
@@ -146,7 +146,7 @@ priv fn Inflate.fail(mut z: Inflate) {
     z.done = true
 }
 
-priv fn Inflate.block(mut z: Inflate) {
+fn Inflate.block(mut z: Inflate) {
     if z.last { z.done = true
         return }
     if !z.need(3) { z.fail()

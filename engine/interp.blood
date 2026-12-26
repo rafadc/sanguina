@@ -60,6 +60,8 @@ pub struct Gen {
     fixed: bool = false
     tokens: Store = Store {}
     pub fonts: Fonts = Fonts {}
+    /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
+    extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
     space_ids: Map<u64, u32> = Map.new()
@@ -496,6 +498,16 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     let floor = g.stack.len()
     let marks = g.marks.len()
     let hide = g.hide
+    g.steps(mut d, data, res, floor)
+    while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
+    g.marks.truncate(marks)
+    g.hide = hide
+    g.depth -= 1
+    d.prof.leave()
+}
+
+/// Runs the operators one after another and leaves the state as they left it.
+fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { std.tasks.Tasks } {
     let args: Vec<Obj> = []
     let p: u64 = 0
     let tokens = std.mem.take(mut g.tokens)
@@ -515,14 +527,9 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
         tokens.items.clear()
         tokens.pool.clear()
         if !g.tick(1) { break }
-        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8) { g.s.batch(mut d.prof) }
+        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8 + g.extra) { g.s.batch(mut d.prof) }
     }
     g.tokens = tokens
-    while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
-    g.marks.truncate(marks)
-    g.hide = hide
-    g.depth -= 1
-    d.prof.leave()
 }
 
 fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, floor: u64) needs { std.tasks.Tasks } {
