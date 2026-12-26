@@ -166,6 +166,19 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) {
     }
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat) ?? return
+        let sh = d.get(pat, "Shading")
+        let bo = d.get(sh, "BBox")
+        let b = d.nums(bo)
+        if b.len() >= 4 {
+            let save = g.g
+            let mo = d.get(pat, "Matrix")
+            g.g.m = (d.matrix(mo) ?? Mat {}).then(g.base)
+            g.g.clip = q.clip
+            g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) })
+            q.clip = g.g.clip
+            q.r = q.r.meet(g.s.clips[q.clip.to_u64()].r)
+            g.g = save
+        }
         g.push(q)
         return
     }

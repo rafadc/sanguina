@@ -1,0 +1,591 @@
+/// JPEG: baseline, extended and progressive, with Huffman coding. Damaged files give what could be read.
+namespace sg
+
+/// What a picture codec gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
+pub struct Coded { pub w: u64 = 0, pub h: u64 = 0, pub n: u64 = 0, pub data: Vec<u8> = [], pub alpha: Vec<u8> = [] }
+
+const ZIGZAG: [u8; 80] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63]
+
+struct Huff {
+    /// By the next 9 bits: length << 8 | symbol, or 0.
+    fast: Vec<u16> = []
+    /// First code of each length moved to 16 bits, its first index, and the symbols.
+    limit: [u32; 18] = [0; 18]
+    delta: [i32; 18] = [0; 18]
+    sym: Vec<u8> = []
+}
+
+struct Comp {
+    id: u8 = 0
+    h: u64 = 1
+    v: u64 = 1
+    tq: u64 = 0
+    dc: u64 = 0
+    ac: u64 = 0
+    pred: i32 = 0
+    /// Blocks per row and column, with the padding of whole units.
+    bw: u64 = 0
+    bh: u64 = 0
+    coef: Vec<i16> = []
+    px: Vec<u8> = []
+}
+
+struct Jpeg {
+    s: [u8]
+    at: u64 = 0
+    acc: u64 = 0
+    n: u64 = 0
+    /// A marker was found: only zeros from here on.
+    dry: u64 = 0
+    q: [[f32; 64]; 4] = [[1.0; 64]; 4]
+    comps: Vec<Comp> = []
+    w: u64 = 0
+    h: u64 = 0
+    hmax: u64 = 1
+    vmax: u64 = 1
+    prog: bool = false
+    shift: u32 = 0
+    restart: u64 = 0
+    eob: u32 = 0
+    /// Pixels per side of a block in the result: 8, 4, 2 or 1.
+    size: u64 = 8
+}
+
+@overflow(wrap)
+priv fn huff(counts: [u8], syms: [u8]) -> Huff {
+    let h = Huff { fast: Vec.filled(512, 0), sym: syms.to_vec() }
+    let code: u32 = 0
+    let k: u32 = 0
+    for l in 1u32..17 {
+        let c = counts[l.to_u64() - 1].to_u32()
+        h.delta[l.to_u64()] = k.to_i32() - code.to_i32()
+        if l <= 9 {
+            for i in 0..c {
+                if (k + i).to_u64() >= syms.len() { break }
+                let from = ((code + i) << (9 - l)).to_u64()
+                for j in 0..(1u64 << (9 - l)) { if from + j < 512 { h.fast[from + j] = ((l << 8) | syms[(k + i).to_u64()].to_u32()).to_u16() } }
+            }
+        }
+        code += c
+        k += c
+        h.limit[l.to_u64()] = if c == 0 && k == 0 { 0 } else { code << (16 - l) }
+        code <<= 1
+    }
+    h.limit[17] = 0xffffffff
+    h
+}
+
+@inline
+@overflow(wrap)
+priv fn Jpeg.fill(mut j: Jpeg) {
+    while j.n <= 48 {
+        let b: u64 = 0
+        if j.dry == 0 && j.at < j.s.len() {
+            b = j.s[j.at].to_u64()
+            if b == 255 {
+                let c = if j.at + 1 < j.s.len() { j.s[j.at + 1] } else { 0xd9 }
+                if c == 0 { j.at += 2 } else if c == 255 { j.at += 1
+                    continue } else {
+                    j.dry = 1
+                    b = 0
+                }
+            } else { j.at += 1 }
+        } else { j.dry += 1 }
+        j.acc = (j.acc << 8) | b
+        j.n += 8
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn Jpeg.bits(mut j: Jpeg, k: u32) -> i32 {
+    if k == 0 { return 0 }
+    if j.n < k.to_u64() { j.fill() }
+    j.n -= k.to_u64()
+    ((j.acc >> j.n) & ((1u64 << k) - 1)).to_i32()
+}
+
+@inline
+@overflow(wrap)
+priv fn extend(v: i32, k: u32) -> i32 { if k > 0 && v < (1i32 << (k.to_i32() - 1)) { v - (1i32 << k.to_i32()) + 1 } else { v } }
+
+@inline
+@overflow(wrap)
+priv fn Jpeg.symbol(mut j: Jpeg, h: Huff) -> u32 {
+    if j.n < 16 { j.fill() }
+    let top = ((j.acc >> (j.n - 16)) & 0xffff).to_u32()
+    let f = h.fast[(top >> 7).to_u64()].to_u32()
+    if f != 0 {
+        j.n -= (f >> 8).to_u64()
+        return f & 255
+    }
+    let l: u64 = 10
+    while l < 17 && top >= h.limit[l] { l += 1 }
+    if l > 16 {
+        j.n -= 16
+        return 0
+    }
+    j.n -= l
+    let i = (top >> (16 - l.to_u32())).to_i32() + h.delta[l]
+    if i >= 0 && i.to_u64() < h.sym.len() { h.sym[i.to_u64()].to_u32() } else { 0 }
+}
+
+/// One block of a sequential scan, in natural order.
+@overflow(wrap)
+priv fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16; 64]) -> u64 {
+    let t = j.symbol(dc) & 15
+    pred += extend(j.bits(t), t)
+    out[0] = pred.to_i16()
+    let k: u64 = 1
+    let last: u64 = 0
+    while k < 64 {
+        let rs = j.symbol(ac)
+        let s = rs & 15
+        let r = (rs >> 4).to_u64()
+        if s == 0 {
+            if r < 15 { break }
+            k += 16
+            continue
+        }
+        k += r
+        let v = extend(j.bits(s), s)
+        if k < 64 { out[ZIGZAG[k].to_u64()] = v.to_i16()
+            last = k }
+        k += 1
+    }
+    last
+}
+
+/// A block of one scan of a progressive file, straight into its coefficients.
+@overflow(wrap)
+priv fn Jpeg.refine(mut j: Jpeg, h: Huff, mut pred: i32, mut c: [i16], ss: u64, se: u64, ah: u32, al: u32) {
+    if ss == 0 {
+        if ah == 0 {
+            let t = j.symbol(h) & 15
+            pred += extend(j.bits(t), t)
+            c[0] = (pred << al.to_i32()).to_i16()
+        } else if j.bits(1) == 1 { c[0] = (c[0].to_i32() | (1i32 << al.to_i32())).to_i16() }
+        return
+    }
+    if ah == 0 {
+        if j.eob > 0 {
+            j.eob -= 1
+            return
+        }
+        let k = ss
+        while k <= se {
+            let rs = j.symbol(h)
+            let s = rs & 15
+            let r = rs >> 4
+            if s == 0 {
+                if r < 15 {
+                    j.eob = (1u32 << r) - 1
+                    if r > 0 { j.eob += j.bits(r).to_u32() }
+                    break
+                }
+                k += 16
+                continue
+            }
+            k += r.to_u64()
+            let v = extend(j.bits(s), s)
+            if k < 64 { c[ZIGZAG[k].to_u64()] = (v << al.to_i32()).to_i16() }
+            k += 1
+        }
+        return
+    }
+    let p1 = 1i32 << al.to_i32()
+    let k = ss
+    if j.eob == 0 {
+        while k <= se {
+            let rs = j.symbol(h)
+            let s = rs & 15
+            let r = rs >> 4
+            let v: i32 = 0
+            if s == 0 {
+                if r < 15 {
+                    j.eob = 1u32 << r
+                    if r > 0 { j.eob += j.bits(r).to_u32() }
+                    break
+                }
+            } else { v = if j.bits(1) == 1 { p1 } else { -p1 } }
+            while k <= se {
+                let z = ZIGZAG[k].to_u64()
+                let old = c[z].to_i32()
+                if old != 0 {
+                    if j.bits(1) == 1 && old & p1 == 0 { c[z] = (if old >= 0 { old + p1 } else { old - p1 }).to_i16() }
+                } else {
+                    if r == 0 {
+                        if v != 0 { c[z] = v.to_i16() }
+                        k += 1
+                        break
+                    }
+                    r -= 1
+                }
+                k += 1
+            }
+        }
+    }
+    if j.eob > 0 {
+        while k <= se {
+            let z = ZIGZAG[k].to_u64()
+            let old = c[z].to_i32()
+            if old != 0 && j.bits(1) == 1 && old & p1 == 0 { c[z] = (if old >= 0 { old + p1 } else { old - p1 }).to_i16() }
+            k += 1
+        }
+        j.eob -= 1
+    }
+}
+
+@inline
+priv fn byte_px(v: f32) -> u8 { if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { (v + 0.5).to_u8() } }
+
+/// Inverse transform of a block into size x size pixels.
+@overflow(wrap)
+priv fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: Vec<u8>, at: u64, stride: u64, scale: f32) {
+    if size == 1 || last == 0 {
+        let v = byte_px(c[0].to_f32() * q[0] * 0.125 * scale + 128.0)
+        for y in 0..size { for x in 0..size { out[at + y * stride + x] = v } }
+        return
+    }
+    if size < 8 {
+        // the low frequencies are enough for a smaller picture
+        let t: [f32; 16] = [0.0; 16]
+        for u in 0..size { for x in 0..size {
+            let s: f32 = 0.0
+            for v in 0..size { s += c[u * 8 + v].to_f32() * q[u * 8 + v] * COS4[(size / 4) * 16 + x * 4 + v] }
+            t[u * 4 + x] = s
+        } }
+        for y in 0..size { for x in 0..size {
+            let s: f32 = 0.0
+            for u in 0..size { s += t[u * 4 + x] * COS4[(size / 4) * 16 + y * 4 + u] }
+            out[at + y * stride + x] = byte_px(s * 0.125 * scale + 128.0)
+        } }
+        return
+    }
+    let t: [f32; 64] = [0.0; 64]
+    for i in 0..8 {
+        if c[i + 8] == 0 && c[i + 16] == 0 && c[i + 24] == 0 && c[i + 32] == 0 && c[i + 40] == 0 && c[i + 48] == 0 && c[i + 56] == 0 {
+            let v = c[i].to_f32() * q[i]
+            for k in 0..8 { t[k * 8 + i] = v }
+            continue
+        }
+        let r = pass(c[i].to_f32() * q[i], c[i + 8].to_f32() * q[i + 8], c[i + 16].to_f32() * q[i + 16], c[i + 24].to_f32() * q[i + 24], c[i + 32].to_f32() * q[i + 32], c[i + 40].to_f32() * q[i + 40], c[i + 48].to_f32() * q[i + 48], c[i + 56].to_f32() * q[i + 56])
+        for k in 0..8 { t[k * 8 + i] = r[k] }
+    }
+    for y in 0..8 {
+        let b = y * 8
+        let r = pass(t[b], t[b + 1], t[b + 2], t[b + 3], t[b + 4], t[b + 5], t[b + 6], t[b + 7])
+        for x in 0..8 { out[at + y * stride + x] = byte_px(r[x] * 0.125 * scale + 128.0) }
+    }
+}
+
+/// cos((2x + 1) v pi / 2n) times sqrt 2 for v > 0, for n = 2 (second half of the first 16) and n = 4.
+const COS4: [f32; 32] = [1.0, 1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.306563, 1.0, 0.5411961, 1.0, 0.5411961, -1.0, -1.306563, 1.0, -0.5411961, -1.0, 1.306563, 1.0, -1.306563, 1.0, -0.5411961]
+
+/// Eight-point inverse cosine transform, scaled by the square root of 8.
+@inline
+priv fn pass(s0: f32, s1: f32, s2: f32, s3: f32, s4: f32, s5: f32, s6: f32, s7: f32) -> [f32; 8] {
+    let a0 = s0 + s4
+    let a1 = s0 - s4
+    let a2 = s2 * 0.5411961 - s6 * 1.306563
+    let a3 = s2 * 1.306563 + s6 * 0.5411961
+    let e0 = a0 + a3
+    let e3 = a0 - a3
+    let e1 = a1 + a2
+    let e2 = a1 - a2
+    let o0 = s1 * 1.3870399 + s3 * 1.1758756 + s5 * 0.7856950 + s7 * 0.2758994
+    let o1 = s1 * 1.1758756 - s3 * 0.2758994 - s5 * 1.3870399 - s7 * 0.7856950
+    let o2 = s1 * 0.7856950 - s3 * 1.3870399 + s5 * 0.2758994 + s7 * 1.1758756
+    let o3 = s1 * 0.2758994 - s3 * 0.7856950 + s5 * 1.1758756 - s7 * 1.3870399
+    [e0 + o0, e1 + o1, e2 + o2, e3 + o3, e3 - o3, e2 - o2, e1 - o1, e0 - o0]
+}
+
+priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, ss: u64, se: u64, ah: u32, al: u32) {
+    j.acc = 0
+    j.n = 0
+    j.dry = 0
+    j.eob = 0
+    for c in 0..j.comps.len() { j.comps[c].pred = 0 }
+    let one = which.len() == 1
+    let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
+    let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
+    if one {
+        // alone, a component has only the blocks it needs
+        let c = which[0]
+        mw = ((j.w * j.comps[c].h + j.hmax - 1) / j.hmax + 7) / 8
+        mh = ((j.h * j.comps[c].v + j.vmax - 1) / j.vmax + 7) / 8
+    }
+    let left = j.restart
+    let scale = 1.0f32 / (1u32 << j.shift).to_f32()
+    let comps = std.mem.take(mut j.comps)
+    let my: u64 = 0
+    while my < mh {
+        let mx: u64 = 0
+        while mx < mw {
+            if j.restart != 0 && left == 0 {
+                left = j.restart
+                j.resync()
+                for c in 0..comps.len() { comps[c].pred = 0 }
+            }
+            for c in which {
+                let hn = if one { 1 } else { comps[c].h }
+                let vn = if one { 1 } else { comps[c].v }
+                for v in 0..vn { for h in 0..hn {
+                    let bx = mx * hn + h
+                    let by = my * vn + v
+                    let pred = comps[c].pred
+                    if j.prog {
+                        let at = (by * comps[c].bw + bx) * 64
+                        let tab = if ss == 0 { comps[c].dc } else { comps[c].ac }
+                        if ss == 0 { j.refine(dct[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) } else { j.refine(act[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) }
+                    } else {
+                        let b: [i16; 64] = [0; 64]
+                        let last = j.block(dct[comps[c].dc], act[comps[c].ac], mut pred, mut b)
+                        let st = comps[c].bw * j.size
+                        let tq = comps[c].tq
+                        idct(b, j.q[tq], last, j.size, mut comps[c].px, by * j.size * st + bx * j.size, st, scale)
+                    }
+                    comps[c].pred = pred
+                } }
+            }
+            if j.restart != 0 { left -= 1 }
+            mx += 1
+        }
+        // well past the end: there is nothing else to read
+        if j.dry > 64 && j.restart == 0 { break }
+        my += 1
+    }
+    j.comps = comps
+}
+
+/// Moves past the next restart marker.
+priv fn Jpeg.resync(mut j: Jpeg) {
+    j.acc = 0
+    j.n = 0
+    j.eob = 0
+    j.dry = 0
+    let p = j.at
+    while p + 1 < j.s.len() {
+        if j.s[p] == 255 && j.s[p + 1] >= 0xd0 && j.s[p + 1] <= 0xd7 {
+            j.at = p + 2
+            return
+        }
+        if j.s[p] == 255 && j.s[p + 1] != 0 && j.s[p + 1] != 255 { return }
+        p += 1
+    }
+}
+
+/// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs.
+pub fn jpeg(s: [u8], transform: Obj, want: u64) -> Coded {
+    let j = Jpeg { s }
+    let dct: Vec<Huff> = []
+    let act: Vec<Huff> = []
+    for _i in 0..4 {
+        dct.push(Huff { fast: Vec.filled(512, 0) })
+        act.push(Huff { fast: Vec.filled(512, 0) })
+    }
+    let adobe: i64 = -1
+    let p: u64 = 0
+    let seen = false
+    while p + 4 <= s.len() {
+        if s[p] != 255 || s[p + 1] == 255 || s[p + 1] == 0 || (s[p + 1] >= 0xd0 && s[p + 1] <= 0xd8) { p += 1
+            continue }
+        let m = s[p + 1]
+        if m == 0xd9 { break }
+        let len = u16at(s, p + 2)
+        let a = p + 4
+        let b = std.num.min<u64>(p + 2 + len, s.len())
+        p = std.num.max<u64>(b, a)
+        if b < a { continue }
+        if m == 0xc4 {
+            while a + 17 <= b {
+                let t = s[a]
+                let n: u64 = 0
+                for i in 0..16 { n += s[a + 1 + i].to_u64() }
+                if a + 17 + n > s.len() { break }
+                let h = huff(s[a + 1..a + 17], s[a + 17..a + 17 + n])
+                if t >> 4 == 0 { dct[(t & 3).to_u64()] = h } else { act[(t & 3).to_u64()] = h }
+                a += 17 + n
+            }
+        } else if m == 0xdb {
+            while a < b {
+                let t = s[a]
+                a += 1
+                for i in 0..64 {
+                    let v = if t >> 4 != 0 { u16at(s, a + i * 2) } else { u8at(s, a + i) }
+                    j.q[(t & 3).to_u64()][ZIGZAG[i].to_u64()] = v.to_f32()
+                }
+                a += if t >> 4 != 0 { 128 } else { 64 }
+            }
+        } else if m == 0xdd { j.restart = u16at(s, a) } else if m == 0xee && b >= a + 12 && s[a] == 'A' && s[a + 1] == 'd' { adobe = s[a + 11].to_i64() } else if m == 0xc0 || m == 0xc1 || m == 0xc2 {
+            if seen { continue }
+            j.prog = m == 0xc2
+            let bits = u8at(s, a)
+            if bits > 8 { j.shift = (bits - 8).to_u32() }
+            j.h = u16at(s, a + 1)
+            j.w = u16at(s, a + 3)
+            let n = u8at(s, a + 5)
+            if j.h == 0 { j.h = lines_of(s, p) }
+            if n == 0 || n > 4 || a + 6 + n * 3 > s.len() || j.w == 0 || j.h == 0 || bits > 12 { return Coded {} }
+            for i in 0..n {
+                let e = a + 6 + i * 3
+                let c = Comp { id: s[e], h: (s[e + 1] >> 4).to_u64(), v: (s[e + 1] & 15).to_u64(), tq: (s[e + 2] & 3).to_u64() }
+                if c.h == 0 || c.v == 0 || c.h > 4 || c.v > 4 { return Coded {} }
+                j.hmax = std.num.max<u64>(j.hmax, c.h)
+                j.vmax = std.num.max<u64>(j.vmax, c.v)
+                j.comps.push(c)
+            }
+            if n == 1 {
+                // one component is never interleaved
+                j.hmax = 1
+                j.vmax = 1
+                j.comps[0].h = 1
+                j.comps[0].v = 1
+            }
+            let big = std.num.max<u64>(j.w, j.h)
+            if want > 0 { while j.size > 1 && big / (16 / j.size) >= want { j.size /= 2 } }
+            let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
+            let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
+            // a header that promises far more than the file can hold
+            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 { return Coded {} }
+            for i in 0..n {
+                j.comps[i].bw = mw * j.comps[i].h
+                j.comps[i].bh = mh * j.comps[i].v
+                let blocks = j.comps[i].bw * j.comps[i].bh
+                if j.prog { j.comps[i].coef = Vec.filled(blocks * 64, 0) }
+                j.comps[i].px = Vec.filled(blocks * j.size * j.size, 128)
+            }
+            seen = true
+        } else if m == 0xda && seen {
+            let n = u8at(s, a)
+            let which: Vec<u64> = []
+            for i in 0..n {
+                let id = u8at(s, a + 1 + i * 2)
+                let t = u8at(s, a + 2 + i * 2)
+                for c in 0..j.comps.len() {
+                    if j.comps[c].id.to_u64() == id && !which.contains(c) {
+                        j.comps[c].dc = (t >> 4) & 3
+                        j.comps[c].ac = t & 3
+                        which.push(c)
+                        break
+                    }
+                }
+            }
+            if which.len() == 0 { continue }
+            let e = a + 1 + n * 2
+            let ss = std.num.min<u64>(u8at(s, e), 63)
+            let se = std.num.min<u64>(u8at(s, e + 1), 63)
+            let ap = u8at(s, e + 2)
+            j.at = p
+            if j.prog && ss > 0 && which.len() > 1 { continue }
+            j.scan(dct, act, which, ss, se, (ap >> 4).to_u32(), std.num.min<u32>((ap & 15).to_u32(), 13))
+            p = j.at
+        } else if m == 0xc9 || m == 0xca || m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Coded {} }
+    }
+    if !seen { return Coded {} }
+    if j.prog { j.finish() }
+    j.join(transform, adobe)
+}
+
+/// The number of lines, when it comes after the first scan.
+priv fn lines_of(s: [u8], from: u64) -> u64 {
+    let i = std.bytes.find(s, from, s.len(), b"\xff\xdc\x00\x04")
+    if i < s.len() { u16at(s, i + 4) } else { 0 }
+}
+
+priv fn Jpeg.finish(mut j: Jpeg) {
+    let scale = 1.0f32 / (1u32 << j.shift).to_f32()
+    for c in 0..j.comps.len() {
+        let px = std.mem.take(mut j.comps[c].px)
+        let st = j.comps[c].bw * j.size
+        for by in 0..j.comps[c].bh { for bx in 0..j.comps[c].bw {
+            let b: [i16; 64] = [0; 64]
+            let at = (by * j.comps[c].bw + bx) * 64
+            let last: u64 = 0
+            for i in 0..64 {
+                b[i] = j.comps[c].coef[at + i]
+                if b[i] != 0 && i > 0 { last = 1 }
+            }
+            idct(b, j.q[j.comps[c].tq], last, j.size, mut px, by * j.size * st + bx * j.size, st, scale)
+        } }
+        j.comps[c].px = px
+    }
+}
+
+/// Planes to interleaved samples, in RGB, grey or CMYK.
+@overflow(wrap)
+priv fn Jpeg.join(mut j: Jpeg, transform: Obj, adobe: i64) -> Coded {
+    let n = j.comps.len()
+    let div = 8 / j.size
+    let w = (j.w + div - 1) / div
+    let h = (j.h + div - 1) / div
+    let ycc = if adobe >= 0 { adobe != 0 } else if transform.is_num() { transform.int() != 0 } else { n == 3 && !(j.comps[0].id == 'R' && j.comps[1].id == 'G' && j.comps[2].id == 'B') }
+    if n < 3 { ycc = false }
+    let out: Vec<u8> = Vec.filled(w * h * n, 0)
+    let line: Vec<Vec<u8>> = []
+    for _c in 0..n { line.push(Vec.filled(w + 8, 0)) }
+    for y in 0..h {
+        for c in 0..n {
+            let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, w, h, mut line[c])
+        }
+        let at = y * w * n
+        if n == 1 { out.copy_from_slice(at, line[0], 0, w) } else if n == 3 && ycc {
+            for x in 0..w {
+                let l = line[0][x].to_i32() * 65536 + 32768
+                let cb = line[1][x].to_i32() - 128
+                let cr = line[2][x].to_i32() - 128
+                out[at + x * 3] = clip8((l + 91881 * cr) >> 16)
+                out[at + x * 3 + 1] = clip8((l - 22554 * cb - 46802 * cr) >> 16)
+                out[at + x * 3 + 2] = clip8((l + 116130 * cb) >> 16)
+            }
+        } else if n == 4 && ycc {
+            for x in 0..w {
+                let l = line[0][x].to_i32() * 65536 + 32768
+                let cb = line[1][x].to_i32() - 128
+                let cr = line[2][x].to_i32() - 128
+                out[at + x * 4] = 255 - clip8((l + 91881 * cr) >> 16)
+                out[at + x * 4 + 1] = 255 - clip8((l - 22554 * cb - 46802 * cr) >> 16)
+                out[at + x * 4 + 2] = 255 - clip8((l + 116130 * cb) >> 16)
+                out[at + x * 4 + 3] = line[3][x]
+            }
+        } else { for x in 0..w { for c in 0..n { out[at + x * n + c] = line[c][x] } } }
+    }
+    Coded { w, h, n, data: out }
+}
+
+@inline
+priv fn clip8(v: i32) -> u8 { if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u8() } }
+
+/// Row `y` of a component at full width. Halved components are interpolated.
+@overflow(wrap)
+priv fn Comp.view_line(c: Comp, y: u64, hm: u64, vm: u64, size: u64, w: u64, h: u64, mut out: Vec<u8>) -> bool {
+    let st = c.bw * size
+    let rows = c.bh * size
+    let sy = y * c.v / vm
+    if c.h == hm && c.v == vm {
+        out.copy_from_slice(0, c.px, sy * st, std.num.min<u64>(w, st))
+        return true
+    }
+    if (hm == c.h * 2 || hm == c.h) && (vm == c.v * 2 || vm == c.v) {
+        // the nearer row weighs three times the other
+        let cw = (w * c.h + hm - 1) / hm
+        let ch = std.num.min<u64>((h * c.v + vm - 1) / vm, rows)
+        let near = sy
+        let far = near
+        if vm == c.v * 2 { if y & 1 == 1 { far = std.num.min<u64>(near + 1, ch - 1) } else if near > 0 { far = near - 1 } }
+        let a = c.px[near * st..near * st + cw]
+        let b = c.px[far * st..far * st + cw]
+        if hm == c.h {
+            for x in 0..w { out[x] = ((a[x].to_u32() * 3 + b[x].to_u32() + 2) >> 2).to_u8() }
+            return true
+        }
+        for x in 0..w {
+            let i = x >> 1
+            let k = if x & 1 == 1 { if i + 1 < cw { i + 1 } else { i } } else if i > 0 { i - 1 } else { i }
+            out[x] = (((a[i].to_u32() * 3 + b[i].to_u32()) * 3 + a[k].to_u32() * 3 + b[k].to_u32() + 8) >> 4).to_u8()
+        }
+        return true
+    }
+    for x in 0..w { out[x] = c.px[sy * st + x * c.h / hm] }
+    true
+}

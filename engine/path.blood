@@ -374,7 +374,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], mut out: Vec<Edge>,
     let left = s.pen.phase
     let cycle = if dash.len() & 1 == 1 { total * 2.0 } else { total }
     left = left - cycle * std.f64.floor(left / cycle)
-    while left >= dash[i % dash.len()] {
+    // a dash of no length at the very start is a point to draw
+    while left > dash[i % dash.len()] || (left == dash[i % dash.len()] && left > 0.0) {
         left -= dash[i % dash.len()]
         i += 1
         if i > dash.len() * 2 { break }
