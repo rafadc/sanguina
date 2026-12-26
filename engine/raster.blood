@@ -299,6 +299,7 @@ pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
 
 /// Points per pixel, down and across, where `Dense` counts turns. Those across cost less: a side is noted once a row.
 const DOWN: u64 = 16
+/// A multiple of 32, as a finer grid takes a quarter of them and they are read by sixteens.
 const ACROSS: u64 = 128
 
 /// Coverage of outlines that pile up many times over each pixel, where adding areas would count twice what is painted
@@ -309,8 +310,9 @@ pub struct Dense {
     k: Vec<f32> = []
     a: Vec<u32> = []
     b: Vec<u32> = []
-    dir: Vec<i32> = []
-    turns: Vec<i32> = []
+    dir: Vec<i16> = []
+    /// They go round at 65536: only so many shapes on one point would look like none.
+    turns: Vec<i16> = []
     hits: Vec<u32> = []
     // the sides that reach each row of pixels: `sides[from[y]..from[y + 1]]`
     from: Vec<u32> = []
@@ -348,7 +350,9 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
     q.a.clear()
     q.b.clear()
     q.dir.clear()
-    q.turns = Vec.filled((q.w * q.across + 1) * DOWN, 0)
+    // each row leaves them at zero
+    let n = (q.w * q.across + 1) * DOWN
+    if q.turns.len() < n { q.turns = Vec.filled(n, 0) }
     q.hits = Vec.filled(q.w, 0)
     let rows = (r.y1 - r.y0).to_f32() * DOWN.to_f32()
     for e in edges {
@@ -399,13 +403,25 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
     }
     for s in 0..DOWN {
         let base = s * (n + 1)
-        let t: i32 = 0
+        let t: i16 = 0
         for i in 0..q.w {
             let c: u32 = 0
-            for j in base + i * q.across..base + (i + 1) * q.across {
-                t += q.turns[j]
-                q.turns[j] = 0
-                if (if eo { t & 1 } else { t }) != 0 { c += 1 }
+            let j = base + i * q.across
+            let end = j + q.across
+            while j < end {
+                // most of the points have no side
+                if (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).all() {
+                    if (if eo { t & 1 } else { t }) != 0 { c += 16 }
+                    j += 16
+                    continue
+                }
+                let to = j + 16
+                while j < to {
+                    t += q.turns[j]
+                    q.turns[j] = 0
+                    if (if eo { t & 1 } else { t }) != 0 { c += 1 }
+                    j += 1
+                }
             }
             q.hits[i] += c
         }
