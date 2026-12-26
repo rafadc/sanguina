@@ -7,7 +7,11 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+- A long stream is always inflated by all the threads that can: one of them could take a few bytes in the middle for the end
+  of the stream, and then a single thread did it all again. It only shows in some files with a very long content: of ten of the
+  arena's giant pages, in one.
+- A picture squeezed to almost nothing, or a CFF font with absurd offsets or subroutine numbers, no longer stops the program.
+  0.1.4 stops on such a file.
 
 ## 0.1.4 (2026-12-26)
 

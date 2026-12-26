@@ -155,9 +155,9 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
                     let ku = ((u - 0.5 - fu) * 16.0).to_u32()
                     let kv = ((v - 0.5 - fv) * 16.0).to_u32()
                     let u0 = texel(fu.to_i64(), im.w, tile)
-                    let u1 = texel(fu.to_i64() + 1, im.w, tile)
+                    let u1 = texel((fu + 1.0).to_i64(), im.w, tile)
                     let v0 = texel(fv.to_i64(), im.h, tile) * wide
-                    let v1 = texel(fv.to_i64() + 1, im.h, tile) * wide
+                    let v1 = texel((fv + 1.0).to_i64(), im.h, tile) * wide
                     let c0 = im.px[v0 + u0]
                     let c1 = im.px[v0 + u1]
                     let c2 = im.px[v1 + u0]

@@ -358,6 +358,16 @@ test "a picture shrunk to the page keeps its mean" {
     }
 }
 
+test "a picture squeezed to nothing does not stop the page" {
+    provide { std.tasks.PoolTasks } {
+        // a pixel away is more samples away than an integer can count
+        for m in ["1e-20 0 0 50 10.5 20", "50 0 0 1e-20 10 20.5"] {
+            let px = drawn("/XObject<</I 5 0 R>>", "$m cm /I Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 8>>stream\n00000000\nendstream endobj\n")
+            assert px[0] == 0xffffffff
+        }
+    }
+}
+
 test "a letter our fonts lack is a letter and its mark" {
     provide { std.tasks.PoolTasks } {
         let (a, b) = marks("A")

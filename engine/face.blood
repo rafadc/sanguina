@@ -549,10 +549,9 @@ priv fn Dict.get(r: Dict, op: u32, i: u64) -> Option<f64> {
     }
     .None
 }
-priv fn Dict.pos(r: Dict, op: u32) -> u64 {
-    let v = r.get(op, 0) ?? 0.0
-    if v > 0.0 { v.to_u64() } else { 0 }
-}
+priv fn Dict.pos(r: Dict, op: u32) -> u64 { place_of(r.get(op, 0) ?? 0.0) }
+/// A place in a font as an integer to which others can be added. No font is this long.
+priv fn place_of(v: f64) -> u64 { if v > 0.0 { std.f64.min(v, 4294967295.0).to_u64() } else { 0 } }
 priv fn Dict.matrix(r: Dict) -> Option<Mat> {
     if r.get(1207, 5) is .None { return .None }
     let v: [f64; 6] = [0.0; 6]
@@ -691,8 +690,8 @@ priv fn Face.private(mut f: Face, d: [u8], q: Dict) {
     let s = Index {}
     let wd: [f64; 2] = [0.0, 0.0]
     if size > 0.0 && off > 0.0 {
-        let a = off.to_u64()
-        let b = std.num.min<u64>(a + size.to_u64(), d.len())
+        let a = place_of(off)
+        let b = std.num.min<u64>(a + place_of(size), d.len())
         if a < b {
             let p = read_dict(d, a, b)
             let so = p.pos(19)
@@ -918,7 +917,7 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                 if n == 0 { return }
                 q.n -= 1
                 let s = if c == 10 { ls } else { f.gsub }
-                let k = q.st[n - 1].to_i64() + bias(s.n)
+                let k = std.f64.clamp(q.st[n - 1], -1e6, 1e6).to_i64() + bias(s.n)
                 if k >= 0 && deep < 12 {
                     let (x, y) = s.at(d, k.to_u64())
                     f.type2(d, x, y, ls, mut q, mut p, deep + 1, seac)
@@ -1300,4 +1299,21 @@ pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
     let w: f64 = 0.0
     if f.kind == FACE_TT { f.tt_outline(gid.to_u64(), mut p, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
     (p, w)
+}
+
+test "absurd numbers in the dictionaries and letters of a CFF font are no place at all" {
+    let d: Vec<u8> = Vec.filled(64, 0)
+    let q = Dict { ops: [17, 18], from: [0, 1], vals: [1e300, 1e300, 1e300] }
+    assert read_index(d, q.pos(17)).n == 0
+    let f = Face {}
+    f.private(d, q)
+    assert f.subs.len() == 1 && f.subs[0].n == 0
+    // 1 divided by 1/65536 again and again, and then the subroutine of that number
+    let run: Vec<u8> = [140]
+    for _i in 0..5 { run.push_bytes([255, 0, 0, 0, 1, 12, 12]) }
+    run.push(10)
+    let pen = Pencil { m: Mat {} }
+    let path = Path {}
+    f.type2(run, 0, run.len(), Index {}, mut pen, mut path, 0, 0)
+    assert pen.n == 0
 }
