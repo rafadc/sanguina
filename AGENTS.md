@@ -18,6 +18,7 @@ Needs clang 16 or newer.
 - `app/main.blood`: the arena's adapter protocol. `engine/`: everything else, namespace `sg`.
 - `reader/`: the desktop reader, a package of its own that `reader/build.sh` puts next to the engine in a temporary
   folder. In the same package or workspace, `blood build sanguina.main` would have to download `ui` first.
+  Pages are drawn in another thread (`work`); to drop one, its scope is cancelled, and the engine looks at that with the clock.
 - `obj` lexer and values; `doc` cross-references, repair, object cache; `crypt`, `flate` and the image
   codecs (`jpeg`, `jpx`, `jbig2`, `ccitt`, `mq`); `page` page tree and `Doc.draw`.
 - `pieces` cuts a huge content and runs the pieces in many threads; `wide` inflates a long stream in many threads.

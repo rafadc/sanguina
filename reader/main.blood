@@ -7,9 +7,10 @@ const GAP: f64 = 12.0
 const MAX_SIDE: f64 = 6000.0
 /// Pixels kept in drawn pages, besides the ones on screen.
 const KEEP: u64 = 80000000
-/// A page may take this long. ponytail: pages are drawn on the thread of the window; draw them on another one if
-/// slow pages turn out to be common.
-const LIMIT_NS: u64 = 10000000000
+/// A page may take this long. Nobody waits for it: the window goes on.
+const LIMIT_NS: u64 = 60000000000
+/// The window waits this long for its pages before it shows what it has: most of them need no more.
+const WAIT_NS: u64 = 16000000
 const MACOS: u8 = 1
 const DESK: u32 = 0xff5c5652
 
@@ -31,15 +32,73 @@ pub enum Msg {
     Quit
 }
 
-/// A page already drawn.
+/// A page already drawn, or without pixels if it cannot be.
 struct Leaf {
     n: u64
     side: u64
-    w: u64
-    h: u64
-    partial: bool
-    used: u64
-    px: Vec<Vec<u32>>
+    w: u64 = 0
+    h: u64 = 0
+    partial: bool = false
+    used: u64 = 0
+    px: Vec<Vec<u32>> = []
+}
+
+/// Whether a page is in a list, which has each one with its longer side.
+fn has(all: [(u64, u64)], n: u64, side: u64) -> bool {
+    for e in all { if e.0 == n && e.1 == side { return true } }
+    false
+}
+
+/// Draws the pages of the last list that came, first the first, until nobody can ask for more.
+fn work(asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>, file: [u8], fonts: [u8], timed: bool) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
+    let d = sg.Doc.open_timed(file, timed)
+    d.installed = fonts
+    let next: Vec<(u64, u64)> = []
+    loop {
+        if next.len() == 0 { next = asks.recv() ?? break }
+        while asks.try_recv().ok() is .Some(all) { next = all }
+        if next.len() == 0 { continue }
+        let (n, side) = next.remove(0) ?? break
+        let leaf = Leaf { n, side }
+        let last = std.sync.Mutex.new<Option<Vec<(u64, u64)>>>(.None)
+        let p = page(mut d, asks, last, n, side)
+        if p is .Some(p) { leaf = Leaf { n, side, w: p.w, h: p.h, partial: p.partial, px: p.px } }
+        if std.sync.Mutex.into_inner(move last) is .Some(all) {
+            next.clear()
+            for e in all { if e.0 != n || e.1 != side { next.push(e) } }
+            if !has(all, n, side) { continue }
+        }
+        let _ = done.try_send(leaf)
+    }
+    d.prof
+}
+
+/// Draws a page while another thread listens, and stops if it is not wanted any more.
+fn page(mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, last: std.sync.Mutex<Option<Vec<(u64, u64)>>>, n: u64, side: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+    scope {
+        let here = std.tasks.scope_token()
+        let ear = fork {
+            hear(asks, n, side, last)
+            // the engine looks at its scope as often as at the clock
+            here.cancel()
+        }
+        d.bring_fonts(n)
+        let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS)
+        // nothing more to listen for
+        here.cancel()
+        std.tasks.Task.join_ok(move ear)
+        p
+    }
+}
+
+/// While a page is drawn: keeps the last list that came, until there is one without the page or there will be no more.
+fn hear(asks: std.sync.Channel<Vec<(u64, u64)>>, n: u64, side: u64, last: std.sync.Mutex<Option<Vec<(u64, u64)>>>) {
+    loop {
+        let all = asks.recv() ?? break
+        let wanted = has(all, n, side)
+        last.with() { mut l => l = .Some(all) }
+        if !wanted { break }
+    }
 }
 
 /// What the window shows. Lengths are pixels of the screen, not points.
@@ -63,6 +122,8 @@ pub struct App {
     grab: Option<(f64, f64)> = .None
     /// The picture no longer shows what the rest says.
     stale: bool = true
+    /// Pages of the window that are still to come.
+    waiting: Vec<(u64, u64)> = []
     open: bool = false
     leaves: Vec<Leaf> = []
     clock: u64 = 0
@@ -188,20 +249,39 @@ fn App.settle(mut a: App, mut d: sg.Doc) {
     a.x = if widest > a.vw { std.f64.clamp(a.x, -room, room) } else { 0.0 }
 }
 
-/// The place of a page in `leaves`, drawing it if it is not there.
-fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs { std.tasks.Tasks, std.sys.Fs } {
-    a.clock += 1
+/// The place in `leaves` of a page with that size or, if it is not there, of the drawing of it seen last.
+fn App.leaf(mut a: App, n: u64, side: u64) -> Option<u64> {
+    let best: Option<u64> = .None
     for i in 0..a.leaves.len() {
-        if a.leaves[i].n == n && a.leaves[i].side == side {
-            a.leaves[i].used = a.clock
-            return .Some(i)
+        if a.leaves[i].n != n { continue }
+        if a.leaves[i].side == side {
+            best = .Some(i)
+            break
         }
+        if best is .Some(b) { if a.leaves[b].used >= a.leaves[i].used { continue } }
+        best = .Some(i)
     }
-    d.bring_fonts(n)
-    let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS) ?? return .None
-    a.drawn += 1
-    a.leaves.push(Leaf { n, side, w: p.w, h: p.h, partial: p.partial, used: a.clock, px: p.px })
-    .Some(a.leaves.len() - 1)
+    if best is .Some(i) {
+        a.clock += 1
+        a.leaves[i].used = a.clock
+    }
+    best
+}
+
+/// Takes in the pages drawn meanwhile. If some of the window are to come, it waits for them until `until`.
+fn App.gather(mut a: App, done: std.sync.Channel<Leaf>, until: u64) {
+    loop {
+        let now = std.perf.now_ns()
+        let leaf = (if now < until && a.waiting.len() > 0 { done.recv_timeout(until - now).ok() } else { done.try_recv().ok() }) ?? break
+        let left: Vec<(u64, u64)> = []
+        for e in a.waiting { if e.0 != leaf.n || e.1 != leaf.side { left.push(e) } }
+        a.waiting = left
+        a.clock += 1
+        leaf.used = a.clock
+        a.leaves.push(leaf)
+        a.drawn += 1
+        a.stale = true
+    }
 }
 
 /// Forgets the pages used longest ago, never the ones used since `since`.
@@ -218,60 +298,72 @@ fn App.trim(mut a: App, since: u64) {
     }
 }
 
-/// The window as RGBA bytes.
-fn App.compose(mut a: App, mut d: sg.Doc) -> Vec<u8> needs { std.tasks.Tasks, std.sys.Fs } {
+/// The window as RGBA bytes. What is not drawn yet is asked for, and shown as it was with another size, or blank.
+fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>) -> Vec<u8> {
     a.settle(mut d)
     let vw = a.vw.to_u64()
     let vh = a.vh.to_u64()
-    let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
-    let since = a.clock
+    let seen: Vec<(u64, u64, Spot)> = []
     let y = -std.f64.floor(a.off)
     let n = a.page
-    let partial = false
     while n < a.count && y < a.vh {
         let (side, w, h) = a.size(mut d, n)
-        if y + h > 0.0 {
-            if a.leaf(mut d, n, side) is .Some(at) {
-                let left = std.f64.floor((a.vw - w) * 0.5 - a.x)
-                partial = partial || a.leaves[at].partial
-                blit(mut out, vw, vh, a.leaves[at], left.to_i64(), y.to_i64())
-            }
-        }
+        if y + h > 0.0 { seen.push((n, side, Spot { x: std.f64.floor((a.vw - w) * 0.5 - a.x).to_i64(), y: y.to_i64(), w: w.to_u64(), h: h.to_u64() })) }
         y += h + GAP
         n += 1
+    }
+    a.gather(done, 0)
+    a.waiting.clear()
+    for (n, side, _) in seen {
+        let there = false
+        for l in a.leaves { if l.n == n && l.side == side { there = true } }
+        if !there { a.waiting.push((n, side)) }
+    }
+    let _ = asks.try_send(a.waiting.clone())
+    a.gather(done, std.perf.now_ns() + WAIT_NS)
+    let since = a.clock
+    let partial = false
+    let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
+    for (n, side, to) in seen {
+        if a.leaf(n, side) is .Some(at) {
+            partial = partial || a.leaves[at].partial
+            blit(mut out, vw, vh, a.leaves[at], to)
+        } else { blit(mut out, vw, vh, Leaf { n, side, w: 1, h: 1, px: [[0xffffffff]] }, to) }
     }
     a.trim(since)
     a.page_text = "${a.page + 1}"
     if a.count > 0 { a.note = if partial { "Not wholly drawn" } else { "" } }
-    let bytes: Vec<u8> = []
-    bytes.reserve(out.len() * 4)
-    for c in out {
-        bytes.push(c.to_u8())
-        bytes.push((c >> 8).to_u8())
-        bytes.push((c >> 16).to_u8())
-        bytes.push(255)
+    // in this thread: waiting for others, it could be given a long piece of the page being drawn
+    let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
+    for i in 0..out.len() {
+        bytes[i * 4] = out[i].to_u8()
+        bytes[i * 4 + 1] = (out[i] >> 8).to_u8()
+        bytes[i * 4 + 2] = (out[i] >> 16).to_u8()
     }
     bytes
 }
 
-/// Copies the part of a page that falls inside the window.
-fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, left: i64, top: i64) {
-    let x0 = std.num.max<i64>(left, 0)
-    let x1 = std.num.min<i64>(left + p.w.to_i64(), vw.to_i64())
-    if x1 <= x0 { return }
+/// Where a page goes in the window.
+struct Spot { x: i64, y: i64, w: u64, h: u64 }
+
+/// Copies the part of a page that falls inside the window, stretched if it was drawn with another size.
+fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, to: Spot) {
+    let x0 = std.num.max<i64>(to.x, 0)
+    let x1 = std.num.min<i64>(to.x + to.w.to_i64(), vw.to_i64())
+    if x1 <= x0 || p.px.len() == 0 { return }
     let len = (x1 - x0).to_u64()
-    let from = (x0 - left).to_u64()
-    let y = top
-    for strip in p.px {
-        let rows = strip.len() / p.w
-        for r in 0..rows {
-            if y >= 0 && y < vh.to_i64() {
-                let to = y.to_u64() * vw + x0.to_u64()
-                let at = r * p.w + from
-                for i in 0..len { out[to + i] = strip[at + i] }
-            }
-            y += 1
-        }
+    let from = (x0 - to.x).to_u64()
+    let same = p.w == to.w && p.h == to.h
+    // the column of the page under each one of the window
+    let cols: Vec<u64> = []
+    if !same { for i in 0..len { cols.push((from + i) * p.w / to.w) } }
+    let deep = p.px[0].len() / p.w
+    for y in std.num.max<i64>(to.y, 0)..std.num.min<i64>(to.y + to.h.to_i64(), vh.to_i64()) {
+        let r = (y - to.y).to_u64() * p.h / to.h
+        let strip = p.px[r / deep].view_of()
+        let row = strip[r % deep * p.w..(r % deep + 1) * p.w]
+        let at = y.to_u64() * vw + x0.to_u64()
+        if same { for i in 0..len { out[at + i] = row[from + i] } } else { for i in 0..len { out[at + i] = row[cols[i]] } }
     }
 }
 
@@ -330,7 +422,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs } {
+fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
     let view = ui.key("root").child("view")
@@ -348,9 +440,10 @@ fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> b
                 a.scale = scale
                 a.stale = true
             }
+            a.gather(done, 0)
             if a.stale && a.vw >= 1.0 && a.vh >= 1.0 {
                 d.prof.enter(sg.P_SHOW)
-                let px = a.compose(mut d)
+                let px = a.compose(mut d, asks, done)
                 a.image = sh.replace_image(a.image, px.view_of(), a.vw.to_u64(), a.vh.to_u64())
                 a.stale = false
                 w.invalidate()
@@ -361,7 +454,7 @@ fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> b
         let kind = w.step_with(a, mut sh, text, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
         d.prof.leave()
-        if a.did.len > 0 && !a.stale {
+        if a.did.len > 0 && !a.stale && a.waiting.len() == 0 {
             a.prof.note("${a.did}: ${sg.ms(std.perf.now_ns() - a.since)}, now at page ${a.page + 1}, ${(a.zoom * 100.0 + 0.5).to_u64()}%, pages drawn: ${a.drawn}")
             a.did = ""
             a.drawn = 0
@@ -369,13 +462,34 @@ fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> b
         let from = a.prof.clock()
         let more = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-            sh.poll_inputs_with(if w.wants_frame() { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
+            sh.poll_inputs_with(if w.wants_frame() || a.waiting.len() > 0 { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
         }
         if a.prof.on { a.prof.idle += std.perf.now_ns() - from }
         if !more { return false }
         if a.open { return true }
     }
     false
+}
+
+/// Shows a file while another thread draws its pages: see `show`.
+fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs } {
+    let d = sg.Doc.open_timed(file, a.prof.on)
+    a.count = d.page_count()
+    let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
+    let done = std.sync.Channel.unbounded<Leaf>()
+    let timed = a.prof.on
+    let again = false
+    scope {
+        let task = fork { work(asks, done, file, fonts, timed) }
+        again = show(mut a, mut d, asks, done, mut sh, mut w)
+        asks.close()
+        a.prof.keep(std.tasks.Task.join_ok(move task))
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move done)
+    a.waiting.clear()
+    a.prof.keep(d.prof)
+    again
 }
 
 fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
@@ -401,19 +515,11 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         more = try {
             let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
             defer std.ReadMap.close(move map) ?? ()
-            let d = sg.Doc.open_timed(map.view_of(), a.prof.on)
-            if extra is .Ok(x) { d.installed = x.view_of() }
-            a.count = d.page_count()
-            a.note = if a.count == 0 { "No pages in this file" } else { "" }
-            let again = show(mut a, mut d, mut sh, mut w)
-            a.prof.keep(d.prof)
-            again
+            a.note = "No pages in this file"
+            if extra is .Ok(x) { read(mut a, map.view_of(), x.view_of(), mut sh, mut w) } else { read(mut a, map.view_of(), "", mut sh, mut w) }
         } catch { std.sys.IoError { .. } => {
-            let nothing: Vec<u8> = []
-            let d = sg.Doc.open(nothing)
-            a.count = 0
             a.note = if a.path.len == 0 { "Write the path of a PDF and press Open" } else { "Cannot read this file" }
-            show(mut a, mut d, mut sh, mut w)
+            read(mut a, "", "", mut sh, mut w)
         } }
     }
     if move extra is .Ok(x) { std.ReadMap.close(move x) ?? () }
@@ -460,16 +566,79 @@ test "reader: the position stays inside the document" {
     assert a.x == 0.0
 }
 
-test "reader: the window shows pages on the desk" {
+/// The window once all its pages have come.
+fn whole(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>) -> Vec<u8> {
+    loop {
+        let px = a.compose(mut d, asks, done)
+        if a.waiting.len() == 0 { return px }
+    }
+    []
+}
+
+test "reader: the window shows pages on the desk, blank or as they were until they are drawn" {
     let file: Vec<u8> = []
     file.push_bytes(three_pages())
     let d = sg.Doc.open(file)
     let a = App { count: 3, vw: 120.0, vh: 220.0, fit: false }
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let px = a.compose(mut d)
-        assert px.len() == 120 * 220 * 4
-        // desk, page, gap, second page
-        assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
-        assert a.leaves.len() == 2
+        let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
+        let done = std.sync.Channel.unbounded<Leaf>()
+        // nobody draws yet: the second page is black at another size, and the first one is not there
+        a.leaves.push(Leaf { n: 1, side: 2, w: 1, h: 2, px: [[0xff000000], [0xff0000ff]] })
+        let px = a.compose(mut d, asks, done)
+        assert a.waiting.len() == 2 && px.len() == 120 * 220 * 4
+        assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 0
+        a.off = 150.0
+        px = a.compose(mut d, asks, done)
+        assert px[(161 * 120 + 60) * 4] == 0 && px[(162 * 120 + 60) * 4] == 255 && px[(162 * 120 + 60) * 4 + 1] == 0
+        a.off = 0.0
+        scope {
+            let task = fork { work(asks, done, file, "", false) }
+            px = whole(mut a, mut d, asks, done)
+            // desk, page, gap, second page
+            assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
+            assert a.leaves.len() == 3
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: a page that is no longer wanted stops, and the next ones are whole" {
+    // a page with so many lines that it takes a while, and a light one
+    let lines: Vec<u8> = []
+    for i in 0..300000 { lines.push_bytes("${i % 97} ${i % 89} m ${i % 83} ${i % 199} l S\n") }
+    let file: Vec<u8> = []
+    file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]/Contents 5 0 R>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\n5 0 obj<</Length ${lines.len()}>>stream\n")
+    file.push_bytes(lines)
+    file.push_bytes("\nendstream endobj\ntrailer<</Root 1 0 R>>\n")
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let d = sg.Doc.open(file)
+        let right = d.draw(0, 400, 0) ?? sg.Drawn { w: 0, h: 0, pw: 0.0, ph: 0.0, px: [], partial: true }
+        assert !right.partial
+        let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
+        let done = std.sync.Channel.unbounded<Leaf>()
+        scope {
+            let task = fork { work(asks, done, file, "", false) }
+            for wait in 0u64..12 {
+                let _ = asks.try_send([(0, 900)])
+                std.tasks.sleep(std.time.millis(wait.to_i64() * 3)) ?? ()
+                let _ = asks.try_send([(1, 10)])
+                let got = done.recv_timeout(5000000000).ok() ?? Leaf { n: 9, side: 0 }
+                // the first one may have been in time
+                if got.n == 0 { got = done.recv_timeout(5000000000).ok() ?? Leaf { n: 9, side: 0 } }
+                assert got.n == 1 && got.w == 5 && got.h == 10
+            }
+            let _ = asks.try_send([(0, 400)])
+            let got = done.recv_timeout(20000000000).ok() ?? Leaf { n: 9, side: 0 }
+            assert got.n == 0 && !got.partial && got.px.len() == right.px.len()
+            for i in 0..got.px.len() { assert got.px[i] == right.px[i] }
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
     }
 }

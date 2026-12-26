@@ -205,7 +205,7 @@ fn Prof.join(mut p: Prof, all: Prof, from: u64) {
     if n > 0 { p.stack[n - 1].inner += wall }
 }
 
-/// Brings what another document gathered. Both are in the main thread, one after the other.
+/// Brings what another document gathered. In the reader both work at once, so the parts may add up to more than the wall.
 pub fn Prof.keep(mut p: Prof, q: Prof) {
     if !p.on { return }
     p.add(q)

@@ -256,6 +256,9 @@ pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
 /// Time to paint a list, at least.
 const GRACE_NS: u64 = 3000000000
 
+/// Work between two looks at the clock, and at whether the drawing is still wanted.
+const LOOK: u64 = 65536
+
 /// Sorts and paints the list. It says in `late` if there was no time for all.
 pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     prof.enter(P_PAINT)
@@ -263,7 +266,7 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     s.finish()
     let px = s.render(white, mut prof)
     prof.leave()
-    if s.until != 0 && std.perf.now_ns() > s.until { s.late = true }
+    if s.until != 0 && (std.perf.now_ns() > s.until || std.tasks.scope_cancelled()) { s.late = true }
     px
 }
 
@@ -298,6 +301,7 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
             let r = Rect { x0: 0, y0, x1: s.w, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h) }
             b.grid(s.detail(lists[i * run + j], r), r)
             b.layers.push(Layer { px: if s.below.len() > 0 { finer(s.below[i * run + j], w, b.k.to_u64()) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(b.k), op: NONE })
+            b.work = LOOK
             b.run(s, lists[i * run + j])
             b.prof.turn(T_PAPER)
             let done = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
@@ -460,9 +464,9 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) {
             continue
         }
         b.work += 64 + (if o.kind == O_FILL { (o.b - o.a).to_u64() } else { 0 })
-        if b.work > 65536 && s.until != 0 {
+        if b.work > LOOK && s.until != 0 {
             b.work = 0
-            b.over = std.perf.now_ns() > s.until
+            b.over = std.perf.now_ns() > s.until || std.tasks.scope_cancelled()
         }
         if !r.empty() && !b.over { b.paint(s, id, r) }
     }

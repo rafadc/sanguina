@@ -35,6 +35,9 @@ A small window over the engine, made with Blood's own `ui` library:
 Wheel, arrows, Page Up/Down, Home/End and dragging move the page. Ctrl or Cmd with `+`, `-` or the wheel changes
 the zoom; with `0` it fits the width and with `1` it goes back to 100%. The box in the bar goes to a page. If a page could not be drawn whole, the reader says so.
 
+Pages are drawn in another thread. Meanwhile the window goes on: it shows the page as it was, enlarged or shrunk, or blank
+if it was never drawn, and what is no longer needed is dropped half way.
+
 On Linux it needs clang 19, a Vulkan driver, the development packages of Wayland, XCB, xkbcommon, FreeType,
 HarfBuzz and Fontconfig, [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 in `/usr/local`, and a checkout
 of Blood at v0.0.23: Blood does not accept the assembly in its own `ui` package when it comes as a download.
@@ -63,6 +66,7 @@ slowest first. The last line says how much of the time the named parts cover.
   than `own`, the work was shared out. Parts with `*` run in the threads that paint, and split the time that the painting
   took by the work of each. JPEG and JPEG 2000 are timed from outside: their `threads` is only the clock.
   In a huge picture `inflate` is only the wait for the thread that unpacks.
+- In the reader, pages are drawn while the window works, so the parts may cover more than the whole time.
 - `output` is writing the image file, which the arena does not count in the time of a page.
 
 It holds names of parts, page numbers and times: nothing from the document, not even its name. If it cannot be
