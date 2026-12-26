@@ -483,10 +483,10 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
         let j = if k + 1 == n { 0 } else { k + 1 }
         let x0 = l.x[k]
         let y0 = l.y[k]
-        let dx = l.x[j] - x0
-        let dy = l.y[j] - y0
-        let len = std.f64.hypot(dx, dy)
-        if len <= 0.0 { continue }
+        let len = std.f64.hypot(l.x[j] - x0, l.y[j] - y0)
+        if !(len > 0.0 && len < 1e300) { continue }
+        let dx = (l.x[j] - x0) / len
+        let dy = (l.y[j] - y0) / len
         let at: f64 = 0.0
         let (seen, gone) = s.seen(x0, y0, l.x[j], l.y[j], len, view)
         while left <= len - at {
@@ -494,11 +494,21 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
                 // whole periods that nobody sees
                 let skip = (if at < seen { seen } else if at >= gone { len } else { at }) - at
                 let periods = std.f64.floor(skip / cycle) - 1.0
-                if periods >= 1.0 { at += periods * cycle }
+                if periods >= 1.0 {
+                    // The origin moves too: in a line of 10^16 units a small dash would not change `at`.
+                    let jump = at + periods * cycle
+                    x0 += dx * jump
+                    y0 += dy * jump
+                    len -= jump
+                    seen -= jump
+                    gone -= jump
+                    at = 0.0
+                    if left > len { break }
+                }
             }
             at += left
-            let x = x0 + dx * (at / len)
-            let y = y0 + dy * (at / len)
+            let x = x0 + dx * at
+            let y = y0 + dy * at
             if on {
                 part.add(x, y, false)
                 if whole {
@@ -507,8 +517,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
                 } else {
                     // a dash of zero length keeps the direction of the line for its square cap
                     if part.x.len() == 1 && s.pen.cap == 2 {
-                        s.cap(mut out, x, y, dx / len, dy / len)
-                        s.cap(mut out, x, y, -dx / len, -dy / len)
+                        s.cap(mut out, x, y, dx, dy)
+                        s.cap(mut out, x, y, -dx, -dy)
                     } else { s.line(part, mut out) }
                 }
                 part.clear()
@@ -655,4 +665,15 @@ test "a side with its ends out of sight crosses the page where it must" {
     far_side(mut e, -1e20, -1e20, 1e20, 1e20)
     let c = cover(e, Rect { x0: 0, y0: 0, x1: 2, y1: 2 }, false)
     assert c == [128, 255, 0, 128]
+}
+
+test "a dashed line of 10^16 units ends, and shows its dashes where it is seen" {
+    let p = Path {}
+    p.move_to(-1e16, 1.0)
+    p.line_to(1e16, 1.0)
+    let e: Vec<Edge> = []
+    let _b = p.stroke(Mat {}, Pen { width: 2.0 }, [0.5, 0.5], Rect { x1: 4, y1: 2 }, mut e)
+    let c = cover(e, Rect { x0: 0, y0: 0, x1: 4, y1: 1 }, false)
+    for v in c { assert v > 120 && v < 136 }
+    assert e.len() < 1000
 }
