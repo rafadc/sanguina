@@ -418,8 +418,8 @@ fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, base: Obj, mut q: Font, mut all:
 pub const INSTALLED: str = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 
 /// The families of the system that documents ask for without carrying them, as their names are compared and as their
-/// files are called.
-const FAMILIES: [(str, str); 11] = [("arial", "Arial"), ("arialnarrow", "Arial Narrow"), ("arialblack", "Arial Black"), ("timesnewroman", "Times New Roman"), ("couriernew", "Courier New"), ("georgia", "Georgia"), ("verdana", "Verdana"), ("tahoma", "Tahoma"), ("trebuchet", "Trebuchet MS"), ("comicsans", "Comic Sans MS"), ("impact", "Impact")]
+/// files are called. Not Courier New: that of the system is so thin that readers draw it with the weight of Courier.
+const FAMILIES: [(str, str); 10] = [("arial", "Arial"), ("arialnarrow", "Arial Narrow"), ("arialblack", "Arial Black"), ("timesnewroman", "Times New Roman"), ("georgia", "Georgia"), ("verdana", "Verdana"), ("tahoma", "Tahoma"), ("trebuchet", "Trebuchet MS"), ("comicsans", "Comic Sans MS"), ("impact", "Impact")]
 /// ponytail: only the folder of macOS, as INSTALLED.
 const FOLDER: str = "/System/Library/Fonts/Supplemental/"
 
