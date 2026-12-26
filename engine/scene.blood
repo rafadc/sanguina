@@ -73,6 +73,8 @@ pub struct Scene {
     pub images: Vec<Image> = []
     pub spaces: Vec<Space> = []
     pub fns: Vec<Func> = []
+    /// Gradients already prepared: which one, the resources it was used with, and its paint.
+    pub ready: Map<u64, (u64, u32)> = Map.new()
     parts: Vec<Part> = []
     part_of: Map<u64, u32> = Map.new()
     /// What earlier batches painted, with their own alpha; nothing if there were none.

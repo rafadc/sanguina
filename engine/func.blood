@@ -414,6 +414,49 @@ pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
     }
 }
 
+/// Whether it is a calculator that only adds, multiplies and moves numbers about by fixed places: it has no steps.
+pub fn Func.arithmetic(f: Func) -> bool {
+    if f.kind != 4 { return false }
+    for i in 0..f.code.len() {
+        let op = f.code[i].op
+        if op == I_INDEX || op == I_COPY || op == I_ROLL {
+            // how far it reaches must not depend on the input
+            for k in 1..if op == I_ROLL { 3u64 } else { 2 } { if i < k || f.code[i - k].op != I_INT { return false } }
+        } else if op != I_PUSH && op != I_INT && op != I_ADD && op != I_SUB && op != I_MUL && op != I_NEG && op != I_CVR && op != I_DUP && op != I_EXCH && op != I_POP { return false }
+    }
+    true
+}
+
+/// Whether a single smooth formula gives all the outputs for inputs from `lo` to `hi`: no step, corner or stripe in between.
+pub fn one_piece(fns: Vec<Func>, id: u32, lo: f64, hi: f64) -> bool {
+    let f = fns[id.to_u64()]
+    if f.nin != 1 || !(lo <= hi) || lo < f.domain[0] || hi > f.domain[1] { return false }
+    if f.kind == 4 { return f.arithmetic() }
+    // where the outputs are cut, there are corners
+    for i in 0..std.num.min<u64>(f.nout, f.range.len() / 2) {
+        let ends = if f.kind == 2 { (f.c0[i], f.c1[i]) } else if f.kind == 0 { (f.decode[i * 2], f.decode[i * 2 + 1]) } else { (f.range[i * 2], f.range[i * 2 + 1]) }
+        if std.f64.min(ends.0, ends.1) < f.range[i * 2] || std.f64.max(ends.0, ends.1) > f.range[i * 2 + 1] { return false }
+    }
+    if f.kind == 2 { return lo >= 0.0 && hi <= 1.0 }
+    if f.kind == 0 {
+        let top = (f.size[0] - 1).to_f64()
+        let a = lerp(lo, f.domain[0], f.domain[1], f.encode[0], f.encode[1])
+        let b = lerp(hi, f.domain[0], f.domain[1], f.encode[0], f.encode[1])
+        let k = std.f64.floor(std.f64.min(a, b))
+        return k >= 0.0 && std.f64.max(a, b) <= std.f64.min(k + 1.0, top)
+    }
+    if f.kind != 3 { return false }
+    let k: u64 = 0
+    let last = f.subs.len() - 1
+    while k < last && lo >= f.bounds[k] { k += 1 }
+    if k < last && hi >= f.bounds[k] { return false }
+    let from = if k == 0 { f.domain[0] } else { f.bounds[k - 1] }
+    let to = if k == last { f.domain[1] } else { f.bounds[k] }
+    let a = lerp(lo, from, to, f.encode[k * 2], f.encode[k * 2 + 1])
+    let b = lerp(hi, from, to, f.encode[k * 2], f.encode[k * 2 + 1])
+    one_piece(fns, f.subs[k], std.f64.min(a, b), std.f64.max(a, b))
+}
+
 priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
     let at: [u64; 32] = [0; 32]
     let fr: [f64; 32] = [0.0; 32]

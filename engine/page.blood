@@ -201,6 +201,28 @@ test "a shading whose function takes other inputs paints nothing" {
     }
 }
 
+test "a gradient shows its narrow stripes, whatever kind of function has them" {
+    let flat = "/FunctionType 2/Domain[0 1]/N 1"
+    let white = "<<$flat/C0[1]/C1[1]>>"
+    let sewn = "<</FunctionType 3/Domain[0 1]/Bounds[.3 .303]/Encode[0 1 0 1 0 1]/Functions[$white<<$flat/C0[0]/C1[0]>>$white]>>"
+    let sums = "{.3015 sub abs .0015 lt {0} {1} ifelse}"
+    let samples = ""
+    for i in 0..1000 { samples.push(if i >= 300 && i < 303 { "00" } else { "ff" }) }
+    let more = "5 0 obj<</FunctionType 4/Domain[0 1]/Range[0 1]/Length ${sums.len}>>stream\n$sums\nendstream endobj\n6 0 obj<</FunctionType 0/Domain[0 1]/Range[0 1]/Size[1000]/BitsPerSample 8/Filter/ASCIIHexDecode/Length 2000>>stream\n$samples\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for f in [sewn, "5 0 R", "6 0 R"] {
+            let d = Doc.open(page_of("/Shading<</S<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 100 0]/Function $f>>>>", "/S sh", more))
+            let got = d.draw(0, 1000, std.perf.now_ns() + 10000000000)
+            assert got is .Some(_)
+            if got is .Some(p) {
+                let dark: u64 = 0
+                for x in 0..1000 { if p.px[0][x] & 255 < 128 { dark += 1 } }
+                assert dark >= 2 && dark <= 4
+            }
+        }
+    }
+}
+
 test "letters of a font that is nowhere leave the page partial" {
     let file = page_of("/Font<</F 5 0 R>>", "BT /F 20 Tf 10 50 Td <65e5> Tj ET", "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X>>]>>endobj\n")
     provide { std.tasks.PoolTasks } {

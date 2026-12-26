@@ -45,6 +45,8 @@ pub struct Image {
 }
 
 const LUT: u64 = 1024
+/// In `Scene.ready`: whatever the resources.
+const ANY: u64 = 0xffffffffffffffff
 const SUBX: [f64; 4] = [0.125, 0.625, 0.375, 0.875]
 const SUBY: [f64; 4] = [0.375, 0.125, 0.875, 0.625]
 const FINE: [f64; 4] = [0.125, 0.375, 0.625, 0.875]
@@ -218,27 +220,44 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     }
 }
 
-/// The colour of shading functions at one input.
 /// The colours of a shading along its parameter.
 priv fn Scene.ramp(s: Scene, p: Paint) -> Vec<u32> {
     let out: Vec<u32> = Vec.filled(LUT, 0)
-    let k = (p.t1 - p.t0) / (LUT - 1).to_f64()
-    let last = s.shade_color(p.fun, p.space, [p.t0])
-    out[0] = last
+    out[0] = s.along(p, 0)
+    let smooth = even(s.spaces, s.fns, p.space)
     let a: u64 = 0
     while a + 1 < LUT {
         let b = std.num.min<u64>(a + 16, LUT - 1)
-        let next = s.shade_color(p.fun, p.space, [p.t0 + k * b.to_f64()])
-        let mid = (a + b) / 2
-        let real = s.shade_color(p.fun, p.space, [p.t0 + k * mid.to_f64()])
-        // where the middle is on the line between the ends, so is the rest
-        let straight = close(real, between(last, next, mid - a, b - a))
-        for i in a + 1..b { out[i] = if straight { between(last, next, i - a, b - a) } else { s.shade_color(p.fun, p.space, [p.t0 + k * i.to_f64()]) } }
-        out[b] = next
-        last = next
+        out[b] = s.along(p, b)
+        s.between_ends(p, smooth, a, b, mut out)
         a = b
     }
     out
+}
+
+/// Where the parameter is at entry `i` of the ramp, and its colour.
+priv fn Paint.at(p: Paint, i: u64) -> f64 { p.t0 + (p.t1 - p.t0) / (LUT - 1).to_f64() * i.to_f64() }
+priv fn Scene.along(s: Scene, p: Paint, i: u64) -> u32 { s.shade_color(p.fun, p.space, [p.at(i)]) }
+
+/// The entries between `a` and `b`, which are done: by a line where that is certain, and by halves where it is not.
+fn Scene.between_ends(s: Scene, p: Paint, smooth: bool, a: u64, b: u64, mut out: Vec<u32>) {
+    if b - a < 2 { return }
+    let mid = (a + b) / 2
+    let real = s.along(p, mid)
+    // a smooth piece with its middle on the line between its ends is a line; near ends leave no room for cuts at both
+    let line = smooth && b - a > 2 && close(out[a], out[b], 64) && close(real, between(out[a], out[b], mid - a, b - a), 1)
+    if line {
+        let x = p.at(a)
+        let y = p.at(b)
+        for f in p.fun { line = line && one_piece(s.fns, f, std.f64.min(x, y), std.f64.max(x, y)) }
+    }
+    if line {
+        for i in a + 1..b { out[i] = between(out[a], out[b], i - a, b - a) }
+        return
+    }
+    out[mid] = real
+    s.between_ends(p, smooth, a, mid, mut out)
+    s.between_ends(p, smooth, mid, b, mut out)
 }
 
 priv fn between(a: u32, b: u32, i: u64, n: u64) -> u32 {
@@ -251,15 +270,16 @@ priv fn between(a: u32, b: u32, i: u64, n: u64) -> u32 {
     out
 }
 
-priv fn close(a: u32, b: u32) -> bool {
+priv fn close(a: u32, b: u32, by: u32) -> bool {
     for c in 0u32..4 {
         let x = (a >> (c * 8)) & 255
         let y = (b >> (c * 8)) & 255
-        if x > y + 1 || y > x + 1 { return false }
+        if x > y + by || y > x + by { return false }
     }
     true
 }
 
+/// The colour of shading functions at one input.
 pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u32 {
     let c: [f64; 32] = [0.0; 32]
     if fun.len() == 1 { eval(s.fns, fun[0], input, mut c) } else {
@@ -324,9 +344,20 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
 /// Loads a shading as a paint. `m` goes from its space to the device; `r` is what can be seen.
 pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect, pattern: bool) -> Option<u32> needs { std.tasks.Tasks } {
     if sh.k != DICT && sh.k != STREAM { return .None }
+    let id = sh.b * 2 + if pattern { 1 } else { 0 }
+    if sh.k == DICT && s.ready.get_cloned(id) is .Some(k) {
+        if k.0 == ANY || k.0 == res.b {
+            let p = s.paints[k.1.to_u64()].clone()
+            p.inv = m.inverse() ?? return .None
+            s.paints.push(p)
+            return .Some((s.paints.len() - 1).to_u32())
+        }
+    }
     let kind = d.get(sh, "ShadingType").int()
     let cs = d.get2(sh, "ColorSpace", "CS")
-    let space = d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? return .None
+    // most name their colours without the resources, and then they are the same gradient wherever they are used
+    let alone = d.space(cs, Obj {}, mut s.spaces, mut s.fns, 0)
+    let space = alone ?? d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? return .None
     let sk = s.spaces[space.to_u64()].kind
     if sk == CS_PATTERN { return .None }
     let inv = m.inverse() ?? return .None
@@ -388,6 +419,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         }
         p.lut = s.ramp(p)
         s.paints.push(p)
+        if sh.k == DICT { s.ready.insert(id, (if alone is .Some(_) { ANY } else { res.b }, (s.paints.len() - 1).to_u32())) }
         return .Some((s.paints.len() - 1).to_u32())
     }
     if kind >= 4 && kind <= 7 && sh.k == STREAM { return d.mesh(mut s, sh, move p, kind, m, r) }

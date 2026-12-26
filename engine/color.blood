@@ -302,6 +302,18 @@ pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
     Rgb {}
 }
 
+/// Whether a smooth change of the components is a smooth change of the colour. Tables may have anything in between.
+pub fn even(all: Vec<Space>, fns: Vec<Func>, id: u32) -> bool {
+    let s = id
+    for _i in 0..10 {
+        let sp = all[s.to_u64()]
+        if sp.kind != CS_TINT { return sp.kind != CS_INDEXED && sp.kind != CS_PATTERN && sp.curves.len() == 0 }
+        for f in sp.fun { if !fns[f.to_u64()].arithmetic() && !one_piece(fns, f, 0.0, 1.0) { return false } }
+        s = sp.base
+    }
+    false
+}
+
 priv fn cube(x: f64) -> f64 { if x >= 6.0 / 29.0 { x * x * x } else { 108.0 / 841.0 * (x - 4.0 / 29.0) } }
 
 priv fn Space.from_lab(s: Space, v: [f64; 32]) -> Rgb {
