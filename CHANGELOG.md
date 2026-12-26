@@ -7,9 +7,28 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing that changes a page.
+Pages closer to the exact drawing, where many sides meet in a pixel.
 
+- Where more sides pass than there are pixels, coverage is worked out on a grid two or four times finer. Ordinary pages
+  seldom need it, and take the same time.
+- A page that is not a whole number of pixels is cut at its edge, not stretched to fill the last one.
+- Patterns and groups drawn as shrunk pictures are read between their points, not at the nearest one.
 - The measurements are kept in the repository, and one command compares two versions (README, "Measure a round").
+
+Known cost: crowded pages take longer, also when zooming in the reader. The worst of the arena's, cebolla, takes about 1 s
+more.
+
+Against 0.1.1.
+
+<!-- figures 9ee1367 fd46941 2026-12-26 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 790 / 792 → 791 / 792 | 790 / 792 → 791 / 792 | 790 / 792 → 791 / 792 |
+| Fidelity | 0.937 → 0.968 | 0.936 → 0.961 | 0.938 → 0.962 |
+| Interactivity | 0.923 → 0.928 | 0.924 → 0.926 | 0.924 → 0.927 |
+| **Overall, as the arena computes it** | 0.972 → 0.979 | 0.972 → 0.977 | 0.972 → 0.978 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
 
 ## 0.1.1 (2026-12-26)
 

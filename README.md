@@ -87,9 +87,9 @@ Poppler 26.12.0 and PDFKit.
 | Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
 | Real pages, pdf.js | 791 / 792 | the same | the same |
 | Real pages, internet | 2433 / 2433 | the same | the same |
-| Fidelity | 0.968 | 0.960 | 0.961 |
-| Interactivity | 0.927 | 0.927 | 0.927 |
-| **Overall, as the arena computes it** | **0.979** | **0.977** | **0.977** |
+| Fidelity | 0.968 | 0.961 | 0.962 |
+| Interactivity | 0.928 | 0.926 | 0.927 |
+| **Overall, as the arena computes it** | **0.979** | **0.977** | **0.978** |
 | The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 |
 | The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 |
 
@@ -105,8 +105,9 @@ The one that fails, `bug1050040`, is a line of text that reads well. It asks for
 engine draws it with its own free font, as MuPDF does (its page is the same as ours), and three judges show another of a
 slightly different shape.
 
-Fidelity costs some time in the monsters: about 1.2 s more in cebolla, 0.2 s in ovillo, 0.9 s in the enlarged page of
-babel and 0.1 s in abismo. Ordinary pages take the same.
+Fidelity costs some time in the monsters: about 1 s more in cebolla, 0.3 to 1.1 s in the enlarged page of babel, 0.3 s in
+fractal and 0.1 s in guiones, ovillo and infinito. Ordinary pages take the same. In the reader, zooming those two pages of
+crossed lines and patterns (guiones and babel) stops the window for up to 1 s; with v0.1.1 it was up to 0.7 s.
 
 What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
 partial.
