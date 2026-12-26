@@ -185,6 +185,35 @@ The overall score is the one that the arena's own page computes (`datosPortada` 
     python3 /path/to/this/test/arena/score.py $PWD
     node /path/to/this/test/arena/score.js docs
 
+## Measure a round
+
+[test/arena/results.jsonl](test/arena/results.jsonl) keeps what every engine got: a line for each seed, with the counts, the
+scores, the times, the memory and the conditions. So the engine of before is not measured again in each round. On macOS, with
+Blood in the PATH and the Python that runs the arena's scripts:
+
+    python3 test/arena/round.py HEAD --before v0.1.0 ARENA ARENA_B ARENA_C
+
+Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds to compare with: 525608750, 929882226 and
+840069937. They share `out/reales`, `out/internet` and `lectores` by links. The command builds both commits, measures what
+is not stored, adds it to the file and prints the table of before and after. With `--table` and without arenas it only
+prints it. Commit the new lines with the change that they measure.
+
+The engine of before is measured again, by itself, when:
+
+- the arena's scripts or lists change, but not when it only adds readers;
+- the machine, macOS, a judge or the pages that the judges agree on change;
+- the check of the clock fails. It takes about a minute: 120 pages of the internet and two monsters, four times, against the
+  stored times. More than 5% apart, or more than the noise if that is higher, and the stored times are not used.
+
+If the passes of that check differ from each other by more than 10%, the machine is busy: the command stops without
+measuring.
+
+The judges draw again only if they or the lists change. The suites without a clock run at the same time; those with one run
+alone, and the command does not start if another measurement is running.
+
+A seed that was never run is for the last check before a release, because after that it is not new: other seeds need
+`--release`, and the table marks the first run of each one.
+
 ## Licence
 
 MIT. The stand-in fonts and the glyph list have their own: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

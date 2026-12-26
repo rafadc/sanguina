@@ -7,6 +7,7 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     blood test                                 # unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
     python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
+    python3 test/arena/round.py --check        # the figures of CHANGELOG.md against the stored results
     test/arena/                                # overall score of a pdf-arena checkout (README, "Reproduce")
     sh reader/build.sh [test]                  # the reader (see the README for Linux)
 
@@ -48,3 +49,7 @@ Needs clang 16 or newer.
 ## Measuring
 
 See "Reproduce" in the README. Update its table whenever you run a whole suite.
+
+To compare with an earlier version: `test/arena/round.py` (README, "Measure a round"). It decides whether the old engine must
+be measured again; don't do it by hand, nor edit `test/arena/results.jsonl`. No new seeds except before a release. A change
+that is seen from outside goes in `CHANGELOG.md`, under Unreleased.
