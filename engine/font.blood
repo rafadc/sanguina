@@ -33,6 +33,11 @@ pub struct Font {
     to_gid: Vec<u8> = []
     /// Not in the file: a font of ours stands in, squeezed to the declared widths.
     stand_in: bool = false
+    /// Composite and not in the file: `Fonts.spare` stands in, by Unicode, which `uni` gives for each code.
+    spare: bool = false
+    uni: Option<CMap> = .None
+    /// The codes are Unicode themselves, and the CIDs those of an Asian collection.
+    by_unicode: bool = false
     slant: bool = false
     paths: Vec<Path> = []
     boxes: Vec<Box4> = []
@@ -53,6 +58,9 @@ pub struct Fonts {
     agl: Map<u64, u32> = Map.new()
     /// The usual name for each character, by Unicode.
     latin: Map<u64, u64> = Map.new()
+    /// The installed font for the letters that ours lack, shared by all that need it.
+    spare: Face = Face {}
+    looked: bool = false
 }
 
 pub impl std.Default for Fonts { fn default() -> Fonts { Fonts {} } }
@@ -138,7 +146,7 @@ fn Doc.program(mut d: Doc, desc: Obj) -> Face {
 
 fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     if d.has(f, "Subtype", "Type0") {
-        d.load_composite(f, mut q)
+        d.load_composite(f, mut q, mut all)
         return
     }
     let first = d.get(f, "FirstChar").int()
@@ -183,6 +191,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         }
     } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }
     let differ: Vec<bool> = Vec.filled(256, false)
+    let direct: Vec<u32> = Vec.filled(256, 0)
     let diff = d.get(enc, "Differences")
     let marked: Map<u64, (u64, u64)> = Map.new()
     if diff.k == ARR {
@@ -195,6 +204,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
                     names[c.to_u64()] = name_key(w)
                     uni[c.to_u64()] = all.unicode(w)
                     differ[c.to_u64()] = true
+                    direct[c.to_u64()] = glyph_number(w)
                     if q.stand_in && w.len() > 4 { marked.insert(c.to_u64(), (name_key(w[0..1]), name_key(w[1..w.len()]))) }
                 }
                 c += 1
@@ -218,6 +228,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
                 if g == 0 && uni[c] != 0 && q.face.mac != 0 { g = q.face.look(q.face.mac, mac_code(uni[c])) }
                 if g == 0 && names[c] != 0 { g = q.face.names.get_cloned(names[c]) ?? 0 }
                 if g == 0 && uni[c] != 0 && q.face.sym != 0 { g = q.face.look(q.face.sym, uni[c]) }
+                if g == 0 && direct[c].to_u64() < q.face.glyphs { g = direct[c] }
             }
             if g == 0 && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, c.to_u32())
@@ -253,6 +264,22 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         if g == 0 && !q.stand_in && !differ[c] && c < q.face.enc.len() { g = q.face.enc[c] }
         q.gid[c] = g
     }
+}
+
+/// The glyph that a name like g123 gives by its number, or 0.
+priv fn glyph_number(w: [u8]) -> u32 {
+    if w.len() < 2 || w.len() > 6 || w[0] != 'g' { return 0 }
+    let n: u32 = 0
+    for c in w[1..w.len()] {
+        if c < '0' || c > '9' { return 0 }
+        n = n * 10 + (c - '0').to_u32()
+    }
+    n
+}
+
+test "a name may be the number of a glyph" {
+    assert glyph_number("g5167") == 5167
+    assert glyph_number("g") == 0 && glyph_number("germandbls") == 0 && glyph_number("g123456") == 0
 }
 
 priv fn mac_code(u: u32) -> u32 {
@@ -329,7 +356,17 @@ fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, mut q: Font) {
 
 // ---------------------------------------------------------------- composite fonts
 
-fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font) {
+/// A font with the letters of most languages that comes with the system. Whoever opens a document may give it.
+/// ponytail: only the one of macOS; add those of Linux when they can be measured there.
+pub const INSTALLED: str = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+
+/// CID of a character in the Asian collections: all begin with ASCII, and the kana of the Japanese one are in order.
+/// ponytail: the others get the usual width, which is right for ideographs.
+priv fn cid_of(u: u32) -> u32 {
+    if u >= 0x20 && u < 0x7f { u - 31 } else if u >= 0x3041 && u <= 0x3093 { u - 0x3041 + 842 } else if u >= 0x30a1 && u <= 0x30f6 { u - 0x30a1 + 925 } else { 0xffffffff }
+}
+
+fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     q.composite = true
     let kids = d.get(f, "DescendantFonts")
     let df = d.at(kids, 0)
@@ -338,6 +375,19 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font) {
     q.face = d.program(desc)
     let enc = d.get(f, "Encoding")
     q.cmap = d.cmap(enc, 0)
+    if q.face.kind == FACE_NONE {
+        if !all.looked {
+            all.looked = true
+            let copy: Vec<u8> = []
+            copy.push_bytes(d.installed)
+            all.spare = Face.open(copy)
+        }
+        q.spare = true
+        q.stand_in = true
+        q.by_unicode = enc.k == NAME && std.bytes.starts_with(d.st.bytes(enc), b"Uni")
+        let to = if q.by_unicode { enc } else { d.get(f, "ToUnicode") }
+        if to.k == NAME || to.k == STREAM { q.uni = .Some(d.cmap(to, 0)) }
+    }
     let dw = d.get(df, "DW")
     if dw.is_num() { q.dw = dw.num().to_f32() }
     let w = d.get(df, "W")
@@ -423,6 +473,13 @@ priv fn code_of(s: [u8]) -> u32 {
     v.to_u32()
 }
 
+/// The first character of a string in UTF-16.
+priv fn first_char(st: Store, o: Obj) -> u32 {
+    if o.k != STR { return 0 }
+    let b = st.bytes(o)
+    if b.len() < 2 { code_of(b) } else { u16at(b, 0).to_u32() }
+}
+
 fn CMap.read(mut c: CMap, data: [u8]) {
     let st = Store {}
     let args: Vec<Obj> = []
@@ -459,6 +516,24 @@ fn CMap.read(mut c: CMap, data: [u8]) {
                 c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: args[i + 1].int().to_u32() })
                 i += 2
             }
+        } else if w.eq(b"endbfchar") {
+            let i: u64 = 0
+            while i + 1 < n {
+                let a = st.bytes(args[i])
+                c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: first_char(st, args[i + 1]) })
+                i += 2
+            }
+        } else if w.eq(b"endbfrange") {
+            let i: u64 = 0
+            while i + 2 < n {
+                let a = st.bytes(args[i])
+                let lo = code_of(a)
+                let o = args[i + 2]
+                if o.k == ARR {
+                    for j in 0..std.num.min<u64>(o.a.to_u64(), 65536) { c.ranges.push(CRange { len: a.len().to_u8(), lo: lo + j.to_u32(), hi: lo + j.to_u32(), cid: first_char(st, st.items[o.b + j]) }) }
+                } else { c.ranges.push(CRange { len: a.len().to_u8(), lo, hi: code_of(st.bytes(args[i + 1])), cid: first_char(st, o) }) }
+                i += 3
+            }
         } else if w.eq(b"usecmap") { had = true } else if w.eq(b"def") && n >= 2 && st.is(args[n - 2], "WMode") { c.vertical = args[n - 1].int() == 1 }
         args.clear()
         if c.ranges.len() > 2000000 { break }
@@ -468,6 +543,12 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     c.ranges.sort_by { (a: CRange, b: CRange) -> Ordering => if a.lo < b.lo { .Less } else if a.lo > b.lo { .Greater } else { .Equal } }
     c.sorted = true
     for i in 1..c.ranges.len() { if c.ranges[i].lo <= c.ranges[i - 1].hi { c.sorted = false } }
+}
+
+test "a ToUnicode table gives characters one by one, in rows and in lists" {
+    let c = CMap {}
+    c.read("1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0003> <0416> endbfchar 2 beginbfrange <0010> <0012> <0430> <0020> <0021> [<65e5> <672c0041>] endbfrange")
+    for v in [(3u8, 0x416u32), (0x11u8, 0x431u32), (0x20u8, 0x65e5u32), (0x21u8, 0x672cu32), (4u8, 0u32)] { assert c.next([0u8, v.0], 0).2 == v.1 }
 }
 
 /// Next character of a string: (code, bytes, cid).
@@ -628,6 +709,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     // the font of a type 3 glyph that is being drawn is away
     if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 { return }
     let q = std.mem.take(mut g.fonts.list[id])
+    if q.spare { q.face = std.mem.take(mut g.fonts.spare) }
     let mode = g.g.tr
     let seen = g.hide == 0
     let clip = g.s.clips[g.g.clip.to_u64()].r
@@ -662,7 +744,15 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         }
         let gid: u32 = 0
         let w: f64 = 0.0
-        if q.composite {
+        if q.spare {
+            let u: u32 = 0
+            if q.uni is .Some(t) { u = t.next(s, i - n).2 }
+            gid = q.face.look(q.face.uni, u)
+            if gid == 0 && mode != 3 && seen && u != 32 && u != 160 && u != 0x3000 { g.partial = true }
+            if q.by_unicode { cid = cid_of(u) }
+            // accented letters are not in the order of `cid_of`, nor as wide as ideographs
+            w = if q.by_unicode && gid != 0 && u >= 0xa0 && u < 0x250 { g.own_width(mut q, gid) } else { (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64() }
+        } else if q.composite {
             if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else {
@@ -682,7 +772,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             vy = v[2].to_f64() * 0.001
             place = Mat { e: -vx, f: -vy }.then(pos)
         }
-        if q.stand_in && !q.composite && q.width[code.to_u64()] > 0.0 && gid != 0 {
+        if q.stand_in && w > 0.0 && gid != 0 {
             let real = g.own_width(mut q, gid)
             if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
         }
@@ -695,6 +785,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         if !g.tick(1) { break }
     }
     if tiny { g.smear(ax, ay, ink, mut b) }
+    if q.spare { g.fonts.spare = std.mem.take(mut q.face) }
     g.fonts.list[id] = q
 }
 

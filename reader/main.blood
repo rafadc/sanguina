@@ -360,6 +360,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     let a = App {}
     let args = std.os.args()
     if args.len() > 0 { a.path = args[0].clone() }
+    let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     let more = true
     while more {
         a.leaves.clear()
@@ -369,6 +370,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
             let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
             defer std.ReadMap.close(move map) ?? ()
             let d = sg.Doc.open(map.view_of())
+            if extra is .Ok(x) { d.installed = x.view_of() }
             a.count = d.page_count()
             a.note = if a.count == 0 { "No pages in this file" } else { "" }
             show(mut a, mut d, mut sh, mut w)
@@ -380,6 +382,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
             show(mut a, mut d, mut sh, mut w)
         } }
     }
+    if move extra is .Ok(x) { std.ReadMap.close(move x) ?? () }
     sh.close()
     0
 }

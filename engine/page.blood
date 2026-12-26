@@ -175,6 +175,29 @@ test "a cell wider than its step reaches all the cells it falls on" {
     }
 }
 
+test "a shading whose function takes other inputs paints nothing" {
+    provide { std.tasks.PoolTasks } {
+        for domain in ["0 1", "0 1 0 1"] {
+            let sh = "5 0 obj<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 100 0]/Extend[true true]/Function 6 0 R>>endobj\n"
+            let code = "{ pop 0 }"
+            let px = drawn("/Shading<</S 5 0 R>>", "/S sh", "${sh}6 0 obj<</FunctionType 4/Domain[$domain]/Range[0 1]/Length ${code.len}>>stream\n$code\nendstream endobj\n")
+            assert px[5050] == (if domain == "0 1" { 0xff000000 } else { 0xffffffff })
+        }
+    }
+}
+
+test "letters of a font that is nowhere leave the page partial" {
+    let page = "BT /F 20 Tf 10 50 Td <65e5> Tj ET"
+    let file: Vec<u8> = []
+    file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>endobj\n")
+    file.push_bytes("4 0 obj<</Length ${page.len}>>stream\n$page\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X>>]>>endobj\ntrailer<</Root 1 0 R>>\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+        assert got is .Some(p) && p.partial
+    }
+}
+
 test "a picture shrunk to the page keeps its mean" {
     provide { std.tasks.PoolTasks } {
         // 400 by 400 grey pixels, black and white by columns, in hexadecimal

@@ -11,6 +11,8 @@ pub struct Xref {
 
 pub struct Doc {
     pub file: [u8]
+    /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
+    pub installed: [u8]
     pub st: Store = Store {}
     pub xref: Vec<Xref> = []
     pub cache: Vec<Obj> = []
@@ -83,7 +85,7 @@ fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
 }
 
 pub fn Doc.open(file: [u8]) -> Doc {
-    let d = Doc { file }
+    let d = Doc { file, installed: file[0..0] }
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
     let _ok = d.open_crypt()
     if d.trailer.k == DICT && !d.repaired {

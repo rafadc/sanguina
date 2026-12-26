@@ -343,6 +343,8 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
             p.fun.push(d.func(g, mut s.fns, 0) ?? return .None)
         }
     } else if fo.k != NULL { p.fun.push(d.func(fo, mut s.fns, 0) ?? return .None) }
+    // a colour depends on a point in kind 1 and on one number in the others
+    for f in p.fun { if s.fns[f.to_u64()].nin != (if kind == 1 { 2 } else { 1 }) { return .None } }
     let dom = d.get(sh, "Domain")
     let dv = d.nums(dom)
     if kind == 1 {
@@ -350,7 +352,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         if dv.len() == 4 { for i in 0..4 { p.box[i] = dv[i] } }
         let mo = d.get(sh, "Matrix")
         if d.matrix(mo) is .Some(q) { p.inv = q.then(m).inverse() ?? return .None }
-        if p.fun.len() == 1 && s.fns[p.fun[0].to_u64()].nin == 2 && !r.empty() {
+        if p.fun.len() == 1 && !r.empty() {
             if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
                 let px = s.func_tiles(p, b, r)
                 if s.deadline != 0 && std.perf.now_ns() > s.deadline { s.late = true }
