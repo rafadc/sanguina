@@ -29,7 +29,7 @@ struct Pic {
 
 const MAX_SIDE: i64 = 1000000
 
-/// Average of the samples under each cell of a grid of dw x dh, for `ch` channels of f32.
+/// Average of the samples under each cell of a grid of dw x dh, for one or four channels of f32.
 struct Shrink {
     w: u64
     h: u64
@@ -47,6 +47,7 @@ struct Shrink {
     wa: Vec<f32> = []
     wb: Vec<f32> = []
     line: Vec<f32> = []
+    wide: Vec<f32> = []
     out: Vec<f32> = []
 }
 
@@ -91,7 +92,7 @@ priv fn Shrink.add(mut s: Shrink, y: u64, src: [u8]) {
         if y < p.to_u64() || y >= q.to_u64() { continue }
         let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { std.f64.abs(1.0 / s.sy).to_f32() }
         if !ready {
-            s.squash(src)
+            if s.ch == 4 { s.squash4(src) } else { s.squash(src) }
             ready = true
         }
         let n = s.dw * s.ch
@@ -105,33 +106,37 @@ priv fn Shrink.add(mut s: Shrink, y: u64, src: [u8]) {
 @overflow(wrap)
 priv fn Shrink.squash(mut s: Shrink, src: [u8]) {
     let mid = (1.0 / s.sx).to_f32()
-    let ch = s.ch
     for i in 0..s.dw {
         let a = s.from[i].to_u64()
         let b = s.upto[i].to_u64()
         if b == a + 1 {
-            for c in 0..ch { s.line[i * ch + c] = src[a * ch + c].to_f32() }
+            s.line[i] = src[a].to_f32()
             continue
         }
-        let wa = s.wa[i]
-        let wb = s.wb[i]
-        if ch == 1 {
-            let t: u32 = 0
-            for v in src[a + 1..b - 1] { t += v.to_u32() }
-            s.line[i] = src[a].to_f32() * wa + src[b - 1].to_f32() * wb + t.to_f32() * mid
-        } else {
-            let t: [u32; 4] = [0; 4]
-            let k = (a + 1) * 4
-            let e = (b - 1) * 4
-            while k < e {
-                t[0] += src[k].to_u32()
-                t[1] += src[k + 1].to_u32()
-                t[2] += src[k + 2].to_u32()
-                t[3] += src[k + 3].to_u32()
-                k += 4
-            }
-            for c in 0..4 { s.line[i * 4 + c] = src[a * 4 + c].to_f32() * wa + src[(b - 1) * 4 + c].to_f32() * wb + t[c].to_f32() * mid }
+        let t: u32 = 0
+        for v in src[a + 1..b - 1] { t += v.to_u32() }
+        s.line[i] = src[a].to_f32() * s.wa[i] + src[b - 1].to_f32() * s.wb[i] + t.to_f32() * mid
+    }
+}
+
+/// The same for four channels, all at once.
+@overflow(wrap)
+priv fn Shrink.squash4(mut s: Shrink, src: [u8]) {
+    let mid = std.simd.f32x4.splat((1.0 / s.sx).to_f32())
+    if s.wide.len() < src.len() { s.wide = Vec.filled(src.len(), 0.0) }
+    let wide = s.wide.slice_mut(0, src.len())
+    for i in 0..std.num.min<u64>(wide.len(), src.len()) { wide[i] = src[i].to_f32() }
+    let from = s.wide.view_of()
+    for i in 0..s.dw {
+        let a = s.from[i].to_u64()
+        let b = s.upto[i].to_u64()
+        let v = std.simd.f32x4.load_slice(from, a * 4)
+        if b > a + 1 {
+            v = v * std.simd.f32x4.splat(s.wa[i])
+            for k in a + 1..b - 1 { v = v + std.simd.f32x4.load_slice(from, k * 4) * mid }
+            v = v + std.simd.f32x4.load_slice(from, (b - 1) * 4) * std.simd.f32x4.splat(s.wb[i])
         }
+        std.simd.f32x4.store_slice(v, mut s.line, i * 4)
     }
 }
 
@@ -353,7 +358,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
     let n = pic.n
     let key = pic.key.len() >= n * 2
     if !key && c.plain {
-        for x in 0..w {
+        for x in 0..std.num.min<u64>(w, std.num.min<u64>(src.len() / 3, out.len() / 4)) {
             out[x * 4] = src[x * 3]
             out[x * 4 + 1] = src[x * 3 + 1]
             out[x * 4 + 2] = src[x * 3 + 2]
@@ -435,8 +440,13 @@ fn Doc.each_row(d: Doc, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) {
     }
 }
 
-@inline
-priv fn byte_of(v: f32) -> u32 { if v >= 255.0 { 255 } else if v > 0.0 { (v + 0.5).to_u32() } else { 0 } }
+@inline(always)
+@overflow(wrap)
+priv fn byte_of(v: f32) -> u32 {
+    // at this size a float has no fraction left, and its low bits are the number
+    let q = if v > 0.0 { v } else { 0.0 }
+    ((if q < 255.0 { q } else { 255.0 }) + 8388608.0).to_bits() & 255
+}
 
 /// How a row of samples becomes a row of bytes.
 struct Reader {
@@ -482,7 +492,7 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
             q.row(s, pic, src, mut line)
             k.add(y, line)
         }
-        for i in 0..out.len() { out[i] = byte_of(k.out[i]).to_u8() }
+        to_bytes(k.out, mut out)
         return out
     }
     let data = rows.data.view_of()
@@ -526,7 +536,7 @@ fn Doc.cells(d: Doc, s: Scene, o: Obj, mut rows: Rows, pic: Pic, r: Reader, p: P
             }
             k.add(y, line)
         }
-        for x in 0..std.num.min<u64>(to.len(), k.out.len()) { to[x] = byte_of(k.out[x]).to_u8() }
+        to_bytes(k.out, mut to)
     }
     out
 }
@@ -556,6 +566,9 @@ priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64) -> Vec<u32> needs { std.t
     }
     out
 }
+
+@overflow(wrap)
+priv fn to_bytes(v: [f32], mut to: [u8]) { for x in 0..std.num.min<u64>(to.len(), v.len()) { to[x] = byte_of(v[x]).to_u8() } }
 
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
