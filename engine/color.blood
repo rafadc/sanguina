@@ -8,6 +8,7 @@ pub const CS_LAB: u8 = 3
 pub const CS_INDEXED: u8 = 4
 pub const CS_TINT: u8 = 5
 pub const CS_PATTERN: u8 = 6
+pub const CS_CAL: u8 = 7
 
 pub const NONE: u32 = 0xffffffff
 
@@ -22,6 +23,8 @@ pub struct Space {
     pub table: Vec<u8> = []
     /// Lab: white point, then a and b ranges.
     lab: [f64; 7] = [0.9505, 1.0, 1.089, -100.0, 100.0, -100.0, 100.0]
+    /// CalRGB: gammas, then the matrix to XYZ with the white of the space moved to the one of the screen.
+    cal: [f64; 12] = [0.0; 12]
     /// Tint of a Separation /None: paints nothing.
     pub nothing: bool = false
 }
@@ -107,6 +110,22 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
                 if d.func(g, mut fns, 0) is .Some(k) { s.fun.push(k) }
             }
         } else if d.func(fo, mut fns, 0) is .Some(k) { s.fun.push(k) }
+        all.push(s)
+        return .Some((all.len() - 1).to_u32())
+    }
+    if d.is(name, "CalRGB") {
+        let dict = d.at(o, 1)
+        let wo = d.get(dict, "WhitePoint")
+        let go = d.get(dict, "Gamma")
+        let mo = d.get(dict, "Matrix")
+        let w = d.nums(wo)
+        let g = d.nums(go)
+        let m = d.nums(mo)
+        if m.len() != 9 || w.len() != 3 || !(w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) { return .Some(1) }
+        let s = Space { kind: CS_CAL, n: 3 }
+        let to: [f64; 3] = [0.9505, 1.0, 1.089]
+        for i in 0..3 { s.cal[i] = if g.len() == 3 && g[i] > 0.0 { g[i] } else { 1.0 } }
+        for i in 0..9 { s.cal[3 + i] = m[i] * to[i % 3] / w[i % 3] }
         all.push(s)
         return .Some((all.len() - 1).to_u32())
     }
@@ -197,6 +216,7 @@ pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
             return Rgb { r: sp.table[i].to_f32() / 255.0, g: sp.table[i + 1].to_f32() / 255.0, b: sp.table[i + 2].to_f32() / 255.0 }
         }
         if sp.kind == CS_LAB { return sp.from_lab(v) }
+        if sp.kind == CS_CAL { return sp.from_cal(v) }
         hops += 1
         if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
         let out: [f64; 32] = [0.0; 32]
@@ -220,9 +240,17 @@ priv fn Space.from_lab(s: Space, v: [f64; 32]) -> Rgb {
     let l = m + v[1] / 500.0
     let n = m - v[2] / 200.0
     // the white of the space goes to the white of the screen
-    let x = 0.9505 * cube(l)
-    let y = cube(m)
-    let z = 1.089 * cube(n)
+    from_xyz(0.9505 * cube(l), cube(m), 1.089 * cube(n))
+}
+
+priv fn Space.from_cal(s: Space, v: [f64; 32]) -> Rgb {
+    let a = std.f64.pow(unit(v[0]), s.cal[0])
+    let b = std.f64.pow(unit(v[1]), s.cal[1])
+    let c = std.f64.pow(unit(v[2]), s.cal[2])
+    from_xyz(s.cal[3] * a + s.cal[6] * b + s.cal[9] * c, s.cal[4] * a + s.cal[7] * b + s.cal[10] * c, s.cal[5] * a + s.cal[8] * b + s.cal[11] * c)
+}
+
+priv fn from_xyz(x: f64, y: f64, z: f64) -> Rgb {
     Rgb {
         r: srgb(unit(3.2406 * x - 1.5372 * y - 0.4986 * z)).to_f32()
         g: srgb(unit(-0.9689 * x + 1.8758 * y + 0.0415 * z)).to_f32()

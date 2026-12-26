@@ -872,8 +872,8 @@ priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
     }
 }
 
-/// Samples of 8 bits. `want` is how many pixels the longer side needs, or 0 for all of them.
-pub fn jpx(data: [u8], want: u64) -> Coded needs { std.tasks.Tasks } {
+/// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
+pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } {
     let out = Coded {}
     // the boxes around the codestream
     let from: u64 = 0
@@ -949,7 +949,7 @@ pub fn jpx(data: [u8], want: u64) -> Coded needs { std.tasks.Tasks } {
         let p: Vec<u8> = Vec.filled(w * h, 0)
         let top = ((1u64 << k.bits) - 1).to_f32()
         let shift: f32 = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
-        let by: f32 = if pal.1 > 0 { 1.0 } else { 255.0 / top }
+        let by: f32 = if pal.1 > 0 || raw { 1.0 } else { 255.0 / top }
         if k.w > 0 && k.h > 0 {
             for y in 0..h {
                 let sy = std.num.min<u64>(y / k.dy, k.h - 1) * k.w

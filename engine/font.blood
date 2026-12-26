@@ -201,7 +201,13 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         for c in 0..256 {
             let g: u32 = 0
             let named = differ[c] || (known && !symbolic)
-            if named || (known && q.face.sym == 0 && q.face.mac == 0) {
+            // a symbolic font goes by its own map, whatever the encoding says
+            if symbolic && q.face.sym != 0 {
+                g = q.face.look(q.face.sym, 0xf000 + c.to_u32())
+                if g == 0 { g = q.face.look(q.face.sym, c.to_u32()) }
+                named = named && g == 0
+            }
+            if g != 0 { } else if named || (known && q.face.sym == 0 && q.face.mac == 0) {
                 if uni[c] != 0 { g = q.face.look(q.face.uni, uni[c]) }
                 if g == 0 && uni[c] != 0 && q.face.mac != 0 { g = q.face.look(q.face.mac, mac_code(uni[c])) }
                 if g == 0 && names[c] != 0 { g = q.face.names.get_cloned(names[c]) ?? 0 }

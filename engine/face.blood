@@ -138,7 +138,8 @@ fn Face.sfnt(mut f: Face, base: u64) {
         f.cff(cff)
         return
     }
-    if f.loca == 0 || f.glyf == 0 { return }
+    // a wrong signature in `head` means that the tables are not where they say
+    if f.loca == 0 || f.glyf == 0 || (head != 0 && u32at(f.data, head + 12) != 0x5f0f3cf5) { return }
     let em = u16at(f.data, head + 18)
     if head == 0 || em == 0 { em = 1000 }
     f.long = head != 0 && i16at(f.data, head + 50) != 0

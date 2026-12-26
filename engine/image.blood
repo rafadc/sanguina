@@ -256,7 +256,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         rows.data = j.data
     } else if got.rest == F_JPX {
-        let j = jpx(got.data, want)
+        let j = jpx(got.data, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED)
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
@@ -480,7 +480,24 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
                 let r = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
                 d.veil_of(sm, mut r, pic.w, pic.h, [], p, m, im, vis)
             } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
-            if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i].to_u32()) } }
+            let mo = d.get(sm, "Matte")
+            let matte = d.nums(mo)
+            if a.len() == total && matte.len() == pic.n && pic.n < 32 {
+                // the samples are already mixed with this colour: only its part has to go
+                let c: [f64; 32] = [0.0; 32]
+                for i in 0..pic.n { c[i] = matte[i] }
+                let back = to_rgb(s.spaces, s.fns, pic.space, c).pack()
+                for i in 0..total {
+                    let k = a[i].to_u32()
+                    let q = k << 24
+                    for z in 0u32..3 {
+                        let v = (im.px[i] >> (z * 8)) & 255
+                        let w = (((back >> (z * 8)) & 255) * (255 - k) + 127) / 255
+                        q |= std.num.min<u32>(if v > w { v - w } else { 0 }, k) << (z * 8)
+                    }
+                    im.px[i] = q
+                }
+            } else if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i].to_u32()) } }
         }
     }
     s.images.push(im)
