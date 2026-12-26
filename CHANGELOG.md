@@ -7,7 +7,42 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+Faster where it was slowest, with the same pixels, and a reader whose window goes on while a page is drawn.
+
+- Contents of many megabytes are inflated, run and sorted by many threads: the arena's giant page takes 1.0 to 1.1 s
+  instead of 2.7 to 3.0 s (1.6 s on the seed not seen before), and less memory.
+- JPEG 2000 pictures cut into small tiles are decoded several tiles at a time, and rows of pictures lose their predictor in
+  another thread: the pages that opened slowest take a third of the time.
+- The reader draws its pages in another thread. Until one is ready it shows the page as it was, enlarged or shrunk, and it
+  drops the drawings that are no longer needed.
+- Two kinds of broken picture stopped the engine, also in 0.1.2: a JPEG 2000 that never says how it is coded, and a mask
+  of 9 to 15 bits. They no longer do.
+
+The longest time that the window did not answer, in ms, in three runs of the same scrolls and zooms on macOS:
+
+| Document | Scroll | Zoom |
+|---|---|---|
+| Ordinary, 54 pages | 33 → 25 | 62 → 37 |
+| guiones, a thousand lines of tiny dashes | 29 → 32 | 1727 → 46 |
+| babel, patterns inside patterns | 1682 → 222 | 989 → 199 |
+
+What is left in babel is the window waiting for a core while the drawing uses them all. It was measured with the window in
+the background, where macOS gives it no preference.
+
+Against 0.1.2. Measured at fc1cf65; only texts and results changed after it.
+
+<!-- figures fc1cf65 df40c3a 2026-12-26 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.968 | 0.961 | 0.962 |
+| Interactivity | 0.927 → 0.960 | 0.927 → 0.959 | 0.927 → 0.958 |
+| **Overall, as the arena computes it** | 0.979 → 0.985 | 0.977 → 0.984 | 0.978 → 0.984 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 847234910, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.963,
+interactivity 0.951, overall 0.983.
 
 ## 0.1.2 (2026-12-26)
 
