@@ -565,7 +565,21 @@ pub fn Predictor.new(kind: i64, colors: Obj, bits: Obj, cols: Obj) -> Predictor 
 @overflow(wrap)
 pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
     let n = cur.len()
-    if tag == 1 {
+    if tag == 1 && bpp == 3 {
+        // the pixel on the left stays at hand: reading it back from where it was just written takes longer
+        let a: u8 = 0
+        let b: u8 = 0
+        let c: u8 = 0
+        for i in 0..n / 3 {
+            a = a + cur[i * 3]
+            b = b + cur[i * 3 + 1]
+            c = c + cur[i * 3 + 2]
+            cur[i * 3] = a
+            cur[i * 3 + 1] = b
+            cur[i * 3 + 2] = c
+        }
+        for i in std.num.max<u64>(n / 3 * 3, 3)..n { cur[i] = cur[i] + cur[i - 3] }
+    } else if tag == 1 {
         for i in bpp..n { cur[i] = cur[i] + cur[i - bpp] }
     } else if tag == 2 {
         for i in 0..std.num.min<u64>(n, up.len()) { cur[i] = cur[i] + up[i] }
@@ -590,6 +604,59 @@ pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
             cur[i] = cur[i] + q.to_u8()
         }
     }
+}
+
+/// Undoes `n` PNG rows of `row` bytes, each one after its tag. They go in `px` after its first row, the one above them.
+fn png_rows(src: [u8], row: u64, bpp: u64, n: u64, mut px: Vec<u8>) {
+    let up: Vec<u8> = Vec.filled(row, 0)
+    for i in 0..n { px.copy_from_slice((i + 1) * row, src, i * (row + 1) + 1, row) }
+    let i: u64 = 0
+    while i < n {
+        let at = (i + 1) * row
+        let same: u64 = 0
+        while same < 4 && i + same < n && src[(i + same) * (row + 1)] == 4 { same += 1 }
+        if same == 4 && row >= bpp * 8 {
+            paeth4(mut px.slice_mut(at - row, at + row * 4), row, bpp)
+            i += 4
+            continue
+        }
+        up.copy_from_slice(0, px, at - row, row)
+        png_row(src[i * (row + 1)], bpp, mut px.slice_mut(at, at + row), up)
+        i += 1
+    }
+}
+
+/// Four rows with the last predictor, each one a pixel behind the one above. A byte has to wait for the one on its left,
+/// and meanwhile there is work in the other rows. `px` begins with the row above them.
+@overflow(wrap)
+priv fn paeth4(mut px: [u8], row: u64, bpp: u64) {
+    for i in 0..row + 3 * bpp {
+        for r in 0..4 {
+            let x = i.wrapping_sub(r * bpp)
+            if x >= row { continue }
+            let at = (r + 1) * row + x
+            let b = px[at - row].to_i32()
+            if x < bpp {
+                px[at] = px[at] + b.to_u8()
+                continue
+            }
+            px[at] = px[at] + paeth(px[at - bpp].to_i32(), b, px[at - row - bpp].to_i32())
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn away(a: i32, b: i32) -> i32 { if a > b { a - b } else { b - a } }
+
+@inline(always)
+@overflow(wrap)
+priv fn paeth(a: i32, b: i32, c: i32) -> u8 {
+    let pa = away(b, c)
+    let pb = away(a, c)
+    let pc = away(a + b, c + c)
+    let q = if pb <= pc { b } else { c }
+    (if pa <= pb && pa <= pc { a } else { q }).to_u8()
 }
 
 pub fn Predictor.undo(q: Predictor, data: Vec<u8>) -> Vec<u8> {
@@ -888,4 +955,36 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
     }
     d.pages.last = .Some((n, q))
     .Some(q)
+}
+
+test "PNG rows undone together are the same as one by one" {
+    let rng: u32 = 7
+    for bpp in [1u64, 3, 4, 6] {
+        for row in [bpp, bpp * 7, bpp * 40, bpp * 9 + 1] {
+            let n: u64 = 23
+            let src: Vec<u8> = []
+            for y in 0..n {
+                rng = rng.wrapping_mul(1103515245).wrapping_add(12345)
+                // runs of the last predictor of every length up to seven, and one that does not exist
+                src.push(if y % 8 != 0 { 4 } else { ((rng >> 16) % 6).to_u8() })
+                for _i in 0..row {
+                    rng = rng.wrapping_mul(1103515245).wrapping_add(12345)
+                    src.push((rng >> 16).to_u8())
+                }
+            }
+            let px: Vec<u8> = Vec.filled((n + 1) * row, 9)
+            png_rows(src, row, bpp, n, mut px)
+            let up: Vec<u8> = Vec.filled(row, 9)
+            for y in 0..n {
+                let cur: Vec<u8> = []
+                cur.push_bytes(src[y * (row + 1) + 1..(y + 1) * (row + 1)])
+                png_row(src[y * (row + 1)], bpp, mut cur, up)
+                for i in 0..row {
+                    assert px[(y + 1) * row + i] == cur[i]
+                    if src[y * (row + 1)] == 1 { assert cur[i] == src[y * (row + 1) + 1 + i].wrapping_add(if i < bpp { 0 } else { cur[i - bpp] }) }
+                }
+                up = cur
+            }
+        }
+    }
 }

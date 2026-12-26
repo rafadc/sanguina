@@ -433,30 +433,39 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
 /// Bytes unpacked at a time.
 const PIECE: u64 = 1048576
 
-/// Goes through every row of samples as they come out of the stream. Another thread unpacks the next ones meanwhile.
+/// Rows without their predictor, from `y` on. Before them goes the row above the first.
+struct Plain { y: u64 = 0, n: u64 = 0, px: Vec<u8> = [] }
+
+/// Goes through every row of samples as they come out of the stream. Another thread unpacks the next ones meanwhile, and
+/// if there is a predictor one more undoes it for those in between.
 fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) needs { std.tasks.Tasks } {
     let src = d.raw_stream(o)
     let z = Inflate.zlib(src)
-    // a short row would be less than its own clock
-    let wide = rows.row >= 4096
-    let tag: u64 = if rows.pred >= 10 { 1 } else { 0 }
-    let full = rows.row + tag
-    let prev: Vec<u8> = Vec.filled(rows.row, 0)
-    let cur: Vec<u8> = Vec.filled(rows.row, 0)
+    let pred = rows.pred >= 10
+    let full = rows.row + if pred { 1 } else { 0 }
     let ready: Vec<u8> = []
     let at: u64 = 0
     let y: u64 = 0
+    // rows undone and not seen yet, and where the next ones go
+    let seen = Plain { px: Vec.filled(rows.row, 0) }
+    let spare = Plain { px: Vec.filled(rows.row, 0) }
     prof.enter(P_FLATE)
     z.fill(std.num.max<u64>(full, PIECE))
     prof.leave()
-    while y < h && z.n >= at + full {
+    while seen.n > 0 || (y < h && z.n >= at + full) {
         let from = at
-        let n = std.num.min<u64>((z.n - at) / full, h - y)
-        at = z.hand_over(at + n * full, mut ready)
+        let n = if z.n > at { std.num.min<u64>((z.n - at) / full, h - y) } else { 0 }
+        if n > 0 { at = z.hand_over(at + n * full, mut ready) }
         let want = at + std.num.max<u64>(full, PIECE)
-        let more = y + n < h
+        let more = n > 0 && y + n < h
         let busy = prof.busy()
+        let busy2 = prof.busy()
         let next = std.sync.Mutex.new(z.pause())
+        if spare.px.len() < (n + 1) * rows.row { spare.px.resize_u8((n + 1) * rows.row, 0) }
+        spare.px.copy_from_slice(0, seen.px, seen.n * rows.row, rows.row)
+        spare.y = y
+        spare.n = if pred { n } else { 0 }
+        let undone = std.sync.Mutex.new(spare)
         scope {
             let task = fork {
                 let t = busy.begin()
@@ -467,17 +476,16 @@ fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64,
                 }
                 busy.end(t)
             }
-            for i in 0..n {
-                let row = ready[from + i * full..from + (i + 1) * full]
-                if tag == 0 { f(y + i, row) } else {
-                    cur.copy_from_slice(0, row, 1, rows.row)
-                    if wide { prof.enter(P_PREDICT) }
-                    png_row(row[0], rows.bpp, mut cur, prev)
-                    if wide { prof.leave() }
-                    f(y + i, cur[0..rows.row])
-                    std.mem.swap(mut prev, mut cur)
-                }
+            let two = fork {
+                let t = busy2.begin()
+                if pred && n > 0 { undone.with() { mut q => png_rows(ready[from..from + n * full], rows.row, rows.bpp, n, mut q.px) } }
+                busy2.end(t)
             }
+            if pred { for i in 0..seen.n { f(seen.y + i, seen.px[(i + 1) * rows.row..(i + 2) * rows.row]) } } else { for i in 0..n { f(y + i, ready[from + i * full..from + (i + 1) * full]) } }
+            prof.enter(P_PREDICT)
+            std.tasks.Task.join_ok(move two)
+            prof.helped(busy2)
+            prof.leave()
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
             prof.helped(busy)
@@ -485,6 +493,8 @@ fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64,
         }
         let p = std.sync.Mutex.into_inner(move next)
         z = p.go_on(src)
+        spare = std.sync.Mutex.into_inner(move undone)
+        std.mem.swap(mut seen, mut spare)
         y += n
     }
 }

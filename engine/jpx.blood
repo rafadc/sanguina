@@ -349,43 +349,83 @@ priv fn unwave(mut px: Vec<f32>, w: u64, n: u64, odd: bool, whole: bool) {
     lift(mut px, w, n, o, 1.586134342059924, 0)
 }
 
-priv fn turn(px: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
-    let out: Vec<f32> = Vec.filled(w * h, 0.0)
-    let y0: u64 = 0
-    while y0 < h {
-        let y1 = std.num.min<u64>(y0 + 16, h)
-        for x in 0..w { for y in y0..y1 { out[x * h + y] = px[y * w + x] } }
-        y0 = y1
+/// Joins a low image and its three bands into the next resolution, at (x0, y0).
+priv fn join_bands(ll: Sub, hl: Sub, lh: Sub, hh: Sub, x0: u64, y0: u64, w: u64, h: u64, whole: bool) -> Sub needs { std.tasks.Tasks } {
+    let px: Vec<f32> = Vec.filled(w * h, 0.0)
+    if w == 0 || h == 0 { return Sub { x0, y0, w, h, px } }
+    // some rows at a time, held on their side, so that each step works on many at once
+    std.tasks.par_for_chunks_mut(mut px, w * lines_for(w, h)) { i, mut out =>
+        let from = i * lines_for(w, h)
+        let all = out.len() / w
+        let r0: u64 = 0
+        while r0 < all {
+            let n = std.num.min<u64>(16, all - r0)
+            let side: Vec<f32> = Vec.filled(w * n, 0.0)
+            for r in 0..n {
+                let v = from + r0 + r + y0
+                let low = v % 2 == 0
+                let sy = if low { v / 2 - up(y0, 2) } else { v / 2 - y0 / 2 }
+                for x in 0..w {
+                    let u = x + x0
+                    side[x * n + r] = if u % 2 == 0 {
+                        let k = u / 2 - up(x0, 2)
+                        if low { ll.px[sy * ll.w + k] } else { lh.px[sy * lh.w + k] }
+                    } else {
+                        let k = u / 2 - x0 / 2
+                        if low { hl.px[sy * hl.w + k] } else { hh.px[sy * hh.w + k] }
+                    }
+                }
+            }
+            unwave(mut side, n, w, x0 % 2 == 1, whole)
+            for r in 0..n { for x in 0..w { out[(r0 + r) * w + x] = side[x * n + r] } }
+            r0 += n
+        }
     }
-    out
+    // and now some columns at a time
+    let cols: Vec<u64> = []
+    let wide = if w * h > HELP { 64 } else { w }
+    for i in 0..up(w, wide) { cols.push(i * wide) }
+    let strips = std.tasks.par_map_dynamic(cols, 1) { x =>
+        let n = std.num.min<u64>(wide, w - x)
+        let t: Vec<f32> = Vec.filled(n * h, 0.0)
+        for y in 0..h { for i in 0..n { t[y * n + i] = px[y * w + x + i] } }
+        unwave(mut t, n, h, y0 % 2 == 1, whole)
+        t
+    }
+    std.tasks.par_for_chunks_mut(mut px, w * lines_for(w, h)) { i, mut out =>
+        let from = i * lines_for(w, h)
+        for k in 0..strips.len() {
+            let n = strips[k].len() / h
+            let t = strips[k].view_of()
+            for r in 0..out.len() / w { for x in 0..n { out[r * w + k * wide + x] = t[(from + r) * n + x] } }
+        }
+    }
+    Sub { x0, y0, w, h, px }
 }
 
-/// Joins a low image and its three bands into the next resolution, at (x0, y0).
-priv fn join_bands(ll: Sub, hl: Sub, lh: Sub, hh: Sub, x0: u64, y0: u64, w: u64, h: u64, whole: bool) -> Sub {
-    // held on its side, so that both directions work on whole rows
-    let px: Vec<f32> = Vec.filled(w * h, 0.0)
-    for y in 0..h {
-        let v = y + y0
-        let low = v % 2 == 0
-        let sy = if low { v / 2 - up(y0, 2) } else { v / 2 - y0 / 2 }
-        for x in 0..w {
-            let u = x + x0
-            px[y * w + x] = if u % 2 == 0 {
-                let k = u / 2 - up(x0, 2)
-                if low { ll.px[sy * ll.w + k] } else { lh.px[sy * lh.w + k] }
-            } else {
-                let k = u / 2 - x0 / 2
-                if low { hl.px[sy * hl.w + k] } else { hh.px[sy * hh.w + k] }
+/// Rows that a thread takes at a time: all of them if they are few.
+priv fn lines_for(w: u64, h: u64) -> u64 { if w * h > HELP { CHUNK } else { h } }
+
+/// The three colours from brightness and two differences.
+priv fn unmix(mut made: Vec<Sub>, whole: bool) needs { std.tasks.Tasks } {
+    let y = std.mem.take(mut made[0].px)
+    let u = std.mem.take(mut made[1].px)
+    let v = std.mem.take(mut made[2].px)
+    for c in 0..3 {
+        made[c].px = Vec.filled(y.len(), 0.0)
+        std.tasks.par_for_chunks_mut(mut made[c].px, HELP) { i, mut out =>
+            let at = i * HELP
+            let y = y[at..at + out.len()]
+            let u = u[at..at + out.len()]
+            let v = v[at..at + out.len()]
+            for k in 0..out.len() {
+                out[k] = if whole {
+                    let g = y[k] - std.f32.floor((u[k] + v[k]) * 0.25)
+                    if c == 0 { v[k] + g } else if c == 1 { g } else { u[k] + g }
+                } else if c == 0 { y[k] + 1.402 * v[k] } else if c == 1 { y[k] - 0.344136 * u[k] - 0.714136 * v[k] } else { y[k] + 1.772 * u[k] }
             }
         }
     }
-    if w > 0 && h > 0 {
-        let side = turn(px, w, h)
-        unwave(mut side, h, w, x0 % 2 == 1, whole)
-        px = turn(side, h, w)
-        unwave(mut px, w, h, y0 % 2 == 1, whole)
-    }
-    Sub { x0, y0, w, h, px }
 }
 
 priv fn half_up(v: u64, o: u64, nb: u64) -> u64 { if v > o { up(v - o, 1u64 << nb) } else { 0 } }
@@ -789,11 +829,13 @@ priv fn Work.once(mut k: Work, id: u64, layer: u64, t: Tile, mut h: Head, apart:
     k.packet(id, layer, mut h, apart, t.body, mut at, t.cod[0].sop, t.cod[0].eph)
 }
 
-/// Decodes a tile into the planes of the components.
-priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
-    if !j.tiles[id].set { return }
-    let t = std.mem.replace<Tile>(mut j.tiles[id], Tile {})
-    for o in j.main.orders { if t.orders.len() < j.main.orders.len() { t.orders.push(Order { r0: o.r0, c0: o.c0, layers: o.layers, r1: o.r1, c1: o.c1, kind: o.kind }) } }
+/// Decodes a tile: its part of each component, or nothing if it is not there.
+priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8]) -> Vec<Sub> needs { std.tasks.Tasks } {
+    let made: Vec<Sub> = []
+    if !j.tiles[id].set { return made }
+    let orders: Vec<Order> = []
+    for o in j.tiles[id].orders { orders.push(o.clone()) }
+    for o in j.main.orders { if orders.len() < j.main.orders.len() { orders.push(o.clone()) } }
     let p = id % j.across
     let q = id / j.across
     let x0 = std.num.max<u64>(j.tx + p * j.tw, j.x0)
@@ -804,12 +846,12 @@ priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
     let starts: Vec<u64> = []
     for c in 0..j.comps.len() {
         starts.push(k.bands.len())
-        if !k.lay(c, t.cod[c], t.qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop) { return }
+        if !k.lay(c, j.tiles[id].cod[c], j.tiles[id].qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop) { return made }
     }
-    t.orders.push(Order { layers: 65535, r1: 33, c1: 65535, kind: t.cod[0].order })
+    orders.push(Order { layers: 65535, r1: 33, c1: 65535, kind: j.tiles[id].cod[0].order })
     let at: u64 = 0
-    let h = Head { s: if t.heads.len() > 0 { t.heads } else { t.body } }
-    for o in t.orders { if !k.walk(o, t, mut h, mut at) { break } }
+    let h = Head { s: if j.tiles[id].heads.len() > 0 { j.tiles[id].heads } else { j.tiles[id].body } }
+    for o in orders { if !k.walk(o, j.tiles[id], mut h, mut at) { break } }
     let keep: Vec<u64> = []
     for b in k.bands { keep.push(b.px.len()) }
     std.tasks.par_for_chunks_mut(mut k.blocks, 8) { i, mut part =>
@@ -826,9 +868,8 @@ priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
         }
     }
     k.blocks.clear()
-    let made: Vec<Sub> = []
     for c in 0..j.comps.len() {
-        let st = t.cod[c]
+        let st = j.tiles[id].cod[c]
         let first = starts[c]
         let cur = std.mem.replace<Sub>(mut k.bands[first], Sub {})
         for r in 1..st.levels + 1 {
@@ -843,34 +884,33 @@ priv fn Jpx.tile(mut j: Jpx, id: u64, zc: [u8]) needs { std.tasks.Tasks } {
         }
         made.push(cur)
     }
-    if t.cod[0].mix && made.len() >= 3 && made[0].px.len() == made[1].px.len() && made[0].px.len() == made[2].px.len() {
-        for i in 0..made[0].px.len() {
-            let y = made[0].px[i]
-            let u = made[1].px[i]
-            let v = made[2].px[i]
-            if t.cod[0].whole {
-                let g = y - std.f32.floor((u + v) * 0.25)
-                made[0].px[i] = v + g
-                made[1].px[i] = g
-                made[2].px[i] = u + g
-            } else {
-                made[0].px[i] = y + 1.402 * v
-                made[1].px[i] = y - 0.344136 * u - 0.714136 * v
-                made[2].px[i] = y + 1.772 * u
+    if j.tiles[id].cod[0].mix && made.len() >= 3 && made[0].px.len() == made[1].px.len() && made[0].px.len() == made[2].px.len() {
+        unmix(mut made, j.tiles[id].cod[0].whole)
+    }
+    made
+}
+
+/// Puts some tiles in the planes of the components.
+priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Sub>>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut j.comps, 1) { c, mut one =>
+        for t in tiles {
+            if c >= t.len() { continue }
+            let w = one[0].w
+            let x = t[c].x0 - one[0].x0
+            let y0 = t[c].y0 - one[0].y0
+            if x >= w { continue }
+            let n = std.num.min<u64>(t[c].w, w - x)
+            for y in 0..std.num.min<u64>(t[c].h, one[0].h.saturating_sub(y0)) {
+                let to = (y0 + y) * w + x
+                let row = t[c].px[y * t[c].w..y * t[c].w + n]
+                for i in 0..n { one[0].px[to + i] = row[i] }
             }
         }
     }
-    for c in 0..made.len() {
-        // resolutions left out: every component gives up the same number
-        let m = made[c]
-        for y in 0..m.h {
-            let ty = m.y0 + y
-            if ty < j.comps[c].y0 || ty - j.comps[c].y0 >= j.comps[c].h { continue }
-            let to = (ty - j.comps[c].y0) * j.comps[c].w + m.x0 - j.comps[c].x0
-            for x in 0..m.w { if m.x0 - j.comps[c].x0 + x < j.comps[c].w { j.comps[c].px[to + x] = m.px[y * m.w + x] } }
-        }
-    }
 }
+
+/// Pixels of the tiles that are decoded at once, which are in memory twice.
+const TOGETHER: u64 = 16000000
 
 /// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
 pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } {
@@ -938,7 +978,20 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
         j.comps[c] = Comp2 { bits: k.bits, sign: k.sign, dx: k.dx, dy: k.dy, x0: ax, y0: ay, w, h, px: Vec.filled(w * h, 0.0) }
     }
     let zc: [u8] = NEAR
-    for i in 0..j.tiles.len() { j.tile(i, zc) }
+    // tiles that are too small to share out go several at a time
+    let from_tile: u64 = 0
+    while from_tile < j.tiles.len() {
+        let ids: Vec<u64> = []
+        let sum: u64 = 0
+        while from_tile < j.tiles.len() && (ids.len() == 0 || sum < TOGETHER) {
+            ids.push(from_tile)
+            sum += std.num.min<u64>(j.tw, j.x1 - j.x0) * std.num.min<u64>(j.th, j.y1 - j.y0)
+            from_tile += 1
+        }
+        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc) }
+        j.place(made)
+        for i in ids { j.tiles[i] = Tile {} }
+    }
     let n = j.comps.len()
     let w = up(j.x1 - j.x0, cut)
     let h = up(j.y1 - j.y0, cut)
@@ -956,11 +1009,14 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
         let shift: f32 = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
         let by: f32 = if pal.1 > 0 || raw { 1.0 } else { 255.0 / top }
         if k.w > 0 && k.h > 0 {
-            for y in 0..h {
-                let sy = std.num.min<u64>(y / k.dy, k.h - 1) * k.w
-                for x in 0..w {
-                    let v = (k.px[sy + std.num.min<u64>(x / k.dx, k.w - 1)] + shift) * by + 0.5
-                    p[y * w + x] = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.to_u8() }
+            std.tasks.par_for_chunks_mut(mut p, w * lines_for(w, h)) { i, mut out =>
+                for r in 0..out.len() / w {
+                    let sy = std.num.min<u64>((i * lines_for(w, h) + r) / k.dy, k.h - 1) * k.w
+                    let from = k.px[sy..sy + k.w]
+                    for x in 0..w {
+                        let v = (from[if k.dx == 1 { std.num.min<u64>(x, k.w - 1) } else { std.num.min<u64>(x / k.dx, k.w - 1) }] + shift) * by + 0.5
+                        out[r * w + x] = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.to_u8() }
+                    }
                 }
             }
         }
@@ -1016,15 +1072,22 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
     out.h = h
     out.n = n
     out.data = Vec.filled(w * h * n, 0)
-    for c in 0..n { for i in 0..w * h { out.data[i * n + c] = planes[c][i] } }
-    if space == 18 && n == 3 {
-        for i in 0..w * h {
-            let y = out.data[i * 3].to_f32()
-            let u = out.data[i * 3 + 1].to_f32() - 128.0
-            let v = out.data[i * 3 + 2].to_f32() - 128.0
-            out.data[i * 3] = near8(y + 1.402 * v)
-            out.data[i * 3 + 1] = near8(y - 0.344136 * u - 0.714136 * v)
-            out.data[i * 3 + 2] = near8(y + 1.772 * u)
+    if w * h == 0 { return out }
+    std.tasks.par_for_chunks_mut(mut out.data, n * HELP) { k, mut to =>
+        let many = to.len() / n
+        for c in 0..n {
+            let from = planes[c][k * HELP..k * HELP + many]
+            for i in 0..many { to[i * n + c] = from[i] }
+        }
+        if space == 18 && n == 3 {
+            for i in 0..many {
+                let y = to[i * 3].to_f32()
+                let u = to[i * 3 + 1].to_f32() - 128.0
+                let v = to[i * 3 + 2].to_f32() - 128.0
+                to[i * 3] = near8(y + 1.402 * v)
+                to[i * 3 + 1] = near8(y - 0.344136 * u - 0.714136 * v)
+                to[i * 3 + 2] = near8(y + 1.772 * u)
+            }
         }
     }
     out
