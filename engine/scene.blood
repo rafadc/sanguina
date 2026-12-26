@@ -197,17 +197,22 @@ pub fn Scene.render(s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Ta
     }
     let px: Vec<Vec<u32>> = []
     for _i in 0..bands { px.push([]) }
-    std.tasks.par_for_chunks_mut(mut px, 1) { i, mut out =>
-        let y0 = (i * BAND).to_i32()
-        let b = Band { y0, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h), w }
+    // a worker keeps its buffers for a few bands
+    let run = bands / 48 + 1
+    std.tasks.par_for_chunks_mut(mut px, run) { i, mut out =>
+        let b = Band { y0: 0, y1: 0, w }
         b.cov = Vec.filled(w + 64, 0)
         b.row = Vec.filled(w + 64, 0)
-        let l = lists[i].view_of()
-        b.layers.push(Layer { px: Vec.filled(w * (b.y1 - y0).to_u64(), if bare { 0 } else { 0xffffffff }), r: Rect { x0: 0, y0, x1: s.w, y1: b.y1 }, op: NONE })
-        b.run(s, l)
-        let done = std.mem.take(mut b.layers[0].px)
-        if white && bare { for k in 0..done.len() { done[k] = over(done[k], 0xffffffff) } }
-        out[0] = done
+        for j in 0..out.len() {
+            b.y0 = ((i * run + j) * BAND).to_i32()
+            b.y1 = std.num.min<i32>(b.y0 + BAND.to_i32(), s.h)
+            b.layers.push(Layer { px: Vec.filled(w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }), r: Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }, op: NONE })
+            b.run(s, lists[i * run + j])
+            let done = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
+            if white && bare { for k in 0..done.px.len() { done.px[k] = over(done.px[k], 0xffffffff) } }
+            out[j] = done.px
+            while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
+        }
     }
     px
 }
