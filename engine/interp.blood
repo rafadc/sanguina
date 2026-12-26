@@ -225,6 +225,9 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
     if v == 0 { .None } else { .Some(v) }
 }
 
+/// Pixels in shared pictures from which the cells of a pattern are no longer drawn at up to 4000 a side.
+const CELLS_ROOM: u64 = 32000000
+
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
 fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH || g.busy.contains(pat.b) || g.stop { return }
@@ -267,9 +270,13 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
-        let fine = if area < 40000.0 { 4.0 } else { 2.0 }
-        let w = std.f64.clamp(std.f64.ceil(sx * fine - 0.01), 4.0, 2000.0)
-        let h = std.f64.clamp(std.f64.ceil(sy * fine - 0.01), 4.0, 2000.0)
+        let fine = if area < 40000.0 { 6.0 } else { 4.0 }
+        // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
+        let held: u64 = 0
+        if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
+        let top = if held < CELLS_ROOM { 4000.0 } else { 2000.0 }
+        let w = std.f64.clamp(std.f64.ceil(sx * fine - 0.01), 4.0, top)
+        let h = std.f64.clamp(std.f64.ceil(sy * fine - 0.01), 4.0, top)
         let cm = Mat { a: w / xs, d: h / ys, e: -x0 * w / xs, f: -y0 * h / ys }
         // the same cell at the same size comes out the same
         let key = cm.key(pat.b)
@@ -305,7 +312,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             j += 1.0
         }
         g.take_back(mut sub)
-        let px = serial(mut sub.s, mut d.prof)
+        // the threads are worth it for a large one
+        let px: Vec<u32> = []
+        if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         // of a cell smaller than a pixel only its mean is seen
         if small { px = Vec.filled(1, mean(px)) }
         made = g.pics.len().to_u32()
@@ -716,10 +725,13 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
         let a = g.s.edges.len()
+        let dashed = g.g
+        g.blur_dashes()
         let (b, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
         g.worked(work)
         if g.s.edges.len() > MAX_EDGES { g.give_up() }
         g.fill_edges(mut d, a, b, false, true)
+        g.g = dashed
     }
     if both {
         g.knock = false
@@ -732,6 +744,25 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     }
     g.path.clear()
     if long { d.prof.leave() }
+}
+
+/// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter. Their ends must add nothing,
+/// and what is below must not have to go.
+fn Gen.blur_dashes(mut g: Gen) {
+    let on: f64 = 0.0
+    let all: f64 = 0.0
+    let n = (g.g.dash1 - g.g.dash0).to_u64()
+    // an odd pattern swaps its dashes and gaps every time: half and half
+    for i in 0..n {
+        let v = g.dashes[g.g.dash0.to_u64() + i]
+        all += v
+        if n & 1 == 1 { on += v * 0.5 } else if i & 1 == 0 { on += v }
+    }
+    let m = g.g.m
+    let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
+    if g.g.pen.cap != 0 || g.knock || !(all > 0.0 && all * most < 0.25) { return }
+    g.g.dash1 = g.g.dash0
+    g.g.sa *= (on / all).to_f32()
 }
 
 /// The current pen. A width of 0 asks for the thinnest line of the device; the others get the ink they have.

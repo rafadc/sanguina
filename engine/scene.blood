@@ -124,6 +124,8 @@ struct Band {
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
     spare_px: Vec<Vec<u32>> = []
+    /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
+    corners: Vec<u64> = []
     prof: Prof = Prof {}
 }
 
@@ -301,6 +303,7 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
             let r = Rect { x0: 0, y0, x1: s.w, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h) }
             b.grid(s.detail(lists[i * run + j], r), r)
             b.layers.push(Layer { px: if s.below.len() > 0 { finer(s.below[i * run + j], w, b.k.to_u64()) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(b.k), op: NONE })
+            b.meet_corners(s, lists[i * run + j])
             b.work = LOOK
             b.run(s, lists[i * run + j])
             b.prof.turn(T_PAPER)
@@ -549,10 +552,13 @@ fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
     }
     b.acc.begin(r)
     b.acc.add(s.edges.view_of()[c.a.to_u64()..c.b.to_u64()], b.k.to_f32())
+    // a side in several clips of a chain would let through less each time
+    let snap = b.k > 1 && (c.kids > 0 || s.clips[c.parent.to_u64()].mask != 0) && thick(s.edges.view_of()[c.a.to_u64()..c.b.to_u64()], b.k.to_f32())
     let n = (r.x1 - r.x0).to_u64()
     for y in 0..(r.y1 - r.y0).to_u64() {
         let at = (y.to_i32() + r.y0 - b.y0).to_u64() * b.w + r.x0.to_u64()
         let (lo, hi) = b.acc.row(y, c.eo, mut b.cov)
+        if snap { snap_row(mut b.cov.slice_mut(lo, hi)) }
         let line = m.slice_mut(at, at + n)
         for x in 0..lo { line[x] = 0 }
         if hi > lo { mul_row(mut line[lo..hi], b.cov.view_of()[lo..hi]) }
@@ -646,6 +652,91 @@ fn Band.clip_row(mut b: Band, s: Scene, clip: u32, mask: Option<u64>, y: i32, x0
     }
 }
 
+/// All or nothing.
+priv fn snap_row(mut c: [u8]) { for i in 0..c.len() { c[i] = if c[i] >= 128 { 255 } else { 0 } } }
+
+const MANY: u64 = 0xffffffff
+/// Sides of the largest shape whose corners are looked at, and places for the corners of a band.
+const SMALL_SHAPE: u32 = 8
+const CORNERS: u64 = 262144
+
+/// The corners of a shape, one by one: a hash of the place, to 1/32 of a pixel. Each side gives its two ends.
+@overflow(wrap)
+priv fn Scene.corner(s: Scene, o: Op, i: u32) -> u64 {
+    let (x, y) = if o.kind == O_RECT { (o.box[(i % 2 * 2).to_u64()], o.box[(i / 2 * 2 + 1).to_u64()]) } else {
+        let e = s.edges[(o.a + i / 2).to_u64()]
+        if i % 2 == 0 { (e.x0, e.y0) } else { (e.x1, e.y1) }
+    }
+    let h = ((thirty_seconds(x) * 0x9e3779b97f4a7c15) ^ thirty_seconds(y)) * 0xd6e8feb86659fd93
+    (h >> 32) | 1
+}
+
+@inline
+priv fn thirty_seconds(v: f32) -> u64 { (std.f32.clamp(v, -30000.0, 30000.0) * 32.0 + 1000000.5).to_u64() }
+
+priv fn corners_of(o: Op) -> u32 {
+    if o.kind == O_RECT { 4 } else if o.kind == O_FILL && o.b - o.a <= SMALL_SHAPE { (o.b - o.a) * 2 } else { 0 }
+}
+
+/// Notes which corners of the band belong to more than one shape. Those that find no place count as of one.
+fn Band.meet_corners(mut b: Band, s: Scene, list: [u32]) {
+    b.corners.clear()
+    if b.k == 1 { return }
+    let n: u64 = 0
+    for id in list { n += corners_of(s.ops[id.to_u64()]).to_u64() }
+    let size: u64 = 64
+    while size < n * 2 && size < CORNERS { size *= 2 }
+    b.corners = Vec.filled(size, 0)
+    for id in list {
+        let o = s.ops[id.to_u64()]
+        for i in 0..corners_of(o) {
+            let h = s.corner(o, i)
+            for j in 0u64..8 {
+                let at = (h / 2 + j) & (size - 1)
+                let c = b.corners[at]
+                if c == 0 { b.corners[at] = (h << 32) | id.to_u64() }
+                if c == 0 || c >> 32 == h {
+                    if c != 0 && c & MANY != id.to_u64() { b.corners[at] = (h << 32) | MANY }
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// Whether all the corners of a shape are corners of others: then it lies side by side with them, and does not just cross them.
+fn Band.touches(b: Band, s: Scene, id: u32) -> bool {
+    let o = s.ops[id.to_u64()]
+    let n = corners_of(o)
+    // those of a soft mask have not been noted
+    if n == 0 || b.corners.len() == 0 { return false }
+    for i in 0..n {
+        let h = s.corner(o, i)
+        let shared = false
+        for j in 0u64..8 {
+            let c = b.corners[(h / 2 + j) & (b.corners.len() - 1)]
+            if c >> 32 == h { shared = c & MANY == MANY }
+            if c == 0 || c >> 32 == h { break }
+        }
+        if !shared { return false }
+    }
+    true
+}
+
+/// Whether a shape is on average at least a point of the grid thick: its area against the length of its sides.
+priv fn thick(edges: [Edge], zoom: f32) -> bool {
+    let area: f32 = 0.0
+    let len: f32 = 0.0
+    if edges.len() == 0 { return false }
+    let ox = edges[0].x0
+    let oy = edges[0].y0
+    for e in edges {
+        area += (e.x0 - ox) * (e.y1 - oy) - (e.x1 - ox) * (e.y0 - oy)
+        len += std.f32.abs(e.x1 - e.x0) + std.f32.abs(e.y1 - e.y0)
+    }
+    std.f32.abs(area) * zoom >= len
+}
+
 priv fn scale_row(mut c: [u8], k: f32) {
     let q = (std.f32.clamp(k, 0.0, 1.0) * 255.0 + 0.5).to_u32().to_u8()
     for i in 0..c.len() { c[i] = mul255(c[i], q) }
@@ -681,6 +772,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
         b.acc.add(edges, k)
     }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
+    let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
     let a = Rgb.byte(o.alpha)
     let wide: i32 = -1
     for y in r.y0..r.y1 {
@@ -701,6 +793,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
                 if x1 > x0 + 1 { scale_row(mut b.cov.slice_mut(x1 - 1, x1), overlap(o.box[0], o.box[2], (x1 - 1).to_f32())) }
             }
         }
+        if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
         b.clip_row(s, o.clip, m, y, x0, x1)
         if o.paint == 0 {
             if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, a)

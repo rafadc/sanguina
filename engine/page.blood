@@ -193,6 +193,32 @@ test "turned cells side by side show nothing between them" {
     }
 }
 
+test "crowded lines side by side let nothing through" {
+    let lines = "q .8 .6 -.6 .8 50 50 cm 1 0 0 1 0 -79 cm 2 w "
+    for i in 0..80 { lines.push("-100 ${i * 2} m 100 ${i * 2} l S ") }
+    provide { std.tasks.PoolTasks } { for c in drawn("", lines, "") { assert c == 0xff000000 } }
+}
+
+test "a soft mask on a crowded page" {
+    // its shapes are painted apart from those of the band, on the same finer grid
+    let lines = ""
+    for i in 0..200 { lines.push("0 ${i / 2}.${i % 2 * 5} 100 .5 re f ") }
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/ExtGState<</G<</SMask<</Type/Mask/S/Alpha/G 5 0 R>>>>>>", "$lines /G gs $lines", "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Length ${lines.len}>>stream\n$lines\nendstream endobj\n")
+        for c in px { assert c == 0xff000000 }
+    }
+}
+
+test "dashes far below a pixel are a fainter line, the same all along" {
+    provide { std.tasks.PoolTasks } {
+        // the second one, dash and gap by turns, is half and half
+        for t in [("1e-6 3e-6", 0xffbfbfbfu32), ("1e-6", 0xff7f7f7fu32)] {
+            let px = drawn("", "[${t.0}] 0 d 40 w 0 50 m 100 50 l S", "")
+            for y in 30u64..70 { for x in 0u64..100 { assert px[y * 100 + x] == t.1 } }
+        }
+    }
+}
+
 test "a cell at an absurd place ends" {
     provide { std.tasks.PoolTasks } {
         let cell = "0 0 1 rg 0 0 20 20 re f"
