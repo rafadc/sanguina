@@ -20,7 +20,9 @@ The command follows the arena's adapter protocol. `"parcial":true` in its output
 left undrawn, because of a limit or because no font had the letters.
 
 Text in a font that the file does not carry uses the free fonts inside the engine. They only have the letters of
-western Europe, so on macOS Chinese, Japanese, Korean, Cyrillic and others come from the system's own Arial Unicode.
+western Europe. On macOS, Arial, Times New Roman, Impact and a few more that a document names come from the system, and
+so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. Where there is no font with a letter, the
+page says that it is partial. The encodings of Asian fonts that PDF only names are inside the engine too.
 
 ## The reader
 

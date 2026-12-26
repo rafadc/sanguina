@@ -48,6 +48,7 @@ fn run(a: Vec<str>, profile: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.t
     for i in 3..a.len() {
         let page = std.num.parse_u64(a[i]) ?? 0
         let t0 = std.perf.now_ns()
+        if page > 0 { d.bring_fonts(page - 1) }
         let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw(page - 1, side, t0 + LIMIT_NS) }
         let ns = std.perf.now_ns() - t0
         d.prof.note("page $page: ${sg.ms(ns)}")

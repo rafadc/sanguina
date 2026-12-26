@@ -189,7 +189,7 @@ fn App.settle(mut a: App, mut d: sg.Doc) {
 }
 
 /// The place of a page in `leaves`, drawing it if it is not there.
-fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs { std.tasks.Tasks } {
+fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs { std.tasks.Tasks, std.sys.Fs } {
     a.clock += 1
     for i in 0..a.leaves.len() {
         if a.leaves[i].n == n && a.leaves[i].side == side {
@@ -197,6 +197,7 @@ fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs {
             return .Some(i)
         }
     }
+    d.bring_fonts(n)
     let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS) ?? return .None
     a.drawn += 1
     a.leaves.push(Leaf { n, side, w: p.w, h: p.h, partial: p.partial, used: a.clock, px: p.px })
@@ -218,7 +219,7 @@ fn App.trim(mut a: App, since: u64) {
 }
 
 /// The window as RGBA bytes.
-fn App.compose(mut a: App, mut d: sg.Doc) -> Vec<u8> needs { std.tasks.Tasks } {
+fn App.compose(mut a: App, mut d: sg.Doc) -> Vec<u8> needs { std.tasks.Tasks, std.sys.Fs } {
     a.settle(mut d)
     let vw = a.vw.to_u64()
     let vh = a.vh.to_u64()
@@ -329,7 +330,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
+fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
     let view = ui.key("root").child("view")
@@ -464,7 +465,7 @@ test "reader: the window shows pages on the desk" {
     file.push_bytes(three_pages())
     let d = sg.Doc.open(file)
     let a = App { count: 3, vw: 120.0, vh: 220.0, fit: false }
-    provide { std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let px = a.compose(mut d)
         assert px.len() == 120 * 220 * 4
         // desk, page, gap, second page

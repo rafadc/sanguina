@@ -210,6 +210,46 @@ test "letters of a font that is nowhere leave the page partial" {
     }
 }
 
+test "a type 3 font may name its codes by a known encoding, and a letter it lacks leaves the page partial" {
+    let glyph = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f"
+    for t in [("A", 0u32, false), ("B", 255u32, true), ("\\040", 255u32, false)] {
+        let file = page_of("/Font<</F 5 0 R>>", "BT /F 60 Tf 20 20 Td (${t.0}) Tj ET", "5 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 1000 1000]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 32/LastChar 66/Widths[${spaced(35)}]/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[]>>/CharProcs<</A 6 0 R>>>>endobj\n6 0 obj<</Length ${glyph.len}>>stream\n$glyph\nendstream endobj\n")
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+            assert got is .Some(_)
+            if got is .Some(p) {
+                assert p.partial == t.2
+                assert p.px[50 / BAND][50 % BAND * 100 + 50] & 255 == t.1
+            }
+        }
+    }
+}
+
+/// `n` widths of 1000.
+fn spaced(n: u64) -> str {
+    let s = ""
+    for _i in 0..n { s.push("1000 ") }
+    s
+}
+
+test "without widths, letters go on by those of their font, ours or the system's" {
+    let file = page_of("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Arial>>>>", "BT /F 40 Tf 10 30 Td (HH) Tj ET", "")
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        for system in [false, true] {
+            let d = Doc.open(file.clone())
+            if system { d.bring_fonts(0) }
+            let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+            assert got is .Some(_)
+            if got is .Some(p) {
+                let ink = false
+                for x in 50..70 { ink = ink || p.px[60 / BAND][60 % BAND * 100 + x] & 255 < 128 }
+                assert ink
+            }
+        }
+    }
+}
+
 test "a page painted in batches is the same page" {
     // a clip that is not a rectangle, transparency and blending, across the batches
     let page = "q 5 5 m 95 10 l 50 95 l h W n 1 0 0 rg 0 0 60 60 re f /G gs 0 1 0 rg 30 20 60 60 re f 0 0 1 rg 20 30 50 9 re f Q 0 1 1 rg 0 40 100 20 re f 1 1 0 RG 3 w 0 0 m 100 90 l S"

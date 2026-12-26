@@ -1,4 +1,4 @@
-/// The standard security handler, opened with the empty user password: RC4, AES-128 and AES-256.
+/// The standard security handler, opened with an empty password, the user's or the owner's: RC4, AES-128 and AES-256.
 namespace sg
 
 pub struct Crypt {
@@ -187,18 +187,17 @@ priv fn aes_cbc_encrypt(key: [u8], iv: [u8], data: [u8]) -> Vec<u8> {
 }
 
 /// ISO 32000-2, algorithm 2.B.
-priv fn hash_r6(pass: [u8], salt: [u8], r: i64) -> Vec<u8> {
-    let first: Vec<u8> = []
-    first.push_bytes(pass)
-    first.push_bytes(salt)
+/// The hash of the empty password; `user` is the entry U when it is the owner's.
+priv fn hash_r6(salt: [u8], user: [u8], r: i64) -> Vec<u8> {
+    let first: Vec<u8> = salt.to_vec()
+    first.push_bytes(user)
     let k: Vec<u8> = []
     k.push_bytes(std.crypto.sha256(first))
     if r < 6 { return k }
     let i: u64 = 0
     while true {
-        let one: Vec<u8> = []
-        one.push_bytes(pass)
-        one.push_bytes(k)
+        let one: Vec<u8> = k.clone()
+        one.push_bytes(user)
         let k1: Vec<u8> = []
         for _n in 0..64 { k1.push_bytes(one) }
         let e = aes_cbc_encrypt(k[0..16], k[16..32], k1)
@@ -211,6 +210,16 @@ priv fn hash_r6(pass: [u8], salt: [u8], r: i64) -> Vec<u8> {
     }
     k.truncate(32)
     k
+}
+
+/// RC4 as the handler uses it: once, or twenty times with keys that change, forwards or back.
+priv fn rounds(key: [u8], r: i64, back: bool, mut w: Vec<u8>) {
+    let n: u8 = if r == 2 { 1 } else { 20 }
+    for i in 0..n {
+        let kk: Vec<u8> = []
+        for b in key { kk.push_byte(b ^ (if back { n - 1 - i } else { i })) }
+        rc4(kk, mut w)
+    }
 }
 
 fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
@@ -248,10 +257,11 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
     if r >= 5 {
         let ue: Vec<u8> = d.st.bytes(d.get(enc, "UE")).to_vec()
         if u.len() < 48 || ue.len() < 32 { return d.lock(move c) }
-        let h = hash_r6(b"", u[32..40], r)
-        if !h.view_of().eq(u[0..32]) { return d.lock(move c) }
-        let k = hash_r6(b"", u[40..48], r)
-        c.key = aes_cbc_decrypt(k, ue[0..32], true)
+        if hash_r6(u[32..40], b"", r).view_of().eq(u[0..32]) { c.key = aes_cbc_decrypt(hash_r6(u[40..48], b"", r), ue[0..32], true) } else {
+            let oe: Vec<u8> = d.st.bytes(d.get(enc, "OE")).to_vec()
+            if o.len() < 48 || oe.len() < 32 || !hash_r6(o[32..40], u[0..48], r).view_of().eq(o[0..32]) { return d.lock(move c) }
+            c.key = aes_cbc_decrypt(hash_r6(o[40..48], u[0..48], r), oe[0..32], true)
+        }
         d.st.crypt = c
         d.forget()
         return true
@@ -260,34 +270,35 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
     let n: u64 = if v == 1 || bits < 40 { if v >= 4 { 16 } else { 5 } } else { std.num.min<u64>(bits.to_u64() / 8, 16) }
     if v >= 4 { n = 16 }
     let id = d.trail("ID")
-    let h: Vec<u8> = []
-    h.push_bytes(PAD)
-    h.push_bytes(o[0..std.num.min<u64>(32, o.len())])
-    h.push_u32_le(perm)
-    if id.k == ARR && id.a > 0 { h.push_bytes(d.st.bytes(d.at(id, 0))) }
-    if r >= 4 && !c.meta { h.push_u32_le(0xffffffff) }
-    let k: [u8; 16] = std.crypto.md5(h)
-    if r >= 3 { for _i in 0..50 { k = std.crypto.md5(k[0..n]) } }
-    c.key.push_bytes(k[0..n])
-    // check the empty password, so a document that needs one is not drawn as noise
+    let first: Vec<u8> = if id.k == ARR { d.st.bytes(d.at(id, 0)).to_vec() } else { [] }
+    o.truncate(32)
+    // the empty password of the user, padded; and if it is not that, the user's as the empty one of the owner gives it
+    let pass: Vec<u8> = PAD.to_vec()
     let ok = false
-    if r == 2 {
-        let t: Vec<u8> = []
-        t.push_bytes(PAD)
-        rc4(c.key, mut t)
-        ok = u.len() >= 32 && t.view_of().eq(u[0..32])
-    } else {
-        let t: Vec<u8> = []
-        t.push_bytes(PAD)
-        if id.k == ARR && id.a > 0 { t.push_bytes(d.st.bytes(d.at(id, 0))) }
-        let w: Vec<u8> = []
-        w.push_bytes(std.crypto.md5(t))
-        for i in 0..20 {
-            let kk: Vec<u8> = []
-            for b in c.key { kk.push_byte(b ^ i.to_u8()) }
-            rc4(kk, mut w)
+    for turn in 0..2 {
+        if turn == 1 {
+            let k: [u8; 16] = std.crypto.md5(PAD)
+            if r >= 3 { for _i in 0..50 { k = std.crypto.md5(k) } }
+            pass = o.clone()
+            rounds(k[0..n], r, true, mut pass)
         }
-        ok = u.len() >= 16 && w.view_of().eq(u[0..16])
+        let h: Vec<u8> = pass.clone()
+        h.push_bytes(o)
+        h.push_u32_le(perm)
+        h.push_bytes(first)
+        if r >= 4 && !c.meta { h.push_u32_le(0xffffffff) }
+        let k: [u8; 16] = std.crypto.md5(h)
+        if r >= 3 { for _i in 0..50 { k = std.crypto.md5(k[0..n]) } }
+        c.key = k[0..n].to_vec()
+        // check it, so a document that needs another is not drawn as noise
+        let t: Vec<u8> = PAD.to_vec()
+        if r >= 3 {
+            t.push_bytes(first)
+            t = std.crypto.md5(t).to_vec()
+        }
+        rounds(c.key, r, false, mut t)
+        ok = u.len() >= t.len() && t.view_of().eq(u[0..t.len()])
+        if ok { break }
     }
     if !ok { return d.lock(move c) }
     d.st.crypt = c
@@ -324,6 +335,15 @@ pub fn Crypt.apply(c: Crypt, how: u8, data: [u8], num: u32, gen: u32) -> Vec<u8>
     let out: Vec<u8> = data.to_vec()
     rc4(k, mut out)
     out
+}
+
+test "an empty password opens as the user's or as the owner's" {
+    // revision, O, U, and whether one of the two passwords is empty
+    for t in [("2", "70c23646d715e51c2704c0993fa9564d5cd303a1a94dd59df04e7408774a9174", "eb1482479e88e67abc32134e659efd677947303b6959d6a6ac5b4c52d2e05c92", true), ("2", "109f1a5f80aa44ef7377e20523485df90ab03b1e5017b64c2b6614e42f3e50d0", "93e4c8538ffdb70f77e5526ea69935a0d68c6c6f8c4f19ac1b8aa67f8c100e3a", true), ("2", "4008eb4f9091bb245613ac1d8a4da6f02cb015a836afe0f28445b1b3b5096ac3", "d2fd73965ecfd2d4d52ced34701c644660ba9b9498543bd7f933e74cbb1a019b", false), ("3", "66d2eac38d4ec4b73874dc3481e39d5382f31b89d68cddedc7b046e6416b6d88", "0872b8bf4a515924dd777ac965463ecf", true), ("3", "0379cbe60114ad6433855f8277087821a4d6a30a9273159b9737f9003e24ead3", "2ee8674ac995edfcffaa8a828e55c3a1", true), ("3", "53ee3af6112f52af16e1119ade0d832882d68dbcf4cb432538145c57a413d0c0", "bd79eac6b5c978684cec243be1af854d", false)] {
+        let key = if t.0.eq("2") { "/V 1" } else { "/V 2/Length 128" }
+        let d = Doc.open("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/ID[<30313233343536373839616263646566>]/Encrypt<</Filter/Standard$key/R ${t.0}/P -4/O<${t.1}>/U<${t.2}>>>>>\n")
+        assert d.st.crypt.on && d.st.crypt.locked != t.3
+    }
 }
 
 pub fn Store.decrypt_string(mut st: Store, o: Obj, num: u32, gen: u32) -> Obj {

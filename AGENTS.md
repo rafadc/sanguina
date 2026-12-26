@@ -24,7 +24,8 @@ Needs clang 16 or newer.
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
 - `prof` times the parts for `--profile`. A new slow part goes between `enter` and `leave`; look first at where time goes.
-- `font_data.blood` is generated data (stand-in fonts, glyph names). Don't edit it by hand.
+- `font_data.blood` is generated data (stand-in fonts, glyph names), and so is `cmap_data.blood` (encodings of Asian
+  fonts, by `tools/cmaps.py`). Don't edit them by hand.
 
 ## Rules
 

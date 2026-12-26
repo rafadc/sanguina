@@ -14,6 +14,10 @@ priv fn number_of(o: Obj) -> u32 { std.num.clamp<i64>(o.int(), 0, 0xffffff).to_u
 struct CMap {
     /// Two bytes, code = CID.
     identity: bool = false
+    /// The codes are Unicode in units of so many bits; 0 if they are not.
+    form: u8 = 0
+    /// A name that nobody knows: what the codes mean is a guess.
+    unknown: bool = false
     vertical: bool = false
     spaces: Vec<CRange> = []
     ranges: Vec<CRange> = []
@@ -42,8 +46,12 @@ pub struct Font {
     /// Composite and not in the file: `Fonts.spare` stands in, by Unicode, which `uni` gives for each code.
     spare: bool = false
     uni: Option<CMap> = .None
-    /// The codes are Unicode themselves, and the CIDs those of an Asian collection.
-    by_unicode: bool = false
+    /// Unicode of each CID, if they are those of an Asian collection.
+    order: Option<CMap> = .None
+    /// The font's ToUnicode, for when it is needed.
+    said: Obj = Obj {}
+    /// Simple fonts: codes of characters that should be seen and that the font does not have.
+    lost: Vec<bool> = []
     slant: bool = false
     paths: Vec<Path> = []
     boxes: Vec<Box4> = []
@@ -174,14 +182,14 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     let base = if enc.k == NAME { enc } else { d.get(enc, "BaseEncoding") }
     let known = base.k == NAME && (d.is(base, "WinAnsiEncoding") || d.is(base, "MacRomanEncoding") || d.is(base, "StandardEncoding"))
     if d.has(f, "Subtype", "Type3") {
-        d.load_type3(f, enc, mut q)
+        d.load_type3(f, enc, if known { base } else { Obj {} }, mut q, mut all)
         return
     }
     q.face = d.program(desc)
     let flags = d.get(desc, "Flags").int()
     let bf = d.get(f, "BaseFont")
     let family: u64 = 0
-    if q.face.kind == FACE_NONE {
+    if q.face.kind == FACE_NONE && d.brought(bf, mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
         family = stand_in(d.st.bytes(bf), flags)
         let raw: [u8] = standard_font(family)
         q.face = Face.open(std.enc.base64_decode_vec(raw, .Standard) ?? [])
@@ -189,15 +197,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     }
     let tt = q.face.kind == FACE_TT || (q.face.kind == FACE_CFF && q.face.names.len() == 0)
     let own: Vec<u64> = if q.stand_in && family == 12 { own_order(SYMBOL, SYMBOL_HIGH, 160) } else if q.stand_in && family == 13 { own_order(DINGBATS, DINGBATS_HIGH, 161) } else { [] }
-    if known && own.len() == 0 {
-        let mac = d.is(base, "MacRomanEncoding")
-        if d.is(base, "StandardEncoding") { standard_names(mut names, mut uni, mut all) } else {
-            for c in 32..256 {
-                uni[c] = latin(c, mac)
-                names[c] = all.latin_name(uni[c]) ?? 0
-            }
-        }
-    } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }
+    if known && own.len() == 0 { d.base_names(base, mut names, mut uni, mut all) } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }
     let differ: Vec<bool> = Vec.filled(256, false)
     let direct: Vec<u32> = Vec.filled(256, 0)
     let diff = d.get(enc, "Differences")
@@ -224,7 +224,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let symbolic = flags & 4 != 0
         for c in 0..256 {
             let g: u32 = 0
-            let named = differ[c] || (known && !symbolic)
+            let named = differ[c] || (known && !symbolic) || (q.stand_in && uni[c] != 0)
             // a symbolic font goes by its own map, whatever the encoding says
             if symbolic && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, 0xf000 + c.to_u32())
@@ -255,6 +255,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
             }
             q.gid[c] = g
         }
+        q.find_lost(names, uni)
         return
     }
     for c in 0..256 {
@@ -271,6 +272,35 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         }
         if g == 0 && !q.stand_in && !differ[c] && c < q.face.enc.len() { g = q.face.enc[c] }
         q.gid[c] = g
+    }
+    q.find_lost(names, uni)
+}
+
+/// Names and characters of the codes in one of the encodings that PDF knows.
+fn Doc.base_names(d: Doc, base: Obj, mut names: Vec<u64>, mut uni: Vec<u32>, mut all: Fonts) {
+    if d.is(base, "StandardEncoding") {
+        standard_names(mut names, mut uni, mut all)
+        return
+    }
+    let mac = d.is(base, "MacRomanEncoding")
+    for c in 32..256 {
+        uni[c] = latin(c, mac)
+        names[c] = all.latin_name(uni[c]) ?? 0
+    }
+}
+
+/// White space, controls and marks that are not seen.
+priv fn blank(u: u32) -> bool {
+    (u > 0 && u <= 32) || (u >= 0x7f && u <= 0xa0) || u == 0xad || u == 0x3000 || (u >= 0x2000 && u <= 0x200f) || (u >= 0x2028 && u <= 0x202f) || (u >= 0x205f && u <= 0x206f) || u == 0xfeff
+}
+
+/// Notes the codes that have no glyph and should: not a space, nor of no width, nor called .notdef.
+fn Font.find_lost(mut q: Font, names: Vec<u64>, uni: Vec<u32>) {
+    q.lost = Vec.filled(256, false)
+    for c in 0..256 {
+        let got = if q.type3 { q.procs[c].k == STREAM } else { q.gid[c] != 0 }
+        // without a name, the code itself is all there is to go by
+        q.lost[c] = !got && q.width[c] != 0.0 && !blank(if uni[c] != 0 { uni[c] } else if names[c] == 0 { c.to_u32() } else { 0x41 }) && c != 0 && names[c] != name_key(b".notdef")
     }
 }
 
@@ -343,23 +373,42 @@ fn stand_in(name: [u8], flags: i64) -> u64 {
     family + (if bold { 1 } else { 0 }) + (if italic { 2 } else { 0 })
 }
 
-fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, mut q: Font) {
+fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, base: Obj, mut q: Font, mut all: Fonts) {
     q.type3 = true
     let mo = d.get(f, "FontMatrix")
     q.m = d.matrix(mo) ?? Mat { a: 0.001, d: 0.001 }
     q.res = d.get(f, "Resources")
     q.procs = Vec.filled(256, Obj {})
+    let names: Vec<u64> = Vec.filled(256, 0)
+    let uni: Vec<u32> = Vec.filled(256, 0)
     let list = d.get(f, "CharProcs")
-    let diff = d.get(enc, "Differences")
-    if diff.k != ARR { return }
-    let c: i64 = 0
-    for i in 0..diff.a.to_u64() {
-        let o = d.at(diff, i)
-        if o.is_num() { c = number_of(o).to_i64() } else if o.k == NAME {
-            if c >= 0 && c < 256 { q.procs[c.to_u64()] = d.resolve(d.st.raw_name(list, o)) }
-            c += 1
+    if base.k == NAME && list.k == DICT {
+        d.base_names(base, mut names, mut uni, mut all)
+        let codes: Map<u64, u64> = Map.new()
+        for c in 0..256 { if names[c] != 0 && !codes.contains(names[c]) { codes.insert(names[c], c) } }
+        for i in 0..list.a.to_u64() {
+            let key = name_key(d.st.bytes(d.st.items[list.b + i * 2]))
+            let first = codes.get_cloned(key) ?? continue
+            let p = d.resolve(d.st.items[list.b + i * 2 + 1])
+            for c in first..256 { if names[c] == key { q.procs[c] = p } }
         }
     }
+    let diff = d.get(enc, "Differences")
+    if diff.k == ARR {
+        let c: i64 = 0
+        for i in 0..diff.a.to_u64() {
+            let o = d.at(diff, i)
+            if o.is_num() { c = number_of(o).to_i64() } else if o.k == NAME {
+                if c >= 0 && c < 256 {
+                    q.procs[c.to_u64()] = d.resolve(d.st.raw_name(list, o))
+                    names[c.to_u64()] = name_key(d.st.bytes(o))
+                    uni[c.to_u64()] = all.unicode(d.st.bytes(o))
+                }
+                c += 1
+            }
+        }
+    }
+    q.find_lost(names, uni)
 }
 
 // ---------------------------------------------------------------- composite fonts
@@ -368,10 +417,80 @@ fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, mut q: Font) {
 /// ponytail: only the one of macOS; add those of Linux when they can be measured there.
 pub const INSTALLED: str = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 
-/// CID of a character in the Asian collections: all begin with ASCII, and the kana of the Japanese one are in order.
-/// ponytail: the others get the usual width, which is right for ideographs.
-priv fn cid_of(u: u32) -> u32 {
-    if u >= 0x20 && u < 0x7f { u - 31 } else if u >= 0x3041 && u <= 0x3093 { u - 0x3041 + 842 } else if u >= 0x30a1 && u <= 0x30f6 { u - 0x30a1 + 925 } else { 0xffffffff }
+/// The families of the system that documents ask for without carrying them, as their names are compared and as their
+/// files are called.
+const FAMILIES: [(str, str); 11] = [("arial", "Arial"), ("arialnarrow", "Arial Narrow"), ("arialblack", "Arial Black"), ("timesnewroman", "Times New Roman"), ("couriernew", "Courier New"), ("georgia", "Georgia"), ("verdana", "Verdana"), ("tahoma", "Tahoma"), ("trebuchet", "Trebuchet MS"), ("comicsans", "Comic Sans MS"), ("impact", "Impact")]
+/// ponytail: only the folder of macOS, as INSTALLED.
+const FOLDER: str = "/System/Library/Fonts/Supplemental/"
+
+/// What the file of a font is called, going by the name in the document; empty if it is none of FAMILIES.
+fn file_of(name: [u8]) -> str {
+    let w: Vec<u8> = []
+    let from: u64 = if name.len() > 7 && name[6] == '+' { 7 } else { 0 }
+    for c in name[from..name.len()] { if c >= 'A' && c <= 'Z' { w.push_byte(c + 32) } else if c >= 'a' && c <= 'z' { w.push_byte(c) } }
+    let style: [bool; 4] = [false; 4]
+    let marks: [str; 4] = ["bold", "italic", "oblique", "regular"]
+    for i in 0..4 {
+        let m: [u8] = marks[i]
+        let at = std.bytes.find(w, 0, w.len(), m)
+        if at < w.len() {
+            style[i] = true
+            let rest = w[at + m.len()..w.len()].to_vec()
+            w.truncate(at)
+            w.push_bytes(rest)
+        }
+    }
+    for end in ["mt", "ms", "ps"] { if w.len() > 2 && w[w.len() - 2..w.len()].eq(end) { w.truncate(w.len() - 2) } }
+    for f in FAMILIES {
+        if w.view_of().eq(f.0) { return "${f.1}${if style[0] { " Bold" } else { "" }}${if style[1] || style[2] { " Italic" } else { "" }}" }
+    }
+    ""
+}
+
+test "names of fonts and their files" {
+    for v in [("ABCDEF+ArialMT", "Arial"), ("Arial,BoldItalic", "Arial Bold Italic"), ("TimesNewRomanPS-BoldMT", "Times New Roman Bold"), ("Arial Narrow", "Arial Narrow"), ("TrebuchetMS-Italic", "Trebuchet MS Italic"), ("Helvetica", ""), ("ArialUnicodeMS", ""), ("", "")] { assert file_of(v.0).eq(v.1) }
+}
+
+/// Reads from the system the fonts that page `n` (from 0) names and does not carry, for `draw` to find them: drawing opens
+/// no files. ponytail: those of annotations and of forms inside forms get ours.
+pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
+    let p = d.page(n) ?? return
+    let names: Vec<str> = []
+    d.absent_fonts(p.res, mut names)
+    let xs = d.get(p.res, "XObject")
+    if xs.k == DICT {
+        for i in 0..std.num.min<u64>(xs.a.to_u64(), 50) {
+            let x = d.resolve(d.st.items[xs.b + i * 2 + 1])
+            if d.has(x, "Subtype", "Form") { d.absent_fonts(d.get(x, "Resources"), mut names) }
+        }
+    }
+    for w in names {
+        // one that is not there is not looked for again
+        let got = try std.sys.Fs.read("$FOLDER$w.ttf")
+        d.shelf.insert(name_key(w), got.ok() ?? [])
+    }
+}
+
+fn Doc.absent_fonts(mut d: Doc, res: Obj, mut names: Vec<str>) {
+    let fs = d.get(res, "Font")
+    if fs.k != DICT { return }
+    for i in 0..std.num.min<u64>(fs.a.to_u64(), 100) {
+        let f = d.resolve(d.st.items[fs.b + i * 2 + 1])
+        if d.has(f, "Subtype", "Type0") {
+            let kids = d.get(f, "DescendantFonts")
+            f = d.at(kids, 0)
+        }
+        let w = file_of(d.st.bytes(d.get(f, "BaseFont")))
+        if w.len() == 0 || d.shelf.contains(name_key(w)) || names.contains(w) { continue }
+        let desc = d.get(f, "FontDescriptor")
+        if d.get(desc, "FontFile2").k != STREAM && d.get(desc, "FontFile3").k != STREAM && d.get(desc, "FontFile").k != STREAM { names.push(w) }
+    }
+}
+
+/// Opens the font of that name if `bring_fonts` found it.
+fn Doc.brought(mut d: Doc, name: Obj, mut face: Face) -> bool {
+    if d.shelf.get_cloned(name_key(file_of(d.st.bytes(name)))) is .Some(b) { face = Face.open(b) }
+    face.kind != FACE_NONE
 }
 
 fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
@@ -383,7 +502,17 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     q.face = d.program(desc)
     let enc = d.get(f, "Encoding")
     q.cmap = d.cmap(enc, 0)
-    if q.face.kind == FACE_NONE {
+    q.said = d.get(f, "ToUnicode")
+    let info = d.get(df, "CIDSystemInfo")
+    let ordering = d.get(info, "Ordering")
+    let of = collection(d.st.bytes(ordering))
+    if of < COLLECTIONS && (q.face.kind == FACE_NONE || q.face.cid) {
+        let c = CMap {}
+        if d.table(mut c, of, b"unicode", 0) { q.order = .Some(c) }
+    }
+    // without anything that says the characters, the codes are glyphs of the very font that is missing
+    let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
+    if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
         if !all.looked {
             all.looked = true
             let copy: Vec<u8> = []
@@ -392,9 +521,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         }
         q.spare = true
         q.stand_in = true
-        q.by_unicode = enc.k == NAME && std.bytes.starts_with(d.st.bytes(enc), b"Uni")
-        let to = if q.by_unicode { enc } else { d.get(f, "ToUnicode") }
-        if to.k == NAME || to.k == STREAM { q.uni = .Some(d.cmap(to, 0)) }
+        if q.said.k == STREAM || q.said.k == NAME { q.uni = .Some(d.cmap(q.said, 0)) }
     }
     let dw = d.get(df, "DW")
     if dw.is_num() { q.dw = dw.num().to_f32() }
@@ -452,13 +579,19 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     if map.k == STREAM { q.to_gid = d.decode(map).data }
 }
 
+/// Whether a code that has no glyph is of a character that is not seen anyway, as far as the font tells.
+fn Doc.blank_code(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> bool {
+    if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said, 0) } else { CMap { sorted: true } }) }
+    let u: u32 = 0
+    if q.cmap.form != 0 { u = q.cmap.next(s, 0).0 } else if q.uni is .Some(t) { u = t.next(s, 0).2 }
+    if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
+    blank(u)
+}
+
 fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
     let c = CMap {}
     if o.k == NAME {
-        let w = d.st.bytes(o)
-        c.vertical = w.len() > 2 && w[w.len() - 1] == 'V' && w[w.len() - 2] == '-'
-        // ponytail: the predefined maps of Asian fonts are read as two bytes per character
-        c.identity = true
+        d.named_cmap(mut c, d.st.bytes(o).to_vec())
         return c
     }
     if o.k != STREAM || depth > 4 {
@@ -472,6 +605,152 @@ fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
     let data = d.decode(o).data
     c.read(data)
     c
+}
+
+/// The Asian collections, in the order of their tables.
+const COLLECTIONS: u64 = 4
+priv fn collection(w: [u8]) -> u64 {
+    if w.eq(b"Japan1") { 0 } else if w.eq(b"GB1") { 1 } else if w.eq(b"CNS1") { 2 } else if w.eq(b"Korea1") { 3 } else { COLLECTIONS }
+}
+
+/// The predefined map of that name.
+fn Doc.named_cmap(mut d: Doc, mut c: CMap, name: [u8]) {
+    let n = name.len()
+    c.vertical = n > 0 && name[n - 1] == 'V' && (n == 1 || name[n - 2] == '-')
+    c.identity = true
+    if std.bytes.starts_with(name, b"Identity") { return }
+    // those of Unicode in UTF have one table, whatever the form of the codes
+    let form: u8 = if !std.bytes.starts_with(name, b"Uni") { 0 } else if within(b"-UTF32", name.to_vec()) { 32 } else if within(b"-UTF8", name.to_vec()) { 8 } else { 16 }
+    let key: Vec<u8> = name.to_vec()
+    if form != 0 && !within(b"-UCS2-", key) {
+        key.truncate(std.bytes.find_byte(name, 0, n, '-'))
+        if key.view_of().eq(b"UniJIS2004") || key.view_of().eq(b"UniJISX0213") || key.view_of().eq(b"UniJISX02132004") { key.truncate(6) }
+        key.push_bytes(if c.vertical { b"-UTF32-V" } else { b"-UTF32-H" })
+    }
+    for i in 0..COLLECTIONS {
+        if d.table(mut c, i, key, 0) {
+            c.form = form
+            c.identity = false
+            return
+        }
+    }
+    c.unknown = true
+}
+
+/// A number in groups of 7 bits, the low ones first.
+priv fn group(b: [u8], mut p: u64) -> u32 {
+    let v: u64 = 0
+    let k: u64 = 0
+    while p < b.len() && k < 35 {
+        let c = b[p].to_u64()
+        p += 1
+        v |= (c & 127) << k
+        k += 7
+        if c < 128 { break }
+    }
+    (v & 0xffffffff).to_u32()
+}
+
+/// Reads a table of a collection, as tools/cmaps.py writes them, over what `c` has.
+fn Doc.table(mut d: Doc, mut c: CMap, of: u64, name: [u8], depth: u32) -> bool {
+    if d.tables.len() == 0 { for _i in 0..COLLECTIONS { d.tables.push([]) } }
+    if d.tables[of].len() == 0 {
+        let raw: [u8] = if of == 0 { CMAPS_JAPAN1 } else if of == 1 { CMAPS_GB1 } else if of == 2 { CMAPS_CNS1 } else { CMAPS_KOREA1 }
+        let z = std.enc.base64_decode_vec(raw, .Standard) ?? []
+        d.tables[of] = inflate_all(z, 4000000)
+    }
+    let base: Vec<u8> = []
+    let more: Vec<CRange> = []
+    let found = false
+    let b = d.tables[of].view_of()
+    let p: u64 = 0
+    while p < b.len() && !found {
+        let n = b[p].to_u64()
+        found = b[p + 1..p + 1 + n].eq(name)
+        p += 1 + n
+        let m = b[p].to_u64()
+        if found { base.push_bytes(b[p + 1..p + 1 + m]) }
+        p += 1 + m
+        let size = group(b, mut p).to_u64()
+        if !found {
+            p += size
+            continue
+        }
+        for _i in 0..group(b, mut p) {
+            let len = group(b, mut p).to_u8()
+            let lo = group(b, mut p)
+            c.spaces.push(CRange { len, lo, hi: group(b, mut p), cid: 0 })
+        }
+        for len in 1u8..5 {
+            let lo: u32 = 0
+            let cid: i64 = 0
+            for _i in 0..group(b, mut p) {
+                lo += group(b, mut p)
+                let hi = lo + group(b, mut p)
+                let v = group(b, mut p).to_i64()
+                cid += if v & 1 == 0 { v / 2 } else { -(v + 1) / 2 }
+                more.push(CRange { len, lo, hi, cid: cid.to_u32() })
+                cid += (hi - lo).to_i64() + 1
+                lo = hi + 1
+            }
+        }
+    }
+    if !found { return false }
+    if base.len() > 0 && depth < 4 { let _b = d.table(mut c, of, base, depth + 1) }
+    c.ranges = laid_over(c.ranges, more)
+    c.sorted = true
+    true
+}
+
+/// The ranges of `a` with those of `b` instead wherever they meet. Both are in order and without overlaps.
+priv fn laid_over(a: Vec<CRange>, b: Vec<CRange>) -> Vec<CRange> {
+    let out: Vec<CRange> = []
+    let j: u64 = 0
+    for r in a {
+        let lo = r.lo.to_u64()
+        let hi = r.hi.to_u64()
+        while j < b.len() && b[j].lo.to_u64() <= hi && lo <= hi {
+            let from = b[j].lo.to_u64()
+            if from > lo { out.push(CRange { len: r.len, lo: lo.to_u32(), hi: (from - 1).to_u32(), cid: r.at(lo.to_u32()) }) }
+            lo = std.num.max<u64>(lo, b[j].hi.to_u64() + 1)
+            // one that goes on past this range may meet the next too
+            if b[j].hi.to_u64() > hi { break }
+            out.push(b[j])
+            j += 1
+        }
+        if lo <= hi { out.push(CRange { len: r.len, lo: lo.to_u32(), hi: r.hi, cid: r.at(lo.to_u32()) }) }
+    }
+    while j < b.len() {
+        out.push(b[j])
+        j += 1
+    }
+    out
+}
+
+test "ranges laid over others" {
+    let a: Vec<CRange> = []
+    let b: Vec<CRange> = []
+    for v in [(10u32, 19u32, 100u32), (30, 39, 200)] { a.push(CRange { len: 2, lo: v.0, hi: v.1, cid: v.2 }) }
+    for v in [(5u32, 5u32, 1u32), (12, 13, 2), (18, 31, 3), (50, 51, 4)] { b.push(CRange { len: 2, lo: v.0, hi: v.1, cid: v.2 }) }
+    let c = CMap { ranges: laid_over(a, b), sorted: true }
+    for v in [(5u32, 1u32), (9, 0), (10, 100), (12, 2), (13, 3), (14, 104), (17, 107), (18, 3), (25, 10), (31, 16), (32, 202), (39, 209), (50, 4), (52, 0)] { assert c.find(v.0, 2) == v.1 }
+}
+
+test "the predefined maps of Asian fonts" {
+    let d = Doc.open(b"")
+    for v in [("90ms-RKSJ-H", 0x82a0u32, 843u32), ("EUC-H", 0xa4a2, 843), ("H", 0x2422, 843), ("GBK-EUC-H", 0xced2, 3809), ("ETen-B5-H", 0xa7da, 1186), ("KSC-EUC-H", 0xb0a1, 1086), ("UniJIS-UCS2-H", 0x3042, 843), ("UniJIS-UTF16-V", 0x3001, 7887)] {
+        let c = CMap {}
+        let name: [u8] = v.0
+        d.named_cmap(mut c, name)
+        let (_, n, cid) = c.next([(v.1 >> 8).to_u8(), v.1.to_u8()], 0)
+        assert !c.unknown && n == 2 && cid == v.2 && c.vertical == name[name.len() - 1].eq('V')
+    }
+    let c = CMap {}
+    d.named_cmap(mut c, b"90ms-RKSJ-H")
+    assert c.next([0x41u8, 0x82], 0).1 == 1
+    let e = CMap {}
+    d.named_cmap(mut e, b"Nothing-H")
+    assert e.unknown && e.identity
 }
 
 /// The number that a string of up to four bytes stands for.
@@ -569,6 +848,10 @@ test "ranges at the end of 32 bits do not overflow" {
 /// Next character of a string: (code, bytes, cid).
 fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     let left = s.len() - at
+    if c.form != 0 {
+        let (u, n) = c.character(s[at..s.len()])
+        return (u, n, c.find(u, 0))
+    }
     let n: u64 = 2
     if c.spaces.len() > 0 {
         n = 0
@@ -586,7 +869,31 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     }
     n = std.num.min<u64>(n, left)
     let v = code_of(s[at..at + n])
-    if c.identity { return (v, n, v) }
+    (v, n, if c.identity { v } else { c.find(v, n) })
+}
+
+/// The character at the start of a string in Unicode, and its bytes.
+priv fn CMap.character(c: CMap, s: [u8]) -> (u32, u64) {
+    let n: u64 = 4
+    let u: u64 = 0
+    if c.form == 32 { u = u32at(s, 0) } else if c.form == 16 {
+        n = 2
+        u = u16at(s, 0)
+        if u >> 10 == 0x36 && u16at(s, 2) >> 10 == 0x37 {
+            n = 4
+            u = 0x10000 + ((u & 1023) << 10) + (u16at(s, 2) & 1023)
+        }
+    } else {
+        let a = u8at(s, 0)
+        n = if a < 0xc0 { 1 } else if a < 0xe0 { 2 } else if a < 0xf0 { 3 } else { 4 }
+        u = if n == 1 { a } else { a & (0x7f >> n) }
+        for i in 1..n { u = u << 6 | (u8at(s, i) & 63) }
+    }
+    (u.to_u32(), std.num.min<u64>(n, s.len()))
+}
+
+/// What the ranges give for a code of `n` bytes, or for one of any length if `n` is 0. 0 if nothing.
+fn CMap.find(c: CMap, v: u32, n: u64) -> u32 {
     if c.sorted {
         let lo: u64 = 0
         let hi = c.ranges.len()
@@ -594,16 +901,15 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
             let mid = (lo + hi) / 2
             if c.ranges[mid].hi < v { lo = mid + 1 } else { hi = mid }
         }
-        if lo < c.ranges.len() && c.ranges[lo].lo <= v && c.ranges[lo].len.to_u64() == n { return (v, n, c.ranges[lo].at(v)) }
-        return (v, n, 0)
+        return if lo < c.ranges.len() && c.ranges[lo].lo <= v && (n == 0 || c.ranges[lo].len.to_u64() == n) { c.ranges[lo].at(v) } else { 0 }
     }
     let i = c.ranges.len()
     while i > 0 {
         i -= 1
         let r = c.ranges[i]
-        if r.len.to_u64() == n && v >= r.lo && v <= r.hi { return (v, n, r.at(v)) }
+        if (n == 0 || r.len.to_u64() == n) && v >= r.lo && v <= r.hi { return r.at(v) }
     }
-    (v, n, 0)
+    0
 }
 
 /// Each byte has to be within its own range.
@@ -765,29 +1071,37 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         if q.type3 {
             let w = q.width[code.to_u64()].to_f64()
             if w < 0.0 { w = 0.0 }
-            if seen && mode != 3 { g.type3(mut d, q, code, pos) }
+            if seen && mode != 3 {
+                if q.lost[code.to_u64()] { g.partial = true }
+                g.type3(mut d, q, code, pos)
+            }
             let adv = q.m.a * w * size + g.g.tc + if code == 32 { g.g.tw } else { 0.0 }
             g.tm = Mat { e: adv * g.g.tz }.then(g.tm)
             continue
         }
         let gid: u32 = 0
         let w: f64 = 0.0
+        let missing = q.cmap.unknown
         if q.spare {
             let u: u32 = 0
-            if q.uni is .Some(t) { u = t.next(s, i - n).2 }
+            if q.cmap.form != 0 { u = code } else {
+                if q.uni is .Some(t) { u = t.next(s, i - n).2 }
+                if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
+            }
             gid = q.face.look(q.face.uni, u)
-            if gid == 0 && mode != 3 && seen && u != 32 && u != 160 && u != 0x3000 { g.partial = true }
-            if q.by_unicode { cid = cid_of(u) }
-            // accented letters are not in the order of `cid_of`, nor as wide as ideographs
-            w = if q.by_unicode && gid != 0 && u >= 0xa0 && u < 0x250 { g.own_width(mut d, mut q, gid) } else { (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64() }
+            if gid == 0 && !blank(u) { missing = true }
+            w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else if q.composite {
             if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
+            if gid == 0 && cid != 0 && w != 0.0 && seen && mode != 3 && !g.partial { missing = missing || !d.blank_code(mut q, s[i - n..i], cid) }
         } else {
+            missing = q.lost[code.to_u64()]
             gid = q.gid[code.to_u64()]
             w = q.width[code.to_u64()].to_f64()
             if w < 0.0 { w = g.own_width(mut d, mut q, gid) }
         }
+        if missing && seen && mode != 3 { g.partial = true }
         let place = pos
         let vx: f64 = 0.0
         let vy: f64 = 0.0
@@ -820,7 +1134,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
 /// Width of a glyph according to the font program, in thousandths.
 fn Gen.own_width(g: Gen, mut d: Doc, mut q: Font, gid: u32) -> f64 {
     let _u = g.level
-    let a = if q.stand_in && !q.composite { -1.0 } else { q.face.advance(gid) }
+    let a = q.face.advance(gid & 0xffff)
     if a >= 0.0 { return a * 1000.0 }
     let k = d.outline(mut q, gid)
     q.wides[k]

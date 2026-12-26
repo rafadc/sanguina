@@ -633,9 +633,9 @@ fn Face.cff(mut f: Face, base: u64) {
     }
     f.enc = Vec.filled(256, 0)
     let en = top.pos(16)
-    if en == 0 {
-        for c in 0..256 { f.enc[c] = f.names.get_cloned(std_names[STANDARD[c].to_u64()]) ?? 0 }
-    } else if en > 1 {
+    if en <= 1 {
+        for c in 0..256 { f.enc[c] = f.names.get_cloned(std_names[(if en == 0 { STANDARD[c] } else { EXPERT[c] }).to_u64()]) ?? 0 }
+    } else {
         let fmt = u8at(d, en)
         let cnt = u8at(d, en + 1)
         let p = en + 2

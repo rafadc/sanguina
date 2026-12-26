@@ -1151,7 +1151,11 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     d.prof.enter(P_PICTURE)
     let made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own)
     d.prof.leave()
-    let p = made ?? return
+    let .Some(p) = made else {
+        // a picture that cannot be read
+        g.partial = true
+        return
+    }
     let o = Op { kind: O_RECT, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}
