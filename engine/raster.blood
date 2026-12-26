@@ -343,7 +343,7 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect) {
     q.a.clear()
     q.b.clear()
     q.dir.clear()
-    q.turns = Vec.filled(q.w * ACROSS + 1, 0)
+    q.turns = Vec.filled((q.w * ACROSS + 1) * DOWN, 0)
     q.hits = Vec.filled(q.w, 0)
     let rows = (r.y1 - r.y0).to_f32() * DOWN.to_f32()
     for e in edges {
@@ -382,26 +382,29 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
     for i in 0..q.w { q.hits[i] = 0 }
     let first = q.from[y].to_u64()
     let last = q.from[y + 1].to_u64()
-    for s in y * DOWN..(y + 1) * DOWN {
-        let row = s.to_u32()
-        let at = s.to_f32()
-        for l in first..last {
-            let i = q.sides[l].to_u64()
-            if q.a[i] > row || q.b[i] <= row { continue }
-            let x = std.f32.clamp(q.x[i] + q.k[i] * at, 0.0, top)
-            q.turns[x.to_u64()] += q.dir[i]
+    // each side in the rows of points that it crosses, and in no other
+    let start = (y * DOWN).to_u32()
+    let end = start + DOWN.to_u32()
+    for l in first..last {
+        let i = q.sides[l].to_u64()
+        for row in std.num.max<u32>(q.a[i], start)..std.num.min<u32>(q.b[i], end) {
+            let x = std.f32.clamp(q.x[i] + q.k[i] * row.to_f32(), 0.0, top)
+            q.turns[(row - start).to_u64() * (n + 1) + x.to_u64()] += q.dir[i]
         }
+    }
+    for s in 0..DOWN {
+        let base = s * (n + 1)
         let t: i32 = 0
         for i in 0..q.w {
             let c: u32 = 0
-            for j in i * ACROSS..(i + 1) * ACROSS {
+            for j in base + i * ACROSS..base + (i + 1) * ACROSS {
                 t += q.turns[j]
                 q.turns[j] = 0
                 if (if eo { t & 1 } else { t }) != 0 { c += 1 }
             }
             q.hits[i] += c
         }
-        q.turns[n] = 0
+        q.turns[base + n] = 0
     }
     let all = (DOWN * ACROSS).to_u32()
     for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
