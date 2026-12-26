@@ -1,0 +1,432 @@
+/// A small PDF reader over the engine: sanguina-reader [FILE.pdf]
+namespace sanguina.reader
+
+/// Pixels between pages.
+const GAP: f64 = 12.0
+/// Longest side of a drawn page, in pixels: the zoom stops there.
+const MAX_SIDE: f64 = 6000.0
+/// Pixels kept in drawn pages, besides the ones on screen.
+const KEEP: u64 = 80000000
+/// A page may take this long. ponytail: pages are drawn on the thread of the window; draw them on another one if
+/// slow pages turn out to be common.
+const LIMIT_NS: u64 = 10000000000
+const DESK: u32 = 0xff5c5652
+
+pub enum Msg {
+    Scroll { dx: f64, dy: f64 }
+    /// Screens to move, up or down.
+    Turn { screens: f64 }
+    Zoom { by: f64 }
+    Fit
+    Whole
+    First
+    Last
+    Page { text: str }
+    Path { text: str }
+    Open
+    Press { x: f64, y: f64 }
+    Drag { x: f64, y: f64 }
+    Release
+    Quit
+}
+
+/// A page already drawn.
+struct Leaf {
+    n: u64
+    side: u64
+    w: u64
+    h: u64
+    partial: bool
+    used: u64
+    px: Vec<Vec<u32>>
+}
+
+/// What the window shows. Lengths are pixels of the screen, not points.
+pub struct App {
+    path: str = ""
+    page_text: str = ""
+    note: str = ""
+    count: u64 = 0
+    image: ui.ImageId = ui.ImageId.none()
+    vw: f64 = 0.0
+    vh: f64 = 0.0
+    /// Pixels per point of the screen.
+    scale: f64 = 1.0
+    /// Page at the top, how far down it the window starts, and how far right of centre it looks.
+    page: u64 = 0
+    off: f64 = 0.0
+    x: f64 = 0.0
+    /// 1 shows a point of the page as a point of the screen.
+    zoom: f64 = 1.0
+    fit: bool = true
+    grab: Option<(f64, f64)> = .None
+    /// The picture no longer shows what the rest says.
+    stale: bool = true
+    open: bool = false
+    leaves: Vec<Leaf> = []
+    clock: u64 = 0
+}
+
+fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Scroll { dx, dy } => {
+            a.x += dx * a.scale
+            a.off += dy * a.scale
+        }
+        .Turn { screens } => { a.off += a.vh * screens }
+        .Zoom { by } => { a.zoom_to(a.zoom * by) }
+        .Whole => { a.zoom_to(1.0) }
+        .Fit => {
+            a.fit = true
+            a.x = 0.0
+        }
+        .First => { a.go(0) }
+        .Last => { a.go(a.count) }
+        .Page { text } => {
+            let n = std.num.parse_u64(text) ?? 0
+            if n > 0 { a.go(n - 1) }
+            a.page_text = text.clone()
+        }
+        .Path { text } => { a.path = text.clone() }
+        .Open => { a.open = true }
+        .Press { x, y } => { a.grab = .Some((x, y)) }
+        .Drag { x, y } => {
+            if a.grab is .Some(g) {
+                a.x += (g.0 - x) * a.scale
+                a.off += (g.1 - y) * a.scale
+                a.grab = .Some((x, y))
+            }
+        }
+        .Release => { a.grab = .None }
+        .Quit => cmds.quit()
+    }
+    a.stale = true
+    cmds
+}
+
+fn App.go(mut a: App, n: u64) {
+    a.page = std.num.min(n, if a.count > 0 { a.count - 1 } else { 0 })
+    a.off = 0.0
+}
+
+/// Changes the zoom and keeps the middle of the window where it is.
+fn App.zoom_to(mut a: App, z: f64) {
+    let to = std.f64.clamp(z, 0.05, 40.0)
+    let k = to / a.zoom
+    a.off = (a.off + a.vh * 0.5) * k - a.vh * 0.5
+    a.x *= k
+    a.zoom = to
+    a.fit = false
+}
+
+/// Longer side, width and height of a page in pixels, as the engine draws it.
+fn App.size(a: App, mut d: sg.Doc, n: u64) -> (u64, f64, f64) {
+    let (pw, ph) = d.page_size(n)
+    let long = std.f64.max(pw, ph)
+    let side = std.f64.floor(std.f64.clamp(long * a.zoom * a.scale, 1.0, MAX_SIDE) + 0.5)
+    let k = side / long
+    (side.to_u64(), std.f64.max(1.0, std.f64.floor(pw * k + 0.5)), std.f64.max(1.0, std.f64.floor(ph * k + 0.5)))
+}
+
+/// Brings the position back into the document: the offset inside its page, no emptiness past the ends.
+fn App.settle(mut a: App, mut d: sg.Doc) {
+    if a.count == 0 { return }
+    if a.fit {
+        let (pw, _) = d.page_size(a.page)
+        a.zoom = std.f64.clamp((a.vw - 2.0 * GAP) / (pw * a.scale), 0.05, 40.0)
+        a.x = 0.0
+    }
+    while a.off < 0.0 && a.page > 0 {
+        a.page -= 1
+        let (_, _, h) = a.size(mut d, a.page)
+        a.off += h + GAP
+    }
+    a.off = std.f64.max(a.off, 0.0)
+    loop {
+        let (_, _, h) = a.size(mut d, a.page)
+        if a.off < h + GAP || a.page + 1 >= a.count { break }
+        a.off -= h + GAP
+        a.page += 1
+    }
+    // the end of the last page stays at the bottom of the window
+    let below = -a.off
+    let n = a.page
+    let widest: f64 = 0.0
+    while n < a.count && below < a.vh {
+        let (_, w, h) = a.size(mut d, n)
+        below += h + GAP
+        widest = std.f64.max(widest, w)
+        n += 1
+    }
+    below -= GAP
+    if n == a.count && below < a.vh {
+        a.off -= a.vh - below
+        while a.off < 0.0 && a.page > 0 {
+            a.page -= 1
+            let (_, _, h) = a.size(mut d, a.page)
+            a.off += h + GAP
+        }
+        a.off = std.f64.max(a.off, 0.0)
+    }
+    let room = std.f64.max(0.0, (widest - a.vw) * 0.5 + GAP)
+    a.x = if widest > a.vw { std.f64.clamp(a.x, -room, room) } else { 0.0 }
+}
+
+/// The place of a page in `leaves`, drawing it if it is not there.
+fn App.leaf(mut a: App, mut d: sg.Doc, n: u64, side: u64) -> Option<u64> needs { std.tasks.Tasks } {
+    a.clock += 1
+    for i in 0..a.leaves.len() {
+        if a.leaves[i].n == n && a.leaves[i].side == side {
+            a.leaves[i].used = a.clock
+            return .Some(i)
+        }
+    }
+    let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS) ?? return .None
+    a.leaves.push(Leaf { n, side, w: p.w, h: p.h, partial: p.partial, used: a.clock, px: p.px })
+    .Some(a.leaves.len() - 1)
+}
+
+/// Forgets the pages used longest ago, never the ones used since `since`.
+fn App.trim(mut a: App, since: u64) {
+    loop {
+        let sum: u64 = 0
+        let old: u64 = 0
+        for i in 0..a.leaves.len() {
+            sum += a.leaves[i].w * a.leaves[i].h
+            if a.leaves[i].used < a.leaves[old].used { old = i }
+        }
+        if sum <= KEEP || a.leaves[old].used > since { return }
+        let _ = a.leaves.swap_remove(old) ?? return
+    }
+}
+
+/// The window as RGBA bytes.
+fn App.compose(mut a: App, mut d: sg.Doc) -> Vec<u8> needs { std.tasks.Tasks } {
+    a.settle(mut d)
+    let vw = a.vw.to_u64()
+    let vh = a.vh.to_u64()
+    let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
+    let since = a.clock
+    let y = -std.f64.floor(a.off)
+    let n = a.page
+    let partial = false
+    while n < a.count && y < a.vh {
+        let (side, w, h) = a.size(mut d, n)
+        if y + h > 0.0 {
+            if a.leaf(mut d, n, side) is .Some(at) {
+                let left = std.f64.floor((a.vw - w) * 0.5 - a.x)
+                partial = partial || a.leaves[at].partial
+                blit(mut out, vw, vh, a.leaves[at], left.to_i64(), y.to_i64())
+            }
+        }
+        y += h + GAP
+        n += 1
+    }
+    a.trim(since)
+    a.page_text = "${a.page + 1}"
+    if a.count > 0 { a.note = if partial { "Not wholly drawn" } else { "" } }
+    let bytes: Vec<u8> = []
+    bytes.reserve(out.len() * 4)
+    for c in out {
+        bytes.push(c.to_u8())
+        bytes.push((c >> 8).to_u8())
+        bytes.push((c >> 16).to_u8())
+        bytes.push(255)
+    }
+    bytes
+}
+
+/// Copies the part of a page that falls inside the window.
+fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, left: i64, top: i64) {
+    let x0 = std.num.max<i64>(left, 0)
+    let x1 = std.num.min<i64>(left + p.w.to_i64(), vw.to_i64())
+    if x1 <= x0 { return }
+    let len = (x1 - x0).to_u64()
+    let from = (x0 - left).to_u64()
+    let y = top
+    for strip in p.px {
+        let rows = strip.len() / p.w
+        for r in 0..rows {
+            if y >= 0 && y < vh.to_i64() {
+                let to = y.to_u64() * vw + x0.to_u64()
+                let at = r * p.w + from
+                for i in 0..len { out[to + i] = strip[at + i] }
+            }
+            y += 1
+        }
+    }
+}
+
+fn draw(a: App, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    let none = ui.Mods {}
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { v =>
+        v.key(.PageDown, none, .Turn { screens: 0.9 })
+        v.key(.PageUp, none, .Turn { screens: -0.9 })
+        v.key(.Down, none, .Scroll { dx: 0.0, dy: 60.0 })
+        v.key(.Up, none, .Scroll { dx: 0.0, dy: -60.0 })
+        v.key(.Right, none, .Scroll { dx: 60.0, dy: 0.0 })
+        v.key(.Left, none, .Scroll { dx: -60.0, dy: 0.0 })
+        v.key(.Home, none, .First)
+        v.key(.End, none, .Last)
+        v.key(.Enter, none, .Open)
+        v.key(.Char { ch: 43 }, cmd, .Zoom { by: 1.25 })
+        v.key(.Char { ch: 43 }, ui.Mods { cmd: true, shift: true }, .Zoom { by: 1.25 })
+        v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25 })
+        v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8 })
+        v.key(.Char { ch: 48 }, cmd, .Fit)
+        v.key(.Char { ch: 113 }, cmd, .Quit)
+        v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+            v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+            v.button("open", "Open", .Open)
+            v.button("less", "-", .Zoom { by: 0.8 })
+            v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 48.0 }, .Hug, ui.StyleId.none())
+            v.button("more", "+", .Zoom { by: 1.25 })
+            v.button("fit", "Fit width", .Fit)
+            v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
+            v.text("count", "of ${a.count}", ui.StyleId.none())
+        }
+        if a.note.len > 0 { v.text("note", a.note, ui.StyleId.none()) }
+        v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
+            if !a.image.is_none() {
+                v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+            }
+        }
+        v.on_input(|move e| match e.kind {
+            .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
+            .Down { .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64() })
+            .Move => if a.grab is .Some(_) { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Pass }
+            .Up { .. } => .Send(.Release)
+            .Cancel => .Send(.Release)
+            _ => .Pass
+        })
+    }
+}
+
+fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
+    if sh.window_display() is .Some(m) { m.scale.to_f64() } else { 1.0 }
+}
+
+/// Shows one document until the window closes (false) or another one is asked for (true).
+fn show(mut a: App, mut d: sg.Doc, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let view = ui.key("root").child("view")
+    a.open = false
+    a.stale = true
+    loop {
+        // the size of the page area is known once the window has been laid out
+        if w.rect_of(view) is .Some(r) {
+            let scale = std.f64.max(0.5, shown_scale(sh))
+            let vw = std.f64.floor(r.w.to_f64() * scale)
+            let vh = std.f64.floor(r.h.to_f64() * scale)
+            if vw != a.vw || vh != a.vh || scale != a.scale {
+                a.vw = std.f64.clamp(vw, 0.0, 16000.0)
+                a.vh = std.f64.clamp(vh, 0.0, 16000.0)
+                a.scale = scale
+                a.stale = true
+            }
+            if a.stale && a.vw >= 1.0 && a.vh >= 1.0 {
+                let px = a.compose(mut d)
+                a.image = sh.replace_image(a.image, px.view_of(), a.vw.to_u64(), a.vh.to_u64())
+                a.stale = false
+                w.invalidate()
+            }
+        }
+        let kind = w.step_with(a, mut sh, text, draw)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let more = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
+            sh.poll_inputs_with(if w.wants_frame() { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
+        }
+        if !more { return false }
+        if a.open { return true }
+    }
+    false
+}
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+    let sh = ui.Window.open(1000.0, 800.0, "sanguina", ui.tokens.Theme.Light, .Standard {})
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("cannot open a window")
+        return 1
+    }
+    let w = ui.Scene.open<Msg>(64, 1000.0, 800.0)
+    let a = App {}
+    let args = std.os.args()
+    if args.len() > 0 { a.path = args[0].clone() }
+    let more = true
+    while more {
+        a.leaves.clear()
+        a.go(0)
+        a.fit = true
+        more = try {
+            let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
+            defer std.ReadMap.close(move map) ?? ()
+            let d = sg.Doc.open(map.view_of())
+            a.count = d.page_count()
+            a.note = if a.count == 0 { "No pages in this file" } else { "" }
+            show(mut a, mut d, mut sh, mut w)
+        } catch { std.sys.IoError { .. } => {
+            let nothing: Vec<u8> = []
+            let d = sg.Doc.open(nothing)
+            a.count = 0
+            a.note = if a.path.len == 0 { "Write the path of a PDF and press Open" } else { "Cannot read this file" }
+            show(mut a, mut d, mut sh, mut w)
+        } }
+    }
+    sh.close()
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } { run() }
+}
+
+/// Three pages of 100 by 200 points, without a cross-reference table.
+fn three_pages() -> str {
+    let kid = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\n"
+    "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 3/Kids[3 0 R 4 0 R 5 0 R]>>endobj\n3 0 obj${kid}4 0 obj${kid}5 0 obj${kid}trailer<</Root 1 0 R>>\n"
+}
+
+test "reader: the position stays inside the document" {
+    let file: Vec<u8> = []
+    file.push_bytes(three_pages())
+    let d = sg.Doc.open(file)
+    let a = App { count: d.page_count(), vw: 300.0, vh: 150.0, fit: false }
+    assert a.count == 3
+    a.off = 250.0
+    a.settle(mut d)
+    assert a.page == 1 && a.off == 250.0 - 200.0 - GAP
+    a.off -= 1000.0
+    a.settle(mut d)
+    assert a.page == 0 && a.off == 0.0
+    a.go(99)
+    a.off = 1e6
+    a.settle(mut d)
+    assert a.page == 2 && a.off == 50.0
+    // the middle of the window stays when the zoom changes
+    a.go(1)
+    a.off = 25.0
+    a.zoom_to(2.0)
+    a.settle(mut d)
+    assert a.page == 1 && a.off == 125.0
+    // a page is 200 pixels wide now, and the window 300: nothing to move sideways
+    a.x = 40.0
+    a.settle(mut d)
+    assert a.x == 0.0
+}
+
+test "reader: the window shows pages on the desk" {
+    let file: Vec<u8> = []
+    file.push_bytes(three_pages())
+    let d = sg.Doc.open(file)
+    let a = App { count: 3, vw: 120.0, vh: 220.0, fit: false }
+    provide { std.tasks.PoolTasks } {
+        let px = a.compose(mut d)
+        assert px.len() == 120 * 220 * 4
+        // desk, page, gap, second page
+        assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
+        assert a.leaves.len() == 2
+    }
+}

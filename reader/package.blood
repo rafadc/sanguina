@@ -1,0 +1,8 @@
+/// The desktop reader. `build.sh` puts the engine next to it: that way the engine and its command need no window
+/// library, and nobody has to fetch one to build them.
+Package {
+    name: "sanguina.reader"
+    entry: "sanguina.reader.main"
+    toolchain: "0.0.23"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+}

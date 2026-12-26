@@ -34,3 +34,14 @@ jobs:
       - run: blood build sanguina.main -o sanguina
       - name: Draw a page
         run: python3 test/smoke.py ./sanguina
+      # On Linux the window library comes from a checkout, see reader/build.sh. Without wgpu-native it builds all the
+      # same, but opens no window.
+      - name: Blood sources
+        if: runner.os == 'Linux'
+        run: |
+          git clone -q --depth 1 --branch v0.0.23 https://github.com/anomalyco/blood "$RUNNER_TEMP/blood-src"
+          echo "BLOOD_SRC=$RUNNER_TEMP/blood-src" >> "$GITHUB_ENV"
+      - name: Reader
+        run: |
+          sh reader/build.sh test
+          sh reader/build.sh
