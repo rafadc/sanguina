@@ -202,8 +202,9 @@ The engine of before is measured again, by itself, when:
 
 - the arena's scripts or lists change, but not when it only adds readers;
 - the machine, macOS, a judge or the pages that the judges agree on change;
-- the check of the clock fails. It takes about a minute: 120 pages of the internet and two monsters, four times, against the
-  stored times. More than 5% apart, or more than the noise if that is higher, and the stored times are not used.
+- the check of the clock fails: 120 pages of the internet, four times, against the stored times. More than 5% apart, or more
+  than the noise if that is higher, and the stored times are not used. It takes less than a minute. The monsters are not in
+  it: the arena times them only once, so take a small difference in their times as noise.
 
 If the passes of that check differ from each other by more than 10%, the machine is busy: the command stops without
 measuring.

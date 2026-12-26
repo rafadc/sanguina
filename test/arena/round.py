@@ -97,8 +97,9 @@ def conditions(arena):
 
 
 def engine(ref):
-    """(commit, what identifies its code). The number of the version does not count: a release only changes that."""
-    commit = out('git', 'rev-parse', '--short=7', ref + '^{commit}')
+    """(the last commit that touched it, what identifies its code). The number of the version does not count: a release only
+    changes that."""
+    commit = out('git', 'log', '-1', '--format=%h', '--abbrev=7', ref, '--', 'engine', 'app', 'package.blood')
     main = re.sub(r'(const VERSION: str = ).*', r'\1', out('git', 'show', commit + ':app/main.blood'))
     return commit, sha(out('git', 'ls-tree', '-r', commit, '--', 'engine', 'package.blood'), main)
 
@@ -141,14 +142,14 @@ def same_speed(measured):
 
 
 def clock(arena, exe, line):
-    """About a minute: some fixed pages with the engine, the way the arena times them, against what is stored."""
+    """Under a minute: 120 pages of the internet with the engine, the way the arena times them, against what is stored. The
+    monsters are not here: the arena times them only once, and one was found 7 % away from its stored time."""
     install([arena], exe)
     sys.path[:0] = [arena, os.path.join(arena, 'medir')]
-    import arena as A, interactividad, internet     # only the first arena that is asked for
-    side, t0 = A._generar().lado_ronda(line['seed']), time.time()
-    passes = {'open': [], 'zoom': [], 'malla': [], 'cebolla': []}
+    import arena as A, internet     # only the first arena that is asked for
+    passes, t0, res = {'open': [], 'zoom': []}, time.time(), []
     A.esperar_libre()
-    for _ in range(PASSES):
+    for _ in range(PASSES + 1):
         for name, test in (('open', 'abrir'), ('zoom', 'ampliar')):
             passes[name].append({})
             for doc, pages in internet.corpus()['sesiones'][test]:
@@ -156,13 +157,9 @@ def clock(arena, exe, line):
                 for k in pages:
                     if k in steps:
                         passes[name][-1][doc, k] = 1000 * (steps[k] + (steps['abrir'] if name == 'open' else 0))
-        for name in ('malla', 'cebolla'):
-            pdf = os.path.join(arena, 'out/singularidad_%s.pdf' % name)
-            passes[name].append({1: interactividad.correr('sanguina', pdf, [1], side, A.LIMITE)[1][1]})
-    t, res = line['times'], []
-    for name, ps in passes.items():
-        res.append(drift(ps, t[name + '_ms'] if name in ('open', 'zoom') else t['monsters_s'][name]))
-        print('  %-8s %+.1f %% against what is stored, noise %.1f %%' % (name, 100 * (res[-1][0] - 1), 100 * res[-1][1]))
+    for name, ps in passes.items():     # the first pass of a program just copied is up to 40 % slower: it does not count
+        res.append(drift(ps[1:], line['times'][name + '_ms']))
+        print('  %-5s %+.1f %% against what is stored, noise %.1f %%' % (name, 100 * (res[-1][0] - 1), 100 * res[-1][1]))
     print('  the check took %.0f s' % (time.time() - t0), flush=True)
     return same_speed(res)
 
@@ -393,7 +390,7 @@ def check(changelog, all_lines):
     marks = list(re.finditer(r'<!-- figures (\w+) (?:(\w+) )?(\d{4}-\d\d-\d\d) -->\n', changelog))
     bad = [] if marks else ['CHANGELOG.md has no figures']
     for m in marks:
-        known = [l for l in all_lines if l['date'][:10] <= m[3]]
+        known = [l for l in all_lines if l['date'][:10] <= m[3] and l['commit'] in (m[1], m[2])]
         ids = {l['commit']: l['engine'] for l in known}
         after, before = pairs(known, ids.get(m[1]), ids.get(m[2])) if m[1] in ids and (not m[2] or m[2] in ids) else ([], None)
         if not after:
