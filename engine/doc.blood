@@ -189,7 +189,7 @@ fn Doc.read_xref_stream(mut d: Doc, at: u64) -> Obj {
     if row == 0 { return Obj {} }
     let index = d.st.raw(dict, "Index")
     let ranges: Vec<i64> = []
-    if index.k == ARR { for i in 0..index.a.to_u64() { ranges.push(d.st.items[index.b + i].int()) } } else {
+    if index.k == ARR { for i in 0..index.a.to_u64() { ranges.push(std.num.clamp<i64>(d.st.items[index.b + i].int(), -0xffffffff, 0xffffffff)) } } else {
         ranges.push(0)
         ranges.push(d.st.raw(dict, "Size").int())
     }
@@ -264,7 +264,7 @@ fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
 
 pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
     let i = num.to_u64()
-    if i >= d.cache.len() { return Obj {} }
+    if i >= d.cache.len() || i >= d.xref.len() { return Obj {} }
     let c = d.cache[i]
     if c.k != UNSET { return c }
     if d.depth > MAX_LOADS { return Obj {} }
@@ -285,12 +285,14 @@ fn Doc.load_new(mut d: Doc, num: u32) -> Obj {
             d.repair()
             return d.load(num)
         }
-        d.cache[i] = o
+        // a length that is another object may have led to a repair, which starts the cache again
+        if i < d.cache.len() { d.cache[i] = o }
         return o
     }
     if x.kind == 2 {
         d.cache[i] = Obj { k: UNSET }
         d.load_objstm(x.off.to_u32())
+        if i >= d.cache.len() { return Obj {} }
         if d.cache[i].k == UNSET { d.cache[i] = Obj {} }
         return d.cache[i]
     }

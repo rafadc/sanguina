@@ -539,8 +539,8 @@ pub fn Batch.eval(b: Batch, f: Func, mut regs: Bank, x: [f64; 256], y: [f64; 256
         let p: [f64; 4] = [0.0; 4]
         let q: [f64; 4] = [0.0; 4]
         for j in 0..4 {
-            p[j] = std.f64.clamp(x[i * 4 + j], f.domain[0], f.domain[1])
-            if f.nin > 1 { q[j] = std.f64.clamp(y[i * 4 + j], f.domain[2], f.domain[3]) }
+            p[j] = std.f64.min(std.f64.max(x[i * 4 + j], f.domain[0]), f.domain[1])
+            if f.nin > 1 { q[j] = std.f64.min(std.f64.max(y[i * 4 + j], f.domain[2]), f.domain[3]) }
         }
         regs.v[0][at(0, i)] = std.simd.f64x4.from_array(p)
         if f.nin > 1 { regs.v[0][at(1, i)] = std.simd.f64x4.from_array(q) }

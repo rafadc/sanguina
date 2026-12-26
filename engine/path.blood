@@ -241,10 +241,13 @@ struct Stroker {
     /// So thin that the shape of its joins cannot be told.
     thin: bool = false
     b: Bounds = Bounds {}
+    /// Sides worked out, also those that leave nothing: a dashed line can be astronomically long and flat.
+    work: u64 = 0
 }
 
 @inline
 priv fn Stroker.put(mut s: Stroker, mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+    s.work += 1
     let ax = s.m.x(x0, y0)
     let ay = s.m.y(x0, y0)
     let bx = s.m.x(x1, y1)
@@ -526,7 +529,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
             on = !on
             i += 1
             left = dash[i % dash.len()]
-            if out.len() > MAX_EDGES { return }
+            s.work += 1
+            if s.work > MAX_EDGES { return }
         }
         left -= len - at
         if on { part.add(l.x[j], l.y[j], l.soft[j]) }
@@ -546,13 +550,13 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
 priv impl std.Default for Line { fn default() -> Line { Line {} } }
 
 /// The outline of a stroke. `dash` is empty for a solid line.
-/// Dashes out of `view`, in pixels, are left out.
-pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: Vec<Edge>) -> Bounds {
+/// Dashes out of `view`, in pixels, are left out. Also says how much work it was; past MAX_EDGES, it is not whole.
+pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: Vec<Edge>) -> (Bounds, u64) {
     let k = m.scale()
     let h = pen.width * 0.5
     // chord error of about 0.08 pixels at the rim
     let r = std.f64.max(h * k, 0.05)
-    let step = if r < 0.35 { 1.6 } else { std.f64.max(2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)), 0.002) }
+    let step = if r < 0.35 { 1.6 } else { std.f64.max(2.0 * std.f64.acos(std.f64.max(0.0, 1.0 - 0.08 / r)), 0.01) }
     let s = Stroker { m, h, pen, step, thin: h * k < 0.05, flip: m.det() < 0.0 }
     let l = Line {}
     let i: u64 = 0
@@ -583,7 +587,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
                     last.closed = l.closed
                 }
             }
-            if out.len() > MAX_EDGES { break }
+            if s.work > MAX_EDGES { break }
             let hx = if l.x.len() > 0 { l.x[0] } else { 0.0 }
             let hy = if l.x.len() > 0 { l.y[0] } else { 0.0 }
             l.clear()
@@ -612,7 +616,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
         i += 6
         let q = curve_steps(m.x(x0, y0), m.y(x0, y0), m.x(x1, y1), m.y(x1, y1), m.x(x2, y2), m.y(x2, y2), m.x(x3, y3), m.y(x3, y3))
         // wide pens turn the error of the angle into error at the rim
-        if h * k > 2.0 { q = std.num.min<u64>(500, q + (q.to_f64() * (h * k * 0.25).sqrt()).to_u64()) }
+        if h * k > 2.0 { q = std.f64.min(500.0, q.to_f64() * (1.0 + (h * k * 0.25).sqrt())).to_u64() }
         for j in 1..q + 1 {
             let t = j.to_f64() / q.to_f64()
             let u = 1.0 - t
@@ -623,7 +627,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
             if j == q { l.add(x3, y3, false) } else { l.add(c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3, c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3, true) }
         }
     }
-    s.b
+    (s.b, s.work)
 }
 
 test "a stroked line is a rectangle of its width" {
@@ -637,6 +641,15 @@ test "a stroked line is a rectangle of its width" {
     for v in c { sum += v.to_u64() }
     assert sum == 12 * 255
     assert c[4 * 10 + 2] == 255 && c[4 * 10 + 1] == 0
+}
+
+test "a flat dashed line without end stops" {
+    let p = Path {}
+    p.move_to(0.0, 5.0)
+    p.line_to(1e30, 5.0)
+    let e: Vec<Edge> = []
+    let (_b, work) = p.stroke(Mat {}, Pen { width: 1e30 }, [6.0, 3.0], Rect { x1: 10, y1: 10 }, mut e)
+    assert work > MAX_EDGES
 }
 
 test "dashes cover their part of the line" {

@@ -33,7 +33,8 @@ struct Gs {
 }
 
 const MAX_DEPTH: u32 = 110
-const MAX_EDGES: u64 = 220000000
+/// Two gigabytes of them, and half as much again while the list grows.
+const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
 
 pub struct Gen {
@@ -100,9 +101,15 @@ fn Gen.tick(mut g: Gen, n: u64) -> bool {
     if g.ticks >= 2048 {
         g.ticks = 0
         if g.deadline != 0 && std.perf.now_ns() > g.deadline { g.give_up() }
-        if g.s.edges.len() > MAX_EDGES || g.s.ops.len() > MAX_OPS { g.give_up() }
+        if g.s.edges.len() > MAX_EDGES || g.s.ops.len() > MAX_OPS || g.s.clips.len() > MAX_OPS { g.give_up() }
     }
     !g.stop
+}
+
+/// A single line can be as much work as thousands of others.
+fn Gen.worked(mut g: Gen, sides: u64) {
+    if sides > MAX_EDGES { g.partial = true }
+    let _t = g.tick(sides / 16)
 }
 
 fn Gen.push(mut g: Gen, o: Op) {
@@ -232,6 +239,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     let j0 = std.f64.floor((v.y0 - y1) / ys) + 1.0
     let j1 = std.f64.ceil((v.y1 - y0) / ys) - 1.0
     if !(i1 >= i0 && j1 >= j0) { return }
+    // so far away, a step of one cell is lost in the rounding
+    if !(std.f64.max(std.f64.max(std.f64.abs(i0), std.f64.abs(i1)), std.f64.max(std.f64.abs(j0), std.f64.abs(j1))) < 1e15) { return }
     let count = (i1 - i0 + 1.0) * (j1 - j0 + 1.0)
     let plain = d.get(pat, "PaintType").int() == 2
     let color = if stroke { g.g.sc } else { g.g.fc }
@@ -687,7 +696,8 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
         let a = g.s.edges.len()
-        let b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        let (b, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        g.worked(work)
         if g.s.edges.len() > MAX_EDGES { g.give_up() }
         g.fill_edges(mut d, a, b, false, true)
     }
@@ -1150,7 +1160,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     let from = p
     let f = d.get2(dict, "Filter", "F")
     if (f.k == NULL || (f.k == ARR && f.a == 0)) && w > 0 && h > 0 && w < 100000 && h < 100000 {
-        let bits: i64 = if d.get2(dict, "ImageMask", "IM").truth() { 1 } else { d.get2(dict, "BitsPerComponent", "BPC").int() }
+        let bits: i64 = if d.get2(dict, "ImageMask", "IM").truth() { 1 } else { std.num.clamp<i64>(d.get2(dict, "BitsPerComponent", "BPC").int(), 0, 16) }
         let cs = d.get2(dict, "ColorSpace", "CS")
         let n: i64 = 1
         if cs.k != NULL { if d.space(cs, res, mut g.s.spaces, mut g.s.fns, 0) is .Some(k) { n = g.s.spaces[k.to_u64()].n.to_i64() } }

@@ -315,9 +315,10 @@ pub struct Dense {
     w: u64 = 0
 }
 
-/// Whether the edges cross each row of the rectangle more times than it has pixels.
+/// Whether the edges cross each row of the rectangle more times than it has pixels, but not so many that `Dense`,
+/// which notes every side in every row and works on several bands at once, takes gigabytes.
 pub fn piled(edges: [Edge], r: Rect) -> bool {
-    if edges.len() < 2048 { return false }
+    if edges.len() < 2048 || edges.len() > 8000000 { return false }
     let step = edges.len() / 1024
     let i: u64 = 0
     let sum: f32 = 0.0
@@ -331,7 +332,8 @@ pub fn piled(edges: [Edge], r: Rect) -> bool {
         n += 1.0
         i += step
     }
-    sum / n * edges.len().to_f32() > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+    let all = sum / n * edges.len().to_f32()
+    all < 50000000.0 && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
 }
 
 pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect) {

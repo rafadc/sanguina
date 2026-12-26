@@ -6,6 +6,7 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     blood build sanguina.main -o sanguina      # the command the arena drives
     blood test                                 # unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
+    python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
     test/arena/                                # overall score of a pdf-arena checkout (README, "Reproduce")
     sh reader/build.sh [test]                  # the reader (see the README for Linux)
 

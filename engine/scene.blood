@@ -80,6 +80,8 @@ pub struct Scene {
     /// When to stop painting, and whether that happened.
     pub deadline: u64 = 0
     pub late: bool = false
+    /// The same for the list being painted, which gets a little time even if reading it took it all.
+    until: u64 = 0
 }
 
 pub fn Scene.new(w: i32, h: i32) -> Scene {
@@ -105,6 +107,9 @@ struct Band {
     cov: Vec<u8> = []
     row: Vec<u32> = []
     stretch: Stretch = Stretch {}
+    /// Work since the last look at the clock, and whether it was too late.
+    work: u64 = 0
+    over: bool = false
     layers: Vec<Layer> = []
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
@@ -117,7 +122,8 @@ struct Part { from: Vec<u32>, edges: Vec<Edge> }
 const BIG: u64 = 16384
 const MAX_SPLIT: u64 = 100000000
 
-priv fn split(edges: [Edge], r: Rect) -> Part {
+/// None if it would take more than `room` edges: one that crosses many bands is in all of them.
+priv fn split(edges: [Edge], r: Rect, room: u64) -> Option<Part> {
     let first = r.y0.to_u64() / BAND
     let bands = (r.y1.to_u64() - 1) / BAND + 1
     let from: Vec<u32> = Vec.filled(bands + 2, 0)
@@ -140,11 +146,14 @@ priv fn split(edges: [Edge], r: Rect) -> Part {
             }
         }
         if pass == 0 {
+            let all: u64 = 0
+            for n in from { all += n.to_u64() }
+            if all > room { return .None }
             for i in 2..bands + 2 { from[i] += from[i - 1] }
             out = Vec.filled(from[bands + 1].to_u64(), Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 })
         }
     }
-    Part { from, edges: out }
+    .Some(Part { from, edges: out })
 }
 
 /// Notes until when each clip is needed and sorts the big fills. Goes before `render`.
@@ -154,10 +163,11 @@ pub fn Scene.finish(mut s: Scene) {
         let o = s.ops[i]
         if o.kind != O_FILL { continue }
         let n = (o.b - o.a).to_u64()
-        if o.r.empty() || n < BIG || (o.r.y1 - o.r.y0).to_u64() <= BAND || sum + n > MAX_SPLIT { continue }
-        sum += n
+        if o.r.empty() || n < BIG || (o.r.y1 - o.r.y0).to_u64() <= BAND { continue }
+        let part = split(s.edges.view_of()[o.a.to_u64()..o.b.to_u64()], o.r, MAX_SPLIT - sum) ?? continue
+        sum += part.edges.len()
         s.part_of.insert(i, s.parts.len().to_u32())
-        s.parts.push(split(s.edges.view_of()[o.a.to_u64()..o.b.to_u64()], o.r))
+        s.parts.push(part)
     }
     for i in 0..s.ops.len() {
         let c = s.ops[i].clip.to_u64()
@@ -185,8 +195,7 @@ pub fn Scene.finish(mut s: Scene) {
 /// Paints what there is and forgets it, so that a page of millions of elements does not hold them all at once.
 /// Only between elements: with a group open or a soft mask made, their numbers are still in use.
 pub fn Scene.batch(mut s: Scene) needs { std.tasks.Tasks } {
-    s.finish()
-    s.below = s.render(false)
+    s.below = s.paint(false)
     s.ops.clear()
     s.parts.clear()
     s.part_of = Map.new()
@@ -203,6 +212,18 @@ pub fn Scene.batch(mut s: Scene) needs { std.tasks.Tasks } {
     }
     s.edges.clear()
     for e in kept { s.edges.push(e) }
+}
+
+/// Time to paint a list, at least.
+const GRACE_NS: u64 = 3000000000
+
+/// Sorts and paints the list. It says in `late` if there was no time for all.
+pub fn Scene.paint(mut s: Scene, white: bool) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+    s.until = if s.deadline == 0 { 0 } else { std.num.max<u64>(s.deadline, std.perf.now_ns() + GRACE_NS) }
+    s.finish()
+    let px = s.render(white)
+    if s.until != 0 && std.perf.now_ns() > s.until { s.late = true }
+    px
 }
 
 /// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
@@ -291,7 +312,12 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) {
             b.close(s, id)
             continue
         }
-        if !r.empty() { b.paint(s, id, r) }
+        b.work += 64 + (if o.kind == O_FILL { (o.b - o.a).to_u64() } else { 0 })
+        if b.work > 65536 && s.until != 0 {
+            b.work = 0
+            b.over = std.perf.now_ns() > s.until
+        }
+        if !r.empty() && !b.over { b.paint(s, id, r) }
     }
 }
 
@@ -637,8 +663,7 @@ priv fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 
 /// The same as `render` for small pictures, in the thread that asks for it and without a white page.
 pub fn serial(mut s: Scene) -> Vec<u32> {
-    s.finish()
     let out: Vec<u32> = []
-    provide { std.tasks.Tasks.Deterministic } { for p in s.render(false) { out.append_copy(p) } }
+    provide { std.tasks.Tasks.Deterministic } { for p in s.paint(false) { out.append_copy(p) } }
     out
 }

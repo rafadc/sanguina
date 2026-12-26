@@ -87,8 +87,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
         }
     }
     d.fonts = std.mem.take(mut g.fonts)
-    g.s.finish()
-    let px = g.s.render(true)
+    let px = g.s.paint(true)
     .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
 }
 
@@ -170,6 +169,14 @@ test "turned cells side by side show nothing between them" {
         let cell = "0 0 1 rg 0 0 20 20 re f"
         let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 10 10 80 80 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 20]/XStep 20/YStep 20/Matrix[.8 .6 -.6 .8 3 4]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
         for y in 10u64..90 { for x in 10u64..90 { assert px[y * 100 + x] == 0xffff0000 } }
+        assert px[0] == 0xffffffff
+    }
+}
+
+test "a cell at an absurd place ends" {
+    provide { std.tasks.PoolTasks } {
+        let cell = "0 0 1 rg 0 0 20 20 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 20]/XStep 30/YStep 30/Matrix[1 0 0 1 0 1e300]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
         assert px[0] == 0xffffffff
     }
 }

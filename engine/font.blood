@@ -5,6 +5,12 @@ namespace sg
 @derive(Copy)
 struct CRange { len: u8, lo: u32, hi: u32, cid: u32 }
 
+/// The CID of a code of the range. Whatever the file says, it does not go over.
+fn CRange.at(r: CRange, v: u32) -> u32 { ((r.cid.to_u64() + (v - r.lo).to_u64()) & 0xffffffff).to_u32() }
+
+/// A CID, in what a CID can be.
+priv fn number_of(o: Obj) -> u32 { std.num.clamp<i64>(o.int(), 0, 0xffffff).to_u32() }
+
 struct CMap {
     /// Two bytes, code = CID.
     identity: bool = false
@@ -149,7 +155,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         d.load_composite(f, mut q, mut all)
         return
     }
-    let first = d.get(f, "FirstChar").int()
+    let first = number_of(d.get(f, "FirstChar")).to_i64()
     let wo = d.get(f, "Widths")
     let ws = d.nums(wo)
     let desc = d.get(f, "FontDescriptor")
@@ -198,7 +204,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let c: i64 = 0
         for i in 0..diff.a.to_u64() {
             let o = d.at(diff, i)
-            if o.is_num() { c = o.int() } else if o.k == NAME {
+            if o.is_num() { c = number_of(o).to_i64() } else if o.k == NAME {
                 if c >= 0 && c < 256 {
                     let w = d.st.bytes(o)
                     names[c.to_u64()] = name_key(w)
@@ -347,7 +353,7 @@ fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, mut q: Font) {
     let c: i64 = 0
     for i in 0..diff.a.to_u64() {
         let o = d.at(diff, i)
-        if o.is_num() { c = o.int() } else if o.k == NAME {
+        if o.is_num() { c = number_of(o).to_i64() } else if o.k == NAME {
             if c >= 0 && c < 256 { q.procs[c.to_u64()] = d.resolve(d.st.raw_name(list, o)) }
             c += 1
         }
@@ -395,7 +401,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let i: u64 = 0
         let n = w.a.to_u64()
         while i + 1 < n {
-            let c = d.at(w, i).int()
+            let c = number_of(d.at(w, i)).to_i64()
             let o = d.at(w, i + 1)
             if o.k == ARR {
                 let v = d.nums(o)
@@ -421,7 +427,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let i: u64 = 0
         let n = w2.a.to_u64()
         while i + 1 < n {
-            let c = d.at(w2, i).int()
+            let c = number_of(d.at(w2, i)).to_i64()
             let o = d.at(w2, i + 1)
             if o.k == ARR {
                 let v = d.nums(o)
@@ -506,14 +512,14 @@ fn CMap.read(mut c: CMap, data: [u8]) {
             let i: u64 = 0
             while i + 2 < n {
                 let a = st.bytes(args[i])
-                c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(st.bytes(args[i + 1])), cid: args[i + 2].int().to_u32() })
+                c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(st.bytes(args[i + 1])), cid: number_of(args[i + 2]) })
                 i += 3
             }
         } else if w.eq(b"endcidchar") {
             let i: u64 = 0
             while i + 1 < n {
                 let a = st.bytes(args[i])
-                c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: args[i + 1].int().to_u32() })
+                c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: number_of(args[i + 1]) })
                 i += 2
             }
         } else if w.eq(b"endbfchar") {
@@ -530,7 +536,7 @@ fn CMap.read(mut c: CMap, data: [u8]) {
                 let lo = code_of(a)
                 let o = args[i + 2]
                 if o.k == ARR {
-                    for j in 0..std.num.min<u64>(o.a.to_u64(), 65536) { c.ranges.push(CRange { len: a.len().to_u8(), lo: lo + j.to_u32(), hi: lo + j.to_u32(), cid: first_char(st, st.items[o.b + j]) }) }
+                    for j in 0..std.num.min<u64>(std.num.min<u64>(o.a.to_u64(), 65536), 0x100000000 - lo.to_u64()) { c.ranges.push(CRange { len: a.len().to_u8(), lo: lo + j.to_u32(), hi: lo + j.to_u32(), cid: first_char(st, st.items[o.b + j]) }) }
                 } else { c.ranges.push(CRange { len: a.len().to_u8(), lo, hi: code_of(st.bytes(args[i + 1])), cid: first_char(st, o) }) }
                 i += 3
             }
@@ -549,6 +555,13 @@ test "a ToUnicode table gives characters one by one, in rows and in lists" {
     let c = CMap {}
     c.read("1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0003> <0416> endbfchar 2 beginbfrange <0010> <0012> <0430> <0020> <0021> [<65e5> <672c0041>] endbfrange")
     for v in [(3u8, 0x416u32), (0x11u8, 0x431u32), (0x20u8, 0x65e5u32), (0x21u8, 0x672cu32), (4u8, 0u32)] { assert c.next([0u8, v.0], 0).2 == v.1 }
+}
+
+test "ranges at the end of 32 bits do not overflow" {
+    let c = CMap {}
+    c.read("1 begincodespacerange <00000000> <ffffffff> endcodespacerange 2 beginbfrange <00000000> <fffffffe> <0041> <ffffffff> <ffffffff> [<0042> <0043>] endbfrange 1 begincidrange <00000001> <fffffff0> -7 endcidrange")
+    let _a = c.next([255u8, 255, 255, 254], 0)
+    let _b = c.next([255u8, 255, 255, 240], 0)
 }
 
 /// Next character of a string: (code, bytes, cid).
@@ -579,14 +592,14 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
             let mid = (lo + hi) / 2
             if c.ranges[mid].hi < v { lo = mid + 1 } else { hi = mid }
         }
-        if lo < c.ranges.len() && c.ranges[lo].lo <= v && c.ranges[lo].len.to_u64() == n { return (v, n, c.ranges[lo].cid + v - c.ranges[lo].lo) }
+        if lo < c.ranges.len() && c.ranges[lo].lo <= v && c.ranges[lo].len.to_u64() == n { return (v, n, c.ranges[lo].at(v)) }
         return (v, n, 0)
     }
     let i = c.ranges.len()
     while i > 0 {
         i -= 1
         let r = c.ranges[i]
-        if r.len.to_u64() == n && v >= r.lo && v <= r.hi { return (v, n, r.cid + v - r.lo) }
+        if r.len.to_u64() == n && v >= r.lo && v <= r.hi { return (v, n, r.at(v)) }
     }
     (v, n, 0)
 }
@@ -837,7 +850,8 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
             i += 2
         }
         let a = g.s.edges.len()
-        let c = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        let (c, work) = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        g.worked(work)
         g.fill_edges(mut d, a, c, false, true)
     }
 }
