@@ -495,9 +495,11 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
 }
 
 /// The mask of a picture on the same grid as the picture.
-fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, hard: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> needs { std.tasks.Tasks } {
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u8> needs { std.tasks.Tasks } {
     let pic = Pic {}
     let rows = Rows {}
+    // without /ImageMask it is a picture of the opacity, whatever key it hangs from
+    let hard = invert && d.get(o, "ImageMask").truth()
     if !d.samples(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }
     let lut: Vec<u8> = []
     let bits = std.num.min<u64>(pic.bits, 8)

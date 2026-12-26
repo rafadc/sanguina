@@ -160,7 +160,7 @@ pub fn Path.as_box(p: Path, m: Mat) -> Option<Box4> {
     if n < 4 || n > 6 || p.verbs[0] != P_MOVE { return .None }
     let k: u64 = 1
     while k < n && p.verbs[k] == P_LINE { k += 1 }
-    if k < 4 || (k < n && (p.verbs[k] != P_CLOSE || k + 1 != n)) { return .None }
+    if k < 4 || k > 5 || (k < n && (p.verbs[k] != P_CLOSE || k + 1 != n)) { return .None }
     let x: [f64; 5] = [0.0; 5]
     let y: [f64; 5] = [0.0; 5]
     for i in 0..k {

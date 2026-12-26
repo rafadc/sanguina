@@ -149,9 +149,13 @@ fn Face.sfnt(mut f: Face, base: u64) {
 }
 
 /// The names of format 2 of the `post` table.
+/// The glyphs of the standard Macintosh order, which `post` names by number.
+const MAC_ORDER: str = ".notdef .null nonmarkingreturn space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore grave a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde Adieresis Aring Ccedilla Eacute Ntilde Odieresis Udieresis aacute agrave acircumflex adieresis atilde aring ccedilla eacute egrave ecircumflex edieresis iacute igrave icircumflex idieresis ntilde oacute ograve ocircumflex odieresis otilde uacute ugrave ucircumflex udieresis dagger degree cent sterling section bullet paragraph germandbls registered copyright trademark acute dieresis notequal AE Oslash infinity plusminus lessequal greaterequal yen mu partialdiff summation product pi integral ordfeminine ordmasculine Omega ae oslash questiondown exclamdown logicalnot radical florin approxequal Delta guillemotleft guillemotright ellipsis nonbreakingspace Agrave Atilde Otilde OE oe endash emdash quotedblleft quotedblright quoteleft quoteright divide lozenge ydieresis Ydieresis fraction currency guilsinglleft guilsinglright fi fl daggerdbl periodcentered quotesinglbase quotedblbase perthousand Acircumflex Ecircumflex Aacute Edieresis Egrave Iacute Icircumflex Idieresis Igrave Oacute Ocircumflex apple Ograve Uacute Ucircumflex Ugrave dotlessi circumflex tilde macron breve dotaccent ring cedilla hungarumlaut ogonek caron Lslash lslash Scaron scaron Zcaron zcaron brokenbar Eth eth Yacute yacute Thorn thorn minus multiply onesuperior twosuperior threesuperior onehalf onequarter threequarters franc Gbreve gbreve Idotaccent Scedilla scedilla Cacute cacute Ccaron ccaron dcroat"
+
 fn Face.post(mut f: Face, at: u64, end: u64) {
     let n = u16at(f.data, at + 32)
     let strs: Vec<u64> = []
+    let usual = split_words(MAC_ORDER)
     let p = at + 34 + n * 2
     let stop = std.num.min<u64>(end, f.data.len())
     while p < stop && strs.len() < 65536 {
@@ -160,7 +164,11 @@ fn Face.post(mut f: Face, at: u64, end: u64) {
     }
     for g in 0..n {
         let k = u16at(f.data, at + 34 + g * 2)
-        if k < 258 || k - 258 >= strs.len() { continue }
+        if k < 258 {
+            if !f.names.contains(usual[k]) { f.names.insert(usual[k], g.to_u32()) }
+            continue
+        }
+        if k - 258 >= strs.len() { continue }
         let q = strs[k - 258]
         let len = f.data[q].to_u64()
         if q + 1 + len > f.data.len() { continue }
@@ -209,7 +217,17 @@ pub fn Face.look(f: Face, at: u64, c: u32) -> u32 {
         let e = at + 16 + lo * 12
         if lo < n && u32at(d, e) <= x { return (u32at(d, e + 8) + if fmt == 12 { x - u32at(d, e) } else { 0 }).to_u32() }
     }
-    if fmt == 2 && x < 256 { return u16at(d, at + 6 + 512 + 8 + x * 2).to_u32() }
+    if fmt == 2 && x < 65536 {
+        // the high byte chooses a table; 0 is the one for codes of a single byte
+        let k = if x < 256 { u16at(d, at + 6 + x * 2) } else { u16at(d, at + 6 + (x >> 8) * 2) }
+        if (k == 0) != (x < 256) { return 0 }
+        let h = at + 518 + k
+        let low = x & 255
+        let first = u16at(d, h)
+        if low < first || low >= first + u16at(d, h + 2) { return 0 }
+        let g = u16at(d, h + 6 + u16at(d, h + 6) + (low - first) * 2)
+        return if g == 0 { 0 } else { ((g + u16at(d, h + 4)) & 65535).to_u32() }
+    }
     0
 }
 
@@ -226,7 +244,9 @@ fn Face.tt_glyph(f: Face, gid: u64, m: Mat, mut p: Path, depth: u32, mut fuel: u
     let d = f.data.view_of()
     let a = if f.long { u32at(d, f.loca + gid * 4) } else { u16at(d, f.loca + gid * 2) * 2 }
     let b = if f.long { u32at(d, f.loca + gid * 4 + 4) } else { u16at(d, f.loca + gid * 2 + 2) * 2 }
-    if b <= a || a + 10 > f.glyf_len { return }
+    if b == a || a + 10 > f.glyf_len { return }
+    // tables out of order still say where each glyph starts
+    if b < a { b = f.glyf_len }
     let q = f.glyf + a
     let end = f.glyf + std.num.min<u64>(b, f.glyf_len)
     let nc = i16at(d, q)

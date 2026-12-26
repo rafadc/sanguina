@@ -284,7 +284,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     if o.kind == O_FILL {
         g.s.clips.push(Clip { parent: g.g.clip, mask: id, eo: o.eo, a: o.a, b: o.b, box: c.box, r: o.r })
         g.g.clip = id
-    }
+    } else { g.clip_box(Box4 { x0: o.box[0].to_f64(), y0: o.box[1].to_f64(), x1: o.box[2].to_f64(), y1: o.box[3].to_f64() }) }
     let clip = g.g.clip
     g.busy.push(pat.b)
     let st = Gs { m, clip }
@@ -880,8 +880,12 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.tm = tm
     g.tlm = tlm
     q.b = g.s.ops.len().to_u32()
-    g.s.softs.push(q)
-    let id = g.s.softs.len().to_u32()
+    // a mask that paints nothing at all is taken as no mask, as other readers do
+    let id: u32 = 0
+    if q.b > q.a || !lum || bc.k == ARR || tr.k != NULL {
+        g.s.softs.push(q)
+        id = g.s.softs.len().to_u32()
+    }
     g.soft_ids.insert(key, id)
     id
 }
@@ -948,7 +952,27 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     let under: u32 = 0
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     if stencil && g.g.fp.k != NULL {
-        if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp) ?? return }
+        if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp) ?? return } else {
+            // tiles seen through the stencil: it becomes a soft mask
+            // ponytail: a soft mask that was already set is lost here; nest a group if a file needs both
+            let save = g.g
+            let a = g.s.ops.len().to_u32()
+            g.g.fp = Obj {}
+            g.g.fc = 0xffffffff
+            g.g.fz = false
+            g.g.soft = 0
+            g.g.fa = 1.0
+            g.g.blend = 0
+            g.level += 1
+            g.image(mut d, x, res, own)
+            g.level -= 1
+            g.s.softs.push(Soft { luminosity: false, a, b: g.s.ops.len().to_u32(), level: g.level + 1, r: Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h } })
+            g.g = save
+            g.g.soft = g.s.softs.len().to_u32()
+            g.colored(mut d, Op { kind: O_RECT, r, clip, blend: save.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }, false)
+            g.g = save
+            return
+        }
     }
     if stencil && g.g.fz { return }
     let p = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) ?? return
