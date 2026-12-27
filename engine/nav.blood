@@ -96,8 +96,8 @@ priv fn Doc.links_of(mut d: Doc, p: Page) -> Vec<PageLink> {
         let a = d.at(an, i)
         // hidden, or not for the screen
         if a.k != DICT || !d.has(a, "Subtype", "Link") || d.get(a, "F").int() & 34 != 0 { continue }
-        let oc = d.get(a, "OC")
-        if oc.k == DICT {
+        let oc = d.st.raw(a, "OC")
+        if !oc.is_null() {
             if d.hidden(oc) { continue }
             // without time nothing is hidden: not to be trusted
             if !d.spare_time() { break }

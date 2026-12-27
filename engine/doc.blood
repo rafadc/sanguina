@@ -59,6 +59,8 @@ pub struct Doc {
     brought_letters: u64 = 0
     /// Quarter turns to the right that every page is given, besides its own.
     pub turn: u32 = 0
+    /// Layers that are seen or not whatever the document says, by the numbers of `layers`: the rest are as it says.
+    pub shown: Map<u64, bool> = Map.new()
     /// Where links go: see `links`.
     nav: Nav = Nav {}
     watch: Watch = Watch {}

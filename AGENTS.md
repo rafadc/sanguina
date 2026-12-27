@@ -49,10 +49,12 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - `speck` has the shapes smaller than a pixel: where a band is crowded with them they share out each pixel, with no finer grid.
 - `text` reads a page: `Gen` runs with `reads` on, does nothing but the text, and the letters are put in reading order.
   `bidi` turns the lines that go from right to left, and `actual` has what the document says that a piece stands for.
+- `layers` has the list of layers (optional content). `Doc.shown` is what somebody chose of them, by the number of their objects;
+  `Doc.hidden` in `interp` decides, and is given the reference, not the dictionary.
 - `nav` has the links of a page and the places they go to, and the outline and the labels of the pages. `info` has what a document
   says about itself.
 - In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history,
-  `panel` the outline, `strip` the small pages, `facts` the properties, `again` a file that changes (a thread looks at it), `open`
+  `panel` the outline, `layers` the layers (`App.again` draws and reads all again without moving), `strip` the small pages, `facts` the properties, `again` a file that changes (a thread looks at it), `open`
   choosing a file (`asked.m`: the one that macOS asks for), `views` turns, fits, pairs and the list of keys.
 - `.github/workflows/downloads.yml` builds what people download when a tag is pushed, `tools/pack.sh` puts it in files, and
   `test/window.py` looks for a page in a picture of the screen. If a job finds no machine: `gh run rerun ID --failed`.

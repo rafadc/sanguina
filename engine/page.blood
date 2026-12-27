@@ -167,8 +167,8 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     if a.k != DICT { return }
     let flags = d.get(a, "F").int()
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
-    let oc = d.get(a, "OC")
-    if oc.k == DICT && d.hidden(oc) { return }
+    let oc = d.st.raw(a, "OC")
+    if d.hidden(oc) { return }
     let ro = d.get(a, "Rect")
     let r = d.rect_of(ro) ?? return
     let k = std.f64.hypot(g.g.m.a, g.g.m.b)

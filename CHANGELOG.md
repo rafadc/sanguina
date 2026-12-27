@@ -9,6 +9,12 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 - On Windows, links to the web open in the browser, as in the other systems.
 - When the browser does not open, the reader says so, and the address stays to be copied. It said nothing, on any system.
+- The layers of a document, as those of a plan or a map, are seen or not as you like (F6, or Layers, only there when it has some):
+  in the order and the groups that the document gives them, one at a time where it says so, and not the ones it locks. The page
+  stays in its place, and the search, the text and the links are of what is seen. A button puts them back as the document has
+  them. Nothing of this is written in the file or kept.
+- A group of thousands of layers that has itself inside kept a page busy for seconds, past any limit of time. Now it ends at once,
+  and the page says that it is partial.
 
 ## 0.1.8 (2026-12-27)
 
