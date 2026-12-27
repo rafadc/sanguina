@@ -1,8 +1,7 @@
 # Building sanguina
 
-From version 0.1.8 on there is a [download for macOS](https://github.com/rafadc/sanguina/releases). This is how to build the
-programs from the source. Blood is installed as [its own page](https://github.com/anomalyco/blood) says, and the version has to
-be 0.0.23.
+This is how to build the programs from the source; the files to download are in [downloads.md](downloads.md). Blood is installed
+as [its own page](https://github.com/anomalyco/blood) says, and the version has to be 0.0.23.
 
 ## The command
 

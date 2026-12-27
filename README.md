@@ -30,14 +30,12 @@ F1 shows all the keys, and [the guide](docs/reader.md) explains them.
 
 ## How to get it
 
-**Download it**, on a Mac with an Apple processor and macOS 15 or newer. From version 0.1.8 on, the
-[Releases page](https://github.com/rafadc/sanguina/releases) has `sanguina-reader-VERSION-macos-arm64.zip`: open it and move the
-app to Applications.
+On a Mac with an Apple processor and macOS 15 or newer, download `sanguina-reader-…-macos-arm64.zip` from the
+[last version](https://github.com/rafadc/sanguina/releases/latest), open it and move the app to Applications. It is not signed
+with an Apple account, so the first time macOS does not open it, and says that it "could not verify" it. Press Done, and then
+Open Anyway in System Settings, Privacy & Security: [how to allow it](docs/downloads.md#macos-the-first-time), step by step.
 
-It is not signed with an Apple account, so the first time macOS does not open it, and says that Apple "could not verify" that
-it is free of malware. If you trust this page, press Done, go to System Settings, Privacy & Security, and press Open Anyway.
-
-**Or build it**, with Blood 0.0.23 and clang 16 or newer:
+Or build it, with Blood 0.0.23 and clang 16 or newer:
 
     git clone https://github.com/rafadc/sanguina
     cd sanguina
@@ -61,6 +59,7 @@ With the tests of [PDF Arena](https://pdf-arena.com), run by us on a MacBook wit
 ## More
 
 - [Using the reader](docs/reader.md): the keys, the limits and the fonts.
+- [The downloads](docs/downloads.md): what each file is, and how to check it.
 - [Building](docs/build.md): macOS, Linux and the command.
 - [Results](docs/results.md) and [how they are measured](docs/measuring.md).
 - [What changed in each version](CHANGELOG.md).
