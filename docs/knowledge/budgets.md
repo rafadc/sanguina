@@ -1,0 +1,53 @@
+---
+type: Engine note
+title: Budgets of time and memory
+description: Which limits there are, who looks at the clock, and which parts do not look.
+---
+
+# Budgets of time and memory
+
+## Time
+
+- A page has 80 s (`LIMIT_NS`, `app/main.blood`). That fits the 90 s that the arena gives to a monster, but its hostile files
+  are cut at **45 s** (`LIMITE` in its `estabilidad.py`): one that uses up our time is lost there, although the engine ends
+  well.
+- The same deadline is in three places: `Gen.deadline` for reading the content, `Scene.deadline` for painting, and `Doc.until`
+  for what only has the document at hand. `Doc.draw` (`page.blood`) sets them and puts the counters of the page back to zero.
+- A page may end after its deadline: each painting has at least 3 s (`GRACE_NS`, `Scene.paint`), so that what was read is
+  seen. A batch or the picture of a group is a painting too.
+- Annotations have their turn even if the content was stopped (`Gen.annotations` clears `stop`).
+
+Who looks, and at a cancelled drawing too:
+
+| Where | When |
+|---|---|
+| `Gen.tick`, `interp.blood` | every 2048 units of work; `tick(2048)` looks at once, for what is dear |
+| `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides |
+| `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together |
+| `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
+| `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
+
+Who does **not** look, as read in the code and not measured with a hostile file:
+
+- `jpx.blood`, `jbig2.blood` and `ccitt.blood`, and a whole stream in `inflate_told`. They only have limits of size.
+- `Scene.func_tiles` (`shade.blood`) looks at the clock but not at whether the drawing was cancelled.
+- With a deadline of 0 there is no limit, and then `Gen.tick` and `Scene.paint` do not look at a cancelled drawing either.
+
+## Memory
+
+- One limit for each thing is not enough: a small file can use one object thousands of times. That is why there are sums for
+  the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`) and
+  pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
+  thing that a page can repeat needs its sum.
+- Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
+  ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
+  ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).
+- A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Scene.batch`), but not inside a group
+  or under a soft mask: there the whole list stays in memory up to `MAX_EDGES`.
+- The peak of the hostile files, 3.1 to 3.5 GB, moves from round to round with the same engine. It is not a regression by
+  itself: compare the rounds in [results.jsonl](../../test/arena/results.jsonl)
+  ([PR 21](https://github.com/rafadc/sanguina/pull/21)).
+
+To find what does not look at the clock, build a copy with a `LIMIT_NS` of 5 s and see which file takes longer: PR 16 did so.
+
+**Change this card when** a limit of a whole page is added or removed, or something new looks at the clock or stops looking.

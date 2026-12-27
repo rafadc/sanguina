@@ -1,0 +1,45 @@
+---
+type: Engine note
+title: When a page is partial
+description: The flags that say that a page is not whole, how they reach the page, and what does not count.
+---
+
+# When a page is partial
+
+The command says it as `"parcial":true` ([build.md](../build.md)). The rule is in 3c74915: a page is partial only if something
+is left out. So it is not a general warning, and it must not appear in pages that are read well.
+
+## The flags
+
+`Doc.draw` (`page.blood`) joins three at the end: `g.partial || g.s.late || d.short`.
+
+| Flag | Who sets it | Meaning |
+|---|---|---|
+| `Gen.partial` | `Gen.lost` | something is missing or makes no sense; the drawing goes on |
+| `Gen.partial` | `Gen.give_up` | a limit was reached; the content also stops |
+| `Scene.late` | `Scene.paint` | there was no time to paint everything |
+| `Doc.short` | whoever only has the document: functions, spaces, profiles, long pictures | something could not be had |
+
+- Use `Gen.lost` and not `g.partial = true` for what is missing: it does not count inside a hidden layer.
+- What is drawn apart has to bring its flag back: `Gen.take_back` for the picture of a group or a cell, `Made.partial` for a
+  piece.
+- In a thread, `short` does not mean partial. Each one has a smaller budget, so what it could not have is thrown away and the
+  main thread does it again; only that one tells ([threads](threads.md)). If a new kind of thread forgets it, a page is cut in
+  silence.
+
+## What counts, and is easy to doubt
+
+- A document that is still locked: all its pages (`Doc.draw`).
+- A letter without a font that has it. But not if the file's own font draws its mark for missing letters: every reader shows
+  the same box (5da3746).
+- Letters that are guessed from glyph numbers because the font is nowhere (c62c29e).
+- An object that the page names and is not in the file (970d6fe).
+- JPEG 2000 of high throughput (a60d7a1).
+
+## What does not count
+
+- What the end of [COVERAGE.md](../../COVERAGE.md#what-is-left-out-without-saying-so) lists: overprint, blending in other
+  colours, and so on.
+- What would leave no mark on the page, such as what a hidden layer has.
+
+**Change this card when** a flag is added, or it changes what counts. What is not drawn goes in COVERAGE.md.

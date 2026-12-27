@@ -1,0 +1,48 @@
+---
+type: Compiler note
+title: Traps of Blood 0.0.23
+description: What the compiler and the library do that costs hours.
+---
+
+# Traps of Blood 0.0.23
+
+Three are in [AGENTS.md](../../AGENTS.md), "Traps of the compiler", and are not repeated. The skill of Blood has its own list
+(`references/traps.md`). These are the ones met here. They were not tried again one by one: each has the place where it was
+found.
+
+## Speed
+
+- **A change can make another function slow.** When code grows, the compiler stops inlining small functions in it, with no
+  warning. A hot and small one needs `@inline(always)`; `@inline` alone was not enough (b3538c3, 56272c0).
+- `v.get(i)` and `map.get(k)` clone what they give. Index, or use `get_view` (skill, `references/traps.md`).
+- `std.f64.max` is in some builds a call for each number: it was a tenth of a page of text (`larger`, `path.blood`).
+- An atomic inside `Doc` made everything a tenth slower (`Busy`, `prof.blood`).
+- Arithmetic is checked, also in release. The loops of pixels and bits have `@overflow(wrap)`, and there nobody checks the
+  sums: look at their bounds.
+
+## Safety
+
+- The same check means that a number of the file plus one can stop the program, if it is as large as an integer can be. Limit
+  it before the sum, or use `saturating_sub` and the like. It was found in four places (2bf7d27); `test/extremes.py` looks for
+  more.
+
+## Language
+
+- `match` has no ranges, and a closure that captures something cannot be kept in a `let`: pass it straight to the call
+  ([PR 1](https://github.com/rafadc/sanguina/pull/1)).
+- Bind first what is read from `d`, and then call: `let o = d.get(x, "W")` and `d.nums(o)`. All the engine is written so.
+- The namespace `sg` is flat, and `reader/build.sh` puts the reader in the same one: a new name in the engine can clash with
+  one of the reader. Build both.
+
+## Tools
+
+- A test has 30 s. A slow one is cut in several (a833eae).
+- A package that names `ui` has to download it, even to build the command. That is why the reader is put together in a
+  temporary folder (`reader/build.sh`).
+- A downloaded package may not have inline assembly, and `ui` has it on Linux: there it needs a checkout of Blood (PR 1,
+  [build.md](../build.md#linux)).
+- For the systems with an older glibc, `tools/linux.sh` builds with `BLOOD_NO_RELR=1`.
+
+How to test is coming in `docs/testing.md`.
+
+**Change this card when** the version of Blood changes: try each one again, and take out those that are gone.
