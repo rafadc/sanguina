@@ -6,6 +6,8 @@ It is measured with [pdf-arena](https://pdf-arena.com).
 
 Blood 0.0.23 is pre-alpha, and so is this.
 
+[COVERAGE.md](COVERAGE.md) says what it does of the PDF 2.0 standard, and what not.
+
 ## Build
 
 You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
