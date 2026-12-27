@@ -23,7 +23,7 @@ pub fn Doc.page_box(mut d: Doc, p: Page) -> (Box4, u32, f64) {
     }
     let r = ((p.rotate.int() / 90) % 4 + 4) % 4
     let u = d.get(p.dict, "UserUnit").num()
-    (b, r.to_u32(), if u > 0.0 && u < 1e6 { u } else { 1.0 })
+    (b, (r.to_u32() + d.turn) & 3, if u > 0.0 && u < 1e6 { u } else { 1.0 })
 }
 
 fn Doc.rect_of(mut d: Doc, o: Obj) -> Option<Box4> {
@@ -405,6 +405,18 @@ test "turned cells side by side show nothing between them" {
         let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 10 10 80 80 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 20]/XStep 20/YStep 20/Matrix[.8 .6 -.6 .8 3 4]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
         for y in 10u64..90 { for x in 10u64..90 { assert px[y * 100 + x] == 0xffff0000 } }
         assert px[0] == 0xffffffff
+    }
+}
+
+test "a page turned by who reads it is one that says it is turned" {
+    provide { std.tasks.PoolTasks } {
+        let file = page_of("", "1 0 0 rg 0 0 50 20 re f", "")
+        let d = Doc.open(file)
+        d.turn = 1
+        let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+        assert got is .Some(_)
+        // the bottom of the page is at the left
+        if got is .Some(p) { assert p.px[10 / BAND][10 % BAND * 100 + 10] == 0xff0000ff && p.px[10 / BAND][10 % BAND * 100 + 30] == 0xffffffff && p.px[90 / BAND][90 % BAND * 100 + 10] == 0xffffffff }
     }
 }
 

@@ -22,6 +22,8 @@ The reader is becoming one for every day.
   calls them (iv, A-3), and the page box takes those names too.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
   from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them.
+- The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
+  whole screen (Ctrl+Shift+F). F1 has the list of keys.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
   `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
