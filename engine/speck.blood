@@ -199,6 +199,8 @@ test "eighths of a pixel" {
 
 /// Specks from which it is worth to draw them apart.
 const RUN: u64 = 1024
+/// Width in pixels up to which only the area of a line counts, and not on which pixels its two sides fall.
+const THIN: f64 = 0.05
 /// Pixels of the largest page where that is done: each thread has one as large.
 const MAX_DOTTED: u64 = 4000000
 
@@ -332,23 +334,29 @@ fn Gen.add_up(mut g: Gen, a: u64) {
     q.add(g.s.edges.view_of()[a..g.s.edges.len()], 1.0)
     if q.faint() {
         g.s.edges.truncate(a)
-        let stride = q.stride.to_u64()
-        let u = Sums {}
-        for y in 0..q.lo.len() {
-            if y % BAND == 0 { u.from.push(u.at.len().to_u32()) }
-            if q.hi[y] < 0 { continue }
-            for i in y * stride + q.lo[y].to_u64()..std.num.min<u64>(y * stride + q.hi[y].to_u64() + 1, (y + 1) * stride) {
-                if q.cells[i] != 0.0 {
-                    u.at.push(i.to_u32())
-                    u.v.push(q.cells[i])
-                    q.cells[i] = 0.0
-                }
-            }
-        }
-        u.from.push(u.at.len().to_u32())
+        let u = q.taken()
         g.s.sums.push(u)
     }
     g.pad.acc = q
+}
+
+/// What there is in it, which is zero again.
+priv fn Acc.taken(mut q: Acc) -> Sums {
+    let stride = q.stride.to_u64()
+    let u = Sums {}
+    for y in 0..q.lo.len() {
+        if y % BAND == 0 { u.from.push(u.at.len().to_u32()) }
+        if q.hi[y] < 0 { continue }
+        for i in y * stride + q.lo[y].to_u64()..std.num.min<u64>(y * stride + q.hi[y].to_u64() + 1, (y + 1) * stride) {
+            if q.cells[i] != 0.0 {
+                u.at.push(i.to_u32())
+                u.v.push(q.cells[i])
+                q.cells[i] = 0.0
+            }
+        }
+    }
+    u.from.push(u.at.len().to_u32())
+    u
 }
 
 /// The sums from `a` on become one element.
@@ -393,4 +401,142 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
             b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, a)
         }
     }
+}
+
+/// Lays the area of a line far thinner than a pixel along its middle, in the pixels it goes through: `all` is that of the
+/// whole line. What is out of the page is cut off.
+@overflow(wrap)
+priv fn Acc.lay(mut a: Acc, x0: f32, y0: f32, x1: f32, y1: f32, all: f32) {
+    let w = (a.stride - 3).to_f32()
+    let h = a.lo.len().to_f32()
+    let inside = x0 >= 0.0 && y0 >= 0.0 && x1 >= 0.0 && y1 >= 0.0 && x0 < w && x1 < w && y0 < h && y1 < h
+    if inside && x0.to_i32() == x1.to_i32() && y0.to_i32() == y1.to_i32() {
+        a.spot(x0.to_i32(), y0.to_i32(), all)
+        return
+    }
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let t0: f32 = 0.0
+    let t1: f32 = 1.0
+    if !inside {
+        // the part of the line that is on the page
+        if !(cut_to(x0, dx, w, mut t0, mut t1) && cut_to(y0, dy, h, mut t0, mut t1)) { return }
+    }
+    // from one side of a pixel to the next
+    let x = std.num.min<i32>((x0 + dx * t0).to_i32(), a.stride - 4)
+    let y = std.num.min<i32>((y0 + dy * t0).to_i32(), a.lo.len().to_i32() - 1)
+    let kx = if dx != 0.0 { 1.0 / std.f32.abs(dx) } else { 1e30 }
+    let ky = if dy != 0.0 { 1.0 / std.f32.abs(dy) } else { 1e30 }
+    let nx = if dx > 0.0 { (x.to_f32() + 1.0 - x0) * kx } else if dx < 0.0 { (x0 - x.to_f32()) * kx } else { 1e30 }
+    let ny = if dy > 0.0 { (y.to_f32() + 1.0 - y0) * ky } else if dy < 0.0 { (y0 - y.to_f32()) * ky } else { 1e30 }
+    let t = t0
+    while true {
+        let next = std.f32.min(std.f32.min(nx, ny), t1)
+        if next > t { a.spot(x, y, all * (next - t))
+            t = next }
+        if next >= t1 { return }
+        if nx < ny {
+            nx += kx
+            x += if dx > 0.0 { 1 } else { -1 }
+            if x < 0 || x > a.stride - 4 { return }
+        } else {
+            ny += ky
+            y += if dy > 0.0 { 1 } else { -1 }
+            if y < 0 || y >= a.lo.len().to_i32() { return }
+        }
+    }
+}
+
+/// The part of `t0..t1` where `p + d * t` is from 0 to `end`. False if there is none.
+priv fn cut_to(p: f32, d: f32, end: f32, mut t0: f32, mut t1: f32) -> bool {
+    if d == 0.0 { return p >= 0.0 && p < end }
+    let a = -p / d
+    let b = (end - p) / d
+    t0 = std.f32.max(t0, std.f32.min(a, b))
+    t1 = std.f32.min(t1, std.f32.max(a, b))
+    t1 > t0
+}
+
+@inline(always)
+priv fn Acc.spot(mut a: Acc, x: i32, y: i32, v: f32) {
+    let r = y.to_u64()
+    let i = r * a.stride.to_u64() + x.to_u64()
+    a.cells[i] += v
+    a.cells[i + 1] -= v
+    if a.lo[r] > x { a.lo[r] = x }
+    if a.hi[r] < x + 2 { a.hi[r] = x + 2 }
+}
+
+/// As `Gen.add_up`, for the path as it is, from its verb `from` on, if its line is so thin that only its area counts. `None`
+/// if it is not so, or is something that needs the long way.
+fn Gen.add_thin(mut g: Gen, from: u64) -> Option<Bounds> {
+    let m = g.g.m
+    let pen = g.pen()
+    let k = m.scale()
+    if g.exact || g.g.sp.k != NULL || g.g.blend != 0 || g.g.dash1 != g.g.dash0 || g.path.verbs.len() - from < RUN || !(pen.width * k < THIN) || g.s.w.to_u64() * g.s.h.to_u64() > MAX_DOTTED { return .None }
+    // wider one way than the other
+    if !(std.f64.hypot(m.a, m.b) < k * 2.0 && std.f64.hypot(m.c, m.d) < k * 2.0) { return .None }
+    for v in g.path.verbs { if v == P_CURVE { return .None } }
+    let q = std.mem.replace(mut g.pad.acc, Acc {})
+    q.begin(Rect { x1: g.s.w, y1: g.s.h })
+    let b = Bounds {}
+    let ink = pen.width * k * k
+    // where the points of this line begin, and those of the one before
+    let start: u64 = 0
+    let before: (u64, u64) = (0, 0)
+    let i: u64 = 0
+    let vi: u64 = 0
+    let n = g.path.verbs.len()
+    while vi < n {
+        // a line and whether it is closed
+        start = i
+        let first = vi
+        vi += 1
+        i += 2
+        while vi < n && g.path.verbs[vi] == P_LINE {
+            vi += 1
+            i += 2
+        }
+        let closed = vi < n && g.path.verbs[vi] == P_CLOSE
+        if closed { vi += 1 }
+        let same = before.1 - before.0 == i - start && start > 0 && g.path.pts[before.0..before.1].eq(g.path.pts[start..i])
+        before = (start, i)
+        if first < from || same { continue }
+        let ux = g.path.pts[start]
+        let uy = g.path.pts[start + 1]
+        let x = m.x(ux, uy)
+        let y = m.y(ux, uy)
+        b.add(near(x), near(y))
+        let (fx, fy, gx, gy) = (ux, uy, x, y)
+        let j = start + 2
+        let end = if closed { i + 2 } else { i }
+        while j < end {
+            let vx = if j < i { g.path.pts[j] } else { fx }
+            let vy = if j < i { g.path.pts[j + 1] } else { fy }
+            let nx = if j < i { m.x(vx, vy) } else { gx }
+            let ny = if j < i { m.y(vx, vy) } else { gy }
+            let len = ((vx - ux) * (vx - ux) + (vy - uy) * (vy - uy)).sqrt()
+            q.lay(near(x), near(y), near(nx), near(ny), (len * ink).to_f32())
+            b.add(near(nx), near(ny))
+            ux = vx
+            uy = vy
+            x = nx
+            y = ny
+            j += 2
+        }
+        if !closed && pen.cap != 0 && i > start + 2 {
+            // half a disc or half a square at each end
+            let half = (pen.width * ink * (if pen.cap == 1 { std.f64.PI / 8.0 } else { 0.5 })).to_f32()
+            q.lay(near(gx), near(gy), near(gx), near(gy), half)
+            q.lay(near(x), near(y), near(x), near(y), half)
+        }
+    }
+    g.worked(n)
+    let ok = q.faint()
+    if ok {
+        let u = q.taken()
+        g.s.sums.push(u)
+    }
+    g.pad.acc = q
+    if ok { .Some(Bounds { x0: b.x0 - 1.0, y0: b.y0 - 1.0, x1: b.x1 + 1.0, y1: b.y1 + 1.0 }) } else { .None }
 }

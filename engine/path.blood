@@ -68,7 +68,7 @@ pub fn Path.rect(mut p: Path, x: f64, y: f64, w: f64, h: f64) {
 const FAR: f64 = 1e7
 
 @inline
-priv fn near(v: f64) -> f32 { if v > FAR { FAR.to_f32() } else if v < -FAR { (-FAR).to_f32() } else if v != v { 0.0 } else { v.to_f32() } }
+fn near(v: f64) -> f32 { if v > FAR { FAR.to_f32() } else if v < -FAR { (-FAR).to_f32() } else if v != v { 0.0 } else { v.to_f32() } }
 
 /// Adds a side given in full precision. Far ends are cut where they leave a window much larger than any page; what is
 /// out to the left or right stays as a vertical side there, which covers the same.
