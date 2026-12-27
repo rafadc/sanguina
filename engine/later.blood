@@ -179,6 +179,8 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Re
             std.mem.swap(mut u.s.spaces, mut own.spaces)
             std.mem.swap(mut u.s.fns, mut own.fns)
             std.mem.swap(mut u.s.space_ids, mut own.space_ids)
+            // a space that did not fit is remembered as one that makes no sense
+            if mine.short { own.space_ids = Map.new() }
             out[0].made.push(u)
         }
         mine.prof.leave()

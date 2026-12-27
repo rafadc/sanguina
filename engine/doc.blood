@@ -167,6 +167,10 @@ fn Doc.read_xref_chain(mut d: Doc) -> bool {
             if seen.len() == 0 { return false }
             continue
         }
+        // only a stream goes with a table
+        let p = x
+        skip_ws(d.file, mut p)
+        if d.hides != 0 && has_at(d.file, p, b"xref") { continue }
         seen.push(x)
         let t = d.read_xref(x)
         if t.k != DICT { if seen.len() == 1 { return false }
@@ -1048,6 +1052,10 @@ test "an object that an update frees is gone, though the stream of the update is
     let d = Doc.open(std.bytes.of_str(file))
     let root = d.trail("Root")
     assert !d.repaired && d.get(root, "A").k == NULL
+    // a table is not a stream, and then this one is only what the update builds on
+    let other = Doc.open(std.bytes.of_str(file.replace("99999999", "$table")))
+    let top = other.trail("Root")
+    assert !other.repaired && other.get(top, "A").k == NULL
 }
 
 test "an object that a hybrid table hides from old readers is there" {

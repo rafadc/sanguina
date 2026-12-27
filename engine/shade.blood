@@ -416,7 +416,9 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
     let kind = d.get(sh, "ShadingType").int()
     let cs = d.get2(sh, "ColorSpace", "CS")
     // most name their colours without the resources, and then they are the same gradient wherever they are used
-    let space = d.space_in(cs, Obj {}, mut s)
+    let plain = true
+    for i in 0u32..3 { if d.default_space(i, res).k == ARR { plain = false } }
+    let space = if plain { d.space_in(cs, Obj {}, mut s) } else { NONE }
     let alone = space != NONE
     if !alone { space = d.space_in(cs, res, mut s) }
     if space == NONE { return .None }
