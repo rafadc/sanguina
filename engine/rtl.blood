@@ -1,0 +1,189 @@
+/// Arabic and Hebrew in what we write ourselves (fields and notes): letters that join, and the order they are seen in.
+/// ponytail: letters join through the forms that Unicode has for them, which fonts of the system have; what needs the
+/// tables of a font (marks set in their exact place, other scripts that join) is written letter by letter.
+namespace sg
+
+/// Letters of Arabic, where their forms begin and how many there are: alone, at the end, at the start and in the middle.
+const JOINS: [u32; 225] = [0x621, 0xfe80, 1, 0x622, 0xfe81, 2, 0x623, 0xfe83, 2, 0x624, 0xfe85, 2, 0x625, 0xfe87, 2, 0x626, 0xfe89, 4, 0x627, 0xfe8d, 2, 0x628, 0xfe8f, 4, 0x629, 0xfe93, 2, 0x62a, 0xfe95, 4, 0x62b, 0xfe99, 4, 0x62c, 0xfe9d, 4, 0x62d, 0xfea1, 4, 0x62e, 0xfea5, 4, 0x62f, 0xfea9, 2, 0x630, 0xfeab, 2, 0x631, 0xfead, 2, 0x632, 0xfeaf, 2, 0x633, 0xfeb1, 4, 0x634, 0xfeb5, 4, 0x635, 0xfeb9, 4, 0x636, 0xfebd, 4, 0x637, 0xfec1, 4, 0x638, 0xfec5, 4, 0x639, 0xfec9, 4, 0x63a, 0xfecd, 4, 0x641, 0xfed1, 4, 0x642, 0xfed5, 4, 0x643, 0xfed9, 4, 0x644, 0xfedd, 4, 0x645, 0xfee1, 4, 0x646, 0xfee5, 4, 0x647, 0xfee9, 4, 0x648, 0xfeed, 2, 0x649, 0xfeef, 2, 0x64a, 0xfef1, 4, 0x671, 0xfb50, 2, 0x679, 0xfb66, 4, 0x67a, 0xfb5e, 4, 0x67b, 0xfb52, 4, 0x67e, 0xfb56, 4, 0x67f, 0xfb62, 4, 0x680, 0xfb5a, 4, 0x683, 0xfb76, 4, 0x684, 0xfb72, 4, 0x686, 0xfb7a, 4, 0x687, 0xfb7e, 4, 0x688, 0xfb88, 2, 0x68c, 0xfb84, 2, 0x68d, 0xfb82, 2, 0x68e, 0xfb86, 2, 0x691, 0xfb8c, 2, 0x698, 0xfb8a, 2, 0x6a4, 0xfb6a, 4, 0x6a6, 0xfb6e, 4, 0x6a9, 0xfb8e, 4, 0x6ad, 0xfbd3, 4, 0x6af, 0xfb92, 4, 0x6b1, 0xfb9a, 4, 0x6b3, 0xfb96, 4, 0x6ba, 0xfb9e, 2, 0x6bb, 0xfba0, 4, 0x6be, 0xfbaa, 4, 0x6c0, 0xfba4, 2, 0x6c1, 0xfba6, 4, 0x6c5, 0xfbe0, 2, 0x6c6, 0xfbd9, 2, 0x6c7, 0xfbd7, 2, 0x6c8, 0xfbdb, 2, 0x6c9, 0xfbe2, 2, 0x6cb, 0xfbde, 2, 0x6cc, 0xfbfc, 4, 0x6d0, 0xfbe4, 4, 0x6d2, 0xfbae, 2, 0x6d3, 0xfbb0, 2]
+
+/// The first form of the letter and how many it has, or none.
+priv fn forms(u: u32) -> (u32, u32) {
+    if u >= 0x621 && u < 0x6d4 { for i in 0..JOINS.len() / 3 { if JOINS[i * 3] == u { return (JOINS[i * 3 + 1], JOINS[i * 3 + 2]) } } }
+    (0, 0)
+}
+
+/// Marks that go over or under another letter.
+fn is_mark(u: u32) -> bool {
+    u >= 0x300 && u < 0x370 || u >= 0x591 && u < 0x5c8 && u != 0x5be && u != 0x5c0 && u != 0x5c3 && u != 0x5c6 || u >= 0x610 && u < 0x61b || u >= 0x64b && u < 0x660 || u == 0x670 || u >= 0x6d6 && u < 0x6ee && u != 0x6dd && u != 0x6de && u != 0x6e5 && u != 0x6e6 && u != 0x6e9 || u == 0xfb1e
+}
+
+/// Whether a letter can be written as it is: those that join and have no forms cannot.
+fn stands_alone(u: u32) -> bool { !(u >= 0x620 && u < 0x6d4 && u != 0x640 && !is_mark(u) && !(u >= 0x660 && u < 0x66e) || u == 0x6d5 || u >= 0x700 && u < 0x780 || u >= 0x7c0 && u < 0x900) }
+
+/// The same text with each letter of Arabic in the form that its neighbours ask for, and without the characters that
+/// only say how to join or to order.
+fn joined(text: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    // whether the letter before reaches for the next one, and where it was left
+    let open = false
+    let last: u64 = 0
+    for i in 0..text.len() {
+        let u = text[i]
+        if u == 0x200d || u == 0x640 { open = true } else if u == 0x200c { open = false }
+        if u >= 0x200c && u < 0x2010 || u >= 0x202a && u < 0x202f || u >= 0x2066 && u < 0x206a { continue }
+        if is_mark(u) || u == 0x640 { out.push(u)
+            continue }
+        let (first, n) = forms(u)
+        if n == 0 {
+            open = false
+            out.push(u)
+            continue
+        }
+        // lam and alef are one sign
+        let alef: u32 = if u == 0x622 { 0xfef5 } else if u == 0x623 { 0xfef7 } else if u == 0x625 { 0xfef9 } else if u == 0x627 { 0xfefb } else { 0 }
+        if alef != 0 && open && (out[last] == 0xfedf || out[last] == 0xfee0) {
+            out[last] = alef + out[last] - 0xfedf
+            open = false
+            continue
+        }
+        // the letter that comes next, past its marks
+        let k = i + 1
+        while k < text.len() && k < i + 32 && is_mark(text[k]) { k += 1 }
+        let more = n == 4 && k < text.len() && (text[k] == 0x640 || text[k] == 0x200d || forms(text[k]).1 > 1)
+        last = out.len()
+        out.push(first + (if more { 2 } else { 0 }) + if open && n > 1 { 1 } else { 0 })
+        open = more
+    }
+    out
+}
+
+/// What a character is for the order: a letter to the right, one to the left (Hebrew, Arabic), a number, one of Arabic, what
+/// goes with the numbers, a mark, or nothing of that.
+const TO_RIGHT: u8 = 0
+const TO_LEFT: u8 = 1
+const ARABIC: u8 = 2
+const NUMBER: u8 = 3
+const NUMBER_AR: u8 = 4
+const JOINT: u8 = 5
+const SIGN: u8 = 6
+const MARK: u8 = 7
+const NEUTRAL: u8 = 8
+
+priv fn order_of(u: u32) -> u8 {
+    if u >= 48 && u < 58 { return NUMBER }
+    if u == 44 || u == 46 || u == 47 || u == 58 || u == 43 || u == 45 { return JOINT }
+    if u == 35 || u == 36 || u == 37 || u >= 0xa2 && u < 0xa6 || u == 0xb0 || u >= 0x20a0 && u < 0x20d0 { return SIGN }
+    if is_mark(u) { return MARK }
+    if u >= 0x660 && u < 0x66d { return NUMBER_AR }
+    if u >= 0x6f0 && u < 0x6fa { return NUMBER }
+    if u >= 0x600 && u < 0x7c0 || u >= 0x860 && u < 0x900 || u >= 0xfb50 && u < 0xfe00 || u >= 0xfe70 && u < 0xff00 { return ARABIC }
+    if u >= 0x590 && u < 0x900 || u >= 0xfb1d && u < 0xfb50 { return TO_LEFT }
+    if u < 65 || u > 90 && u < 97 || u > 122 && u < 0xaa || u == 0xab || u == 0xbb || u == 0xd7 || u == 0xf7 || u >= 0x2000 && u < 0x2070 || u >= 0x2190 && u < 0x2c00 { NEUTRAL } else { TO_RIGHT }
+}
+
+/// The level of each character by the rules of Unicode (UAX 9), without the characters that force an order: odd ones go
+/// from right to left. Lines end in 10. Empty if everything goes to the right.
+fn levels(text: Vec<u32>) -> Vec<u8> {
+    let any = false
+    for u in text { if order_of(u) == TO_LEFT || order_of(u) == ARABIC || order_of(u) == NUMBER_AR { any = true } }
+    let out: Vec<u8> = []
+    if !any { return out }
+    let from: u64 = 0
+    while from < text.len() {
+        let to = from
+        while to < text.len() && text[to] != 10 { to += 1 }
+        let c: Vec<u8> = []
+        let base: u8 = 9
+        for i in from..to {
+            let k = order_of(text[i])
+            if base == 9 && k <= ARABIC { base = if k == TO_RIGHT { 0 } else { 1 } }
+            c.push(k)
+        }
+        if base == 9 { base = 0 }
+        // numbers after Arabic, and what goes with them
+        let strong = if base == 1 { TO_LEFT } else { TO_RIGHT }
+        for i in 0..c.len() {
+            if c[i] == MARK { c[i] = if i > 0 { c[i - 1] } else { strong } } else if c[i] <= ARABIC { strong = c[i] } else if c[i] == NUMBER && strong == ARABIC { c[i] = NUMBER_AR }
+        }
+        for i in 0..c.len() { if c[i] == JOINT { c[i] = if i > 0 && i + 1 < c.len() && c[i - 1] == c[i + 1] && (c[i - 1] == NUMBER || c[i - 1] == NUMBER_AR && text[from + i] != 43 && text[from + i] != 45) { c[i - 1] } else { NEUTRAL } } }
+        for i in 1..c.len() { if c[i] == SIGN && c[i - 1] == NUMBER { c[i] = NUMBER } }
+        for j in 1..c.len() {
+            let i = c.len() - 1 - j
+            if c[i] == SIGN && c[i + 1] == NUMBER { c[i] = NUMBER }
+        }
+        // numbers after letters that go to the right are like them
+        let near = base
+        for i in 0..c.len() { if c[i] <= ARABIC { near = c[i] } else if c[i] == NUMBER && near == TO_RIGHT { c[i] = TO_RIGHT } }
+        // the rest take the side of what is around them, if both are the same
+        let side = base
+        let i: u64 = 0
+        while i < c.len() {
+            if c[i] < SIGN {
+                side = if c[i] == TO_RIGHT { 0 } else { 1 }
+                i += 1
+                continue
+            }
+            let e = i
+            while e < c.len() && c[e] >= SIGN { e += 1 }
+            let next = if e == c.len() { base } else if c[e] == TO_RIGHT { 0 } else { 1 }
+            for k in i..e { c[k] = if side == next { side } else { base } }
+            i = e
+        }
+        for k in c { out.push(if k == NUMBER || k == NUMBER_AR { 2 } else if k == TO_RIGHT { base * 2 } else { 1 }) }
+        if to < text.len() { out.push(base) }
+        from = to + 1
+    }
+    out
+}
+
+/// The places of a line from left to right.
+fn seen_order(at: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..at.len() { out.push(i) }
+    for k in [2u8, 1] {
+        let i: u64 = 0
+        while i < at.len() {
+            let e = i
+            while e < at.len() && at[e] >= k { e += 1 }
+            for j in 0..(e - i) / 2 {
+                let x = out[i + j]
+                out[i + j] = out[e - 1 - j]
+                out[e - 1 - j] = x
+            }
+            i = e + 1
+        }
+    }
+    out
+}
+
+/// What closes from left to right opens from right to left.
+fn mirrored(u: u32) -> u32 {
+    let pairs: [u32; 10] = [40, 41, 60, 62, 91, 93, 123, 125, 0xab, 0xbb]
+    for i in 0..10 { if pairs[i] == u { return pairs[if i & 1 == 0 { i + 1 } else { i - 1 }] } }
+    u
+}
+
+test "letters of Arabic take the form that their neighbours ask for" {
+    // beh, alef, beh with a mark, beh: joined to the alef, and the two last ones to each other
+    assert joined([0x628u32, 0x627, 0x628, 0x64e, 0x628]) == [0xfe91u32, 0xfe8e, 0xfe91, 0x64e, 0xfe90]
+    // lam and alef are one, also after another letter; what forbids to join; and what is not Arabic
+    assert joined([0x644u32, 0x627, 0x628, 0x644, 0x627]) == [0xfefbu32, 0xfe91, 0xfefc]
+    assert joined([0x628u32, 0x200c, 0x628, 0x41, 0x5d0]) == [0xfe8fu32, 0xfe8f, 0x41, 0x5d0]
+    assert !stands_alone(0x628) && stands_alone(0x640) && stands_alone(0x5d0) && stands_alone(0x661) && !stands_alone(0x710)
+}
+
+test "a line is seen in the order of Unicode" {
+    // capitals stand for Hebrew here
+    for t in [("ab CD ef", "ab DC ef"), ("AB cd EF", "FE cd BA"), ("AB 12/34", "12/34 BA"), ("ab CD 12 EF", "ab FE 12 DC"), ("A (B) c", "c (B) A"), ("AB $5", "$5 BA"), ("ab 12 C", "ab 12 C"), ("AB.", ".BA")] {
+        let text: Vec<u32> = []
+        for b in std.bytes.of_str(t.0) { text.push(if b >= 65 && b <= 90 { 0x5d0 + b.to_u32() - 65 } else { b.to_u32() }) }
+        let at = levels(text)
+        let line = ""
+        for i in seen_order(at) {
+            let u = if at[i] & 1 == 1 { mirrored(text[i]) } else { text[i] }
+            line.push(str.from_utf8([(if u >= 0x5d0 { u - 0x5d0 + 65 } else { u }).to_u8()]) ?? "")
+        }
+        assert line == t.1
+    }
+    assert levels([65u32, 66]).len() == 0
+}
