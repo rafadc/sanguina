@@ -1,10 +1,10 @@
-/// Brotli (RFC 7932). A damaged stream gives what it had before the damage.
+/// Brotli (RFC 7932), also with the large windows that compressors offer on top of it. A damaged stream gives what it had before the damage.
 namespace sg
 
 /// The input as bits. Past its end there are only zeros, and `spent` says so.
 struct BrBits { src: [u8], at: u64 = 0, bits: u64 = 0, n: u64 = 0, pad: u64 = 0 }
 
-/// The next `k` bits, 24 at most.
+/// The next `k` bits, 30 at most.
 @inline
 fn BrBits.peek(mut z: BrBits, k: u64) -> u64 {
     while z.n < k {
@@ -294,12 +294,19 @@ pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8
     let z = BrBits { src }
     let out: Vec<u8> = []
     let wide: u64 = 16
+    let large = false
     if z.take(1) == 1 {
         wide = z.take(3) + 17
         if wide == 17 {
             wide = z.take(3) + 8
-            if wide == 9 { bad = true
-                return out }
+            if wide == 9 {
+                // a large one: what it may need is what comes out, that has its limit
+                large = true
+                let odd = z.take(1) == 1
+                wide = z.take(6)
+                if odd || wide < 10 || wide > 30 { bad = true
+                    return out }
+            }
             if wide == 8 { wide = 17 }
         }
     }
@@ -346,7 +353,7 @@ pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8
             data = inflate_all(std.enc.base64_decode_vec(BROTLI_DATA, .Standard) ?? [], 200000)
             if data.len() < BR_LUTS + 768 { return out }
         }
-        if !z.compressed(data, std.num.min<u64>(limit, out.len() + size), window, mut last, mut out) { hurt = true
+        if !z.compressed(data, std.num.min<u64>(limit, out.len() + size), window, large, mut last, mut out) { hurt = true
             break }
     }
     if (hurt || !end) && out.len() < limit { bad = true }
@@ -355,7 +362,7 @@ pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8
 }
 
 /// One stretch of compressed data, until there are `upto` bytes. False if it is damaged.
-fn BrBits.compressed(mut z: BrBits, data: Vec<u8>, upto: u64, window: u64, mut last: [u64; 4], mut out: Vec<u8>) -> bool {
+fn BrBits.compressed(mut z: BrBits, data: Vec<u8>, upto: u64, window: u64, large: bool, mut last: [u64; 4], mut out: Vec<u8>) -> bool {
     let lits = BrBlocks {}
     let cmds = BrBlocks {}
     let dists = BrBlocks {}
@@ -375,7 +382,7 @@ fn BrBits.compressed(mut z: BrBits, data: Vec<u8>, upto: u64, window: u64, mut l
     if nd == 0 { return false }
     for _i in 0..nl { lit_codes.push(z.code(256) ?? return false) }
     for _i in 0..cmds.n { cmd_codes.push(z.code(704) ?? return false) }
-    for _i in 0..nd { dist_codes.push(z.code(16 + direct + (48u64 << post)) ?? return false) }
+    for _i in 0..nd { dist_codes.push(z.code(16 + direct + ((if large { 124u64 } else { 48 }) << post)) ?? return false) }
     while out.len() < upto {
         cmds.step(mut z)
         let c = cmd_codes[cmds.now].read(mut z)
@@ -410,6 +417,7 @@ fn BrBits.compressed(mut z: BrBits, data: Vec<u8>, upto: u64, window: u64, mut l
         } else if code < 16 + direct { back = code - 15 } else {
             let h = code - direct - 16
             let bits = 1 + (h >> (post + 1))
+            if bits > 30 { return false }
             back = ((((2 + ((h >> post) & 1)) << bits) - 4 + z.take(bits)) << post) + (h & ((1u64 << post) - 1)) + direct + 1
         }
         if z.spent() { return false }
@@ -449,4 +457,15 @@ test "what the reference compressor writes comes back, and a damaged stream give
         bad = false
         assert brotli(src, 100, mut data, mut bad).view_of().eq(whole[0..100]) && !bad
     }
+}
+
+test "a stream with a large window" {
+    let src = ascii_hex("115a7c1fe17724c6b114de788f508b95a1c9699034b637c9c246d784acb2cf615a053d30c33998f53a35f813ccf60320")
+    let data: Vec<u8> = []
+    let bad = false
+    let whole = brotli(src, 100000, mut data, mut bad)
+    let sum: [u8; 16] = std.crypto.md5(whole)
+    assert !bad && whole.len() == 18400 && ascii_hex("79575ea763a45c8b258f31df36e80d69").view_of().eq(sum)
+    // the limit is the one of what comes out, however large the window is
+    assert brotli(src, 100, mut data, mut bad).len() == 100
 }

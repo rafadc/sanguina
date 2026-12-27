@@ -66,6 +66,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - `CalRGB` without a matrix is no longer taken for the colours of the screen.
 - An inline image with both the short key and the long one for something follows the short one.
 - Pages and fonts that a file writes as streams are read.
+- Brotli with large windows.
 
 ## 0.1.6 (2026-12-27)
 
