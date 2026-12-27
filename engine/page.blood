@@ -51,6 +51,9 @@ pub fn Doc.page_size(mut d: Doc, n: u64) -> (f64, f64) {
 pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return .None
     d.inflated = 0
+    d.until = deadline
+    d.samples = 0
+    d.short = false
     let (b, turn, unit) = d.page_box(p)
     let bw = b.x1 - b.x0
     let bh = b.y1 - b.y0
@@ -89,7 +92,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     }
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
-    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
+    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short })
 }
 
 /// Fonts kept from other pages before starting afresh.
@@ -138,7 +141,7 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     let flags = d.get(a, "F").int()
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
     let oc = d.get(a, "OC")
-    if oc.k == DICT && d.hidden(oc, 0) { return }
+    if oc.k == DICT && d.hidden(oc) { return }
     let ap = d.get(a, "AP")
     let n = d.get(ap, "N")
     if n.k == DICT {
@@ -167,6 +170,62 @@ fn page_of(res: str, content: str, objects: str) -> Vec<u8> {
     file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<$res>>/Contents 4 0 R>>endobj\n")
     file.push_bytes("4 0 obj<</Length ${content.len}>>stream\n$content\nendstream endobj\n${objects}trailer<</Root 1 0 R>>\n")
     file
+}
+
+/// Draws a page that asks for too much, in a second: it has to give up in time, and to say so.
+fn gives_up(file: [u8]) -> bool needs { std.tasks.Tasks } {
+    let d = Doc.open(file)
+    let t = std.perf.now_ns()
+    let said = false
+    if d.draw(0, 100, t + 1000000000) is .Some(p) { said = p.partial }
+    said && std.perf.now_ns() - t < 5000000000
+}
+
+/// The first page, and whether it is partial.
+fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
+    let d = Doc.open(file)
+    let out: Vec<u32> = []
+    let partial = false
+    if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
+        for strip in p.px { for c in strip { out.push(c) } }
+        partial = p.partial
+    }
+    (out, partial)
+}
+
+test "a layer that depends on itself is drawn, and the page says so" {
+    let all = ""
+    let deep = "6 0 R"
+    for _i in 0..100 { all.push("5 0 R ") }
+    for _i in 0..12 { deep = "[/And $deep]" }
+    let more = "6 0 obj<</Type/OCG>>endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>>>endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // the last one does not: its layer is hidden, under more operators than layers may have one inside another
+        for t in [("/VE[/Not 5 0 R]", true), ("/VE[/And $all]", true), ("/OCGs[$all]", true), ("/VE$deep", false)] {
+            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCMD${t.0}>>endobj\n$more")
+            let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
+            let (px, partial) = told(std.bytes.of_str(text))
+            assert partial == t.1 && (t.1 || px[5050] == 0xffffffff)
+        }
+    }
+}
+
+test "a function that many share is kept once, and many large ones have a limit" {
+    let names = ""
+    let uses = ""
+    let each = ""
+    let more = ""
+    for i in 0..400 {
+        names.push("/C$i[/Separation/A/DeviceRGB 5 0 R]")
+        each.push("/C$i[/Separation/A/DeviceRGB ${i + 5} 0 R]")
+        uses.push("/C$i cs 1 sc 0 0 100 100 re f ")
+        more.push("${i + 5} 0 obj<</FunctionType 0/Domain[0 1]/Range[0 1 0 1 0 1]/Size[1000000]/BitsPerSample 8/Decode[1 0 1 1 1 1]/Length 0>>stream\n\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        let (px, partial) = told(page_of("/ColorSpace<<$names>>", uses, more))
+        assert px[5050] == 0xffffffff && !partial
+        assert gives_up(page_of("/ColorSpace<<$each>>", uses, more))
+    }
 }
 
 /// Draws that page at one pixel per point.

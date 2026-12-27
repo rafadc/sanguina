@@ -683,7 +683,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             let o = a[n - 1]
             if o.k == NAME {
                 let list = d.get(res, "Properties")
-                hid = d.hidden(d.find(list, t.bytes(o)), 0)
+                hid = d.hidden(d.find(list, t.bytes(o)))
             }
         }
         if g.marks.len() < 10000000 { g.marks.push(hid) }
@@ -1017,7 +1017,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
 fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks } {
     if x.k != STREAM { return }
     let oc = d.get(x, "OC")
-    if oc.k == DICT && d.hidden(oc, 0) { return }
+    if oc.k == DICT && d.hidden(oc) { return }
     if d.has(x, "Subtype", "Image") { g.image(mut d, x, res, .None) } else if d.has(x, "Subtype", "Form") || d.get(x, "BBox").k == ARR { g.form(mut d, x, res, false) }
 }
 
@@ -1271,13 +1271,23 @@ pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj {
 // ---------------------------------------------------------------- optional content
 
 /// Whether a layer, or a membership dictionary, is off.
-pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
-    if o.k != DICT || depth > 8 { return false }
+pub fn Doc.hidden(mut d: Doc, o: Obj) -> bool {
+    let left: u32 = 10000
+    d.veiled(o, 0, mut left)
+}
+
+/// `left` is how many more layers and operands may be looked at: some contain themselves.
+fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
+    if o.k != DICT { return false }
+    if depth > 8 || left == 0 || !d.spare_time() {
+        d.short = true
+        return false
+    }
+    left -= 1
     if d.has(o, "Type", "OCMD") {
         let ve = d.get(o, "VE")
         if ve.k == ARR {
-            let left: u32 = 10000
-            return !d.visible(ve, 0, mut left)
+            return !d.visible(ve, depth, 0, mut left)
         }
         let list = d.get(o, "OCGs")
         let n: u64 = 1
@@ -1287,7 +1297,7 @@ pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
         for i in 0..std.num.min<u64>(n, 10000) {
             let q = if list.k == ARR { d.at(list, i) } else { list }
             if q.k != DICT { continue }
-            if d.hidden(q, depth + 1) { off += 1 } else { on += 1 }
+            if d.veiled(q, depth + 1, mut left) { off += 1 } else { on += 1 }
         }
         if on + off == 0 { return false }
         if d.has(o, "P", "AllOn") { return off > 0 }
@@ -1315,20 +1325,24 @@ fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
     false
 }
 
-/// `left` is how many more operands may be looked at.
-fn Doc.visible(mut d: Doc, e: Obj, depth: u32, mut left: u32) -> bool {
-    if e.k == DICT { return !d.hidden(e, 1) }
-    if e.k != ARR || e.a == 0 || depth > 16 || left == 0 { return true }
+/// `nest` is how many operators are around this one, inside the same layer.
+fn Doc.visible(mut d: Doc, e: Obj, depth: u32, nest: u32, mut left: u32) -> bool {
+    if e.k == DICT { return !d.veiled(e, depth + 1, mut left) }
+    if e.k != ARR || e.a == 0 { return true }
+    if nest > 32 || left == 0 {
+        d.short = true
+        return true
+    }
     left -= 1
     let op = d.at(e, 0)
     if d.is(op, "Not") {
         let x = d.at(e, 1)
-        return !d.visible(x, depth + 1, mut left)
+        return !d.visible(x, depth, nest + 1, mut left)
     }
     let all = d.is(op, "And")
     for i in 1..std.num.min<u64>(e.a.to_u64(), 1000) {
         let x = d.at(e, i)
-        if d.visible(x, depth + 1, mut left) != all { return !all }
+        if d.visible(x, depth, nest + 1, mut left) != all { return !all }
     }
     all
 }

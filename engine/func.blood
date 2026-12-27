@@ -3,6 +3,8 @@ namespace sg
 
 pub struct Func {
     pub kind: u8 = 255
+    /// Which object it came from.
+    from: u64 = 0
     pub nin: u64 = 1
     pub nout: u64 = 1
     domain: Vec<f64> = []
@@ -81,12 +83,24 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
     out
 }
 
+/// Samples of all the functions of a page.
+const MAX_SAMPLES: u64 = 64000000
+
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
 pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
-    if (o.k != DICT && o.k != STREAM) || depth > 8 || fns.len() > 20000 { return .None }
+    if (o.k != DICT && o.k != STREAM) || depth > 8 { return .None }
+    // an empty dictionary has no place of its own
+    if o.k == DICT && o.a == 0 { return .None }
+    // many may share one, and it can be large
+    let key = o.b * 2 + if o.k == STREAM { 2 } else { 1 }
+    for i in 0..fns.len() { if fns[i].from == key { return .Some(i.to_u32()) } }
+    if fns.len() > 20000 || !d.spare_time() {
+        d.short = true
+        return .None
+    }
     let t = d.get(o, "FunctionType")
     if !t.is_num() { return .None }
-    let f = Func { kind: t.int().to_u8() }
+    let f = Func { kind: t.int().to_u8(), from: key }
     let dom = d.get(o, "Domain")
     f.domain = d.nums(dom)
     let ran = d.get(o, "Range")
@@ -106,10 +120,16 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
             if s < 1 || s > 1000000 { return .None }
             f.size.push(s.to_u64())
             total *= s.to_u64()
-            if total > 64000000 { return .None }
+            if total > MAX_SAMPLES { return .None }
         }
+        if d.samples + total > MAX_SAMPLES {
+            d.short = true
+            return .None
+        }
+        d.samples += total
         let enc = d.get(o, "Encode")
         f.encode = d.nums(enc)
+        f.encode.truncate(f.nin * 2)
         if f.encode.len() < f.nin * 2 {
             f.encode.clear()
             for i in 0..f.nin {
@@ -119,6 +139,7 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         }
         let dec = d.get(o, "Decode")
         f.decode = d.nums(dec)
+        f.decode.truncate(f.nout * 2)
         if f.decode.len() < f.nout * 2 { f.decode = f.range.clone() }
         let data = d.decode(o).data
         let r = Bits { s: data.view_of() }
@@ -132,8 +153,10 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
     } else if f.kind == 2 {
         let c0 = d.get(o, "C0")
         f.c0 = d.nums(c0)
+        f.c0.truncate(65)
         let c1 = d.get(o, "C1")
         f.c1 = d.nums(c1)
+        f.c1.truncate(65)
         if f.c0.len() == 0 { f.c0.push(0.0) }
         if f.c1.len() == 0 { f.c1.push(1.0) }
         f.n = d.get(o, "N").num()
@@ -153,8 +176,10 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         }
         let b = d.get(o, "Bounds")
         f.bounds = d.nums(b)
+        f.bounds.truncate(f.subs.len())
         let e = d.get(o, "Encode")
         f.encode = d.nums(e)
+        f.encode.truncate(f.subs.len() * 2)
         while f.encode.len() < f.subs.len() * 2 { f.encode.push((f.encode.len() & 1).to_f64()) }
         if f.bounds.len() + 1 < f.subs.len() { return .None }
     } else if f.kind == 4 {
