@@ -28,7 +28,8 @@ Needs clang 16 or newer.
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
 - `text` reads a page: `Gen` runs with `reads` on, does nothing but the text, and the letters are put in reading order.
 - `nav` has the links of a page and the places they go to, and the outline and the labels of the pages.
-- In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history.
+- In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history,
+  `panel` the outline.
 - `prof` times the parts for `--profile`. A new slow part goes between `enter` and `leave`; look first at where time goes.
 - `font_data.blood` is generated data (stand-in fonts, glyph names), and so is `cmap_data.blood` (encodings of Asian
   fonts, by `tools/cmaps.py`). Don't edit them by hand.

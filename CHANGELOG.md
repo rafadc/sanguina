@@ -18,6 +18,8 @@ The reader is becoming one for every day.
 - The reader follows the links of a document, and Alt+Left and Alt+Right (Cmd+[ and Cmd+]) go back and forward. A link to the
   web shows its address and only opens it, in the browser, if you say so; only `http`, `https` and `mailto`. Links to programs,
   scripts and other files do nothing.
+- The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
+  calls them (iv, A-3), and the page box takes those names too.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
   `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.

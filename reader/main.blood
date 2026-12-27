@@ -47,6 +47,10 @@ pub enum Msg {
     /// Open the address that is shown, or copy it.
     Browse
     CopyAddress
+    /// Show the outline or hide it, open or close one of its lines, and go to it.
+    Contents
+    Fold { i: u64 }
+    Chapter { i: u64 }
     Quit
 }
 
@@ -82,6 +86,8 @@ enum Job {
 /// What it gives back.
 enum Got {
     Leaf(Leaf)
+    /// The outline of the document and the names of its pages: once, when nothing else is wanted.
+    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label> }
     Text { n: u64, text: sg.PageText, links: Vec<sg.Link> }
     /// The places of a page where the words are, or none, with the boxes that cover each one.
     Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>> }
@@ -127,8 +133,18 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
     d.installed = fonts
     let ask = Ask {}
     let hunt = Hunt { count: d.page_count() }
+    // the outline goes after the first pages
+    let planned = false
+    let ready = false
     loop {
-        if ask.draw.len() == 0 && ask.read.len() == 0 && (ask.find.len == 0 || hunt.done >= hunt.count) { ask = asks.recv() ?? break }
+        if ask.draw.len() == 0 && ask.read.len() == 0 && !planned && ready {
+            planned = true
+            let _ = done.try_send(.Plan { chapters: d.chapters(), labels: d.labels() })
+        }
+        if ask.draw.len() == 0 && ask.read.len() == 0 && (ask.find.len == 0 || hunt.done >= hunt.count) {
+            ask = asks.recv() ?? break
+            ready = true
+        }
         while asks.try_recv().ok() is .Some(x) { ask = x }
         if ask.find != hunt.what {
             hunt.what = ask.find.clone()
@@ -312,6 +328,7 @@ pub struct App {
     web: str = ""
     browse: bool = false
     copy_web: bool = false
+    plan: Plan = Plan {}
     /// The shape that the mouse has to have.
     cursor: ui.PointerCursor = ui.PointerCursor.Default
     /// A place of a page, in its points, that the window has to show.
@@ -357,11 +374,16 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Last => { a.jump(a.count, 0.0) }
         .Back => { a.travel(true) }
         .Forward => { a.travel(false) }
+        .Contents => { a.plan.shown = !a.plan.shown }
+        .Fold { i } => {
+            if i < a.plan.chapters.len() { a.plan.chapters[i].open = !a.plan.chapters[i].open }
+            a.plan.fold()
+        }
+        .Chapter { i } => { if i < a.plan.chapters.len() { a.follow(a.plan.chapters[i].to.clone()) } }
         .Browse => { a.browse = true }
         .CopyAddress => { a.copy_web = true }
         .Page { text } => {
-            let n = std.num.parse_u64(text) ?? 0
-            if n > 0 { a.go(n - 1) }
+            if a.plan.page(text, a.count) is .Some(n) { a.go(n) }
             a.page_text = text.clone()
         }
         .Path { text } => { a.path = text.clone() }
@@ -540,6 +562,11 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.drawn += 1
                 a.stale = true
             }
+            .Plan { chapters, labels } => {
+                a.plan = Plan { chapters, labels, shown: a.plan.shown }
+                a.plan.fold()
+                a.stale = true
+            }
             .Text { n, text, links } => {
                 a.hold(n, text, links)
                 a.changed = true
@@ -634,7 +661,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
         if a.texts.get_view(s.n) is .Some(t) { for b in t.boxes(from, to) { tint(mut out, vw, vh, s.out(b), PICKED) } }
     }
     a.trim(since)
-    a.page_text = "${a.page + 1}"
+    a.page_text = sg.label_of(a.plan.labels, a.page)
     if a.count > 0 { a.note = if partial { "Not wholly drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
     let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
@@ -755,6 +782,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.F { n: 3 }, none, .Next)
         v.key(.F { n: 3 }, ui.Mods { shift: true }, .Before)
         v.key(.Escape, none, .Escape)
+        v.key(.F { n: 9 }, none, .Contents)
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
         v.key(.Char { ch: 91 }, cmd, .Back)
@@ -765,6 +793,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
             v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
             v.button("open", "Open", .Open)
+            if a.plan.chapters.len() > 0 { v.button("plan", "Contents", .Contents) }
             if a.back.len() > 0 { v.button("back", "Back", .Back) }
             if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
             v.button("less", "-", .Zoom { by: 0.8 })
@@ -772,7 +801,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             v.button("more", "+", .Zoom { by: 1.25 })
             v.button("fit", "Fit width", .Fit)
             v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
-            v.text("count", "of ${a.count}", ui.StyleId.none())
+            v.text("count", a.counted(), ui.StyleId.none())
         }
         if a.web.len > 0 {
             v.row("web", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
@@ -794,19 +823,22 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         if a.note.len > 0 { v.text("note", a.note, ui.StyleId.none()) }
-        v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
-            if !a.image.is_none() {
-                v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { v =>
+            if a.plan.shown && a.plan.chapters.len() > 0 { panel(a, mut v) }
+            v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
+                if !a.image.is_none() {
+                    v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+                }
             }
+            v.on_input(|move e| match e.kind {
+                .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
+                .Down { clicks, .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64(), clicks, shift: e.mods.shift })
+                .Move => if a.grab is .Some(_) || a.picked.going { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Send(.Hover { x: e.x.to_f64(), y: e.y.to_f64() }) }
+                .Up { .. } => .Send(.Release)
+                .Cancel => .Send(.Release)
+                _ => .Pass
+            })
         }
-        v.on_input(|move e| match e.kind {
-            .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
-            .Down { clicks, .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64(), clicks, shift: e.mods.shift })
-            .Move => if a.grab is .Some(_) || a.picked.going { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Send(.Hover { x: e.x.to_f64(), y: e.y.to_f64() }) }
-            .Up { .. } => .Send(.Release)
-            .Cancel => .Send(.Release)
-            _ => .Pass
-        })
     }
 }
 
@@ -818,7 +850,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
-    let view = ui.key("root").child("view")
+    let view = ui.key("root").child("body").child("view")
     a.open = false
     a.stale = true
     loop {
@@ -921,6 +953,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         a.picked = Picked {}
         a.texts = Map.new()
         a.links = Map.new()
+        a.plan = Plan { shown: a.plan.shown }
         a.back.clear()
         a.forth.clear()
         a.place = .None
