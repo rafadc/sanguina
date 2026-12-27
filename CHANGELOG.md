@@ -13,6 +13,8 @@ The reader is becoming one for every day.
   reader: drawing is the same and takes the same.
 - The reader finds words: Ctrl+F (Cmd+F on macOS), Enter or F3 for the next one and with Shift for the one before. Case,
   accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
+- Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a
+  click make the selection longer, and Ctrl+A takes the page. Out of the text, the mouse still moves the pages.
 
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.

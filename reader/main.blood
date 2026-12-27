@@ -34,9 +34,14 @@ pub enum Msg {
     Next
     Before
     Escape
-    Press { x: f64, y: f64 }
+    /// The mouse goes over the pages.
+    Hover { x: f64, y: f64 }
+    Press { x: f64, y: f64, clicks: u32, shift: bool }
     Drag { x: f64, y: f64 }
     Release
+    /// Copy what is selected, and select the whole page.
+    Copy
+    All
     Quit
 }
 
@@ -55,6 +60,8 @@ struct Leaf {
 struct Ask {
     /// Pages to draw, each one with its longer side.
     draw: Vec<(u64, u64)> = []
+    /// Pages to read.
+    read: Vec<u64> = []
     /// What to look for, and the page to start from.
     find: str = ""
     from: u64 = 0
@@ -63,12 +70,14 @@ struct Ask {
 /// What the other thread is doing.
 enum Job {
     Draw { n: u64, side: u64 }
+    Read { n: u64 }
     Seek { what: str }
 }
 
 /// What it gives back.
 enum Got {
     Leaf(Leaf)
+    Text { n: u64, text: sg.PageText }
     /// The places of a page where the words are, or none, with the boxes that cover each one.
     Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>> }
 }
@@ -78,15 +87,21 @@ fn has(all: [(u64, u64)], n: u64, side: u64) -> bool {
     false
 }
 
-/// Whether a job is still worth it. Drawing goes before anything else.
+fn listed(all: [u64], n: u64) -> bool {
+    for e in all { if e == n { return true } }
+    false
+}
+
+/// Whether a job is still worth it. Drawing goes before reading, and both before searching.
 fn Ask.wants(a: Ask, j: Job) -> bool {
     match j {
         .Draw { n, side } => has(a.draw, n, side)
-        .Seek { what } => a.draw.len() == 0 && a.find == what
+        .Read { n } => a.draw.len() == 0 && listed(a.read, n)
+        .Seek { what } => a.draw.len() == 0 && a.read.len() == 0 && a.find == what
     }
 }
 
-/// Letters of the pages looked in that are kept, to look for something else in them.
+/// Letters of the pages read that are kept, to look for something else in them.
 const KEEP_TEXT: u64 = 8000000
 
 /// A search that goes from page to page.
@@ -108,7 +123,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
     let ask = Ask {}
     let hunt = Hunt { count: d.page_count() }
     loop {
-        if ask.draw.len() == 0 && (ask.find.len == 0 || hunt.done >= hunt.count) { ask = asks.recv() ?? break }
+        if ask.draw.len() == 0 && ask.read.len() == 0 && (ask.find.len == 0 || hunt.done >= hunt.count) { ask = asks.recv() ?? break }
         while asks.try_recv().ok() is .Some(x) { ask = x }
         if ask.find != hunt.what {
             hunt.what = ask.find.clone()
@@ -127,6 +142,16 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
             for e in ask.draw { if e.0 != n || e.1 != side { left.push(e) } }
             ask.draw = left
             let _ = done.try_send(.Leaf(leaf))
+        } else if ask.read.len() > 0 {
+            let n = ask.read[0]
+            let whole = hunt.read(mut d, asks, last, n, .Read { n })
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            if whole {
+                if hunt.texts.get_cloned(n) is .Some(text) { let _ = done.try_send(.Text { n, text }) }
+                let left: Vec<u64> = []
+                for e in ask.read { if e != n { left.push(e) } }
+                ask.read = left
+            }
         } else if ask.find.len > 0 && hunt.done < hunt.count {
             let n = (hunt.from + hunt.done) % hunt.count
             let whole = hunt.look(mut d, asks, last, n, done)
@@ -137,18 +162,23 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
     d.prof
 }
 
+/// Reads a page, unless it is known already. False if something else has to be done before.
+fn Hunt.read(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, job: Job) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
+    if h.texts.contains(n) { return true }
+    let t = listening(asks, last, job) { => d.read_page(n, std.perf.now_ns() + READ_NS) }
+    if !(t.1) { return false }
+    if h.kept > KEEP_TEXT {
+        h.texts = Map.new()
+        h.kept = 0
+    }
+    h.kept += t.0.letters.len()
+    h.texts.insert(n, t.0)
+    true
+}
+
 /// Looks in a page and tells what it finds. False if something else has to be done before.
 fn Hunt.look(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, done: std.sync.Channel<Got>) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
-    if !h.texts.contains(n) {
-        let t = listening(asks, last, .Seek { what: h.what.clone() }) { => d.read_page(n, std.perf.now_ns() + READ_NS) }
-        if !(t.1) { return false }
-        if h.kept > KEEP_TEXT {
-            h.texts = Map.new()
-            h.kept = 0
-        }
-        h.kept += t.0.letters.len()
-        h.texts.insert(n, t.0)
-    }
+    if !h.read(mut d, asks, last, n, .Seek { what: h.what.clone() }) { return false }
     let spots: Vec<Vec<[f32; 4]>> = []
     if h.texts.get_view(n) is .Some(t) {
         let all: Vec<u32> = [l.u for l in t.letters]
@@ -263,6 +293,11 @@ pub struct App {
     /// The bar has something new to say, even if the pages have not.
     changed: bool = false
     finds: Finds = Finds {}
+    /// Text of the pages of the window and of the selected ones.
+    texts: Map<u64, sg.PageText> = Map.new()
+    picked: Picked = Picked {}
+    /// The shape that the mouse has to have.
+    cursor: ui.PointerCursor = ui.PointerCursor.Default
     /// A place of a page, in its points, that the window has to show.
     target: Option<(u64, [f32; 4])> = .None
     /// The pages in the window, and where.
@@ -286,6 +321,11 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.since = std.perf.now_ns()
     }
     match msg {
+        .Hover { x, y } => {
+            // the picture is the same
+            a.cursor = if a.piece(x * a.scale, y * a.scale, 1, REACH) is .Some(_) { .Text } else { .Default }
+            return cmds
+        }
         .Scroll { dx, dy } => {
             a.x += dx * a.scale
             a.off += dy * a.scale
@@ -317,15 +357,24 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.finds = Finds {}
             cmds.focus(ui.Id.none())
         }
-        .Press { x, y } => { a.grab = .Some((x, y)) }
+        .Press { x, y, clicks, shift } => {
+            cmds.focus(ui.Id.none())
+            // on the text it selects, and out of it takes hold of the pages
+            if !a.pick(x * a.scale, y * a.scale, clicks, shift) { a.grab = .Some((x, y)) }
+        }
         .Drag { x, y } => {
             if a.grab is .Some(g) {
                 a.x += (g.0 - x) * a.scale
                 a.off += (g.1 - y) * a.scale
                 a.grab = .Some((x, y))
-            }
+            } else { a.stretch(x * a.scale, y * a.scale) }
         }
-        .Release => { a.grab = .None }
+        .Release => {
+            a.grab = .None
+            a.picked.going = false
+        }
+        .Copy => { a.picked.copy = a.picked.some() }
+        .All => { a.pick_page() }
         .Quit => cmds.quit()
     }
     a.stale = true
@@ -465,6 +514,10 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.drawn += 1
                 a.stale = true
             }
+            .Text { n, text } => {
+                a.hold(n, text)
+                a.changed = true
+            }
             .Found { what, n, spots } => {
                 // the words may be others by now
                 if what != a.finds.what { continue }
@@ -493,7 +546,7 @@ fn App.trim(mut a: App, since: u64) {
 }
 
 /// Whether something is to come from the other thread.
-fn App.busy(a: App) -> bool { a.waiting.len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
+fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
 
 /// The window as RGBA bytes. What is not drawn yet is asked for, and shown as it was with another size, or blank.
 fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) -> Vec<u8> {
@@ -530,7 +583,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
         if !there { a.waiting.push((s.n, s.side)) }
         if !some { blank = true }
     }
-    let _ = asks.try_send(Ask { draw: a.waiting.clone(), find: a.finds.what.clone(), from: a.finds.from })
+    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read: a.lacks(), find: a.finds.what.clone(), from: a.finds.from })
     // with another size of it to show, waiting only gives the drawing time to take all the cores
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
@@ -543,6 +596,8 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
             blit(mut out, vw, vh, a.leaves[at], s)
         } else { blit(mut out, vw, vh, Leaf { n: s.n, side: s.side, w: 1, h: 1, px: [[0xffffffff]] }, s) }
         a.mark(mut out, vw, vh, s)
+        let (from, to) = a.picked.on(s.n)
+        if a.texts.get_view(s.n) is .Some(t) { for b in t.boxes(from, to) { tint(mut out, vw, vh, s.out(b), PICKED) } }
     }
     a.trim(since)
     a.page_text = "${a.page + 1}"
@@ -567,6 +622,9 @@ fn Seat.out(s: Seat, b: [f32; 4]) -> [i64; 4] {
     let ky = s.h.to_f64() / s.ph
     [s.x + std.f64.floor(b[0].to_f64() * kx).to_i64(), s.y + std.f64.floor(b[1].to_f64() * ky).to_i64(), s.x + std.f64.ceil(b[2].to_f64() * kx).to_i64(), s.y + std.f64.ceil(b[3].to_f64() * ky).to_i64()]
 }
+
+/// A place of the window, in points of the page.
+fn Seat.into(s: Seat, x: f64, y: f64) -> (f64, f64) { ((x - s.x.to_f64()) * s.pw / s.w.to_f64(), (y - s.y.to_f64()) * s.ph / s.h.to_f64()) }
 
 const FOUND: u32 = 0xff70e8ff
 const FOUND_NOW: u32 = 0xff40a0ff
@@ -656,6 +714,8 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 49 }, cmd, .Whole)
         v.key(.Char { ch: 113 }, cmd, .Quit)
         v.key(.Char { ch: 102 }, cmd, .Find)
+        v.key(.Char { ch: 99 }, cmd, .Copy)
+        v.key(.Char { ch: 97 }, cmd, .All)
         v.key(.Char { ch: 103 }, cmd, .Next)
         v.key(.Char { ch: 103 }, ui.Mods { cmd: true, shift: true }, .Before)
         v.key(.F { n: 3 }, none, .Next)
@@ -693,8 +753,8 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         }
         v.on_input(|move e| match e.kind {
             .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
-            .Down { .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64() })
-            .Move => if a.grab is .Some(_) { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Pass }
+            .Down { clicks, .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64(), clicks, shift: e.mods.shift })
+            .Move => if a.grab is .Some(_) || a.picked.going { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Send(.Hover { x: e.x.to_f64(), y: e.y.to_f64() }) }
             .Up { .. } => .Send(.Release)
             .Cancel => .Send(.Release)
             _ => .Pass
@@ -739,6 +799,8 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             a.changed = false
             w.invalidate()
         }
+        if a.copied() is .Some(text) { let _ = sh.clipboard_write(text) }
+        let _ = sh.set_cursor(a.cursor)
         d.prof.enter(sg.P_SHOW)
         let kind = w.step_with(a, mut sh, text, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
@@ -800,6 +862,8 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     while more {
         a.leaves.clear()
         a.finds = Finds {}
+        a.picked = Picked {}
+        a.texts = Map.new()
         a.seen.clear()
         a.go(0)
         a.fit = true
