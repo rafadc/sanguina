@@ -89,6 +89,10 @@ pub struct Gen {
     /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
     reads: bool = false
     letters: Vec<Glyph> = []
+    actual: Actual = Actual {}
+    /// Elements of the structure by the marks of the page, and the ones whose text is already said.
+    parts: Obj = Obj {}
+    told: Map<u64, bool> = Map.new()
 }
 
 pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
@@ -516,6 +520,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     g.steps(mut d, data, res, floor)
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
+    if g.actual.on && g.actual.marks >= marks { g.actual_to() }
     g.hide = hide
     g.depth -= 1
     d.prof.leave()
@@ -696,10 +701,12 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 hid = d.hidden(d.find(list, t.bytes(o)))
             }
         }
+        if g.reads && n >= 2 { g.actual_from(mut d, a[n - 1], t, res) }
         if g.marks.len() < 10000000 { g.marks.push(hid) }
         if hid { g.hide += 1 }
     } else if op == op_code(b"EMC") {
         if g.marks.try_pop() ?? false { g.hide -= 1 }
+        if g.actual.on && g.marks.len() <= g.actual.marks { g.actual_to() }
     }
 }
 

@@ -15,8 +15,14 @@ const MAX_LONG: u64 = 32
 pub struct Glyph {
     pub u: u32
     pub box: [f32; 4]
-    /// Where the writing goes, in quarter turns: right, down, left, up.
+    /// Where the line goes, in quarter turns: right, down, left, up.
     dir: u8 = 0
+    /// The writing goes against it, like Hebrew.
+    back: bool = false
+    /// It comes from the same code as the one before.
+    tied: bool = false
+    /// Its place among the letters of the page, for its marks.
+    from: u32 = 0
 }
 
 /// A page read. Between words there is a space and after each line a line feed, each one with a box too.
@@ -63,6 +69,9 @@ fn CMap.keep_long(mut c: CMap, v: u32, st: Store, o: Obj, add: u32) {
     c.long.insert(v.to_u64(), w)
 }
 
+/// Signs that only say how to join or turn the letters.
+fn no_width(u: u32) -> bool { (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e) || (u >= 0x2060 && u <= 0x206f) || u == 0xfeff }
+
 /// Notes a glyph of the font `id` of the list. `place` goes from its em to user space, and `adv` is its width in ems.
 fn Gen.letter(mut g: Gen, mut d: Doc, mut q: Font, id: u64, code: [u8], cid: u32, gid: u32, place: Mat, adv: f64) {
     if g.hide > 0 { return }
@@ -77,16 +86,19 @@ fn Gen.letter(mut g: Gen, mut d: Doc, mut q: Font, id: u64, code: [u8], cid: u32
     if b.x1 - b.x0 + b.y1 - b.y0 < 0.01 { return }
     let (dx, dy) = if q.cmap.vertical { (-m.c, -m.d) } else { (m.a, m.b) }
     let dir: u8 = if std.f64.abs(dx) >= std.f64.abs(dy) { if dx >= 0.0 { 0 } else { 2 } } else if dy > 0.0 { 1 } else { 3 }
+    // seen in a mirror, but not upside down
+    if dir == 2 && m.d < 0.0 { dir = 0 }
     let all = d.meaning(mut q, mut g.fonts, id, code, cid, gid)
     // the characters of a ligature share its box
     let n = all.len()
     for i in 0..n {
         let u = all[i]
-        // all white space is the same, and marks of no width are nothing
-        if (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e) || (u >= 0x2060 && u <= 0x206f) || u == 0xfeff { continue }
+        // all white space is the same
+        if no_width(u) { continue }
         if u == 0xad { u = '-' } else if u < 32 || blank(u) { u = 32 }
-        let k0 = i.to_f64() / n.to_f64()
-        let k1 = (i + 1).to_f64() / n.to_f64()
+        let j = if rtl(all[0]) { n - 1 - i } else { i }
+        let k0 = j.to_f64() / n.to_f64()
+        let k1 = (j + 1).to_f64() / n.to_f64()
         let c = b
         if dir == 0 || dir == 2 {
             let w = b.x1 - b.x0
@@ -95,7 +107,7 @@ fn Gen.letter(mut g: Gen, mut d: Doc, mut q: Font, id: u64, code: [u8], cid: u32
             let h = b.y1 - b.y0
             c = Box4 { x0: b.x0, y0: b.y0 + h * (if dir == 1 { k0 } else { 1.0 - k1 }), x1: b.x1, y1: b.y0 + h * (if dir == 1 { k1 } else { 1.0 - k0 }) }
         }
-        g.letters.push(Glyph { u, box: [c.x0.to_f32(), c.y0.to_f32(), c.x1.to_f32(), c.y1.to_f32()], dir })
+        g.letters.push(Glyph { u, box: [c.x0.to_f32(), c.y0.to_f32(), c.x1.to_f32(), c.y1.to_f32()], dir, tied: i > 0 })
     }
 }
 
@@ -138,6 +150,8 @@ fn Doc.meaning(mut d: Doc, mut q: Font, mut all: Fonts, id: u64, code: [u8], cid
         let w: [u8] = ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][(u - 0xfb00).to_u64()]
         return [c.to_u32() for c in w]
     }
+    let forms = plain_forms(u)
+    if forms.len() > 0 { return forms }
     [u]
 }
 
@@ -177,11 +191,14 @@ pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.
     if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
+    g.name_parts(mut d, p.dict)
     g.run(mut d, data, p.res)
+    g.parts = Obj {}
     let late = g.stop
     if !late { g.annotations(mut d, p, m) }
     d.fonts = std.mem.take(mut g.fonts)
-    PageText { letters: in_order(g.letters), w, h, partial: late || g.stop || g.partial }
+    let marks = part_marks(mut g.letters)
+    PageText { letters: in_order(g.letters, marks), w, h, partial: late || g.stop || g.partial }
 }
 
 // ---------------------------------------------------------------- order
@@ -190,6 +207,11 @@ pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.
 priv fn as_read(l: Glyph) -> [f32; 4] {
     let b = l.box
     if l.dir == 0 { b } else if l.dir == 1 { [b[1], -b[2], b[3], -b[0]] } else if l.dir == 2 { [-b[2], -b[3], -b[0], -b[1]] } else { [-b[3], b[0], -b[1], b[2]] }
+}
+
+/// The other way.
+priv fn as_seen(b: [f32; 4], dir: u8) -> [f32; 4] {
+    if dir == 0 { b } else if dir == 1 { [-b[3], b[0], -b[1], b[2]] } else if dir == 2 { [-b[2], -b[3], -b[0], -b[1]] } else { [b[1], -b[2], b[3], -b[0]] }
 }
 
 /// Letters one after another on the same line, or a piece of a row: `a..b` of a list.
@@ -216,7 +238,7 @@ priv fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { [std.f32.min(a[0], b[0]),
 priv fn by(a: f32, b: f32) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
 
 /// Puts the letters in the order in which they are read, with the spaces and the ends of line that are only seen.
-fn in_order(all: Vec<Glyph>) -> Vec<Glyph> {
+fn in_order(all: Vec<Glyph>, marks: Map<u64, Vec<Glyph>>) -> Vec<Glyph> {
     let out: Vec<Glyph> = []
     let count: [u64; 4] = [0; 4]
     for l in all { count[l.dir.to_u64()] += 1 }
@@ -226,7 +248,7 @@ fn in_order(all: Vec<Glyph>) -> Vec<Glyph> {
         for k in 0..4 { if count[k] > count[best] { best = k } }
         if count[best] == 0 { break }
         count[best] = 0
-        one_way(all, best.to_u8(), mut out)
+        one_way(all, marks, best.to_u8(), mut out)
     }
     out
 }
@@ -234,7 +256,7 @@ fn in_order(all: Vec<Glyph>) -> Vec<Glyph> {
 /// Rows looked at for one that is level with a run.
 const ROWS_BACK: u64 = 64
 
-priv fn one_way(all: Vec<Glyph>, dir: u8, mut out: Vec<Glyph>) {
+priv fn one_way(all: Vec<Glyph>, marks: Map<u64, Vec<Glyph>>, dir: u8, mut out: Vec<Glyph>) {
     // runs, as the content has them
     let boxes: Vec<[f32; 4]> = []
     let runs: Vec<Run> = []
@@ -249,7 +271,9 @@ priv fn one_way(all: Vec<Glyph>, dir: u8, mut out: Vec<Glyph>) {
         if n > 0 {
             let last = boxes[k.to_u64() - 1]
             let size = std.f32.max(b[3] - b[1], 0.01)
-            if level_with(last, b) && b[0] - last[2] < size && b[0] - last[2] > -size * 0.5 {
+            // a program that turns a line may leave holes in it to fill them later
+            let most = if rtl(all[i].u) || rtl(all[from[k.to_u64() - 1].to_u64()].u) { size * 0.2 } else { size }
+            if level_with(last, b) && b[0] - last[2] < most && b[0] - last[2] > -std.f32.min(most, size * 0.5) {
                 runs[n - 1].b = k + 1
                 runs[n - 1].box = joined(runs[n - 1].box, b)
                 continue
@@ -257,6 +281,26 @@ priv fn one_way(all: Vec<Glyph>, dir: u8, mut out: Vec<Glyph>) {
         }
         runs.push(Run { a: k, b: k + 1, box: b })
     }
+    // letters that go to the left may have been written in either order
+    let sides: [u64; 2] = [0; 2]
+    for r in runs {
+        let some = false
+        for k in r.a..r.b {
+            let u = all[from[k.to_u64()].to_u64()].u
+            if rtl(u) {
+                some = true
+                sides[1] += 1
+            } else if u > 64 { sides[0] += 1 }
+        }
+        if !some { continue }
+        let own: Vec<(u32, [f32; 4])> = [(from[k.to_u64()], boxes[k.to_u64()]) for k in r.a..r.b]
+        own.sort_by { (a: (u32, [f32; 4]), b: (u32, [f32; 4])) -> Ordering => by(a.1[0] + a.1[2], b.1[0] + b.1[2]) }
+        for i in 0..own.len() {
+            from[r.a.to_u64() + i] = own[i].0
+            boxes[r.a.to_u64() + i] = own[i].1
+        }
+    }
+    let page = sides[1] > sides[0]
     // rows: runs level with one another, wherever they are
     runs.sort_by { (a: Run, b: Run) -> Ordering => by(a.box[1] + a.box[3], b.box[1] + b.box[3]) }
     let rows: Vec<[f32; 4]> = []
@@ -320,29 +364,51 @@ priv fn one_way(all: Vec<Glyph>, dir: u8, mut out: Vec<Glyph>) {
             start = false
         } }
     }
+    // columns and cells go from right to left too, as in a mirror
+    if page { for i in 0..bits.len() { bits[i].box = [-bits[i].box[2], bits[i].box[1], -bits[i].box[0], bits[i].box[3]] } }
     let order: Vec<u32> = []
     let first: Vec<u32> = [i.to_u32() for i in 0..bits.len()]
     arrange(bits, first, 0, mut order)
     // and the letters, with what goes between them
+    let line: Vec<Glyph> = []
     for j in 0..order.len() {
         let r = bits[order[j].to_u64()]
-        if j > 0 {
-            let last = out[out.len() - 1]
-            let e = last.box
-            // pieces of the same row are one line, like the cells of a table
-            let p = bits[order[j - 1].to_u64()]
-            if p.row == r.row && p.box[2] <= r.box[0] { out.push(space_from(last, all[from[list[r.a.to_u64()].to_u64()].to_u64()])) } else { out.push(Glyph { u: 10, box: e, dir }) }
-        }
         let wide = word_gap(boxes, list[r.a.to_u64()..r.b.to_u64()])
+        line.clear()
+        let some = false
+        let edge: f32 = 0.0
         for i in r.a..r.b {
             let k = list[i.to_u64()].to_u64()
             let l = all[from[k].to_u64()]
-            if i > r.a && l.u != 32 {
-                let last = out[out.len() - 1]
-                let gap = boxes[k][0] - as_read(last)[2]
-                if last.u != 32 && gap > (boxes[k][3] - boxes[k][1]) * wide { out.push(space_from(last, l)) }
+            // the place where a word could be cut is only a hyphen if it is
+            if l.u == 0xad {
+                if i + 1 < r.b {
+                    if line.len() > 0 { edge = std.f32.max(edge, boxes[k][2]) }
+                    continue
+                }
+                l.u = '-'
             }
+            if rtl(l.u) {
+                some = true
+                l.from = from[k]
+            }
+            if line.len() > 0 && l.u != 32 {
+                let last = line[line.len() - 1]
+                if last.u != 32 && boxes[k][0] - edge > (boxes[k][3] - boxes[k][1]) * wide { line.push(space_from(last, l)) }
+            }
+            edge = if line.len() > 0 { std.f32.max(edge, boxes[k][2]) } else { boxes[k][2] }
+            line.push(l)
+        }
+        if some { line = Glyph.in_turn(line, page) }
+        if j > 0 {
+            let last = out[out.len() - 1]
+            // pieces of the same row are one line, like the cells of a table
+            let p = bits[order[j - 1].to_u64()]
+            if p.row == r.row && p.box[2] <= r.box[0] { out.push(space_from(last, line[0])) } else { out.push(Glyph { u: 10, box: last.box, dir }) }
+        }
+        for l in line {
             out.push(l)
+            if some && marks.get_cloned(l.from.to_u64()) is .Some(own) && rtl(l.u) { for m in own { out.push(m) } }
         }
     }
     if order.len() > 0 { out.push(Glyph { u: 10, box: out[out.len() - 1].box, dir }) }
@@ -361,12 +427,12 @@ priv fn word_gap(boxes: Vec<[f32; 4]>, ids: [u32]) -> f32 {
     std.f32.max(0.18, gaps[gaps.len() / 2] + 0.12)
 }
 
-/// A space that fills what there is from a letter to the next one.
+/// A space that fills what there is from a letter to the next one, on whichever side it is.
 priv fn space_from(a: Glyph, b: Glyph) -> Glyph {
-    let p = a.box
-    let q = b.box
-    let box = if a.dir == 0 { [p[2], p[1], q[0], p[3]] } else if a.dir == 1 { [p[0], p[3], p[2], q[1]] } else if a.dir == 2 { [q[2], p[1], p[0], p[3]] } else { [p[0], q[3], p[2], p[1]] }
-    Glyph { u: 32, box, dir: a.dir }
+    let p = as_read(a)
+    let q = as_read(b)
+    let x = if q[0] >= p[2] { [p[2], q[0]] } else if q[2] <= p[0] { [q[2], p[0]] } else { [p[2], p[2]] }
+    Glyph { u: 32, box: as_seen([x[0], p[1], x[1], p[3]], a.dir), dir: a.dir, back: a.back && b.back }
 }
 
 /// Whether two runs are the same: some programs write everything twice, a little to the side, to make it bold.
@@ -382,7 +448,7 @@ const WORDY: u64 = 12
 
 /// Puts pieces of rows in order. From the top down, those that leave a hole between two sides go together while they
 /// do; if both sides are text, they are columns, and each one is put in order by itself.
-/// ponytail: a heading over one column only is read as part of it, and right-to-left writing keeps the order on the page.
+/// ponytail: a heading over one column only is read as part of it.
 priv fn arrange(bits: Vec<Run>, ids: Vec<u32>, depth: u32, mut out: Vec<u32>) {
     if ids.len() < 4 || depth > 12 {
         by_rows(bits, ids, mut out)
@@ -415,8 +481,20 @@ priv fn arrange(bits: Vec<Run>, ids: Vec<u32>, depth: u32, mut out: Vec<u32>) {
         // the holes at the sides are always there
         let apart = both.len() > 2
         if group.len() > 0 && open != apart {
+            // columns that do not begin at the same height: the first lines of one are not level with those of the other
+            let early: Vec<u32> = []
+            if apart {
+                let top: f32 = 3e38
+                for k in band { top = std.f32.min(top, bits[k.to_u64()].box[1]) }
+                while group.len() > 0 && bits[group[group.len() - 1].to_u64()].box[3] > top { early.push(group.pop() ?? 0) }
+                let more = holes(bits, early, own, hole)
+                if more.len() > 2 { own = more } else {
+                    while early.try_pop() is .Some(k) { group.push(k) }
+                }
+            }
             columns(bits, group, free, open, depth, mut out)
             group.clear()
+            for k in early { group.push(k) }
             both = own
             apart = both.len() > 2
         }
@@ -518,7 +596,7 @@ pub fn PageText.string(t: PageText, a: u64, b: u64) -> str {
     std.text.from_utf8(s) ?? ""
 }
 
-/// The boxes that cover letters `a..b`, one for each line.
+/// The boxes that cover letters `a..b`: one for each line, or more where the writing changes sides.
 pub fn PageText.boxes(t: PageText, a: u64, b: u64) -> Vec<[f32; 4]> {
     let out: Vec<[f32; 4]> = []
     let fresh = true
@@ -528,7 +606,7 @@ pub fn PageText.boxes(t: PageText, a: u64, b: u64) -> Vec<[f32; 4]> {
             fresh = true
             continue
         }
-        if fresh { out.push(l.box) } else { out[out.len() - 1] = joined(out[out.len() - 1], l.box) }
+        if fresh || l.back != t.letters[i - 1].back { out.push(l.box) } else { out[out.len() - 1] = joined(out[out.len() - 1], l.box) }
         fresh = false
     }
     out
@@ -557,7 +635,7 @@ pub fn Glyph.past(l: Glyph, x: f64, y: f64) -> bool {
     let b = l.box
     let mx = (b[0] + b[2]).to_f64() * 0.5
     let my = (b[1] + b[3]).to_f64() * 0.5
-    if l.dir == 0 { x > mx } else if l.dir == 1 { y > my } else if l.dir == 2 { x < mx } else { y < my }
+    (if l.dir == 0 { x > mx } else if l.dir == 1 { y > my } else if l.dir == 2 { x < mx } else { y < my }) != l.back
 }
 
 /// 0 white space, 1 letters and digits, 2 an ideogram or a sign: each of these is a word.
@@ -565,7 +643,7 @@ priv fn sort_of(u: u32) -> u8 {
     if blank(u) { return 0 }
     if u < 128 { return if (u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '_' { 1 } else { 2 } }
     if u < 0xc0 { return if u == 0xaa || u == 0xb5 || u == 0xba { 1 } else { 2 } }
-    if u == 0xd7 || u == 0xf7 || (u >= 0x2010 && u < 0x2c00) || (u >= 0x3000 && u < 0xa000) || u >= 0xf900 { 2 } else { 1 }
+    if u == 0xd7 || u == 0xf7 || u == 0x5be || u == 0x60c || u == 0x61b || u == 0x61f || (u >= 0x2010 && u < 0x2c00) || (u >= 0x3000 && u < 0xa000) || u >= 0xf900 { 2 } else { 1 }
 }
 
 /// The word around a letter.

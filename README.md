@@ -53,7 +53,8 @@ Nothing is remembered about the documents.
 
 It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
 no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and
-does not talk to screen readers. Arabic and Hebrew are selected and copied in the order in which they are seen.
+does not talk to screen readers. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
+a simple version of the algorithm of Unicode: writing of several directions, one inside another, may come out in another order.
 
 Pages are drawn in another thread. Meanwhile the window goes on: it shows the page as it was, enlarged or shrunk, or blank
 if it was never drawn, and what is no longer needed is dropped half way.

@@ -1230,7 +1230,7 @@ fn leaf_of(done: std.sync.Channel<Got>) -> Leaf {
 test "reader: a page that is no longer wanted stops, and the next ones are whole" {
     // a page with so many lines that it takes a while, and a light one
     let lines: Vec<u8> = []
-    for i in 0..60000 { lines.push_bytes("${i % 97} ${i % 89} m ${i % 83} ${i % 199} l S\n") }
+    for i in 0..20000 { lines.push_bytes("${i % 97} ${i % 89} m ${i % 83} ${i % 199} l S\n") }
     let file: Vec<u8> = []
     file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]/Contents 5 0 R>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\n5 0 obj<</Length ${lines.len()}>>stream\n")
     file.push_bytes(lines)

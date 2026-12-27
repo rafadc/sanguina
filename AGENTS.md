@@ -27,6 +27,7 @@ Needs clang 16 or newer.
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
 - `text` reads a page: `Gen` runs with `reads` on, does nothing but the text, and the letters are put in reading order.
+  `bidi` turns the lines that go from right to left, and `actual` has what the document says that a piece stands for.
 - `nav` has the links of a page and the places they go to, and the outline and the labels of the pages.
 - In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history,
   `panel` the outline, `open` choosing a file, `views` turns, fits, pairs and the list of keys.

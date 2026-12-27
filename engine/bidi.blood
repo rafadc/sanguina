@@ -1,0 +1,310 @@
+/// Writing that goes from right to left: Hebrew, Arabic and their neighbours.
+///
+/// A page only says where each letter is. `reading` undoes what the bidirectional algorithm of Unicode (UAX 9) did to
+/// show a line: words from right to left, and in them the numbers and the Latin words from left to right.
+/// ponytail: levels as deep as a page without marks of direction can tell, which is two; what was embedded deeper, or a
+/// number between a word of each kind, may have been written in more than one order, and the usual one is taken.
+namespace sg
+
+const OTHER: u8 = 0
+const LEFT: u8 = 1
+const RIGHT: u8 = 2
+const DIGIT: u8 = 3
+
+/// Whether a character is of a writing that goes from right to left.
+fn rtl(u: u32) -> bool {
+    if u < 0x590 { return false }
+    if u < 0x900 { return !((u >= 0x660 && u <= 0x66c) || (u >= 0x6f0 && u <= 0x6f9) || u == 0x60c) }
+    (u >= 0xfb1d && u < 0xfe00 && u != 0xfd3e && u != 0xfd3f) || (u >= 0xfe70 && u < 0xfeff) || (u >= 0x10800 && u < 0x11000) || (u >= 0x1e800 && u < 0x1f000)
+}
+
+/// Marks that go over or under the letter before them.
+fn rides(u: u32) -> bool {
+    (u >= 0x300 && u < 0x370) || (u >= 0x591 && u <= 0x5c7 && u != 0x5be && u != 0x5c0 && u != 0x5c3 && u != 0x5c6) || (u >= 0x610 && u <= 0x61a) || (u >= 0x64b && u <= 0x65f) || u == 0x670 || (u >= 0x6d6 && u <= 0x6ed && u != 0x6dd && u != 0x6de && u != 0x6e5 && u != 0x6e6 && u != 0x6e9)
+}
+
+/// Digits written from left to right even among Arabic: those of Arabic itself.
+priv fn eastern(u: u32) -> bool { u >= 0x660 && u <= 0x66c }
+
+priv fn way(u: u32) -> u8 {
+    if (u >= '0' && u <= '9') || (eastern(u) && u != 0x66a) || (u >= 0x6f0 && u <= 0x6f9) { return DIGIT }
+    if rtl(u) { return RIGHT }
+    if u < 0xc0 { return if (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == 0xaa || u == 0xb5 || u == 0xba { LEFT } else { OTHER } }
+    if blank(u) || u == 0xd7 || u == 0xf7 || u == 0x60c || u == 0x66a || (u >= 0x2010 && u < 0x2c00) || (u >= 0x3000 && u < 0x3021) || u == 0xfd3e || u == 0xfd3f || (u >= 0xff00 && u < 0xff10) || u >= 0xfff0 && u < 0x10000 { OTHER } else { LEFT }
+}
+
+/// Signs that go with the number that they are next to.
+priv fn sign(c: u32) -> bool { c == '%' || c == '#' || c == '$' || c == 0xb0 || (c >= 0xa2 && c <= 0xa5) || c == 0x2030 || (c >= 0x20a0 && c < 0x20d0) }
+
+/// What may come after a word and not before it.
+priv fn ends(c: u32) -> bool { c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == 0x60c || c == 0x61b || c == 0x61f || c == 0x2026 }
+
+/// The other one of a pair of brackets, or 0.
+priv fn mirrored(u: u32) -> u32 {
+    for p in [(0x28u32, 0x29u32), (0x5b, 0x5d), (0x7b, 0x7d), (0x3c, 0x3e), (0xab, 0xbb), (0x2039, 0x203a), (0xfd3f, 0xfd3e)] {
+        if u == p.0 { return p.1 }
+        if u == p.1 { return p.0 }
+    }
+    0
+}
+
+priv fn opens(u: u32) -> bool { u == '(' || u == '[' || u == '{' || u == '<' || u == 0xab || u == 0x2039 || u == 0xfd3f }
+
+/// The order in which the characters of a line are read, from the one in which they are seen from left to right, and which
+/// of them go to the left. Empty if it is the same. It also goes the other way: from what is read to what is seen.
+/// `page` is whether the page goes from right to left, for the lines where it is not clear.
+fn reading(u: [u32], page: bool) -> Vec<(u32, bool)> {
+    let out: Vec<(u32, bool)> = []
+    let n = u.len()
+    let k: Vec<u8> = [way(c) for c in u]
+    let some: [bool; 4] = [false; 4]
+    let arabic = false
+    for i in 0..n {
+        some[k[i].to_u64()] = true
+        arabic = arabic || (u[i] >= 0x600 && k[i] == RIGHT)
+    }
+    if !some[RIGHT.to_u64()] { return out }
+    // where the punctuation of its end is tells which way a line goes
+    let base = if !some[LEFT.to_u64()] || (!ends(u[n - 1]) && (page || ends(u[0]))) { RIGHT } else { LEFT }
+    // what holds a number together, and the signs next to it
+    for i in 1..std.num.max<u64>(n, 1) {
+        if k[i] != OTHER || k[i - 1] != DIGIT { continue }
+        let c = u[i]
+        if (!arabic && sign(c)) || (i + 1 < n && k[i + 1] == DIGIT && (c == '.' || c == ',' || c == ':' || c == '/' || c == 0xa0 || c == 0x60c || (!arabic && (c == '-' || c == '+')))) { k[i] = DIGIT }
+    }
+    let i = n
+    while i > 1 {
+        i -= 1
+        if k[i - 1] == OTHER && k[i] == DIGIT && !arabic && sign(u[i - 1]) { k[i - 1] = DIGIT }
+    }
+    // a number after a Latin word goes with it
+    let next: Vec<u8> = Vec.filled(n, OTHER)
+    let last = OTHER
+    i = n
+    while i > 0 {
+        i -= 1
+        next[i] = last
+        if k[i] == LEFT || k[i] == RIGHT { last = k[i] }
+    }
+    last = OTHER
+    for j in 0..n {
+        if k[j] == DIGIT {
+            if !eastern(u[j]) && (last == LEFT || (base == LEFT && (last != RIGHT || next[j] != RIGHT))) { k[j] = LEFT }
+        } else if k[j] != OTHER { last = k[j] }
+    }
+    // the rest goes with what it has on both sides, or else with the line
+    i = 0
+    while i < n {
+        let e = i
+        while e < n && k[e] == OTHER { e += 1 }
+        if e > i {
+            let a = if i == 0 { base } else if k[i - 1] == LEFT { LEFT } else { RIGHT }
+            let b = if e == n { base } else if k[e] == LEFT { LEFT } else { RIGHT }
+            for j in i..e { k[j] = if a == b { a } else { base } }
+        }
+        i = e + 1
+    }
+    i = 0
+    while i < n {
+        if base == LEFT && k[i] == LEFT {
+            out.push((i.to_u32(), false))
+            i += 1
+            continue
+        }
+        let e = i
+        while e < n && (base == RIGHT || k[e] != LEFT) { e += 1 }
+        let j = e
+        while j > i {
+            if k[j - 1] == RIGHT {
+                j -= 1
+                out.push((j.to_u32(), true))
+                continue
+            }
+            let a = j
+            while a > i && k[a - 1] != RIGHT { a -= 1 }
+            for m in a..j { out.push((m.to_u32(), false)) }
+            j = a
+        }
+        i = e
+    }
+    out
+}
+
+/// Puts a line, as it is seen from left to right, in the order in which it is read.
+fn Glyph.in_turn(line: Vec<Glyph>, page: bool) -> Vec<Glyph> {
+    let order = reading([l.u for l in line], page)
+    if order.len() != line.len() { return line.clone() }
+    let out: Vec<Glyph> = []
+    // the page has the shapes of the brackets, and the text what they do. Some fonts say this already: then they come in order
+    let first: u32 = 0
+    let closed = false
+    for (i, back) in order {
+        let l = line[i.to_u64()]
+        l.back = back
+        out.push(l)
+        if back && mirrored(l.u) != 0 { if first == 0 { first = l.u } else { closed = closed || !opens(l.u) } }
+    }
+    let right = first != 0 && opens(first) && closed
+    for i in 0..out.len() { if out[i].back && !right && mirrored(out[i].u) != 0 { out[i].u = mirrored(out[i].u) } }
+    out
+}
+
+/// Takes the marks out of the letters of a page: for each one that is left, the marks that go after it.
+/// A font draws a mark over its letter from anywhere, so its own place says little. But it is written next to its letter:
+/// before it if the line is written as it is seen, and after it if it is written as it is read.
+fn part_marks(mut all: Vec<Glyph>) -> Map<u64, Vec<Glyph>> {
+    let out: Map<u64, Vec<Glyph>> = Map.new()
+    let left: Vec<Glyph> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let e = i
+        while e < all.len() && all[e].u >= 0x590 && rides(all[e].u) { e += 1 }
+        if e == i {
+            left.push(all[i])
+            i += 1
+            continue
+        }
+        // those of the same piece as the letter before are its own
+        let own = i
+        while own < e && all[own].tied { own += 1 }
+        let n = left.len()
+        let before = n > 0 && rtl(left[n - 1].u) && left[n - 1].dir == all[i].dir
+        let after = e < all.len() && rtl(all[e].u) && all[e].dir == all[i].dir
+        let next = after
+        if before && after && own < e {
+            let a = as_read(left[n - 1])
+            let b = as_read(all[e])
+            let m = as_read(all[own])
+            next = if level_with(a, b) { b[0] + b[2] > a[0] + a[2] } else { std.f32.abs(m[1] - b[1]) < std.f32.abs(m[1] - a[1]) }
+        }
+        if before {
+            let to = if next { own } else { e }
+            if to > i { keep_marks(mut out, n - 1, left[n - 1], [m for m in all[i..to]]) }
+        } else if own > i || !next { for m in all[i..if next { own } else { e }] { left.push(m) } }
+        if next && own < e {
+            let some: Vec<Glyph> = []
+            let j = e
+            while j > own {
+                j -= 1
+                some.push(all[j])
+            }
+            // of a piece of several letters, the one that it is over
+            let x = (as_read(all[own])[0] + as_read(all[own])[2]) * 0.5
+            let k = e
+            while x < as_read(all[k])[0] && k + 1 < all.len() && all[k + 1].tied && !rides(all[k + 1].u) { k += 1 }
+            keep_marks(mut out, left.len() + k - e, all[k], some)
+        }
+        i = e
+    }
+    all = left
+    out
+}
+
+priv fn keep_marks(mut to: Map<u64, Vec<Glyph>>, at: u64, l: Glyph, move marks: Vec<Glyph>) {
+    // they take no room of their own: they are where their letter ends
+    let b = as_read(l)
+    for i in 0..marks.len() { marks[i].box = as_seen([b[0], b[1], b[0], b[3]], l.dir) }
+    let own = to.get_cloned(at) ?? []
+    for m in marks { if own.len() < 16 { own.push(m) } }
+    to.insert(at, own)
+}
+
+/// The letters of the forms that Arabic takes by its place in the word, from fe80 on, each with how many forms it has.
+const FORMS: [(u32, u32); 36] = [(0x621, 1), (0x622, 2), (0x623, 2), (0x624, 2), (0x625, 2), (0x626, 4), (0x627, 2), (0x628, 4), (0x629, 2), (0x62a, 4), (0x62b, 4), (0x62c, 4), (0x62d, 4), (0x62e, 4), (0x62f, 2), (0x630, 2), (0x631, 2), (0x632, 2), (0x633, 4), (0x634, 4), (0x635, 4), (0x636, 4), (0x637, 4), (0x638, 4), (0x639, 4), (0x63a, 4), (0x641, 4), (0x642, 4), (0x643, 4), (0x644, 4), (0x645, 4), (0x646, 4), (0x647, 4), (0x648, 2), (0x649, 2), (0x64a, 4)]
+/// The same for the letters of Persian and Urdu: first form, letter and how many.
+const MORE_FORMS: [(u32, u32, u32); 15] = [(0xfb56, 0x67e, 4), (0xfb66, 0x679, 4), (0xfb7a, 0x686, 4), (0xfb84, 0x68c, 2), (0xfb88, 0x688, 2), (0xfb8a, 0x698, 2), (0xfb8c, 0x691, 2), (0xfb8e, 0x6a9, 4), (0xfb92, 0x6af, 4), (0xfb9e, 0x6ba, 2), (0xfba6, 0x6c1, 4), (0xfbaa, 0x6be, 4), (0xfbae, 0x6d2, 2), (0xfbe4, 0x6d0, 4), (0xfbfc, 0x6cc, 4)]
+
+/// The two letters of each ligature from fc00 to fd3d, from Unicode: how far they are from 600, in hexadecimal.
+const PAIRS: str = "262c262d26452649264a282c282d282e28452849284a2a2c2a2d2a2e2a452a492a4a2b2c2b452b492b4a2c2d2c452d2c2d452e2c2e2d2e45332c332d332e3345352d3545362c362d362e3645372d37453845392c39453a2c3a45412c412d412e41454149414a422d42454249424a4327432c432d432e434443454349434a442c442d442e44454449444a452c452d452e45454549454a462c462d462e46454649464a472c47454749474a4a2c4a2d4a2e4a454a494a4a3070317049704c514d514e514f515051517026312632264526462649264a28312832284528462849284a2a312a322a452a462a492a4a2b312b322b452b462b492b4a4149414a4249424a4327434443454349434a44454449444a4527454546314632464546464649464a49704a314a324a454a464a494a4a262c262d262e26452647282c282d282e284528472a2c2a2d2a2e2a452a472b452c2d2c452d2c2d452e2c2e45332c332d332e3345352d352e3545362c362d362e3645372d3845392c39453a2c3a45412c412d412e4145422d4245432c432d432e43444345442c442d442e44454447452c452d452e4545462c462d462e46454647472c474547704a2c4a2d4a2e4a454a4726452647284528472a452a472b452b473345334734453447434443454445464546474a454a474e514f5150513749374a3949394a3a493a4a3349334a3449344a2d492d4a2c492c4a2e492e4a3549354a3649364a342c342d342e344534313331353136313749374a3949394a3a493a4a3349334a3449344a2d492d4a2c492c4a2e492e4a3549354a3649364a342c342d342e34453431333135313631342c342d342e3445334734473745332c332d332e342c342d342e37453845274b274b"
+
+/// The characters of the text for one that is only a shape of them, or none if it is not.
+/// ponytail: without the ligatures of three letters, which few files name.
+fn plain_forms(u: u32) -> Vec<u32> {
+    if u < 0xfb1d || u > 0xfefc { return [] }
+    if u >= 0xfe80 && u < 0xfef5 {
+        let at: u32 = 0xfe80
+        for f in FORMS {
+            if u < at + f.1 { return [f.0] }
+            at += f.1
+        }
+    }
+    if u >= 0xfef5 { return [0x644, [0x622u32, 0x623, 0x625, 0x627][((u - 0xfef5) / 2).to_u64()]] }
+    if u >= 0xfe70 && u < 0xfe80 { return if u == 0xfe73 || u == 0xfe75 { [] } else { [0x64b + (u - 0xfe70) / 2] } }
+    for f in MORE_FORMS { if u >= f.0 && u < f.0 + f.2 { return [f.1] } }
+    if u >= 0xfc00 && u <= 0xfd3d {
+        let at = (u - 0xfc00).to_u64() * 4
+        let pairs = std.bytes.of_str(PAIRS)
+        let v = hex_of(pairs[at..at + 4])
+        return if v < 256 { [0x600 + v] } else { [0x600 + (v >> 8), 0x600 + (v & 255)] }
+    }
+    if u == 0xfdf2 { return [0x627, 0x644, 0x644, 0x647] }
+    if u >= 0xfb30 && u <= 0xfb4a { return [0x5d0 + u - 0xfb30, 0x5bc] }
+    if u >= 0xfb2a && u <= 0xfb2d { return if u < 0xfb2c { [0x5e9, 0x5c1 + u - 0xfb2a] } else { [0x5e9, 0x5bc, 0x5c1 + u - 0xfb2c] } }
+    if u == 0xfb1d { return [0x5d9, 0x5b4] }
+    if u == 0xfb2e || u == 0xfb2f { return [0x5d0, 0x5b7 + u - 0xfb2e] }
+    if u >= 0xfb4b && u <= 0xfb4f { return [[0x5d5u32, 0x5d1, 0x5db, 0x5e4, 0x5d0][(u - 0xfb4b).to_u64()], [0x5b9u32, 0x5bf, 0x5bf, 0x5bf, 0x5dc][(u - 0xfb4b).to_u64()]] }
+    []
+}
+
+// ---------------------------------------------------------------- tests
+
+/// A line as it is seen, in the order in which it is read.
+fn read_line(s: str, page: bool) -> str {
+    let line: Vec<Glyph> = []
+    for c in s.chars() {
+        let x = line.len().to_f32()
+        line.push(Glyph { u: c.to_u64().to_u32(), box: [x, 0.0, x + 1.0, 1.0] })
+    }
+    let out: Vec<u8> = []
+    for l in Glyph.in_turn(line, page) { push_char(mut out, l.u) }
+    std.text.from_utf8(out) ?? ""
+}
+
+test "a line from right to left is read in its order" {
+    // seen (from left to right), read, and whether the page goes to the left. Escapes, so that no editor turns them:
+    // alef bet gimel, dalet he, and Arabic seen and meem
+    for t in [
+        ("plain (text) 12", "plain (text) 12", true),
+        ("\u{5d2}\u{5d1}\u{5d0}", "\u{5d0}\u{5d1}\u{5d2}", false),
+        // the full stop is at the left, and numbers do not turn
+        (".\u{5d4}\u{5d3} 12.50 \u{5d1}\u{5d0}", "\u{5d0}\u{5d1} 12.50 \u{5d3}\u{5d4}.", true),
+        ("50% \u{5d1}\u{5d0}", "\u{5d0}\u{5d1} 50%", true),
+        ("12-05 \u{5d1}\u{5d0}", "\u{5d0}\u{5d1} 12-05", true),
+        // nor do Latin words, with their number
+        ("\u{5d4}\u{5d3} two words 7 \u{5d1}\u{5d0}", "\u{5d0}\u{5d1} two words 7 \u{5d3}\u{5d4}", true),
+        // some words in an English line
+        ("see \u{5d1}\u{5d0}, and go.", "see \u{5d0}\u{5d1}, and go.", true),
+        ("say \u{5d4}\u{5d3} 12 \u{5d1}\u{5d0} now 3", "say \u{5d0}\u{5d1} 12 \u{5d3}\u{5d4} now 3", false),
+        // brackets: with the shape that is seen, or with what they do
+        ("(\u{5d1}) \u{5d0}", "\u{5d0} (\u{5d1})", true),
+        (")\u{5d1}( \u{5d0}", "\u{5d0} (\u{5d1})", true),
+        ("(two) \u{5d0}", "\u{5d0} (two)", true),
+        // Arabic, with digits of its own
+        ("\u{661}\u{662}/\u{665} \u{645}\u{633}", "\u{633}\u{645} \u{661}\u{662}/\u{665}", true)
+    ] { assert read_line(t.0, t.2) == t.1 }
+    // from what is read to what is seen it is the same way
+    let there = reading([0x5d0, 0x5d1, 32, 0x31, 0x32], true)
+    assert [v.0 for v in there] == [3, 4, 2, 1, 0] && there[4].1 && !there[0].1
+}
+
+test "marks go after their letter, and shapes of letters are letters" {
+    // alef with two marks and bet, as they are seen, as they are read, and with a mark in the same piece as its letter
+    let at: fn(u32, f32) -> Glyph = { u, x => Glyph { u, box: [x, 0.0, x + (if rides(u) { 0.0 } else { 1.0 }), 1.0] } }
+    let seen: Vec<Glyph> = [at(0x5d1, 0.0), at(0x5b7, 0.4), at(0x5bc, 1.9), at(0x5d0, 1.0)]
+    let read: Vec<Glyph> = [at(0x5d0, 1.0), at(0x5bc, 1.9), at(0x5b7, 0.4), at(0x5d1, 0.0)]
+    let tied: Vec<Glyph> = [at(0x5d1, 0.0), at(0x5b7, 0.4), at(0x5d0, 1.0)]
+    tied[1].tied = true
+    let a = part_marks(mut seen)
+    assert seen.len() == 2 && [m.u for m in a.get_cloned(1) ?? []] == [0x5bc, 0x5b7] && a.len() == 1
+    let b = part_marks(mut read)
+    assert read.len() == 2 && [m.u for m in b.get_cloned(0) ?? []] == [0x5bc, 0x5b7] && b.len() == 1
+    let c = part_marks(mut tied)
+    assert tied.len() == 2 && [m.u for m in c.get_cloned(0) ?? []] == [0x5b7] && c.len() == 1
+    // and one before a piece of two letters, over the last of them
+    let two: Vec<Glyph> = [at(0x5b7, 0.5), at(0x5d0, 1.0), at(0x5d1, 0.0)]
+    two[2].tied = true
+    assert [m.u for m in part_marks(mut two).get_cloned(1) ?? []] == [0x5b7]
+    assert plain_forms(0xfe91) == [0x628] && plain_forms(0xfef4) == [0x64a] && plain_forms(0xfefb) == [0x644, 0x627] && plain_forms(0xfe8f) == [0x628]
+    assert plain_forms(0xfb58) == [0x67e] && plain_forms(0xfb2a) == [0x5e9, 0x5c1] && plain_forms(0xfb4a) == [0x5ea, 0x5bc] && plain_forms(0x628).len() == 0 && plain_forms(0xfccb) == [0x644, 0x62e] && plain_forms(0xfd3d) == [0x627, 0x64b]
+    for u in 0xfb00u32..0xff10 { for c in plain_forms(u) { assert c >= 0x591 && c < 0x700 } }
+}
