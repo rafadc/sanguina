@@ -1353,8 +1353,6 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     if p.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(p.b) { return }
     let save = g.g
     let fixed = g.fixed
-    let tm = g.tm
-    let tlm = g.tlm
     let path = std.mem.take(mut g.path)
     g.g.m = q.m.then(pos).then(g.g.m)
     g.g.sc = g.g.fc
@@ -1372,8 +1370,6 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.path = path
     g.fixed = fixed
     g.g = save
-    g.tm = tm
-    g.tlm = tlm
 }
 
 fn Gen.end_text(mut g: Gen) {
@@ -1405,6 +1401,27 @@ test "the cells of a pattern may use the font of the letters that they fill" {
             let red: u64 = 0
             for c in px { if c == 0xff0000ff { red += 1 } }
             assert red > 100
+        }
+    }
+}
+
+test "text in the cells of a pattern does not move the text that it fills" {
+    let font = "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for mode in 0..8 {
+            if mode == 3 { continue }
+            // letters in the cells that nobody sees, and the same ones without them
+            let page = "/Pattern cs /P scn /Pattern CS /P SCN 2 w BT /F 40 Tf $mode Tr 5 60 Td (Ma) Tj (b) Tj 0 -45 Td [(c) (dM)] TJ ET 0 1 0 rg 0 0 100 100 re f"
+            if mode < 4 { page = page.replace("0 1 0 rg 0 0 100 100 re f", "") }
+            let got: Vec<Vec<u32>> = []
+            for text in ["", "BT /F 9 Tf 1 1 Td 3 Tr (MMM) Tj 0 5 Td 7 Tr (a) Tj ET"] {
+                let cell = "q $text Q 1 0 0 rg 0 0 60 60 re f"
+                got.push(drawn("/Font<</F 5 0 R>>/Pattern<</P 6 0 R>>", page, "${font}6 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 60 60]/XStep 60/YStep 60/Resources<</Font<</F 5 0 R>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"))
+            }
+            assert got[0] == got[1]
+            let ink: u64 = 0
+            for c in got[0] { if c != 0xffffffff { ink += 1 } }
+            assert ink > 500 && ink < 9000
         }
     }
 }

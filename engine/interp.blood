@@ -513,7 +513,17 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
         g.streams.insert(s.b, at)
     }
     let data = std.mem.take(mut g.decoded[at])
+    // the text that was being written goes on where it was
+    let tm = g.tm
+    let tlm = g.tlm
+    let tclip = std.mem.take(mut g.tclip)
+    let tbox = g.tbox
+    g.tbox = Bounds {}
     g.run(mut d, data, res)
+    g.tm = tm
+    g.tlm = tlm
+    g.tclip = tclip
+    g.tbox = tbox
     g.decoded[at] = data
 }
 
@@ -1012,8 +1022,6 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     let fixed = g.fixed
     let hide = g.hide
     let path = std.mem.take(mut g.path)
-    let tm = g.tm
-    let tlm = g.tlm
     g.level += 1
     g.knock = false
     g.fixed = false
@@ -1026,8 +1034,6 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.fixed = fixed
     g.hide = hide
     g.path = path
-    g.tm = tm
-    g.tlm = tlm
     q.b = g.s.ops.len().to_u32()
     // a mask that paints nothing at all is taken as no mask, as other readers do
     let id: u32 = 0
@@ -1066,8 +1072,6 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let own = d.get(x, "Resources")
         let grp = d.get(x, "Group")
         let knock = g.knock
-        let tm = g.tm
-        let tlm = g.tlm
         let group = !bare && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
         let key: u64 = 0
@@ -1107,8 +1111,6 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
             let now = g.s.edges.len() + g.s.ops.len()
             g.spent.insert(key, (g.spent.get_cloned(key) ?? 0) + (if now > before { now - before } else { 0 }) + 1)
         }
-        g.tm = tm
-        g.tlm = tlm
     }
     g.path = path
     g.pend = 0

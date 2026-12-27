@@ -15,6 +15,7 @@ arena's files in another way. The README says what these numbers do not prove.
   below 1 GB and says that it is partial.
 - A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
 - Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
+- Text in the cells of a pattern no longer moves the text that it fills, nor loses what comes after.
 - A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
 
 ## 0.1.7 (2026-12-27)
