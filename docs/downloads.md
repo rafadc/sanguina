@@ -27,15 +27,15 @@ To allow it, if you trust this page:
 
 1. Open the zip and move `sanguina-reader` to Applications.
 2. Open it, and in that message press Done. Do not press Move to Trash.
-3. Open System Settings, Privacy & Security, and go down to Security. There it says that "sanguina-reader" was blocked. Press
-   Open Anyway. The button is there for about an hour after step 2.
+3. Open System Settings, Privacy & Security, and go down to Security. There it says: "sanguina-reader" was
+   blocked to protect your Mac. Press Open Anyway beside it. The button is there for about an hour after step 2.
 4. macOS asks once more: press Open Anyway, and give your password.
 
 It does not ask again until you download another version. If it says instead that the app "is damaged", the file did not
 arrive whole: check its sum and download it again.
 
-The command gives the same message if a browser downloaded it. It is allowed in the same way, or by taking away the mark that
-the browser left:
+The command may give the same message if a browser downloaded it. It is allowed in the same way, or by taking away the mark
+that the browser left:
 
     xattr -d com.apple.quarantine sanguina
 
