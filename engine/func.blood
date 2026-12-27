@@ -76,6 +76,7 @@ pub const I_ROLL: u8 = 43
 pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
     let out: Vec<f64> = []
     if o.k != ARR { return out }
+    if o.a > 100000 { d.short = true }
     for i in 0..std.num.min<u64>(o.a.to_u64(), 100000) {
         let v = d.at(o, i)
         out.push(v.num())

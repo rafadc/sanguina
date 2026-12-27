@@ -82,7 +82,7 @@ priv fn order_of(u: u32) -> u8 {
 }
 
 /// The level of each character by the rules of Unicode (UAX 9), without the characters that force an order: odd ones go
-/// from right to left. Lines end in 10. Empty if everything goes to the right.
+/// from right to left. Lines end in 10, that has the level of its paragraph, and so does one more at the end. Empty if everything goes to the right.
 fn levels(text: Vec<u32>) -> Vec<u8> {
     let any = false
     for u in text { if order_of(u) == TO_LEFT || order_of(u) == ARABIC || order_of(u) == NUMBER_AR { any = true } }
@@ -114,6 +114,7 @@ fn levels(text: Vec<u32>) -> Vec<u8> {
         // numbers after letters that go to the right are like them
         let near = base
         for i in 0..c.len() { if c[i] <= ARABIC { near = c[i] } else if c[i] == NUMBER && near == TO_RIGHT { c[i] = TO_RIGHT } }
+        brackets(text[from..to], base, mut c)
         // the rest take the side of what is around them, if both are the same
         let side = base
         let i: u64 = 0
@@ -130,11 +131,60 @@ fn levels(text: Vec<u32>) -> Vec<u8> {
             i = e
         }
         for k in c { out.push(if k == NUMBER || k == NUMBER_AR { 2 } else if k == TO_RIGHT { base * 2 } else { 1 }) }
-        if to < text.len() { out.push(base) }
+        out.push(base)
         from = to + 1
     }
+    if text[text.len() - 1] == 10 { out.push(0) }
     out
 }
+
+/// Brackets go with what they have inside, if it goes like the paragraph, or like what is before them (rule N0). The
+/// format of Unicode gives up on a paragraph with more than 63 open at once.
+priv fn brackets(text: [u32], base: u8, mut c: Vec<u8>) {
+    let open: Vec<u64> = []
+    // by where they open, where they close
+    let ends: Vec<u64> = Vec.filled(text.len(), 0)
+    for i in 0..text.len() {
+        let u = text[i]
+        if c[i] != NEUTRAL { continue }
+        if u == 40 || u == 91 || u == 123 {
+            if open.len() == 63 { break }
+            open.push(i)
+        } else if u == 41 || u == 93 || u == 125 {
+            let k = open.len()
+            while k > 0 && mirrored(text[open[k - 1]]) != u { k -= 1 }
+            if k == 0 { continue }
+            ends[open[k - 1]] = i
+            open.truncate(k - 1)
+        }
+    }
+    let before = base
+    for i in 0..text.len() {
+        if ends[i] > 0 {
+            let same = false
+            let other = false
+            for k in i + 1..ends[i] {
+                let s = way_of(c[k])
+                same = same || s == base
+                other = other || s == 1 - base
+            }
+            if same || other {
+                let to = if same || before == base { base } else { 1 - base }
+                for k in [i, ends[i]] {
+                    let e = k
+                    while e < text.len() && (e == k || order_of(text[e]) == MARK) {
+                        c[e] = if to == 0 { TO_RIGHT } else { TO_LEFT }
+                        e += 1
+                    }
+                }
+            }
+        }
+        if way_of(c[i]) < 2 { before = way_of(c[i]) }
+    }
+}
+
+/// 0 for what goes to the right, 1 for what goes to the left, numbers too, and 2 for the rest.
+priv fn way_of(k: u8) -> u8 { if k == TO_RIGHT { 0 } else if k < SIGN { 1 } else { 2 } }
 
 /// The places of a line from left to right.
 fn seen_order(at: [u8]) -> Vec<u64> {
@@ -156,6 +206,19 @@ fn seen_order(at: [u8]) -> Vec<u64> {
     out
 }
 
+/// The same for the characters of a paragraph from `from` to `to`, that are a line: the spaces at its end are of the
+/// paragraph (rule L1). `end` is where the paragraph of the line before ends, and then the one of this.
+fn line_order(text: Vec<u32>, levels: Vec<u8>, from: u64, to: u64, mut end: u64) -> Vec<u64> {
+    while end < to || (end < text.len() && text[end] != 10) { end += 1 }
+    let at = levels[from..to].to_vec()
+    for k in 0..at.len() {
+        let i = at.len() - 1 - k
+        if text[from + i] != 32 && text[from + i] != 9 { break }
+        at[i] = levels[end]
+    }
+    seen_order(at)
+}
+
 /// What closes from left to right opens from right to left.
 fn mirrored(u: u32) -> u32 {
     let pairs: [u32; 10] = [40, 41, 60, 62, 91, 93, 123, 125, 0xab, 0xbb]
@@ -174,16 +237,24 @@ test "letters of Arabic take the form that their neighbours ask for" {
 
 test "a line is seen in the order of Unicode" {
     // capitals stand for Hebrew here
-    for t in [("ab CD ef", "ab DC ef"), ("AB cd EF", "FE cd BA"), ("AB 12/34", "12/34 BA"), ("ab CD 12 EF", "ab FE 12 DC"), ("A (B) c", "c (B) A"), ("AB $5", "$5 BA"), ("ab 12 C", "ab 12 C"), ("AB.", ".BA")] {
+    for t in [("ab CD ef", "ab DC ef"), ("AB cd EF", "FE cd BA"), ("AB 12/34", "12/34 BA"), ("ab CD 12 EF", "ab FE 12 DC"), ("A (B) c", "c (B) A"), ("AB $5", "$5 BA"), ("ab 12 C", "ab 12 C"), ("AB.", ".BA"), ("AB CD (abc) 12-34", "12-34 (abc) DC BA"), ("ab (CD) ef", "ab (DC) ef"), ("ab CD (EF) gh", "ab (FE) DC gh"), ("AB (ab [cd) ef", "ef (ab [cd) BA"), ("AB [c (D) e]", "[e (D) c] BA")] {
         let text: Vec<u32> = []
         for b in std.bytes.of_str(t.0) { text.push(if b >= 65 && b <= 90 { 0x5d0 + b.to_u32() - 65 } else { b.to_u32() }) }
         let at = levels(text)
         let line = ""
-        for i in seen_order(at) {
+        assert at.len() == text.len() + 1
+        for i in seen_order(at[0..text.len()]) {
             let u = if at[i] & 1 == 1 { mirrored(text[i]) } else { text[i] }
             line.push(str.from_utf8([(if u >= 0x5d0 { u - 0x5d0 + 65 } else { u }).to_u8()]) ?? "")
         }
         assert line == t.1
     }
     assert levels([65u32, 66]).len() == 0
+    // two lines of a paragraph that goes to the right, in the middle of Hebrew, and one that goes to the left
+    let text: Vec<u32> = [97u32, 32, 0x5d0, 32, 0x5d1, 10, 0x5d0, 97, 32]
+    let at = levels(text)
+    let end: u64 = 0
+    assert line_order(text, at, 0, 4, mut end) == [0u64, 1, 2, 3] && end == 5
+    assert line_order(text, at, 4, 5, mut end) == [0u64] && end == 5
+    assert line_order(text, at, 6, 9, mut end) == [2u64, 1, 0] && end == 9
 }
