@@ -416,8 +416,10 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
     let kind = d.get(sh, "ShadingType").int()
     let cs = d.get2(sh, "ColorSpace", "CS")
     // most name their colours without the resources, and then they are the same gradient wherever they are used
-    let alone = d.space(cs, Obj {}, mut s.spaces, mut s.fns, 0)
-    let space = alone ?? d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? return .None
+    let space = d.space_in(cs, Obj {}, mut s)
+    let alone = space != NONE
+    if !alone { space = d.space_in(cs, res, mut s) }
+    if space == NONE { return .None }
     let sk = s.spaces[space.to_u64()].kind
     if sk == CS_PATTERN { return .None }
     let inv = m.inverse() ?? return .None
@@ -479,7 +481,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         }
         p.lut = s.ramp(p)
         s.paints.push(p)
-        if sh.k == DICT { s.ready.insert(id, (if alone is .Some(_) { ANY } else { res.b }, (s.paints.len() - 1).to_u32())) }
+        if sh.k == DICT { s.ready.insert(id, (if alone { ANY } else { res.b }, (s.paints.len() - 1).to_u32())) }
         return .Some((s.paints.len() - 1).to_u32())
     }
     if kind >= 4 && kind <= 7 && sh.k == STREAM { return d.mesh(mut s, sh, move p, kind, m, r) }

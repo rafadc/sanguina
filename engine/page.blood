@@ -51,6 +51,9 @@ pub fn Doc.page_size(mut d: Doc, n: u64) -> (f64, f64) {
 pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return .None
     d.inflated = 0
+    d.until = deadline
+    d.nodes = 0
+    d.short = false
     let (b, turn, unit) = d.page_box(p)
     let bw = b.x1 - b.x0
     let bh = b.y1 - b.y0
@@ -90,7 +93,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     }
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
-    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })
+    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short })
 }
 
 /// Fonts kept from other pages before starting afresh.
@@ -149,7 +152,7 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     let flags = d.get(a, "F").int()
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
     let oc = d.get(a, "OC")
-    if oc.k == DICT && d.hidden(oc, 0) { return }
+    if oc.k == DICT && d.hidden(oc) { return }
     let ro = d.get(a, "Rect")
     let r = d.rect_of(ro) ?? return
     let k = std.f64.hypot(g.g.m.a, g.g.m.b)
@@ -199,6 +202,137 @@ fn pixels(file: [u8], batch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
     }
     assert out.len() == 10000
     out
+}
+
+/// Draws a page that asks for too much, in a second: it has to give up in time, and to say so.
+fn gives_up(file: [u8]) -> bool needs { std.tasks.Tasks } {
+    let d = Doc.open(file)
+    let t = std.perf.now_ns()
+    let said = false
+    if d.draw(0, 100, t + 1000000000) is .Some(p) { said = p.partial }
+    said && std.perf.now_ns() - t < 5000000000
+}
+
+/// The first page, and whether it is partial.
+fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
+    let d = Doc.open(file)
+    let out: Vec<u32> = []
+    let partial = false
+    if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
+        for strip in p.px { for c in strip { out.push(c) } }
+        partial = p.partial
+    }
+    (out, partial)
+}
+
+test "a content that cannot be unpacked leaves the page partial, one without its last mark does not" {
+    // black everywhere: a whole block, the last or not; one that lacks a byte; and rubbish
+    let ink = "302030203130302031303020726520662020"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/Fl", "7801011200edff$ink", true, false), ("/Fl", "7801001200edff$ink", true, false), ("/Fl", "7801011300ecff$ink", true, true), ("/Fl", "7801ffffff", false, true), ("/BrotliDecode", "1b", false, true)] {
+            let (px, partial) = told(page_of("/XObject<</F 5 0 R>>", "/F Do", "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Filter[/ASCIIHexDecode${t.0}]/Length ${t.1.len}>>stream
+${t.1}
+endstream endobj
+"))
+            assert px[5050] == (if t.2 { 0xff000000u32 } else { 0xffffffffu32 }) && partial == t.3
+        }
+    }
+}
+
+test "what one thing asks for many times has a limit, or is made once" {
+    let many = "[" 
+    let quads = ""
+    let nums = ""
+    let looks = ""
+    let fields = ""
+    let greys = ""
+    for i in 0..20100 {
+        many.push("5 0 R ")
+        for _k in 0..5 { nums.push("1 2 ") }
+        for _k in 0..5 { looks.push("0 g ") }
+        greys.push("/DeviceGray cs ")
+        if i < 2500 { quads.push("0 0 90 0 0 .01 90 .01 ") }
+        if i < 1000 { fields.push("<</Subtype/Widget/FT/Tx/V(A)/DA 5 0 R/Rect[0 0 9 9]>>") }
+    }
+    provide { std.tasks.PoolTasks } {
+        assert gives_up(page_of(">>/Annots[<</Subtype/Ink/InkList$many]/Rect[0 0 99 99]>>]/X<<", "", "5 0 obj[$nums]endobj
+"))
+        assert gives_up(page_of(">>/Annots[<</Subtype/Squiggly/QuadPoints[$quads]/Rect[0 0 99 99]>>]/X<<", "", ""))
+        assert gives_up(page_of(">>/Annots[$fields]/X<<", "", "5 0 obj($looks)endobj
+"))
+        // the space of this name is another one, with a function: the red after it is still red
+        let px = drawn("/ColorSpace<</DefaultGray[/Separation/A/DeviceRGB<</FunctionType 2/Domain[0 1]/C0[1 1 1]/C1[1 0 0]/N 1>>]>>", "$greys 1 sc 0 0 100 100 re f", "")
+        assert px[5050] == 0xff0000ff
+    }
+}
+
+test "a layer that depends on itself is drawn, and the page says so if there is no end to it" {
+    let all = ""
+    for _i in 0..100 { all.push("5 0 R ") }
+    provide { std.tasks.PoolTasks } {
+        for how in ["/VE[/Not 5 0 R]", "/VE[/And $all]", "/OCGs[$all]"] {
+            let (_px, partial) = told(page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCMD$how>>endobj\n"))
+            assert partial == (how != "/VE[/Not 5 0 R]")
+        }
+    }
+}
+
+test "long lists of layers, and resources that all lead to the same ones, do not take the page beyond its time" {
+    let list = ""
+    let keys = ""
+    let same = ""
+    let marks = ""
+    let auto = ""
+    for i in 0..100000 {
+        list.push("7 0 R ")
+        keys.push("/K$i 1")
+        if i < 20 { auto.push("<</Event/View/Category[/View]/OCGs 6 0 R>>") }
+        if i < 1000 { same.push("/G$i 6 0 R") }
+        if i < 5000 { marks.push("/OC /L BDC EMC ") }
+    }
+    let file = page_of("/Properties<</L 5 0 R>>", marks, "5 0 obj<</Type/OCG/Usage<</View<</ViewState/ON>>>>>>endobj\n6 0 obj[$list]endobj\n7 0 obj<</Type/OCG>>endobj\n8 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</OFF 6 0 R/AS[$auto]>>>>>>endobj\n")
+    let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 8 0 R>>")
+    provide { std.tasks.PoolTasks } { assert gives_up(std.bytes.of_str(text)) }
+    let forms = ""
+    let objects = "5 0 obj<<$same>>endobj\n6 0 obj<<$keys>>endobj\n"
+    for i in 7..907 {
+        forms.push("/X$i $i 0 R")
+        objects.push("$i 0 obj<</Subtype/Form/Resources<</ExtGState 5 0 R/Font 5 0 R>>/Length 0>>stream\n\nendstream endobj\n")
+    }
+    let t = std.perf.now_ns()
+    provide { std.sys.MemFs } {
+        let d = Doc.open(page_of("/XObject<<$forms>>", "", objects))
+        d.bring_fonts(0)
+    }
+    assert std.perf.now_ns() - t < 5000000000
+}
+
+test "many large profiles do not take the page beyond its time" {
+    // 31 points for each of the four inks, all black
+    let p: Vec<u8> = Vec.filled(16, 0)
+    p.push_bytes("CMYKLab ")
+    p.append_copy(Vec.filled(107, 0u8))
+    p.push_byte(1)
+    p.push_bytes("A2B1")
+    p.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])
+    p.push_bytes("mft1")
+    p.push_bytes([0u8, 0, 0, 0, 4, 3, 31, 0])
+    p.append_copy(Vec.filled(36 + 4 * 256 + 923521 * 3 + 3 * 256, 0u8))
+    let packed = std.compress.gzip.compress(p)
+    let hex = "7801"
+    for b in packed[10..packed.len()] { for k in [b >> 4, b & 15] { hex.push(if k < 10 { "$k" } else { "${["a", "b", "c", "d", "e", "f"][(k - 10).to_u64()]}" }) } }
+    let names = ""
+    let uses = ""
+    let objects = ""
+    for i in 0..100 {
+        names.push("/C$i[/ICCBased ${i + 5} 0 R]")
+        uses.push("/C$i cs ")
+        objects.push("${i + 5} 0 obj<</N 4/Filter[/AHx/Fl]/Length ${hex.len}>>stream
+$hex
+endstream endobj
+")
+    }
+    provide { std.tasks.PoolTasks } { assert gives_up(page_of("/ColorSpace<<$names>>", uses, objects)) }
 }
 
 test "an annotation that does not turn with the page hangs upright from its corner" {
@@ -364,17 +498,17 @@ test "a font of the file that lacks a letter shows its own mark for that; withou
 }
 
 test "glyph numbers of a font that is nowhere are those of the usual ones" {
-    // 36 is the A
-    let file = page_of("/Font<</F<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000>>]>>>>", "BT /F 80 Tf 10 10 Td <0024> Tj ET", "")
+    // 36 is the A. A table of characters that gives each number itself says nothing, one with a few letters does
+    let same = "1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfrange <0000> <ffff> <0000> endbfrange"
+    let real = "1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfrange <0024> <0025> <0041> endbfrange"
     provide { std.tasks.PoolTasks } {
-        let d = Doc.open(file)
-        let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
-        assert got is .Some(_)
-        if got is .Some(p) {
+        for t in [("", true), ("/ToUnicode/Identity-H", true), ("/ToUnicode 5 0 R", true), ("/ToUnicode 6 0 R", false)] {
+            let file = page_of("/Font<</F<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H${t.0}/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000>>]>>>>", "BT /F 80 Tf 10 10 Td <0024> Tj ET", "5 0 obj<</Length ${same.len}>>stream\n$same\nendstream endobj\n6 0 obj<</Length ${real.len}>>stream\n$real\nendstream endobj\n")
+            let (px, partial) = told(file)
             let ink: u64 = 0
-            for band in p.px { for c in band { if c == 0xff000000 { ink += 1 } } }
+            for c in px { if c == 0xff000000 { ink += 1 } }
             // and it says that it is a guess
-            assert ink > 300 && ink < 5000 && p.partial
+            assert ink > 300 && ink < 5000 && partial == t.1
         }
     }
 }

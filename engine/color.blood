@@ -51,19 +51,21 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         all.push(Space { kind: CS_RGB, n: 3 })
         all.push(Space { kind: CS_CMYK, n: 4 })
     }
-    if depth > 8 || all.len() > 100000 { return .None }
+    if depth > 8 { return .None }
+    if all.len() > 100000 { d.short = true
+        return .None }
     if o.k == NAME {
         // the page may say what its plain greys, colours of the screen and inks are
         for i in 0u32..3 {
-            if !(if i == 0 { d.is(o, "DeviceGray") || d.is(o, "G") } else if i == 1 { d.is(o, "DeviceRGB") || d.is(o, "RGB") } else { d.is(o, "DeviceCMYK") || d.is(o, "CMYK") }) { continue }
+            if d.device_name(o) != i { continue }
             let own = d.default_space(i, res)
             if own.k != ARR { continue }
             let k = d.space(own, Obj {}, mut all, mut fns, depth + 1) ?? continue
             if all[k.to_u64()].stands_for(i) { return .Some(k) }
         }
-        if d.is(o, "DeviceGray") || d.is(o, "G") || d.is(o, "CalGray") { return .Some(0) }
-        if d.is(o, "DeviceRGB") || d.is(o, "RGB") || d.is(o, "CalRGB") { return .Some(1) }
-        if d.is(o, "DeviceCMYK") || d.is(o, "CMYK") { return .Some(2) }
+        if d.device_name(o) != NONE { return .Some(d.device_name(o)) }
+        if d.is(o, "CalGray") { return .Some(0) }
+        if d.is(o, "CalRGB") { return .Some(1) }
         if d.is(o, "Pattern") {
             all.push(Space { kind: CS_PATTERN, n: 0 })
             return .Some((all.len() - 1).to_u32())
@@ -173,6 +175,41 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
     d.space(name, res, mut all, mut fns, depth + 1)
 }
 
+/// The number of the device space of that name, or NONE.
+fn Doc.device_name(d: Doc, o: Obj) -> u32 {
+    if d.is(o, "DeviceGray") || d.is(o, "G") { 0 } else if d.is(o, "DeviceRGB") || d.is(o, "RGB") { 1 } else if d.is(o, "DeviceCMYK") || d.is(o, "CMYK") { 2 } else { NONE }
+}
+
+/// `space` for one that may come again and again: what an array says is made only once. NONE if there is none.
+fn Doc.space_in(mut d: Doc, o: Obj, res: Obj, mut s: Scene) -> u32 {
+    if s.spaces.len() == 0 { base_spaces(mut s.spaces) }
+    let v = o
+    // names that lead to others
+    for _i in 0..8 {
+        if v.k != NAME { break }
+        let i = d.device_name(v)
+        if i != NONE { return d.device_in(i, res, mut s) }
+        let list = d.get(res, "ColorSpace")
+        let next = d.resolve(d.st.raw_name(list, v))
+        if next.k == NULL { break }
+        v = next
+    }
+    // and /Pattern alone, which has no array
+    let key = if v.k == ARR { v.b } else if d.is(v, "Pattern") { 0xffffffffffffffff } else { return d.space(v, res, mut s.spaces, mut s.fns, 0) ?? NONE }
+    if s.space_ids.get_cloned(key) is .Some(k) { return k }
+    let k = d.space(v, res, mut s.spaces, mut s.fns, 0) ?? return NONE
+    s.space_ids.insert(key, k)
+    k
+}
+
+/// What the resources say that a device space is, or itself.
+fn Doc.device_in(mut d: Doc, i: u32, res: Obj, mut s: Scene) -> u32 {
+    let own = d.default_space(i, res)
+    if own.k != ARR { return i }
+    let k = d.space_in(own, Obj {}, mut s)
+    if k != NONE && s.spaces[k.to_u64()].stands_for(i) { k } else { i }
+}
+
 /// The space that these resources put in the place of a device one, or null: grey, screen and inks, by number.
 fn Doc.default_space(mut d: Doc, i: u32, res: Obj) -> Obj { d.get(d.get(res, "ColorSpace"), if i == 0 { "DefaultGray" } else if i == 1 { "DefaultRGB" } else { "DefaultCMYK" }) }
 
@@ -184,11 +221,19 @@ priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
     let plain: u32 = if n == 4 { 2 } else { 1 }
     if o.k != STREAM { return plain }
     for i in 0..all.len() { if all[i].icc == o.b + 1 && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
+    // each one takes a while to read: many of them would be all the time and memory that there is
+    if d.nodes > MAX_NODES * 3 || !d.spare_time() {
+        d.short = true
+        return plain
+    }
     let p = d.decode(o).data
+    // even if it has no table
+    d.nodes += 1000
     let made = table_profile(p, n) ?? Space { kind: plain.to_u8(), n }
     if made.kind == CS_TABLE || n == 4 {
         made.icc = o.b + 1
         let tabled = made.kind == CS_TABLE
+        d.nodes += made.nodes.len() / 3
         all.push(made)
         return if tabled { (all.len() - 1).to_u32() } else { plain }
     }

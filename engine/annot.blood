@@ -3,11 +3,16 @@ namespace sg
 
 /// Points, letters and options of one annotation that are looked at.
 const MAX_MARKS: u64 = 20000
+/// Numbers of all the lines of one annotation, and steps of its waves.
+const MAX_INK: u64 = 200000
+/// Bytes of a default appearance: a font, a size and a colour.
+const MAX_LOOK: u64 = 4096
 
 /// Draws an annotation without appearance. The matrix goes from the page to the device; `r` is its /Rect.
 fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } {
     let kind = d.get(a, "Subtype")
-    if kind.k != NAME || !g.tick(64) { return }
+    // each one can be long: the clock is looked at every time
+    if kind.k != NAME || !g.tick(2048) { return }
     if d.is(kind, "Widget") {
         g.field(mut d, a, r)
         return
@@ -56,8 +61,15 @@ fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks }
         if bare || e.w <= 0.0 { return }
         let list = d.get(a, "InkList")
         c.push("1 J 1 j ")
-        for i in 0..std.num.min<u64>(if list.k == ARR { list.a.to_u64() } else { 0 }, MAX_MARKS) {
+        let left = MAX_INK
+        for i in 0..if list.k == ARR { list.a.to_u64() } else { 0 } {
             let o = d.at(list, i)
+            // an empty one counts too
+            let n = 1 + if o.k == ARR { o.a.to_u64() } else { 0 }
+            if n > left { g.partial = true
+                break }
+            left -= n
+            if !g.tick(64 + n / 4) { return }
             c.push(chain(d.nums(o)))
         }
         c.push("S ")
@@ -72,6 +84,7 @@ fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks }
         let wave = d.is(kind, "Squiggly")
         let at = if d.is(kind, "StrikeOut") { 0.42 } else { 0.08 }
         c.push("[] 0 d ")
+        let left = MAX_INK
         for q in d.quads(a, r) {
             // up the letters
             let ux = q[4] - q[0]
@@ -84,6 +97,10 @@ fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks }
             c.push("${tall / 16.0} w $x $y m ")
             if wave && tall > 0.0 {
                 let n = std.num.clamp<u64>((std.f64.hypot(dx, dy) / tall * 8.0).to_u64(), 1, 2000)
+                if n > left { g.partial = true
+                    break }
+                left -= n
+                if !g.tick(n) { return }
                 for i in 1..n + 1 {
                     let t = i.to_f64() / n.to_f64()
                     let up = if i & 1 == 1 { 0.08 } else { 0.0 }
@@ -336,13 +353,13 @@ fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } 
         let at = d.numbers(a, "I")
         let used: Vec<u64> = []
         for i in (if combo { 0 } else { top })..n {
-            if !g.tick(8) { return }
             let o = d.at(opts, i)
             // what is kept, and what is shown
             let kept = if o.k == ARR { d.at(o, 0) } else { o }
             let shown = if o.k == ARR { d.at(o, 1) } else { o }
             let on = at.contains(i.to_f64())
             let n = if at.len() > 0 { 0 } else if v.k == ARR { std.num.min<u64>(v.a.to_u64(), 100) } else { 1 }
+            if !g.tick(8 + n * 8) { return }
             for j in 0..n {
                 let x = if v.k == ARR { d.at(v, j) } else { v }
                 if !used.contains(j) && (d.same(kept, x) || d.same(shown, x)) {
@@ -379,7 +396,7 @@ const LEAD: f64 = 1.16
 
 /// A text of the document as Unicode.
 fn Doc.words(mut d: Doc, o: Obj) -> Vec<u32> {
-    let raw: Vec<u8> = if o.k == STREAM { d.decode(o).data } else { d.st.bytes(o).to_vec() }
+    let raw: Vec<u8> = if o.k == STREAM { d.decode(o).data } else { start_of(d.st.bytes(o), MAX_MARKS * 2) }
     let n = std.num.min<u64>(raw.len(), MAX_MARKS * 2)
     let out: Vec<u32> = []
     if n >= 2 && (raw[0] == 0xfe && raw[1] == 0xff || raw[0] == 0xff && raw[1] == 0xfe) {
@@ -411,10 +428,12 @@ fn Doc.words(mut d: Doc, o: Obj) -> Vec<u32> {
     out
 }
 
+priv fn start_of(s: [u8], n: u64) -> Vec<u8> { s[0..std.num.min<u64>(s.len(), n)].to_vec() }
+
 /// Size of the letters in a default appearance; 0 is as large as fits.
 fn Doc.size_of(mut d: Doc, da: Obj) -> f64 {
     let st = Store {}
-    tf_of(d.st.bytes(da), mut st).1
+    tf_of(start_of(d.st.bytes(da), MAX_LOOK), mut st).1
 }
 
 /// The font and the size that a default appearance sets.
@@ -437,7 +456,8 @@ priv fn tf_of(s: [u8], mut st: Store) -> (Obj, f64) {
 
 /// Runs a default appearance: the colour is set, and the number of its font and the size come back.
 fn Gen.styled(mut g: Gen, mut d: Doc, da: Obj, mut st: Store) -> (u32, f64) needs { std.tasks.Tasks } {
-    let s = d.st.bytes(da).to_vec()
+    let s = start_of(d.st.bytes(da), MAX_LOOK)
+    if d.st.bytes(da).len() > MAX_LOOK { g.partial = true }
     let (name, size) = tf_of(s, mut st)
     let form = d.get(d.trail("Root"), "AcroForm")
     let dr = d.get(form, "DR")
@@ -473,6 +493,7 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
         let v = if u == 9 || u == 0xa0 { 32u32 } else { u }
         if codes.get_cloned(v.to_u64()) is .Some(l) { out.push(l)
             continue }
+        if !g.tick(64) { break }
         let l = Letter { u: v, code: v, font: NONE, w: 0.0 }
         if v >= 0xf0000 && v < 0xf0100 {
             // a code of the font of signs

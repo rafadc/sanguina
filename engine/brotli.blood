@@ -288,22 +288,25 @@ fn brotli_word(data: Vec<u8>, len: u64, id: u64, mut out: Vec<u8>) -> bool {
 }
 
 /// The whole stream, up to `limit` bytes.
-pub fn brotli(src: [u8], limit: u64) -> Vec<u8> {
+///
+/// `data` is the dictionary, or empty until it is needed; `bad` is set if the stream is damaged.
+pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8> {
     let z = BrBits { src }
     let out: Vec<u8> = []
-    let data: Vec<u8> = []
     let wide: u64 = 16
     if z.take(1) == 1 {
         wide = z.take(3) + 17
         if wide == 17 {
             wide = z.take(3) + 8
-            if wide == 9 { return out }
+            if wide == 9 { bad = true
+                return out }
             if wide == 8 { wide = 17 }
         }
     }
     let window = (1u64 << wide) - 16
     let last: [u64; 4] = [4, 11, 15, 16]
     let end = false
+    let hurt = false
     while !end && !z.spent() && out.len() < limit {
         end = z.take(1) == 1
         if end && z.take(1) == 1 { break }
@@ -314,7 +317,8 @@ pub fn brotli(src: [u8], limit: u64) -> Vec<u8> {
             let n = z.take(2) * 8
             let skip = if n == 0 { 0 } else { z.take(n) + 1 }
             let _a = z.take(z.n & 7)
-            if z.spent() { break }
+            if z.spent() { hurt = true
+                break }
             z.at = std.num.min<u64>(src.len(), z.at - (z.n - z.pad) / 8 + skip)
             z.bits = 0
             z.n = 0
@@ -325,7 +329,8 @@ pub fn brotli(src: [u8], limit: u64) -> Vec<u8> {
         size += (z.take(k * 4) << 16) + 1
         if !end && z.take(1) == 1 {
             let _a = z.take(z.n & 7)
-            if z.spent() { break }
+            if z.spent() { hurt = true
+                break }
             let from = z.at - (z.n - z.pad) / 8
             let to = std.num.min<u64>(src.len(), from + size)
             out.push_bytes(src[from..to])
@@ -333,15 +338,18 @@ pub fn brotli(src: [u8], limit: u64) -> Vec<u8> {
             z.bits = 0
             z.n = 0
             z.pad = 0
-            if to - from < size { break }
+            if to - from < size { hurt = true
+                break }
             continue
         }
         if data.len() == 0 {
             data = inflate_all(std.enc.base64_decode_vec(BROTLI_DATA, .Standard) ?? [], 200000)
             if data.len() < BR_LUTS + 768 { return out }
         }
-        if !z.compressed(data, std.num.min<u64>(limit, out.len() + size), window, mut last, mut out) { break }
+        if !z.compressed(data, std.num.min<u64>(limit, out.len() + size), window, mut last, mut out) { hurt = true
+            break }
     }
+    if (hurt || !end) && out.len() < limit { bad = true }
     out.truncate(std.num.min<u64>(limit, out.len()))
     out
 }
@@ -421,18 +429,24 @@ test "what the reference compressor writes comes back, and a damaged stream give
     // text with words of the dictionary, tables and noise, by its slowest way and by a quick one
     for hex in ["c28800c473c0dd5ce26aa3677d4b969ea111574dadad581842a1a9f972887b23dabba7bf981ba2f2334cbcb148cae44a4870dd349a0f8cd3d12126003ecc0471327b7808ec5dc9c2244a38d1329e084c0407e4d3937599f00910cc05ced6130e61599cdbfc633ce633003b7d82268d766e31d8269db0fbdf3484437c1452e82c24064f526af42604b73adcbe60249eca1630781295c1e609257295d660b6393dfe50344e677105629952a337591d6e5f30124f650be551b3d31f4d17ebedbdc393f3abdb87f3dbe7cf3f70bf4ba099b44563b767898433823f100c8521128dc57d6a79804239bf103004cabfff6336006e7307a2a9029eca16290d763f608b35565fbcd89eec9c3f7d110a70c5ca4c99399855da63d5f1c1034502fe024bedcd6afda5e9e64300a19ac499d147dbd3173e1aefe9813adc597e2be03565b8131dec2190223df550ff88b0945490a53c07404e01d9ea5b84a365ab27d61f40eb4bd1d507c55b9bb923ae8f04eef11325b9c7ed9301e71cb52f40f6afa67f98309b3c91231dd331c537a855cf38379bbd313353e91b60670b4f5671bdfd0b99e61b091ea41feccac15c54a3e6df0396ed0988bb0b19add8e554e8355a9e5ca6e4408556a437390dfe48c6e9ee807a7b1bf05d80f0c2b95eb97b8881b64430bf0e455f64e2cd533a3b07f301ca34dd24b24bdc752795ef01bde963417612c96eb9627f84ff03dc2f46e7b3c1f96272bfa3811f1b58fb7247c9e65dcdfad38f62f57508ff87ebf72d2f425bc7a0c39c1930b841a0e3921361ec7bebaf643e3b00", "a1302200204378690af90a3b95fd75b6da1a08373870d8b3698c24f6c71506c1457020df6dec8c8e19985369eeed01760e806b68505420f00c8a968ad100e8ccf330605f9d6750a84758b81c58ea085fea1000a53b188ff7df942204208f4208031b8f90849c8a96819995839b4f50445c4a5641594d13d6333431b7b2757076f3f4f10f0a8d888e4b4c4ecbbc9f935f545a515dd7d8d2ded53b303c363933bfb4bab1bd7778727e75fbf0c9f3576f3f7cfef6f3cf7f642d26d460fd303432bf52d44ee01ee46635b53c10151397900452d232b222732a0420084243c7c0c4c6c527f84c5946c0c1232826ada0061b9adbb9fa0447a390fc8ac6aee1d9f5c3ebe79ffee2520201194d5327ff58a4b47968f1e0c107881488aa99b9472295dd73874f7f100209d82134b37a70fdf60b019bacb137aabc7fe3d16f4a21d835be6c70e7052650b08e28ecdb7e85cba5e196d230ff00022a2e294dcbcf70f9f4830a47ceff000def9cc1b33f6c7060f1d4233c116b54fbfe4f36bdf0daf54f8cdaa135eb5f807e74cbe17f015b64f409855a48fd3e24e25cb0f899c312997cc3629a3efe069823339fb8ed0bd7ff49f8355e90c2a8f10fbcae55c7c470caf477b180f627c0befc84dc287b13572b6d095d15350fa9a016d0d5d3567175b3f7c82dcaaf817bfb5bb1a8697438f798c1b5e3830c6a9dd4a6f1b544e23ab97ddb2745e418f88f6399d6bd91434e39c216c99cfb21e3fa8f6a454fa4904b81a443cee86d10bece14bac618bace1cbec516b3cf833a17b9f748bef81ddcf8c76a90c87b19c49f4b16bed7efc4f55c664f79a8520f39cfb3a63cd668c5f5dd162efc6a3d6deeed0142227cdcfc806b68d07b00"] {
         let src = ascii_hex(hex)
-        let whole = brotli(src, 100000)
+        let data: Vec<u8> = []
+        let bad = false
+        let whole = brotli(src, 100000, mut data, mut bad)
+        assert !bad && data.len() > 0
         let sum: [u8; 16] = std.crypto.md5(whole)
         assert whole.len() == 1095 && ascii_hex("3cffef5e99ee1234063a3861e2a9ea4f").view_of().eq(sum)
         for i in 0..src.len() / 13 {
             let n = i * 13
-            let some = brotli(src[0..n], 100000)
+            bad = false
+            let some = brotli(src[0..n], 100000, mut data, mut bad)
+            assert bad
             assert some.view_of().eq(whole[0..some.len()])
             // a bit that is another, anywhere
             let other = src.clone()
             other[n] = other[n] ^ (1u8 << (i % 8).to_u8())
-            assert brotli(other, 5000).len() <= 5000
+            assert brotli(other, 5000, mut data, mut bad).len() <= 5000
         }
-        assert brotli(src, 100).view_of().eq(whole[0..100])
+        bad = false
+        assert brotli(src, 100, mut data, mut bad).view_of().eq(whole[0..100]) && !bad
     }
 }

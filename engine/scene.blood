@@ -76,6 +76,8 @@ pub struct Scene {
     /// What `MAX_HELD` limits.
     held: u64 = 0
     pub spaces: Vec<Space> = []
+    /// Where the ones made from an array are, by the place of it: see `Doc.space_in`.
+    space_ids: Map<u64, u32> = Map.new()
     pub fns: Vec<Func> = []
     /// Gradients already prepared: which one, the resources it was used with, and its paint.
     pub ready: Map<u64, (u64, u32)> = Map.new()

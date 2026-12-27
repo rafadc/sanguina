@@ -106,6 +106,7 @@ struct Hand {
     cache: Vec<Obj> = []
     trailer: Obj = Obj {}
     shelf: Map<u64, Vec<u8>> = Map.new()
+    nodes: u64 = 0
     g: Gen
     made: Vec<Made> = []
     prof: Prof = Prof {}
@@ -702,12 +703,13 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].g.s.spaces = g.s.spaces.clone()
             out[0].g.s.fns = g.s.fns.clone()
             out[0].g.dashes = g.dashes.clone()
-            out[0].g.space_ids = g.space_ids.clone()
+            out[0].g.s.space_ids = g.s.space_ids.clone()
+            out[0].nodes = d.nodes
             out[0].g.base = g.base
             out[0].g.page_res = g.page_res
             out[0].g.depth = 1
         }
-        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned }
+        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, nodes: out[0].nodes }
         mine.st = std.mem.take(mut out[0].st)
         mine.xref = std.mem.take(mut out[0].xref)
         mine.cache = std.mem.take(mut out[0].cache)
@@ -722,6 +724,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             let g0 = snaps[i].g
             let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1]) }
             m.n = i
+            m.partial = m.partial || mine.short
             out[0].made.push(m)
         }
         mine.prof.leave()
@@ -729,6 +732,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
         out[0].xref = std.mem.take(mut mine.xref)
         out[0].cache = std.mem.take(mut mine.cache)
         out[0].shelf = std.mem.take(mut mine.shelf)
+        out[0].nodes = mine.nodes
         out[0].prof = std.mem.take(mut mine.prof)
     }
 }

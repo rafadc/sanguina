@@ -64,7 +64,6 @@ pub struct Gen {
     extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
-    space_ids: Map<u64, u32> = Map.new()
     paint_ids: Map<u64, u32> = Map.new()
     soft_ids: Map<u64, u32> = Map.new()
     /// Pictures of cells and of groups that repeat, shared by all the lists, and where each one is in this list.
@@ -415,7 +414,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.fonts = std.mem.take(mut g.fonts)
     c.streams = std.mem.replace(mut g.streams, Map.new())
     c.decoded = std.mem.take(mut g.decoded)
-    c.space_ids = std.mem.replace(mut g.space_ids, Map.new())
+    c.s.space_ids = std.mem.replace(mut g.s.space_ids, Map.new())
     c.pics = std.mem.take(mut g.pics)
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
@@ -430,7 +429,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.fonts = std.mem.take(mut c.fonts)
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
-    g.space_ids = std.mem.replace(mut c.space_ids, Map.new())
+    g.s.space_ids = std.mem.replace(mut c.s.space_ids, Map.new())
     g.pics = std.mem.take(mut c.pics)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
@@ -637,7 +636,10 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                     if n >= 2 {
                         let list = d.get(res, "Font")
                         let f = d.find(list, t.bytes(a[n - 2]))
+                        let had = g.fonts.list.len()
                         g.g.font = d.font(f, mut g.fonts) + 1
+                        // reading one can take long: then the clock is looked at
+                        if g.fonts.list.len() > had { let _t = g.tick(2048) }
                         g.g.size = g.n(a, 1)
                     }
                 }
@@ -687,7 +689,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             let o = a[n - 1]
             if o.k == NAME {
                 let list = d.get(res, "Properties")
-                hid = d.hidden(d.find(list, t.bytes(o)), 0)
+                hid = d.hidden(d.find(list, t.bytes(o)))
             }
         }
         if g.marks.len() < 10000000 { g.marks.push(hid) }
@@ -813,16 +815,7 @@ fn Gen.device(mut g: Gen, mut d: Doc, id: u32, n: u64, a: Vec<Obj>, res: Obj, st
     if g.device_res != res.b + 1 {
         g.device_res = res.b + 1
         g.device_ids = [0, 1, 2]
-        for i in 0u32..3 {
-            let o = d.default_space(i, res)
-            if o.k != ARR { continue }
-            let k = NONE
-            if g.space_ids.get_cloned(o.b) is .Some(v) { k = v } else {
-                k = d.space(o, Obj {}, mut g.s.spaces, mut g.s.fns, 0) ?? NONE
-                g.space_ids.insert(o.b, k)
-            }
-            if k != NONE && g.s.spaces[k.to_u64()].stands_for(i) { g.device_ids[i.to_u64()] = k }
-        }
+        for i in 0u32..3 { g.device_ids[i.to_u64()] = d.device_in(i, res, mut g.s) }
     }
     let id = g.device_ids[id.to_u64()]
     let c: [f64; 32] = [0.0; 32]
@@ -842,13 +835,7 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     let name = d.st.put(NAME, t.bytes(o))
     let list = d.get(res, "ColorSpace")
     let v = d.resolve(d.st.raw_name(list, name))
-    let id = NONE
-    if v.k == ARR {
-        if g.space_ids.get_cloned(v.b) is .Some(k) { id = k } else {
-            id = d.space(v, res, mut g.s.spaces, mut g.s.fns, 0) ?? NONE
-            g.space_ids.insert(v.b, id)
-        }
-    } else { id = d.space(name, res, mut g.s.spaces, mut g.s.fns, 0) ?? NONE }
+    let id = d.space_in(if v.k == ARR { v } else { name }, res, mut g.s)
     if id == NONE { return }
     if stroke { g.g.scs = id } else { g.g.fcs = id }
     let sp = id.to_u64()
@@ -983,7 +970,8 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     if bc.k == ARR {
         let grp = d.get(form, "Group")
         let cs = d.get(grp, "CS")
-        let sp = d.space(cs, res, mut g.s.spaces, mut g.s.fns, 0) ?? (if bc.a == 1 { 0u32 } else if bc.a == 4 { 2u32 } else { 1u32 })
+        let sp = d.space_in(cs, res, mut g.s)
+        if sp == NONE { sp = if bc.a == 1 { 0u32 } else if bc.a == 4 { 2u32 } else { 1u32 } }
         let c: [f64; 32] = [0.0; 32]
         let v = d.nums(bc)
         for i in 0..std.num.min<u64>(32, v.len()) { c[i] = v[i] }
@@ -1036,7 +1024,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
 fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks } {
     if x.k != STREAM { return }
     let oc = d.get(x, "OC")
-    if oc.k == DICT && d.hidden(oc, 0) { return }
+    if oc.k == DICT && d.hidden(oc) { return }
     if d.has(x, "Subtype", "Image") { g.image(mut d, x, res, .None) } else if d.has(x, "Subtype", "Form") || d.get(x, "BBox").k == ARR { g.form(mut d, x, res, false) }
 }
 
@@ -1291,13 +1279,21 @@ pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj {
 // ---------------------------------------------------------------- optional content
 
 /// Whether a layer, or a membership dictionary, is off.
-pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
+pub fn Doc.hidden(mut d: Doc, o: Obj) -> bool {
+    let left: u32 = 10000
+    d.veiled(o, 0, mut left)
+}
+
+/// `left` is how many more layers and operands may be looked at: some contain themselves.
+fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
     if o.k != DICT || depth > 8 { return false }
+    if left == 0 || !d.spare_time() { d.short = true
+        return false }
+    left -= 1
     if d.has(o, "Type", "OCMD") {
         let ve = d.get(o, "VE")
         if ve.k == ARR {
-            let left: u32 = 10000
-            return !d.visible(ve, 0, mut left)
+            return !d.visible(ve, depth, mut left)
         }
         let list = d.get(o, "OCGs")
         let n: u64 = 1
@@ -1307,7 +1303,7 @@ pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
         for i in 0..std.num.min<u64>(n, 10000) {
             let q = if list.k == ARR { d.at(list, i) } else { list }
             if q.k != DICT { continue }
-            if d.hidden(q, depth + 1) { off += 1 } else { on += 1 }
+            if d.veiled(q, depth + 1, mut left) { off += 1 } else { on += 1 }
         }
         if on + off == 0 { return false }
         if d.has(o, "P", "AllOn") { return off > 0 }
@@ -1355,9 +1351,8 @@ fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
     false
 }
 
-/// `left` is how many more operands may be looked at.
 fn Doc.visible(mut d: Doc, e: Obj, depth: u32, mut left: u32) -> bool {
-    if e.k == DICT { return !d.hidden(e, 1) }
+    if e.k == DICT { return !d.veiled(e, depth + 1, mut left) }
     if e.k != ARR || e.a == 0 || depth > 16 || left == 0 { return true }
     left -= 1
     let op = d.at(e, 0)

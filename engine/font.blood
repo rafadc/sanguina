@@ -474,21 +474,22 @@ pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
         // what fields without a drawing are written with
         todo.push(d.get(d.get(d.trail("Root"), "AcroForm"), "DR"))
     }
-    // the first ones are of the page itself
+    // the first ones are of the page itself. Nothing is looked at twice, however many times it is named
     let seen: Map<u64, bool> = Map.new()
+    let fonts: Map<u64, bool> = Map.new()
     let i: u64 = 0
     while i < todo.len() && i < MAX_LOOKS {
         let r = todo[i]
         i += 1
-        if r.k != DICT || seen.contains(r.b) { continue }
-        seen.insert(r.b, true)
-        d.absent_fonts(r, mut names)
+        if r.k != DICT || !fresh(mut seen, r) { continue }
+        d.absent_fonts(r, mut names, mut fonts)
         for k in 0..4 {
             let xs = d.get(r, if k == 0 { "XObject" } else if k == 1 { "Pattern" } else if k == 2 { "ExtGState" } else { "Font" })
             if xs.k != DICT { continue }
             for j in 0..std.num.min<u64>(xs.a.to_u64(), MAX_LOOKS) {
                 if todo.len() >= MAX_LOOKS { break }
                 let x = d.resolve(d.st.items[xs.b + j * 2 + 1])
+                if !fresh(mut seen, x) { continue }
                 if k == 2 { x = d.get(d.get(x, "SMask"), "G") }
                 let more = d.get(x, "Resources")
                 if more.k == DICT { todo.push(more) }
@@ -504,17 +505,28 @@ pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
     }
 }
 
+/// Whether it is the first time that this dictionary or stream comes.
+priv fn fresh(mut seen: Map<u64, bool>, o: Obj) -> bool {
+    if o.k != DICT && o.k != STREAM { return false }
+    let key = o.b * 2 + if o.k == STREAM { 1 } else { 0 }
+    if seen.contains(key) { return false }
+    seen.insert(key, true)
+    true
+}
+
 /// Annotations, resources and objects of each kind that `bring_fonts` looks at.
 const MAX_LOOKS: u64 = 1000
 
-fn Doc.absent_fonts(mut d: Doc, res: Obj, mut names: Vec<str>) {
+fn Doc.absent_fonts(mut d: Doc, res: Obj, mut names: Vec<str>, mut seen: Map<u64, bool>) {
     let fs = d.get(res, "Font")
     if fs.k != DICT { return }
     for i in 0..std.num.min<u64>(fs.a.to_u64(), 100) {
         let f = d.resolve(d.st.items[fs.b + i * 2 + 1])
+        if !fresh(mut seen, f) { continue }
         if d.has(f, "Subtype", "Type0") {
             let kids = d.get(f, "DescendantFonts")
             f = d.at(kids, 0)
+            if !fresh(mut seen, f) { continue }
         }
         let w = file_of(d.st.bytes(d.get(f, "BaseFont")))
         if w.len() == 0 || d.shelf.contains(name_key(w)) || names.contains(w) { continue }
@@ -535,7 +547,7 @@ test "fonts of the system are looked for wherever the page can use them" {
     let end = ">>>>>>>>stream\n\nendstream endobj\n"
     let more = "5 0 obj<<$form/Resources<</XObject<</Y 6 0 R/X 5 0 R>>>>>>stream\n\nendstream endobj\n6 0 obj<<$form${use}Verdana${end}7 0 obj<<$form${use}Georgia-Bold${end}8 0 obj<<$form${use}Tahoma${end}"
     // the page, a form inside a form, a soft mask, and an annotation in one of its states
-    let file = page_of("/Font<</F<</Type/Font/Subtype/TrueType/BaseFont/Arial>>>>/XObject<</X 5 0 R>>/ExtGState<</G<</SMask<</S/Alpha/G 7 0 R>>>>>>>>/Annots[<</Subtype/Widget/AS/On/AP<</N<</On 8 0 R>>>>>>]/X<<", "", more)
+    let file = page_of("/Font<</F<</Type/Font/Subtype/TrueType/BaseFont/Arial>>/N -1>>/XObject<</N -1/X 5 0 R>>/ExtGState<</G<</SMask<</S/Alpha/G 7 0 R>>>>>>>>/Annots[<</Subtype/Widget/AS/On/AP<</N<</On 8 0 R>>>>>>]/X<<", "", more)
     provide { std.sys.MemFs } {
         let d = Doc.open(file)
         std.sys.Fs.make_dir_all(FOLDER) ?? ()
@@ -565,6 +577,8 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         let c = CMap {}
         if d.table(mut c, of, b"unicode", 0) { q.order = .Some(c) }
     }
+    // a table that gives each code itself says nothing of glyphs with numbers
+    if q.face.kind == FACE_NONE && q.said.k != NULL && d.get(df, "CIDToGIDMap").k != STREAM && d.cmap(q.said, 0).mute() { q.said = Obj {} }
     // without anything that says the characters, the codes are glyphs of the very font that is missing
     let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
     if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
@@ -667,6 +681,16 @@ fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
     let data = d.decode(o).data
     c.read(data)
     c
+}
+
+/// Whether, as a ToUnicode, it says nothing: no codes, or a long row of them that are each their own character.
+fn CMap.mute(c: CMap) -> bool {
+    let n: u64 = 0
+    for r in c.ranges {
+        if r.lo != r.cid { return false }
+        n += r.hi.to_u64().saturating_sub(r.lo.to_u64()) + 1
+    }
+    c.form == 0 && (n == 0 || n >= 256)
 }
 
 /// The Asian collections, in the order of their tables.

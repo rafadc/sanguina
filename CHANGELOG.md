@@ -35,6 +35,7 @@ arena's files in another way. The README says what these numbers do not prove.
   a guess, and the page is partial.
 - A group that takes the place of others (`/K`) and blends is blended with what is below them, and leaves alone what it does not paint.
 - Notes and other annotations that ask not to be turned with the page stay upright on turned pages.
+- A layer that depends on itself no longer ends the program.
 
 ## 0.1.6 (2026-12-27)
 

@@ -83,7 +83,9 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
 
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
 pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
-    if (o.k != DICT && o.k != STREAM) || depth > 8 || fns.len() > 20000 { return .None }
+    if (o.k != DICT && o.k != STREAM) || depth > 8 { return .None }
+    if fns.len() > 20000 { d.short = true
+        return .None }
     let t = d.get(o, "FunctionType")
     if !t.is_num() { return .None }
     let f = Func { kind: t.int().to_u8() }
