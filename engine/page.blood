@@ -450,7 +450,8 @@ test "a shading whose function takes other inputs paints nothing" {
         for domain in ["0 1", "0 1 0 1"] {
             let sh = "5 0 obj<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 100 0]/Extend[true true]/Function 6 0 R>>endobj\n"
             let code = "{ pop 0 }"
-            let px = drawn("/Shading<</S 5 0 R>>", "/S sh", "${sh}6 0 obj<</FunctionType 4/Domain[$domain]/Range[0 1]/Length ${code.len}>>stream\n$code\nendstream endobj\n")
+            let (px, partial) = told(page_of("/Shading<</S 5 0 R>>", "/S sh", "${sh}6 0 obj<</FunctionType 4/Domain[$domain]/Range[0 1]/Length ${code.len}>>stream\n$code\nendstream endobj\n"))
+            assert partial == (domain != "0 1")
             assert px[5050] == (if domain == "0 1" { 0xff000000 } else { 0xffffffff })
         }
     }
@@ -771,5 +772,18 @@ test "a page and a font written as streams are there, and a picture has the rows
             jpg[at + 6] = 255
         }
         assert two[0] == two[1]
+    }
+}
+
+test "a page that asks for what is not there says that it is partial" {
+    let mark = "<</ShadingType 9/ColorSpace/DeviceRGB>>"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/X Do", true), ("/S sh", true), ("/T sh", true), ("/Pattern cs /P scn 0 0 9 9 re f", true), ("BT /F 9 Tf (a) Tj ET", true), ("BT (a) Tj ET", true),
+            // what would not be seen is not missed
+            ("BT /F 9 Tf 3 Tr (a) Tj ET", false), ("BT /F 9 Tf () Tj ET", false), ("/OC /L BDC /X Do /T sh BT /F 9 Tf (a) Tj ET EMC", false), ("0 0 0 0 0 0 cm /T sh", false), ("0 0 9 9 re f", false)] {
+            let file = page_of("/Shading<</T $mark>>/Properties<</L 5 0 R>>", t.0, "5 0 obj<</Type/OCG>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</OFF[5 0 R]>>>>>>endobj\n")
+            let (_px, partial) = told(std.bytes.of_str((str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")))
+            assert partial == t.1
+        }
     }
 }

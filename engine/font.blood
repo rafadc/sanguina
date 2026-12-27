@@ -1125,10 +1125,17 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
 }
 
 fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
-    if g.g.font == 0 { return }
+    let shown = s.len() > 0 && g.g.tr != 3
+    if g.g.font == 0 {
+        if shown { g.lost() }
+        return
+    }
     let id = (g.g.font - 1).to_u64()
     // the font of a type 3 glyph that is being drawn is away
-    if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 { return }
+    if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 {
+        if shown { g.lost() }
+        return
+    }
     let q = std.mem.take(mut g.fonts.list[id])
     let mode = g.g.tr
     let seen = g.hide == 0

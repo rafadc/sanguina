@@ -81,6 +81,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
 - The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
 - The pixels of all the pictures of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops at about 0.6 GB and says that it is partial.
+- A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
 
 What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
 at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several pictures takes up to
