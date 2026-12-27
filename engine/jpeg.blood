@@ -1,4 +1,4 @@
-/// JPEG: baseline, extended and progressive, with Huffman coding. Damaged files give what could be read.
+/// JPEG: baseline, extended and progressive, with Huffman or arithmetic coding (`arith`). Damaged files give what could be read.
 namespace sg
 
 /// What JPEG 2000 gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
@@ -64,6 +64,7 @@ struct Jpeg {
     /// Blocks that the scans may still ask for, and coefficients that may wait.
     work: u64 = MAX_WORK
     whole: u64 = WHOLE
+    qm: Qm = Qm {}
 }
 
 @overflow(wrap)
@@ -406,8 +407,11 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
         mw = ((j.w * j.comps[c].h + j.hmax - 1) / j.hmax + 7) / 8
         mh = ((j.h * j.comps[c].v + j.vmax - 1) / j.vmax + 7) / 8
     }
-    if j.prog { j.scan_layer(dct, act, which, ss, se, ah, al, mw, mh)
-        return }
+    if j.prog {
+        if j.qm.on { j.arith_start() }
+        j.scan_layer(dct, act, which, ss, se, ah, al, mw, mh)
+        return
+    }
     let parts: Vec<Spot> = []
     let per: u64 = 0
     let w = Wait {}
@@ -428,13 +432,16 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
         w.coef = Vec.filled(mw * mh * unit, 0)
         w.n = mh
         let s = j.s
+        let qm = j.qm
         std.tasks.par_for_chunks_mut(mut w.coef, j.restart * unit) { i, mut to =>
-            let k = Jpeg { s, at: from[i] }
+            let k = Jpeg { s, at: from[i], qm }
+            if qm.on { k.arith_start() }
             k.units(dct, act, parts, mut to, unit)
         }
         j.at = from[from.len() - 1]
         w.transform(parts, unit, mw, q, size, shift)
     } else {
+        if j.qm.on { j.arith_start() }
         let room = std.num.min<u64>(mh, GROUP) * mw * unit
         let coef: Vec<i16> = Vec.filled(room, 0)
         if mh > GROUP { w.coef = Vec.filled(room, 0) }
@@ -511,7 +518,11 @@ priv fn Jpeg.group(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>
             let p = parts[k]
             let pred = preds[k & 3]
             for _b in 0..p.h * p.v {
-                j.block(dct[p.dc], act[p.ac], mut pred, mut to[at..at + 64])
+                if j.qm.on {
+                    j.arith_dc(p.dc, k & 3, mut pred)
+                    to[at] = pred.to_i16()
+                    j.arith_ac(p.ac, mut to[at..at + 64], 1, 63, 0)
+                } else { j.block(dct[p.dc], act[p.ac], mut pred, mut to[at..at + 64]) }
                 at += 64
             }
             preds[k & 3] = pred
@@ -573,7 +584,7 @@ priv fn Jpeg.scan_layer(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<
                     let pred = comps[c].pred
                     let at = ((my * vn + v) * comps[c].bw + mx * hn + h) * 64
                     let tab = if ss == 0 { comps[c].dc } else { comps[c].ac }
-                    if ss == 0 { j.refine(dct[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) } else { j.refine(act[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) }
+                    if j.qm.on { j.arith_layer(tab, c, mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) } else if ss == 0 { j.refine(dct[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) } else { j.refine(act[tab], mut pred, mut comps[c].coef.slice_mut(at, at + 64), ss, se, ah, al) }
                     comps[c].pred = pred
                 } }
             }
@@ -595,11 +606,12 @@ priv fn Jpeg.resync(mut j: Jpeg) {
     while p + 1 < j.s.len() {
         if j.s[p] == 255 && j.s[p + 1] >= 0xd0 && j.s[p + 1] <= 0xd7 {
             j.at = p + 2
-            return
+            break
         }
-        if j.s[p] == 255 && j.s[p + 1] != 0 && j.s[p + 1] != 255 { return }
+        if j.s[p] == 255 && j.s[p + 1] != 0 && j.s[p + 1] != 255 { break }
         p += 1
     }
+    if j.qm.on { j.arith_start() }
 }
 
 /// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs.
@@ -646,9 +658,10 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64) -> 
                 }
                 a += if t >> 4 != 0 { 128 } else { 64 }
             }
-        } else if m == 0xdd { j.restart = u16at(s, a) } else if m == 0xee && b >= a + 12 && s[a] == 'A' && s[a + 1] == 'd' { adobe = s[a + 11].to_i64() } else if m == 0xc0 || m == 0xc1 || m == 0xc2 {
+        } else if m == 0xdd { j.restart = u16at(s, a) } else if m == 0xee && b >= a + 12 && s[a] == 'A' && s[a + 1] == 'd' { adobe = s[a + 11].to_i64() } else if m == 0xcc { j.qm.settings(s[a..b]) } else if m == 0xc0 || m == 0xc1 || m == 0xc2 || m == 0xc9 || m == 0xca {
             if seen { continue }
-            j.prog = m == 0xc2
+            j.prog = m == 0xc2 || m == 0xca
+            j.qm.on = m >= 0xc9
             let bits = u8at(s, a)
             if bits > 8 { j.shift = (bits - 8).to_u32() }
             j.h = u16at(s, a + 1)
@@ -714,7 +727,7 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64) -> 
             }
             j.scan(dct, act, which, ss, se, (ap >> 4).to_u32(), std.num.min<u32>((ap & 15).to_u32(), 13))
             p = j.at
-        } else if m == 0xc9 || m == 0xca || m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Planes {} }
+        } else if m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Planes {} }
     }
     if !seen { return Planes {} }
     if j.prog { for c in 0..j.comps.len() { j.comps[c].pixels(j.q[j.comps[c].tq], j.size, j.shift, 0) } }

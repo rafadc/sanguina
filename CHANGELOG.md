@@ -37,6 +37,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - Notes and other annotations that ask not to be turned with the page stay upright on turned pages.
 - A layer that depends on itself no longer ends the program.
 - Letters of a font that the document does not carry are seen even if it says that they are almost of no width.
+- JPEG with arithmetic coding, sequential and progressive, is read.
 
 ## 0.1.6 (2026-12-27)
 
