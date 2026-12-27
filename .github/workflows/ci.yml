@@ -3,20 +3,21 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# a new push to a pull request, or to main, takes the place of the one before
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
+    # Machines with macOS are scarce, so a pull request waits only for Linux. macOS is checked on main after each merge, and
+    # on any branch by hand, before merging what touches the window or the system: gh workflow run ci.yml --ref BRANCH
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            tar: blood-0.0.23-linux-x86_64.tar.gz
-            sha: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
-          - os: macos-15
-            tar: blood-0.0.23-macos-arm64.tar.gz
-            sha: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -25,10 +26,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP/blood"
-          curl -sfLO "https://github.com/anomalyco/blood/releases/download/v0.0.23/${{ matrix.tar }}"
-          echo "${{ matrix.sha }}  ${{ matrix.tar }}" | shasum -a 256 -c
-          tar xzf "${{ matrix.tar }}"
+          curl -sfLO "https://github.com/anomalyco/blood/releases/download/v0.0.23/$TAR"
+          echo "$SHA  $TAR" | shasum -a 256 -c
+          tar xzf "$TAR"
           dirname "$(find "$PWD" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+        env:
+          TAR: ${{ runner.os == 'macOS' && 'blood-0.0.23-macos-arm64.tar.gz' || 'blood-0.0.23-linux-x86_64.tar.gz' }}
+          SHA: ${{ runner.os == 'macOS' && 'f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355' || '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a' }}
       - run: clang --version && blood --version
       - run: blood test
       - run: blood build sanguina.main -o sanguina
