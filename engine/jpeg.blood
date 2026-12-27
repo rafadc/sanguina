@@ -74,6 +74,11 @@ struct Jpeg {
     late: bool = false
 }
 
+/// Whether it used 60 zeros or so after the end of the data, whatever was read ahead.
+@inline
+@overflow(wrap)
+priv fn Jpeg.past(j: Jpeg) -> bool { j.dry > 0 && 8 * j.dry > 480 + j.n }
+
 /// Whether the time is over. For now and then: it looks at the clock.
 priv fn Jpeg.over(mut j: Jpeg) -> bool {
     j.late = j.late || late(j.until)
@@ -457,6 +462,7 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
     if rows > mh { rows = mh }
     let many = if rows > 0 && rows * mw * unit <= j.whole { (mw * mh + j.restart - 1) / j.restart } else { 0 }
     let from = if many > 1 { j.stretches(many) } else { [] }
+    let more = Rest {}
     if from.len() == many + 1 {
         // no marker is missing: each stretch between them can be read by itself
         rows = std.num.min<u64>(std.num.max<u64>(j.whole / 4 / (mw * unit) / rows, 1) * rows, mh)
@@ -483,33 +489,38 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
         }
         j.late = j.late || gone
         j.at = from[from.len() - 1]
-    } else if !j.leap(mut w, dct, act, parts, per, mw, mh) {
+    } else if !j.leap(mut w, dct, act, parts, per, mw, mh, mut more) {
         if j.qm.on { j.arith_start() }
         let room = std.num.min<u64>(mh, GROUP) * mw * unit
         let coef: Vec<i16> = Vec.filled(room, 0)
         if mh > GROUP { w.coef = Vec.filled(room, 0) }
         let left = j.restart
-        let preds: [i32; 4] = [0; 4]
-        let my: u64 = 0
+        let preds = more.preds
+        let my = more.units / mw
+        // units of the first row that are there already
+        let have = more.units % mw
+        for i in 0..have * unit { coef[i] = more.coef[i] }
         while my < mh && !j.over() {
-            let n = std.num.min<u64>(mh - my, GROUP)
-            if w.n == 0 { j.group(dct, act, parts, mut coef, unit, n * mw, mw, mut left, mut preds) } else {
+            // the groups are the same as from the beginning
+            let n = std.num.min<u64>(mh - my, GROUP - my % GROUP)
+            if w.n == 0 { j.group(dct, act, parts, mut coef, unit, have, n * mw, mw, mut left, mut preds) } else {
                 // the rows before turn into pixels meanwhile
                 let wait = std.sync.Mutex.new(w)
                 scope {
                     let task = fork { wait.with() { mut p => p.transform(parts, unit, mw, q, size, shift) } }
-                    j.group(dct, act, parts, mut coef, unit, n * mw, mw, mut left, mut preds)
+                    j.group(dct, act, parts, mut coef, unit, have, n * mw, mw, mut left, mut preds)
                     std.tasks.Task.join_ok(move task)
                 }
                 w = std.sync.Mutex.into_inner(move wait)
             }
+            have = 0
             std.mem.swap(mut coef, mut w.coef)
             clear(mut coef)
             w.top = my
             w.n = n
             my += n
             // well past the end: there is nothing else to read
-            if j.dry > 64 && j.restart == 0 { break }
+            if j.past() && j.restart == 0 { break }
         }
         w.transform(parts, unit, mw, q, size, shift)
     }
@@ -545,12 +556,12 @@ priv fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
 priv fn Jpeg.units(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, mut to: [i16], unit: u64) {
     let left: u64 = 0
     let preds: [i32; 4] = [0; 4]
-    j.group(dct, act, parts, mut to, unit, to.len() / unit, to.len(), mut left, mut preds)
+    j.group(dct, act, parts, mut to, unit, 0, to.len() / unit, to.len(), mut left, mut preds)
 }
 
-/// The next `n` units of a sequential scan. `left` is how many there are until the next marker.
-priv fn Jpeg.group(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, mut to: [i16], unit: u64, n: u64, mw: u64, mut left: u64, mut preds: [i32; 4]) {
-    for i in 0..n {
+/// Units `from..n` of those that go in `to`, in a sequential scan. `left` is how many there are until the next marker.
+priv fn Jpeg.group(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, mut to: [i16], unit: u64, from: u64, n: u64, mw: u64, mut left: u64, mut preds: [i32; 4]) {
+    for i in from..n {
         if j.restart != 0 {
             if left == 0 {
                 left = j.restart
@@ -573,7 +584,7 @@ priv fn Jpeg.group(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>
             }
             preds[k & 3] = pred
         }
-        if j.dry > 64 && j.restart == 0 && (i + 1) % mw == 0 { break }
+        if j.past() && j.restart == 0 && (i + 1) % mw == 0 { break }
     }
 }
 

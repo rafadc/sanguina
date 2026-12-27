@@ -17,6 +17,7 @@ arena's files in another way. The README says what these numbers do not prove.
   times its size is reduced by many. On pages of the internet, from the engine with the change above to this one: 32.7 → 11.5 ms
   with a photograph of 10 megapixels, 8.0 → 5.6 ms with one of 5, and 11.1 → 7.7 ms with a Flate picture of 9. The pixels
   are the same. It costs memory in some: those pages take 35 → 34, 21 → 28 and 29 → 60 MB.
+- A page with a huge picture packed with Flate stops when its time is over, and says that it is partial.
 
 ## 0.1.7 (2026-12-27)
 
