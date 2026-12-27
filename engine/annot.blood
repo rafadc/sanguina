@@ -474,7 +474,7 @@ fn Gen.styled(mut g: Gen, mut d: Doc, da: Obj, mut st: Store) -> (u32, f64) need
     }
     let id = if f.k == DICT { d.font(f, mut g.fonts) } else { NONE }
     // only the fonts of one byte say which character each code is
-    if id == NONE || g.fonts.list[id.to_u64()].composite || g.fonts.list[id.to_u64()].chars.len() < 256 || g.fonts.list[id.to_u64()].type3 {
+    if id == NONE || g.fonts.list[id.to_u64()][0].composite || g.fonts.list[id.to_u64()][0].chars.len() < 256 || g.fonts.list[id.to_u64()][0].type3 {
         let w = st.bytes(name)
         let own = d.get(d.typing, if w.len() > 0 && w[0] == 'C' { "C" } else if w.len() > 0 && w[0] == 'T' { "T" } else { "H" })
         id = d.font(own, mut g.fonts)
@@ -505,7 +505,7 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
             for k in [id, ours] {
                 if l.font != NONE { continue }
                 for c in 1..256 {
-                    let q = g.fonts.list[k.to_u64()]
+                    let q = g.fonts.list[k.to_u64()][0]
                     if q.chars[c] == v && (q.gid[c] != 0 || v == 32) {
                         l.code = c.to_u32()
                         l.font = k
@@ -537,7 +537,7 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
 
 fn Gen.write(mut g: Gen, mut d: Doc, l: Letter) needs { std.tasks.Tasks } {
     g.g.font = l.font + 1
-    if g.fonts.list[l.font.to_u64()].composite { g.show(mut d, [(l.code >> 8).to_u8(), (l.code & 255).to_u8()]) } else { g.show(mut d, [l.code.to_u8()]) }
+    if g.fonts.list[l.font.to_u64()][0].composite { g.show(mut d, [(l.code >> 8).to_u8(), (l.code & 255).to_u8()]) } else { g.show(mut d, [l.code.to_u8()]) }
 }
 
 /// Writes a text inside a box. `q` is 0 at the left, 1 in the middle and 2 at the right; `many`, that it may take several

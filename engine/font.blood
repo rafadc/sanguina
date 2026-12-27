@@ -63,14 +63,30 @@ pub struct Font {
     /// Area of each outline, in units of the em squared.
     inks: Vec<f64> = []
     have: Map<u64, u32> = Map.new()
+    /// The last way each outline was made straight; may be shorter than `paths`.
+    shapes: Vec<Shape> = []
     // Type 3
     procs: Vec<Obj> = []
     m: Mat = Mat {}
     res: Obj = Obj {}
 }
 
+/// An outline as straight sides around its own origin, for one matrix: where it is in `Fonts.sides`, while `age` is that of
+/// `Fonts`.
+@derive(Copy)
+priv struct Shape { a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 0.0, from: u32 = 0, to: u32 = 0, age: u64 = 0, box: Bounds = Bounds {} }
+
+/// Sides kept from which all are forgotten. Each letter keeps one size only, so many sizes cost a copy and no more memory.
+const MAX_SIDES: u64 = 65536
+/// Outlines with more parts than this are not kept.
+const MAX_PARTS: u64 = 400
+
 pub struct Fonts {
-    list: Vec<Font> = []
+    /// Each in a buffer of its own, empty while its letters are being shown: a font is too large to move for each string.
+    list: Vec<Vec<Font>> = []
+    /// Outlines of letters already made straight, of all the fonts.
+    sides: Vec<Edge> = []
+    age: u64 = 1
     ids: Map<u64, u32> = Map.new()
     /// Where each one of the list came from.
     asked: Vec<Obj> = []
@@ -82,6 +98,9 @@ pub struct Fonts {
     others: Vec<Font> = []
     wanted: Map<u64, bool> = Map.new()
 }
+
+/// Whether that font is there, and not away while one of its letters is drawn.
+fn Fonts.has(all: Fonts, id: u64) -> bool { all.list[id].len() > 0 }
 
 pub impl std.Default for Fonts { fn default() -> Fonts { Fonts {} } }
 pub impl std.Default for Font { fn default() -> Font { Font {} } }
@@ -148,7 +167,7 @@ pub fn Doc.font(mut d: Doc, o: Obj, mut all: Fonts) -> u32 {
     if f.k == DICT { d.load_font(f, mut q, mut all) }
     d.prof.leave()
     let id = all.list.len().to_u32()
-    all.list.push(q)
+    all.list.push([q])
     all.asked.push(f)
     all.ids.insert(key, id)
     id
@@ -1079,7 +1098,7 @@ fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
 fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tasks } {
     let a = g.s.edges.len()
     let b = Bounds {}
-    let vert = g.g.font > 0 && g.fonts.list[(g.g.font - 1).to_u64()].cmap.vertical
+    let vert = g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].cmap.vertical
     d.prof.enter(P_TEXT)
     for i in 0..o.a.to_u64() {
         let v = t.items[o.b + i]
@@ -1120,7 +1139,7 @@ fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
 /// The glyphs gathered since `a` become one element.
 fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
     // type 3 glyphs have painted themselves
-    if g.g.font > 0 && g.fonts.list[(g.g.font - 1).to_u64()].type3 { return }
+    if g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].type3 { return }
     if g.s.edges.len() > a && g.g.tr & 3 == 0 { g.fill_edges(mut d, a, b, false, false) }
 }
 
@@ -1128,8 +1147,13 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     if g.g.font == 0 { return }
     let id = (g.g.font - 1).to_u64()
     // the font of a type 3 glyph that is being drawn is away
-    if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 { return }
+    if !g.fonts.has(id) { return }
     let q = std.mem.take(mut g.fonts.list[id])
+    if q[0].composite || q[0].type3 || q[0].gid.len() >= 256 { g.text_in(mut d, mut q[0], s, mut b) }
+    g.fonts.list[id] = q
+}
+
+fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
     let mode = g.g.tr
     let seen = g.hide == 0
     let clip = g.s.clips[g.g.clip.to_u64()].r
@@ -1257,7 +1281,6 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         if !g.tick(1) { break }
     }
     if tiny { g.smear(ax, ay, ink, mut b) }
-    g.fonts.list[id] = q
 }
 
 /// The characters that are another one in vertical writing, and which: from the block that Unicode has for that.
@@ -1278,6 +1301,43 @@ fn Gen.own_width(g: Gen, mut d: Doc, mut q: Font, gid: u32) -> f64 {
     q.wides[k]
 }
 
+priv fn turn(mut e: Vec<Edge>, a: u64) {
+    for i in a..e.len() {
+        let v = e[i]
+        e[i] = Edge { x0: v.x1, y0: v.y1, x1: v.x0, y1: v.y0 }
+    }
+}
+
+/// Adds the sides of an outline, `flip` for the other way round. A letter that comes again in the same size is only moved.
+fn Fonts.straight(mut all: Fonts, mut q: Font, k: u64, m: Mat, flip: bool, mut out: Vec<Edge>) -> Bounds {
+    let r = Mat { a: m.a, b: m.b, c: m.c, d: m.d }
+    let w = r.box(q.boxes[k])
+    let small = w.x0 > -10000.0 && w.y0 > -10000.0 && w.x1 < 10000.0 && w.y1 < 10000.0
+    if !(small && std.f64.abs(m.e) < 50000.0 && std.f64.abs(m.f) < 50000.0) || q.paths[k].verbs.len() > MAX_PARTS {
+        let a = out.len()
+        let b = q.paths[k].fill(m, mut out)
+        if flip { turn(mut out, a) }
+        return b
+    }
+    while q.shapes.len() <= k { q.shapes.push(Shape {}) }
+    let s = q.shapes[k]
+    if s.age != all.age || s.a != m.a || s.b != m.b || s.c != m.c || s.d != m.d {
+        if all.sides.len() > MAX_SIDES {
+            all.sides.clear()
+            all.age += 1
+        }
+        let from = all.sides.len()
+        let b = q.paths[k].fill(r, mut all.sides)
+        if flip { turn(mut all.sides, from) }
+        s = Shape { a: m.a, b: m.b, c: m.c, d: m.d, from: from.to_u32(), to: all.sides.len().to_u32(), age: all.age, box: b }
+        q.shapes[k] = s
+    }
+    let x = m.e.to_f32()
+    let y = m.f.to_f32()
+    for v in all.sides[s.from.to_u64()..s.to.to_u64()] { out.push(Edge { x0: v.x0 + x, y0: v.y0 + y, x1: v.x1 + x, y1: v.y1 + y }) }
+    Bounds { x0: s.box.x0 + x, y0: s.box.y0 + y, x1: s.box.x1 + x, y1: s.box.y1 + y }
+}
+
 fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
     let k = d.outline(mut q, gid)
     if q.paths[k].verbs.len() == 0 { return }
@@ -1295,13 +1355,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
     }
     if mode & 3 == 0 || mode & 3 == 2 {
         let a = g.s.edges.len()
-        let c = q.paths[k].fill(m, mut g.s.edges)
-        if flip {
-            for e in a..g.s.edges.len() {
-                let v = g.s.edges[e]
-                g.s.edges[e] = Edge { x0: v.x1, y0: v.y1, x1: v.x0, y1: v.y0 }
-            }
-        }
+        let c = g.fonts.straight(mut q, k, m, flip, mut g.s.edges)
         if mode & 3 == 2 { g.fill_edges(mut d, a, c, false, false) } else {
             b.add(c.x0, c.y0)
             b.add(c.x1, c.y1)
@@ -1363,4 +1417,33 @@ fn Gen.end_text(mut g: Gen) {
 
 test "brackets, commas and long vowels stand up in vertical writing" {
     for t in [(0x3001u32, 0xfe11u32), (0x300c, 0xfe41), (0xff09, 0xfe36), (0xff3d, 0xfe48), (0x30fc, 1), (0x3042, 0), (0x41, 0)] { assert standing(t.0) == t.1 }
+}
+
+test "a letter that is only moved is where drawing it again would put it, and many sizes take no more memory" {
+    let p = Path {}
+    p.move_to(0.0, 0.0)
+    p.curve_to(0.2, 0.9, 0.7, 1.1, 0.8, 0.1)
+    p.line_to(0.4, -0.2)
+    p.close()
+    let all = Fonts {}
+    let q = Font { paths: [p.clone(), p], boxes: [Box4 { x0: 0.0, y0: -0.2, x1: 0.8, y1: 1.1 }, Box4 { x0: 0.0, y0: -0.2, x1: 0.8, y1: 1.1 }] }
+    for i in 0..30000 {
+        // sizes that come back, sizes that never do, places that are too far, and the other way round
+        let z = if i % 3 == 0 { 12.0 } else { 5.0 + i.to_f64() * 0.01 }
+        let m = Mat { a: z, b: 0.3, c: -0.2, d: -z, e: if i % 1000 == 7 { 60000.0 } else { 100.3 + (i % 50).to_f64() }, f: 200.7 }
+        let flip = i % 2 == 1
+        let got: Vec<Edge> = []
+        let want: Vec<Edge> = []
+        // the size of a letter goes with the way it turns
+        let b = all.straight(mut q, i % 2, m, flip, mut got)
+        let c = q.paths[0].fill(m, mut want)
+        assert got.len() == want.len() && all.sides.len() < MAX_SIDES + 600
+        assert std.f32.abs(b.x0 - c.x0) < 0.01 && std.f32.abs(b.y1 - c.y1) < 0.01
+        for k in 0..got.len() {
+            let v = want[k]
+            let w = if flip { Edge { x0: v.x1, y0: v.y1, x1: v.x0, y1: v.y0 } } else { v }
+            assert std.f32.abs(got[k].x0 - w.x0) < 0.01 && std.f32.abs(got[k].y0 - w.y0) < 0.01 && std.f32.abs(got[k].x1 - w.x1) < 0.01 && std.f32.abs(got[k].y1 - w.y1) < 0.01
+        }
+    }
+    assert all.age > 2 && q.shapes.len() == 2
 }

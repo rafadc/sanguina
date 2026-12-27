@@ -503,6 +503,16 @@ test "a type 3 font may name its codes by a known encoding, and a letter it lack
     }
 }
 
+test "a letter that writes with its own font does not stop the page" {
+    let glyph = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f BT /F 1 Tf (A) Tj [(A) 5 (A)] TJ ET"
+    let file = page_of("/Font<</F 5 0 R>>", "BT /F 60 Tf 20 20 Td (A) Tj ET", "5 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 1000 1000]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 65/LastChar 65/Widths[1000]/Encoding<</Differences[65/A]>>/Resources<</Font<</F 5 0 R>>>>/CharProcs<</A 6 0 R>>>>endobj\n6 0 obj<</Length ${glyph.len}>>stream\n$glyph\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+        assert got is .Some(p) && p.px[50 / BAND][50 % BAND * 100 + 50] & 255 == 0
+    }
+}
+
 /// `n` widths of 1000.
 fn spaced(n: u64) -> str {
     let s = ""
