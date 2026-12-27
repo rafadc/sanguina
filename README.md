@@ -23,6 +23,9 @@ A document that needs a password takes it from the variable `SANGUINA_PASSWORD`,
 FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see
 the arguments of a program while it runs.
 
+`python3 test/extremes.py` puts hostile numbers in real PDFs, and `python3 test/mix.py ./sanguina 1000 1 FOLDER...` mixes the
+objects of several, and both look for crashes, hangs and too much memory. They need a folder of PDFs.
+
 Text in a font that the file does not carry uses the free fonts inside the engine. They only have the letters of
 western Europe. On macOS, Arial, Times New Roman, Impact and a few more that a document names come from the system, and
 so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. On Linux the engine looks for them in the
