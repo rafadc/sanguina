@@ -25,10 +25,23 @@ folder() {
     cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$stage/$1/licences/blood"
 }
 
+microsoft() {
+    echo "vcruntime140.dll is part of Microsoft Visual C++, copyright of Microsoft Corporation. It goes here as Microsoft made it, as the
+terms of Visual Studio allow for the files in its list of distributable code: https://visualstudio.microsoft.com/license-terms/" > "$stage/$1/licences/vcruntime140.txt"
+}
+
 command=sanguina-$version-$system
 folder "$command"
-cp sanguina "$stage/$command"
-tar -czf "dist/$command.tar.gz" -C "$stage" "$command"
+case $system in
+windows-*)
+    cp sanguina.exe vcruntime140.dll "$stage/$command"
+    microsoft "$command"
+    (cd "$stage" && 7z a -bso0 "$command.zip" "$command")
+    mv "$stage/$command.zip" dist ;;
+*)
+    cp sanguina "$stage/$command"
+    tar -czf "dist/$command.tar.gz" -C "$stage" "$command" ;;
+esac
 
 reader=sanguina-reader-$version-$system
 folder "$reader"
@@ -44,9 +57,14 @@ linux-*)
     cp libwgpu_native.so "$stage/$reader/lib"
     cp -R wgpu-papers "$stage/$reader/licences/wgpu-native"
     tar -czf "dist/$reader.tar.gz" --owner=0 --group=0 -C "$stage" "$reader" ;;
+windows-*)
+    cp sanguina-reader.exe vcruntime140.dll "$stage/$reader"
+    microsoft "$reader"
+    (cd "$stage" && 7z a -bso0 "$reader.zip" "$reader")
+    mv "$stage/$reader.zip" dist ;;
 esac
 
 cd dist
-shasum -a 256 sanguina* > "$stage/sums"
+$(command -v sha256sum || echo shasum -a 256) sanguina* > "$stage/sums"     # Windows only has the first
 mv "$stage/sums" "SHA256SUMS-$system.txt"
 cat "SHA256SUMS-$system.txt"

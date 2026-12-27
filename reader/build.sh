@@ -2,7 +2,7 @@
 # Builds the reader: sh reader/build.sh [OUTPUT]     (or: sh reader/build.sh test)
 # On macOS, `sh reader/build.sh app` leaves sanguina-reader.app in this folder, to open with a double click.
 #
-# On Linux, set BLOOD_SRC to a checkout of Blood v0.0.23: its `ui` package has a line of assembly there, and Blood
+# On Linux and Windows, set BLOOD_SRC to a checkout of Blood v0.0.23: its `ui` package has assembly there, and Blood
 # only takes assembly from packages of the same workspace, never from downloaded ones.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)

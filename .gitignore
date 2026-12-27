@@ -10,3 +10,5 @@ __pycache__/
 /wgpu-papers/
 /blood-papers/
 /screen-*.png
+/*.exe
+/vcruntime140.dll
