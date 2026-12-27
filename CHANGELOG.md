@@ -21,6 +21,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Annotations that do not bring their own drawing are drawn: borders of links, highlights, underlines, lines, shapes, ink, free
   text, notes and stamps. Form fields too: texts, lists, check boxes and buttons, with their borders and colours. Arabic and
   Hebrew in them are written letter by letter, and the page is partial.
+- Colours with the profile of a printing press (ICC, CMYK) are those of the profile, not those of general inks. Also RGB with
+  a table.
 
 ## 0.1.6 (2026-12-27)
 

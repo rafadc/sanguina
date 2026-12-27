@@ -9,6 +9,8 @@ pub const CS_INDEXED: u8 = 4
 pub const CS_TINT: u8 = 5
 pub const CS_PATTERN: u8 = 6
 pub const CS_CAL: u8 = 7
+/// A profile with a table.
+pub const CS_TABLE: u8 = 8
 
 pub const NONE: u32 = 0xffffffff
 
@@ -28,6 +30,9 @@ pub struct Space {
     /// Curves of a profile instead of the gammas, 256 values each, and the stream it came from.
     curves: Vec<f32> = []
     icc: u64 = 0
+    /// Table of a profile: points per axis, and red, green and blue of each.
+    grid: u64 = 0
+    nodes: Vec<f32> = []
     /// Tint of a Separation /None: paints nothing.
     pub nothing: bool = false
 }
@@ -68,8 +73,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let alt = d.get(s, "Alternate")
         if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
         if n == 1 { return .Some(0) }
-        if n == 3 { return .Some(d.profile(s, mut all)) }
-        if n == 4 { return .Some(2) }
+        if n == 3 || n == 4 { return .Some(d.profile(s, n.to_u64(), mut all)) }
         return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
     }
     if d.is(name, "Indexed") || d.is(name, "I") {
@@ -153,11 +157,19 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
     d.space(name, res, mut all, mut fns, depth + 1)
 }
 
-/// A profile made of curves and a matrix. Most are sRGB in disguise and end as the device space.
-priv fn Doc.profile(mut d: Doc, o: Obj, mut all: Vec<Space>) -> u32 {
-    if o.k != STREAM { return 1 }
-    for i in 0..all.len() { if all[i].icc == o.b + 1 { return if all[i].kind == CS_CAL { i.to_u32() } else { 1 } } }
+/// A profile made of a table, or of curves and a matrix. Most of these are sRGB in disguise and end as the device space.
+priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
+    let plain: u32 = if n == 4 { 2 } else { 1 }
+    if o.k != STREAM { return plain }
+    for i in 0..all.len() { if all[i].icc == o.b + 1 && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
     let p = d.decode(o).data
+    let made = table_profile(p, n) ?? Space { kind: plain.to_u8(), n }
+    if made.kind == CS_TABLE || n == 4 {
+        made.icc = o.b + 1
+        let tabled = made.kind == CS_TABLE
+        all.push(made)
+        return if tabled { (all.len() - 1).to_u32() } else { plain }
+    }
     let s = Space { kind: CS_CAL, n: 3, icc: o.b + 1 }
     let tags: [u64; 6] = [0x7258595a, 0x6758595a, 0x6258595a, 0x72545243, 0x67545243, 0x62545243]
     let good = be(p, 16, 4) == 0x52474220
@@ -230,7 +242,7 @@ pub fn Space.from_byte(s: Space, i: u64, v: f64) -> f64 {
 
 /// The colour a space starts with.
 pub fn Space.initial(s: Space, i: u64) -> f64 {
-    if s.kind == CS_TINT { 1.0 } else if s.kind == CS_CMYK && i == 3 { 1.0 } else if s.kind == CS_LAB && i > 0 {
+    if s.kind == CS_TINT { 1.0 } else if (s.kind == CS_CMYK || s.kind == CS_TABLE) && i == 3 { 1.0 } else if s.kind == CS_LAB && i > 0 {
         std.f64.clamp(0.0, s.lab[i * 2 + 1], std.f64.max(s.lab[i * 2 + 1], s.lab[i * 2 + 2]))
     } else { 0.0 }
 }
@@ -286,6 +298,7 @@ pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
         }
         if sp.kind == CS_LAB { return sp.from_lab(v) }
         if sp.kind == CS_CAL { return sp.from_cal(v) }
+        if sp.kind == CS_TABLE { return sp.from_table(v) }
         hops += 1
         if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
         let out: [f64; 32] = [0.0; 32]
