@@ -142,7 +142,7 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unp
 
 priv fn Later.work(l: Later) -> u64 { l.bytes + l.area / 4 }
 
-priv fn late(deadline: u64) -> bool { std.tasks.scope_cancelled() || (deadline != 0 && std.perf.now_ns() > deadline) }
+fn late(deadline: u64) -> bool { std.tasks.scope_cancelled() || (deadline != 0 && std.perf.now_ns() > deadline) }
 
 /// Each group by the first thread that is free, up to the deadline: a picture may be drawn thousands of times.
 priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, mut hands: Vec<Reading>) needs { std.tasks.Tasks } {

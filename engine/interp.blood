@@ -295,6 +295,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
         if made == NONE {
+        // each one takes a while
+        if !g.tick(2048) { return }
         let sub = g.child(w.to_i32(), h.to_i32())
         sub.busy.push(pat.b)
         sub.base = cm
@@ -320,10 +322,10 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             }
             j += 1.0
         }
-        g.take_back(mut sub)
         // the threads are worth it for a large one
         let px: Vec<u32> = []
         if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        g.take_back(mut sub)
         // of a cell smaller than a pixel only its mean is seen
         if small { px = Vec.filled(1, mean(px)) }
         made = g.pics.len().to_u32()
@@ -433,9 +435,10 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.spare = g.spare
     c
 }
+/// After painting the list: what it needs goes away.
 fn Gen.take_back(mut g: Gen, mut c: Gen) {
-    g.s.fns = c.s.fns.clone()
-    g.s.spaces = c.s.spaces.clone()
+    g.s.fns = std.mem.take(mut c.s.fns)
+    g.s.spaces = std.mem.take(mut c.s.spaces)
     g.fonts = std.mem.take(mut c.fonts)
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
@@ -1142,6 +1145,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
     let made: u32 = NONE
     if g.pic_ids.get_cloned(key) is .Some(n) { made = n }
     if made == NONE {
+        if !g.tick(2048) { return true }
         let sub = g.child(w.to_i32() + 2, h.to_i32() + 2)
         sub.busy.push(x.b)
         sub.fixed = g.fixed
@@ -1157,8 +1161,8 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.base = cm
         sub.clip_box(cm.box(box))
         sub.stream(mut d, x, res)
-        g.take_back(mut sub)
         let px = serial(mut sub.s, mut d.prof)
+        g.take_back(mut sub)
         made = g.pics.len().to_u32()
         g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, px })
         g.pic_ids.insert(key, made)

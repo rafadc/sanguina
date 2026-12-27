@@ -40,6 +40,8 @@ struct Planes {
     vmax: u64 = 1
     size: u64 = 8
     comps: Vec<Comp> = []
+    /// The time was over before the end of the file.
+    late: bool = false
 }
 
 struct Jpeg {
@@ -65,6 +67,17 @@ struct Jpeg {
     work: u64 = MAX_WORK
     whole: u64 = WHOLE
     qm: Qm = Qm {}
+    /// There are no more restart markers in this scan.
+    none: bool = false
+    /// When it has to stop, or 0, and whether it did.
+    until: u64 = 0
+    late: bool = false
+}
+
+/// Whether the time is over. For now and then: it looks at the clock.
+fn Jpeg.over(mut j: Jpeg) -> bool {
+    j.late = j.late || late(j.until)
+    j.late
 }
 
 @overflow(wrap)
@@ -397,6 +410,7 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
     j.n = 0
     j.dry = 0
     j.eob = 0
+    j.none = false
     for c in 0..j.comps.len() { j.comps[c].pred = 0 }
     let one = which.len() == 1
     let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
@@ -448,7 +462,7 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
         let left = j.restart
         let preds: [i32; 4] = [0; 4]
         let my: u64 = 0
-        while my < mh {
+        while my < mh && !j.over() {
             let n = std.num.min<u64>(mh - my, GROUP)
             if w.n == 0 { j.group(dct, act, parts, mut coef, unit, n * mw, mw, mut left, mut preds) } else {
                 // the rows before turn into pixels meanwhile
@@ -571,6 +585,7 @@ priv fn Jpeg.scan_layer(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<
     let left = j.restart
     let comps = std.mem.take(mut j.comps)
     for my in 0..mh {
+        if j.over() { break }
         for mx in 0..mw {
             if j.restart != 0 && left == 0 {
                 left = j.restart
@@ -602,24 +617,28 @@ fn Jpeg.resync(mut j: Jpeg) {
     j.n = 0
     j.eob = 0
     j.dry = 0
+    // without any ahead, all the data left would be looked through again at each interval
     let p = j.at
-    while p + 1 < j.s.len() {
+    let found = false
+    while !j.none && !found && p + 1 < j.s.len() {
         if j.s[p] == 255 && j.s[p + 1] >= 0xd0 && j.s[p + 1] <= 0xd7 {
             j.at = p + 2
-            break
+            found = true
         }
         if j.s[p] == 255 && j.s[p + 1] != 0 && j.s[p + 1] != 255 { break }
         p += 1
     }
+    j.none = !found
     if j.qm.on { j.arith_start() }
 }
 
 /// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs. A picture
-/// `wide` columns wide has no more than `rows` rows: some headers promise more than there are.
-fn jpeg(s: [u8], transform: Obj, want: u64, room: u64, wide: u64, rows: u64) -> Planes needs { std.tasks.Tasks } { read_jpeg(s, transform, want, WHOLE, MAX_WORK, room, wide, rows) }
+/// `wide` columns wide has no more than `rows` rows: some headers promise more than there are. At `until`, if it is not 0,
+/// it gives what it has.
+fn jpeg(s: [u8], transform: Obj, want: u64, room: u64, wide: u64, rows: u64, until: u64) -> Planes needs { std.tasks.Tasks } { read_jpeg(s, transform, want, WHOLE, MAX_WORK, room, wide, rows, until) }
 
-priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u64, wide: u64, rows: u64) -> Planes needs { std.tasks.Tasks } {
-    let j = Jpeg { s, whole, work }
+priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u64, wide: u64, rows: u64, until: u64) -> Planes needs { std.tasks.Tasks } {
+    let j = Jpeg { s, whole, work, until }
     let dct: Vec<Huff> = []
     let act: Vec<Huff> = []
     for _i in 0..4 {
@@ -699,8 +718,11 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, roo
             if want > 0 { while j.size > 1 && big / (16 / j.size) >= want { j.size /= 2 } }
             let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
             let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
+            // bytes of the pixels, and of the coefficients when they have to wait for all the scans
+            let bytes: u64 = 0
+            for c in j.comps { bytes += mw * mh * c.h * c.v * (j.size * j.size + if j.prog { 128 } else { 0 }) }
             // a header that promises far more than the file can hold
-            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 || (mw * mh * j.hmax * j.vmax).saturating_mul(64 * n) > room { return Planes {} }
+            if mw * mh > s.len() * 64 + 65536 || bytes > MAX_BYTES || (mw * mh * j.hmax * j.vmax).saturating_mul(64 * n) > room { return Planes {} }
             for i in 0..n {
                 j.comps[i].bw = mw * j.comps[i].h
                 j.comps[i].bh = mh * j.comps[i].v
@@ -730,6 +752,7 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, roo
             let se = std.num.min<u64>(u8at(s, e + 1), 63)
             let ap = u8at(s, e + 2)
             j.at = p
+            if j.over() { break }
             if j.prog && ss > 0 && which.len() > 1 { continue }
             for c in which {
                 let ask = j.comps[c].bw * j.comps[c].bh
@@ -743,8 +766,13 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, roo
     if !seen { return Planes {} }
     if j.prog { for c in 0..j.comps.len() { j.comps[c].pixels(j.q[j.comps[c].tq], j.size, j.shift, 0) } }
     // colours are only turned into others if it says so: that has a loss
-    j.planes(transform, if plain && adobe < 0 && !transform.is_num() { 0 } else { adobe })
+    let out = j.planes(transform, if plain && adobe < 0 && !transform.is_num() { 0 } else { adobe })
+    out.late = j.late
+    out
 }
+
+/// What the pixels and coefficients of a picture may take.
+const MAX_BYTES: u64 = 1000000000
 
 /// The number of lines, when it comes after the first scan.
 priv fn lines_of(s: [u8], from: u64) -> u64 {
@@ -954,7 +982,7 @@ fn sample_jpeg(w: u64, h: u64, parts: [(u64, u64)], every: u64) -> Vec<u8> {
 test "a JPEG for the tests is whole" {
     provide { std.tasks.PoolTasks } {
         for every in [0u64, 3] {
-            let j = jpeg(sample_jpeg(50, 40, [(2, 2), (1, 1), (1, 1)], every), Obj {}, 0, 1 << 40, 0, 0)
+            let j = jpeg(sample_jpeg(50, 40, [(2, 2), (1, 1), (1, 1)], every), Obj {}, 0, 1 << 40, 0, 0, 0)
             assert j.w == 50 && j.h == 40 && j.n == 3
             // it is not all of one colour, up to its end
             let t = Joined {}
@@ -968,8 +996,8 @@ test "a JPEG for the tests is whole" {
 
 /// For the tests: whether a picture read by many threads at a time is the one read by groups of rows.
 fn same_both_ways(s: [u8], want: u64) -> bool needs { std.tasks.Tasks } {
-    let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK, 1 << 40, 0, 0)
-    let b = read_jpeg(s, Obj {}, want, WHOLE, MAX_WORK, 1 << 40, 0, 0)
+    let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK, 1 << 40, 0, 0, 0)
+    let b = read_jpeg(s, Obj {}, want, WHOLE, MAX_WORK, 1 << 40, 0, 0, 0)
     if a.n != b.n { return false }
     for c in 0..a.n { if a.comps[c].px != b.comps[c].px { return false } }
     true
@@ -1030,8 +1058,8 @@ test "a cut JPEG keeps what comes before the cut" {
     provide { std.tasks.PoolTasks } {
         for every in [0u64, 9] {
             let s = sample_jpeg(160, 400, [(2, 2), (1, 1), (1, 1)], every)
-            let a = jpeg(s, Obj {}, 0, 1 << 40, 0, 0)
-            let b = jpeg(s[0..s.len() / 2], Obj {}, 0, 1 << 40, 0, 0)
+            let a = jpeg(s, Obj {}, 0, 1 << 40, 0, 0, 0)
+            let b = jpeg(s[0..s.len() / 2], Obj {}, 0, 1 << 40, 0, 0, 0)
             let t = Joined {}
             let u = Joined {}
             for y in 0u64..180 {
@@ -1053,7 +1081,58 @@ test "scans without end are not read" {
     for _i in 0..9 { t.append_copy(s[k..k + 10].to_vec()) }
     t.append_copy(s[k..s.len()].to_vec())
     provide { std.tasks.PoolTasks } {
-        assert read_jpeg(t, Obj {}, 0, WHOLE, 16000, 1 << 40, 0, 0).n == 1
-        assert read_jpeg(t, Obj {}, 0, WHOLE, 15999, 1 << 40, 0, 0).n == 0
+        assert read_jpeg(t, Obj {}, 0, WHOLE, 16000, 1 << 40, 0, 0, 0).n == 1
+        assert read_jpeg(t, Obj {}, 0, WHOLE, 15999, 1 << 40, 0, 0, 0).n == 0
+    }
+}
+
+/// The beginning of a JPEG of `n` components and that kind (the byte of its SOF), up to the data of its only scan.
+fn bare_jpeg(sof: u8, side: u64, n: u8, every: u8) -> Vec<u8> {
+    let hi = (side >> 8).to_u8()
+    let lo = (side & 255).to_u8()
+    let out: Vec<u8> = [255, 0xd8]
+    // the code 00 is a zero for the first coefficient, and a one for each of the others
+    for t in [0u8, 16] { out.append_copy([255, 0xc4, 0, 20, t, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, t / 16]) }
+    out.append_copy([255, 0xdd, 0, 4, 0, every, 255, sof, 0, 8 + n * 3, 8, hi, lo, hi, lo, n])
+    for i in 0..n { out.append_copy([i + 1, 17, 0]) }
+    out.append_copy([255, 0xda, 0, 6 + n * 2, n])
+    for i in 0..n { out.append_copy([i + 1, 0]) }
+    out.append_copy([if n == 1 && sof & 3 == 2 { 1 } else { 0 }, 63, 0])
+    out
+}
+
+test "restart markers that are not there are looked for once" {
+    provide { std.tasks.PoolTasks } {
+        for sof in [0xc1u8, 0xc9] {
+            let s = bare_jpeg(sof, 4000, 1, 1)
+            for _i in 0..2000000 { s.push_byte(0x55) }
+            let j = jpeg(s, Obj {}, 500, 1 << 40, 0, 0, std.perf.now_ns() + 40000000000)
+            assert j.n == 1 && !j.late
+        }
+    }
+}
+
+test "a JPEG that takes too long stops in the middle of a scan, and says so" {
+    provide { std.tasks.PoolTasks } {
+        for (sof, side) in [(0xc1u8, 16000u64), (0xc2, 6000)] {
+            let s = bare_jpeg(sof, side, 1, 255)
+            for _i in 0..side * side / 4096 { s.push_byte(0) }
+            let from = std.perf.now_ns()
+            assert !jpeg(s, Obj {}, 100, 1 << 40, 0, 0, 0).late
+            let t = std.perf.now_ns()
+            // in a quarter of the time: what was read until then is given
+            let j = jpeg(s, Obj {}, 100, 1 << 40, 0, 0, t + (t - from) / 4)
+            assert j.n == 1 && j.late
+        }
+    }
+}
+
+test "the coefficients of all the components count for the memory of a JPEG" {
+    provide { std.tasks.PoolTasks } {
+        for (sof, n, got) in [(0xc2u8, 4u8, 0u64), (0xc1, 4, 4), (0xc2, 1, 1)] {
+            let s = bare_jpeg(sof, 16000, n, 0)
+            for _i in 0..62500 { s.push_byte(0) }
+            assert jpeg(s, Obj {}, 100, 1 << 40, 0, 0, 0).n == got
+        }
     }
 }

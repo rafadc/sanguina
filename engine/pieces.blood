@@ -570,7 +570,14 @@ fn Gen.run_pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std
     for (_k, v) in d.shelf.entries() { shelf += v.len() }
     if shelf > MAX_SHELF { return false }
     d.prof.enter(P_CONTENT)
+    let samples = d.samples
+    let nodes = d.nodes
     let done = g.pieces(mut d, s, res)
+    // what it read for nothing does not count
+    if !done {
+        d.samples = samples
+        d.nodes = nodes
+    }
     d.cut = done
     d.prof.leave()
     done
@@ -605,7 +612,9 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     if all.len() < 2 { return false }
     h.fonts = std.mem.take(mut g.fonts)
     let snaps = h.replay(mut d, s, res, all)
-    if snaps.len() == 0 {
+    // each thread has its own copy of the functions: with large ones there are fewer, and one alone is not worth it
+    let many = std.num.min<u64>(std.num.min<u64>(std.tasks.Tasks.width(), all.len()), MAX_SAMPLES / 2 / std.num.max<u64>(d.samples, 1))
+    if snaps.len() == 0 || many < 2 {
         g.fonts = std.mem.take(mut h.fonts)
         return false
     }
@@ -614,7 +623,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     // a list this long would be moved again and again as it grows
     g.s.edges.reserve(std.num.min<u64>(d.batch * 8 + g.extra + 1000000, s.len() / 8))
     let hands: Vec<Hand> = []
-    for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), all.len()) { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
+    for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
     // the path that is open: where its edges begin and what they cover
     let open: u64 = 0
     let cover = Bounds {}
@@ -693,6 +702,8 @@ priv fn Bounds.meet_all(mut b: Bounds, c: Bounds) {
 /// The pieces from `from` to `end`, each one by the first thread that is free.
 priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, base: u64, from: u64, end: u64) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(from)
+    // each one keeps its own copies, so it may keep less
+    let samples = std.num.max<u64>(d.samples, MAX_SAMPLES - MAX_SAMPLES / 4 / hands.len())
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
         if !out[0].ready {
             out[0].ready = true
@@ -710,8 +721,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].g.base = g.base
             out[0].g.page_res = g.page_res
             out[0].g.depth = 1
-            // each one keeps its own copies, so it may keep less
-            out[0].samples = std.num.max<u64>(d.samples, MAX_SAMPLES / 4 * 3)
+            out[0].samples = samples
         }
         let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short, words: d.words.clone() }
         mine.st = std.mem.take(mut out[0].st)
@@ -812,4 +822,54 @@ fn in_pieces(file: [u8], batch: u64, size: u64) -> (Vec<u32>, bool) needs { std.
     if d.draw(0, 100, std.perf.now_ns() + 60000000000) is .Some(p) { for strip in p.px { for c in strip { out.push(c) } } }
     assert out.len() == 10000
     (out, d.cut)
+}
+
+test "large functions are not copied for each thread nor for each cell, and the clock is looked at in each cell" {
+    // a dozen functions of three million samples: they would not fit twice
+    let spaces = ""
+    let more = ""
+    let first = ""
+    for i in 0u64..12 {
+        spaces.push("/C$i[/Separation/S$i/DeviceRGB ${i + 10} 0 R]")
+        more.push("${i + 10} 0 obj<</FunctionType 0/Domain[0 1]/Range[0 1 0 1 0 1]/Size[1000]/BitsPerSample 8/Decode[1 0 1 1 1 1]/Length 0>>stream\n\nendstream endobj\n")
+        first.push("/C$i cs .5 scn ${i * 8} 0 7 90 re f\n")
+    }
+    let cells = "/Pattern cs\n"
+    let pats = ""
+    for i in 30u64..330 {
+        pats.push("/P$i $i 0 R")
+        more.push("$i 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 1 1]/XStep 1/YStep 1/Matrix[1 0 0 1 $i 0]/Length 13>>stream\n0 0 .5 1 re f\nendstream endobj\n")
+        cells.push("/P$i scn 0 0 100 100 re f\n")
+    }
+    let page = "$first${"1 0 0 rg 9 9 9 9 re f\n".repeat(200)}"
+    let file = page_of("/ColorSpace<<$spaces>>/Pattern<<$pats>>", page, more)
+    let large = std.bytes.of_str((str.from_utf8(file) ?? "").replace("/Size[1000]", "/Size[1000000]"))
+    provide { std.tasks.PoolTasks } {
+        let one = in_pieces(file, 4000000, 1 << 40).0
+        let (px, did) = in_pieces(file, 4000000, 333)
+        assert px == one && (did || std.tasks.Tasks.width() < 2)
+        // and what was read in vain is not counted: there is room to read them again
+        let d = Doc.open(large)
+        d.piece = 333
+        let p = d.draw(0, 100, 0) ?? return
+        assert !p.partial && !d.cut
+        let q = d.page(0) ?? return
+        d.samples = 0
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, std.bytes.of_str(first), q.res)
+        assert g.s.fns.len() == 12 && !g.stop
+        // a cell borrows them, and leaves nothing behind
+        let c = g.child(9, 9)
+        assert g.s.fns.len() == 0 && c.s.fns.len() == 12
+        g.take_back(mut c)
+        assert c.s.fns.len() == 0 && c.s.spaces.len() == 0
+        g.run(mut d, std.bytes.of_str(cells), q.res)
+        assert g.s.fns.len() == 12 && g.pics.len() == 300 && !g.stop
+        g.pic_ids = Map.new()
+        g.deadline = 1
+        g.ticks = 0
+        g.run(mut d, b"/Pattern cs /P30 scn 0 0 9 9 re f", q.res)
+        assert g.stop && g.pics.len() == 300
+    }
 }
