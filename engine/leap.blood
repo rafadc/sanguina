@@ -1,0 +1,329 @@
+/// A long scan of a JPEG without restart markers, read by many threads. Each one begins somewhere in the middle as if a unit
+/// began there. It is wrong at first, but the codes of a JPEG soon fall into step: from some unit on, it reads the same as if it
+/// had come from the beginning. That unit is known because the thread before goes on until it begins a unit in the very bit
+/// where this one began another. All that follows is then the same but for the level of each component, which goes by
+/// differences: how far it is off is known too. Where two threads do not meet, what comes after is read again.
+namespace sg
+
+/// Bytes of a scan from which it is worth it, and the fewest for each thread.
+const LEAP: u64 = 16384
+const LEAP_PART: u64 = 4096
+/// What is kept of a block for a smaller picture: its 16 lowest frequencies, and whether there is any but the first.
+const FEWER: u64 = 17
+
+/// What a thread reads: from byte `from` until a unit begins at `stop` or after it, and then until it meets the next one.
+struct Leg {
+    /// Up to where it goes, in bits.
+    stop: u64
+    /// Where it is, as in `Jpeg`, and the level of each component.
+    at: u64
+    acc: u64 = 0
+    n: u64 = 0
+    dry: u64 = 0
+    preds: [i32; 4] = [0; 4]
+    /// Whole units, where each one begins, in bits, and their coefficients.
+    units: u64 = 0
+    marks: Vec<u64> = []
+    coef: Vec<i16> = []
+    /// The data ended.
+    over: bool = false
+    /// There was no room for more.
+    full: bool = false
+    /// The unit of the next one that it met, if it did.
+    met: u64 = std.u64.MAX
+}
+
+/// Units that go one after another: the first one, where it is among those of a leg, and how much its levels are off.
+@derive(Copy)
+struct Joint { first: u64, leg: u64, from: u64, off: [i32; 4] }
+
+/// In bits, the place in the file of the next bit to read, the same however many were read ahead.
+@overflow(wrap)
+priv fn Jpeg.place(j: Jpeg) -> u64 {
+    let q = j.at
+    // the zeros after the end are not in the file
+    for _i in 0..(j.n - 8 * j.dry) / 8 {
+        q -= 1
+        if q > 0 && j.s[q] == 0 && j.s[q - 1] == 255 { q -= 1 }
+    }
+    q * 8 - j.n % 8
+}
+
+/// Reads units while `f` says that the one that begins at its bit is wanted. `per` is how many blocks a unit has, and `keep`
+/// how many numbers of each are kept.
+@overflow(wrap)
+priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, keep: u64, left: std.sync.Atomic<i64>, f: |u64| -> bool) {
+    let k = Jpeg { s, at: p.at, acc: p.acc, n: p.n, dry: p.dry }
+    let preds = p.preds
+    let blank: [i16; 64] = [0; 64]
+    while !p.over && !p.full {
+        let bit = k.place()
+        if !f(bit) { break }
+        let to = p.units * per * keep
+        if p.coef.len() < to + per * keep {
+            let more = std.num.max<u64>(p.coef.len() / 4, per * keep * 64)
+            if left.fetch_sub(more.to_i64(), .Relaxed) < more.to_i64() {
+                p.full = true
+                break
+            }
+            let room: Vec<i16> = Vec.filled(more, 0)
+            p.coef.append_copy(room)
+        }
+        let was = preds
+        for i in 0..parts.len() {
+            let pred = preds[i & 3]
+            for b in 0..parts[i].h * parts[i].v {
+                let c = blank
+                k.block(dct[parts[i].dc], act[parts[i].ac], mut pred, mut c)
+                let at = to + (parts[i].off + b) * keep
+                if keep == 64 {
+                    let whole = p.coef.slice_mut(at, at + 64)
+                    for i in 0..64 { whole[i] = c[i] }
+                } else {
+                    let few = p.coef.slice_mut(at, at + FEWER)
+                    for y in 0..4 { for x in 0..4 { few[y * 4 + x] = c[y * 8 + x] } }
+                    let any: i16 = 0
+                    for i in 1..64 { any |= c[i] }
+                    few[16] = any
+                }
+            }
+            preds[i & 3] = pred
+        }
+        if k.n < 8 * k.dry {
+            // it is past the end: this unit is not whole
+            p.over = true
+            preds = was
+            break
+        }
+        p.marks.push(bit)
+        p.units += 1
+    }
+    p.at = k.at
+    p.acc = k.acc
+    p.n = k.n
+    p.dry = k.dry
+    p.preds = preds
+}
+
+/// The levels just before unit `u` of a leg that began with zeros.
+priv fn Leg.levels(p: Leg, u: u64, parts: Vec<Spot>, per: u64, keep: u64) -> [i32; 4] {
+    let r: [i32; 4] = [0; 4]
+    if u > 0 { for k in 0..parts.len() { r[k & 3] = p.coef[((u - 1) * per + parts[k].off + parts[k].h * parts[k].v - 1) * keep].to_i32() } }
+    r
+}
+
+/// Reads the scan that begins at `j.at`, of `mw` x `mh` units of `per` blocks, and leaves its pixels in `w`. False if one
+/// thread has to do it, from the beginning.
+@overflow(wrap)
+fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, mw: u64, mh: u64) -> bool needs { std.tasks.Tasks } {
+    let width = std.tasks.Tasks.width()
+    // numbers in memory at once
+    let room = j.whole / 4
+    if room == 0 || j.restart != 0 || j.qm.on || width < 3 || parts.len() > 4 || j.at + LEAP > j.s.len() { return false }
+    let begin = j.at
+    let ends = j.stretches(1)
+    let end = ends[ends.len() - 1]
+    if ends.len() < 2 || end < j.at + LEAP { return false }
+    let all = mw * mh
+    let s = j.s
+    let size = j.size
+    let q = j.q
+    let scale = 1.0f32 / (1u32 << j.shift).to_f32()
+    let until = j.until
+    let gone = false
+    let keep = if size == 8 { 64 } else { FEWER }
+    // the bytes that may give as many numbers as there is room for
+    let step = std.num.max<u64>(((end - j.at).to_f64() * room.to_f64() / (all * per * keep).to_f64() * 0.8).to_u64(), LEAP)
+    // in turns of the same length
+    let turns = (end - j.at + step - 1) / step
+    step = (end - j.at + turns - 1) / turns
+    let first = Leg { stop: 0, at: j.at }
+    // units that are in their place already, and those of a row that is not whole, with their levels right
+    let done: u64 = 0
+    let rest: Vec<i16> = []
+    let poor = false
+    // the memory of the legs, from one turn to the next
+    let stock: Vec<Vec<i16>> = []
+    while done < all {
+        if late(until) {
+            gone = true
+            break
+        }
+        let from = std.num.min<u64>(first.at, end)
+        let last = from + step + LEAP_PART >= end
+        let upto = if last { end } else { from + step }
+        let n = if poor { 1 } else { std.num.clamp<u64>((upto - from) / LEAP_PART, 1, width * 2) }
+        let each = (upto - from) / n
+        let legs: Vec<Leg> = []
+        for i in 0..n {
+            let a = from + i * each
+            // not between a 255 and its zero
+            if i > 0 && s[a - 1] == 255 { a += 1 }
+            if i > 0 { legs[i - 1].stop = a * 8 }
+            // after the last one there is nothing to meet
+            let stop = if last { std.u64.MAX } else { upto * 8 }
+            legs.push(if i == 0 { Leg { stop, at: first.at, acc: first.acc, n: first.n, dry: first.dry, preds: first.preds } } else { Leg { stop, at: a } })
+        }
+        // what they keep may not add up from turn to turn
+        let kept: u64 = 0
+        for v in stock { kept += v.len() }
+        if kept > room * 2 { stock = [] }
+        // about what each will need, and half as much again
+        let guess = (all * per * keep / (end - begin) * each / 2 * 3 / (per * keep) + 64) * per * keep
+        for i in 0..n {
+            if i == stock.len() { stock.push(Vec.filled(std.num.min<u64>(guess, room / n), 0)) }
+            legs[i].coef = std.mem.take(mut stock[i])
+        }
+        let left = std.sync.Atomic.new<i64>((room * 2 + per * keep * 64 * n).to_i64())
+        std.tasks.par_for_chunks_mut(mut legs, 1) { _i, mut p =>
+            let stop = p[0].stop
+            p[0].read(s, dct, act, parts, per, keep, left) { bit => bit < stop }
+        }
+        // each one goes on until it meets the next
+        let marks: Vec<Vec<u64>> = []
+        for i in 1..n { marks.push(std.mem.take(mut legs[i].marks)) }
+        std.tasks.par_for_chunks_mut(mut legs, 1) { i, mut p =>
+            if i + 1 < n && !p[0].full {
+                let m = marks[i]
+                let k: u64 = 0
+                let same = false
+                p[0].read(s, dct, act, parts, per, keep, left) { bit =>
+                    while k < m.len() && m[k] < bit { k += 1 }
+                    same = k < m.len() && m[k] == bit
+                    !same && k < m.len()
+                }
+                if same { p[0].met = k }
+            }
+        }
+        // what goes on from what
+        let runs: Vec<Joint> = [Joint { first: done - rest.len() / (per * keep), leg: n, from: 0, off: [0; 4] }]
+        let have = done
+        let off: [i32; 4] = [0; 4]
+        let u: u64 = 0
+        let i: u64 = 0
+        while true {
+            runs.push(Joint { first: have, leg: i, from: u, off })
+            have += legs[i].units - u
+            if i + 1 == n || legs[i].met == std.u64.MAX || legs[i].units == 0 { break }
+            let next = legs[i].met
+            if next > legs[i + 1].units { break }
+            let a = legs[i].levels(legs[i].units, parts, per, keep)
+            let b = legs[i + 1].levels(next, parts, per, keep)
+            for c in 0..4 { off[c] += a[c] - b[c] }
+            u = next
+            i += 1
+        }
+        if have == done || (have < all && legs[i].over) { return false }
+        poor = poor || i * 2 + 1 < n
+        first = Leg { stop: 0, at: legs[i].at, acc: legs[i].acc, n: legs[i].n, dry: legs[i].dry, preds: legs[i].preds }
+        for c in 0..4 { first.preds[c] += off[c] }
+        let many: Vec<Vec<i16>> = []
+        for i in 0..n { many.push(std.mem.take(mut legs[i].coef)) }
+        many.push(std.mem.take(mut rest))
+        let top = runs[0].first / mw
+        let whole = if have >= all { mh } else { have / mw }
+        for k in 0..parts.len() {
+            let p = parts[k]
+            let line = p.bw * size * size
+            let a = top * p.v * line
+            let b = std.num.min<u64>(whole * p.v * line, w.px[k].len())
+            if b <= a { continue }
+            let table = q[p.tq]
+            std.tasks.par_for_chunks_mut(mut w.px[k][a..b], line) { r, mut out =>
+                let y = top + r / p.v
+                let run = joint(runs, y * mw)
+                for x in 0..mw {
+                    while run + 1 < runs.len() && runs[run + 1].first <= y * mw + x { run += 1 }
+                    let g = runs[run]
+                    for h in 0..p.h {
+                        if x * p.h + h >= p.bw { break }
+                        let at = ((g.from + y * mw + x - g.first) * per + p.off + r % p.v * p.h + h) * keep
+                        let c = many[g.leg][at..at + keep]
+                        let t: [i16; 64] = [0; 64]
+                        let any: i16 = 0
+                        if keep == 64 { for i in 0..64 {
+                            t[i] = c[i]
+                            if i > 0 { any |= c[i] }
+                        } } else {
+                            for i in 0..4 { for z in 0..4 { t[i * 8 + z] = c[i * 4 + z] } }
+                            any = c[16]
+                        }
+                        t[0] = (t[0].to_i32() + g.off[k & 3]).to_i16()
+                        idct(t, table, if any == 0 { 0 } else { 1 }, size, mut out, (x * p.h + h) * size, p.bw * size, scale)
+                    }
+                }
+            }
+        }
+        for i in whole * mw..have {
+            let g = runs[joint(runs, i)]
+            let e = rest.len()
+            let at = (g.from + i - g.first) * per * keep
+            for z in 0..per * keep { rest.push(many[g.leg][at + z]) }
+            for k in 0..parts.len() { for b in 0..parts[k].h * parts[k].v {
+                let t = e + (parts[k].off + b) * keep
+                rest[t] = (rest[t].to_i32() + g.off[k & 3]).to_i16()
+            } }
+        }
+        for i in 0..n { stock[i] = std.mem.take(mut many[i]) }
+        done = have
+    }
+    j.late = j.late || gone
+    j.at = end
+    true
+}
+
+/// The run that has unit `u`.
+@inline
+priv fn joint(runs: Vec<Joint>, u: u64) -> u64 {
+    let i = runs.len() - 1
+    while i > 0 && runs[i].first > u { i -= 1 }
+    i
+}
+
+/// For the tests: the same by many threads, with much memory and with little, as by one.
+priv fn same_leap(s: [u8], want: u64) -> bool needs { std.tasks.Tasks } {
+    let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK, 1 << 40, 0, 0, 0)
+    for whole in [WHOLE, 400000] {
+        let b = read_jpeg(s, Obj {}, want, whole, MAX_WORK, 1 << 40, 0, 0, 0)
+        if a.n != b.n { return false }
+        for c in 0..a.n { if a.comps[c].px != b.comps[c].px { return false } }
+    }
+    true
+}
+
+test "a scan begun at many places is the same as from the beginning" {
+    provide { std.tasks.PoolTasks } {
+        for parts in [[(1u64, 1u64)].to_vec(), [(1u64, 1u64), (1u64, 1u64), (1u64, 1u64)].to_vec(), [(2u64, 2u64), (1u64, 1u64), (1u64, 1u64)].to_vec(), [(1u64, 2u64), (1u64, 1u64), (1u64, 1u64), (2u64, 1u64)].to_vec()] {
+            let s = sample_jpeg(1201, 870, parts, 0)
+            assert s.len() > LEAP * 4 && jpeg(s, Obj {}, 0, 1 << 40, 0, 0, 0).n == parts.len()
+            for want in [0u64, 600, 300, 150] { assert same_leap(s, want) }
+            // cut at any place, and longer than it should be
+            for n in [LEAP + 700, s.len() / 2, s.len() / 2 + 1, s.len() - 3, s.len() - 1] { assert same_leap(s[0..n], 0) && same_leap(s[0..n], 600) }
+            let t = s[0..s.len() - 2].to_vec()
+            t.append_copy(s[s.len() / 2..s.len()].to_vec())
+            assert same_leap(t, 0)
+            // spoilt bytes
+            let seed: u32 = 7
+            for _i in 0..12 {
+                t = s.clone()
+                for _j in 0..6 {
+                    seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                    let i = 700 + (seed >> 8).to_u64() % (s.len() - 700)
+                    t[i] = if seed >> 30 == 0 { 255 } else { (seed >> 16 & 255).to_u8() }
+                }
+                assert same_leap(t, 0) && same_leap(t, 600)
+            }
+        }
+    }
+}
+
+test "threads that never meet give the same" {
+    provide { std.tasks.PoolTasks } {
+        // all the units are the same and as long as a whole number of bytes, or not
+        for byte in [0u8, 0x55, 0x80, 0xfe] {
+            let s = bare_jpeg(0xc1, 1600, 3, 0)
+            for _i in 0..300000 { s.push_byte(byte) }
+            assert same_leap(s, 0) && same_leap(s, 400)
+        }
+    }
+}

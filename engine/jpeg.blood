@@ -171,7 +171,7 @@ priv fn Jpeg.symbol(mut j: Jpeg, h: Huff) -> u32 {
 
 /// One block of a sequential scan, in natural order.
 @overflow(wrap)
-priv fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16]) {
+fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16]) {
     let t = j.symbol(dc) & 15
     pred += extend(j.bits(t), t)
     out[0] = pred.to_i16()
@@ -294,9 +294,21 @@ priv fn Jpeg.refine(mut j: Jpeg, h: Huff, mut pred: i32, mut c: [i16], ss: u64, 
 @inline
 priv fn byte_px(v: f32) -> u8 { if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { (v + 0.5).to_u8() } }
 
+/// A block of 64 coefficients into size x size pixels.
+@inline
+priv fn pixels_of(c: [i16], q: [f32; 64], size: u64, mut out: [u8], at: u64, stride: u64, scale: f32) {
+    let b: [i16; 64] = [0; 64]
+    let any: i16 = 0
+    for i in 0..64 {
+        b[i] = c[i]
+        if i > 0 { any |= c[i] }
+    }
+    idct(b, q, if any == 0 { 0 } else { 1 }, size, mut out, at, stride, scale)
+}
+
 /// Inverse transform of a block into size x size pixels.
 @overflow(wrap)
-priv fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: [u8], at: u64, stride: u64, scale: f32) {
+fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: [u8], at: u64, stride: u64, scale: f32) {
     if size == 1 || last == 0 {
         let v = byte_px(c[0].to_f32() * q[0] * 0.125 * scale + 128.0)
         for y in 0..size { for x in 0..size { out[at + y * stride + x] = v } }
@@ -339,12 +351,13 @@ priv fn idct(c: [i16; 64], q: [f32; 64], last: u64, size: u64, mut out: [u8], at
     let r = pass(t)
     for y in 0..8 { for x in 0..8 { t[x * 8 + y] = r[y * 8 + x] } }
     r = pass(t)
-    for i in 0..64 { r[i] = r[i] * 0.125 * scale + 128.0 }
-    for y in 0..8 {
-        let line: [u8; 8] = [0; 8]
-        for x in 0..8 { line[x] = byte_px(r[x * 8 + y]) }
-        for x in 0..8 { out[at + y * stride + x] = line[x] }
+    let px: [u8; 64] = [0; 64]
+    for i in 0..64 {
+        let v = r[i] * 0.125 * scale + 128.0
+        let v = if v > 0.0 { v } else { 0.0 }
+        px[i] = ((if v < 255.0 { v } else { 255.0 }) + 0.5).to_u8()
     }
+    for y in 0..8 { for x in 0..8 { out[at + y * stride + x] = px[x * 8 + y] } }
 }
 
 /// cos((2x + 1) v pi / 2n) times sqrt 2 for v > 0, for n = 2 (second half of the first 16) and n = 4.
@@ -439,22 +452,38 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
     let q = j.q
     let size = j.size
     let shift = j.shift
-    let many = if j.restart != 0 && mw * mh * unit <= j.whole { (mw * mh + j.restart - 1) / j.restart } else { 0 }
+    // the rows after which a marker falls again at the end of one, and those that are read at once
+    let rows = if j.restart != 0 { j.restart / gcd(j.restart, mw) } else { 0 }
+    if rows > mh { rows = mh }
+    let many = if rows > 0 && rows * mw * unit <= j.whole { (mw * mh + j.restart - 1) / j.restart } else { 0 }
     let from = if many > 1 { j.stretches(many) } else { [] }
     if from.len() == many + 1 {
         // no marker is missing: each stretch between them can be read by itself
-        w.coef = Vec.filled(mw * mh * unit, 0)
-        w.n = mh
+        rows = std.num.min<u64>(std.num.max<u64>(j.whole / 4 / (mw * unit) / rows, 1) * rows, mh)
+        w.coef = Vec.filled(rows * mw * unit, 0)
         let s = j.s
         let qm = j.qm
-        std.tasks.par_for_chunks_mut(mut w.coef, j.restart * unit) { i, mut to =>
-            let k = Jpeg { s, at: from[i], qm }
-            if qm.on { k.arith_start() }
-            k.units(dct, act, parts, mut to, unit)
+        let until = j.until
+        let gone = false
+        let my: u64 = 0
+        while my < mh {
+            gone = late(until)
+            if gone { break }
+            w.top = my
+            w.n = std.num.min<u64>(mh - my, rows)
+            let first = my * mw / j.restart
+            std.tasks.par_for_chunks_mut(mut w.coef[0..w.n * mw * unit], j.restart * unit) { i, mut to =>
+                if my > 0 { clear(mut to) }
+                let k = Jpeg { s, at: from[first + i], qm }
+                if qm.on { k.arith_start() }
+                k.units(dct, act, parts, mut to, unit)
+            }
+            w.transform(parts, unit, mw, q, size, shift)
+            my += w.n
         }
+        j.late = j.late || gone
         j.at = from[from.len() - 1]
-        w.transform(parts, unit, mw, q, size, shift)
-    } else {
+    } else if !j.leap(mut w, dct, act, parts, per, mw, mh) {
         if j.qm.on { j.arith_start() }
         let room = std.num.min<u64>(mh, GROUP) * mw * unit
         let coef: Vec<i16> = Vec.filled(room, 0)
@@ -487,13 +516,14 @@ priv fn Jpeg.scan(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<u64>, 
     for i in 0..which.len() { j.comps[which[i]].px = std.mem.take(mut w.px[i]) }
 }
 
-/// Coefficients that may wait all at once, 32 MB of them. A larger picture goes by groups of rows, markers or not.
+/// Coefficients that may wait at once, 32 MB of them, in the rows between two markers that fall at the end of one. With more, the
+/// picture goes by groups of rows. The threads that read pieces of a scan take up to a quarter of them in each turn.
 const WHOLE: u64 = 16000000
 /// Blocks that all the scans of a picture may ask for: a few bytes can ask for all of them once more.
 const MAX_WORK: u64 = 200000000
 
 /// Where each of `n` stretches between restart markers begins, and where the scan ends. Fewer if markers are missing.
-priv fn Jpeg.stretches(j: Jpeg, n: u64) -> Vec<u64> {
+fn Jpeg.stretches(j: Jpeg, n: u64) -> Vec<u64> {
     let at: Vec<u64> = [j.at]
     let p = j.at
     while p + 1 < j.s.len() {
@@ -508,6 +538,8 @@ priv fn Jpeg.stretches(j: Jpeg, n: u64) -> Vec<u64> {
     if at.len() == n { at.push(std.num.min<u64>(p, j.s.len())) }
     at
 }
+
+priv fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
 
 /// The units that fit in `to`, which is all zeros, with no marker between them.
 priv fn Jpeg.units(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, mut to: [i16], unit: u64) {
@@ -564,14 +596,8 @@ priv fn Wait.transform(mut w: Wait, parts: Vec<Spot>, unit: u64, mw: u64, q: [[f
                 let row = (by / p.v) * mw * unit + (p.off + by % p.v * p.h) * 64
                 for bx in 0..std.num.min<u64>(mw * p.h, p.bw) {
                     let at = row + (bx / p.h) * unit + (bx % p.h) * 64
-                    let b: [i16; 64] = [0; 64]
                     let c = coef[at..at + 64]
-                    let any: i16 = 0
-                    for i in 0..64 {
-                        b[i] = c[i]
-                        if i > 0 { any |= c[i] }
-                    }
-                    idct(b, q[p.tq], if any == 0 { 0 } else { 1 }, size, mut out, r * line + bx * size, p.bw * size, scale)
+                    pixels_of(c, q[p.tq], size, mut out, r * line + bx * size, p.bw * size, scale)
                 }
             }
         }
@@ -637,7 +663,7 @@ priv fn Jpeg.resync(mut j: Jpeg) {
 /// it gives what it has.
 fn jpeg(s: [u8], transform: Obj, want: u64, room: u64, wide: u64, rows: u64, until: u64) -> Planes needs { std.tasks.Tasks } { read_jpeg(s, transform, want, WHOLE, MAX_WORK, room, wide, rows, until) }
 
-priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u64, wide: u64, rows: u64, until: u64) -> Planes needs { std.tasks.Tasks } {
+fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u64, wide: u64, rows: u64, until: u64) -> Planes needs { std.tasks.Tasks } {
     let j = Jpeg { s, whole, work, until }
     let dct: Vec<Huff> = []
     let act: Vec<Huff> = []
@@ -785,15 +811,8 @@ priv fn Comp.pixels(mut c: Comp, q: [f32; 64], size: u64, shift: u32, top: u64) 
     let coef = std.mem.take(mut c.coef)
     std.tasks.par_for_chunks_mut(mut c.px[from..to], rows * size * st) { i, mut to =>
         for by in 0..to.len() / (size * st) { for bx in 0..wide {
-            let b: [i16; 64] = [0; 64]
             let at = ((i * rows + by) * wide + bx) * 64
-            let from = coef[at..at + 64]
-            let any: i16 = 0
-            for i in 0..64 {
-                b[i] = from[i]
-                if i > 0 { any |= from[i] }
-            }
-            idct(b, q, if any == 0 { 0 } else { 1 }, size, mut to, by * size * st + bx * size, st, scale)
+            pixels_of(coef[at..at + 64], q, size, mut to, by * size * st + bx * size, st, scale)
         } }
     }
     for i in 0..coef.len() { coef[i] = 0 }
@@ -811,6 +830,26 @@ priv fn Jpeg.planes(mut j: Jpeg, transform: Obj, adobe: i64) -> Planes {
 /// Room to join rows.
 struct Joined { line: Vec<Vec<u8>> = [], rgb: Vec<u32> = [], row: Vec<u8> = [] }
 
+/// Row `y` as pixels of four bytes, the last one 255, straight from the planes. False if they are not YCbCr.
+@overflow(wrap)
+fn Planes.row4(j: Planes, y: u64, mut t: Joined, mut out: [u8]) -> bool {
+    if j.n != 3 || !j.ycc { return false }
+    if t.rgb.len() == 0 {
+        t.rgb = Vec.filled(j.w, 0)
+        for _c in 0..3 { t.line.push(Vec.filled(j.w + 8, 0)) }
+    }
+    for c in 0..3 { let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, j.w, j.h, mut t.line[c]) }
+    ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb)
+    for x in 0..std.num.min<u64>(j.w, out.len() / 4) {
+        let c = t.rgb[x]
+        out[x * 4] = c.to_u8()
+        out[x * 4 + 1] = (c >> 8).to_u8()
+        out[x * 4 + 2] = (c >> 16).to_u8()
+        out[x * 4 + 3] = 255
+    }
+    true
+}
+
 /// Row `y` as interleaved samples, in RGB, grey or CMYK, in `t.row`.
 @overflow(wrap)
 fn Planes.row(j: Planes, y: u64, mut t: Joined) {
@@ -825,9 +864,15 @@ fn Planes.row(j: Planes, y: u64, mut t: Joined) {
         let _q = j.comps[c].view_line(y, j.hmax, j.vmax, j.size, w, j.h, mut t.line[c])
     }
     if n == 1 { t.row.copy_from_slice(0, t.line[0], 0, w) } else if n == 3 && j.ycc {
-        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb, mut t.row)
+        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb)
+        for x in 0..std.num.min<u64>(w, t.row.len() / 3) {
+            let c = t.rgb[x]
+            t.row[x * 3] = c.to_u8()
+            t.row[x * 3 + 1] = (c >> 8).to_u8()
+            t.row[x * 3 + 2] = (c >> 16).to_u8()
+        }
     } else if n == 4 && j.ycc {
-        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb, mut t.row)
+        ycc_row(t.line[0], t.line[1], t.line[2], mut t.rgb)
         for x in 0..w {
             let c = 0xffffff - (t.rgb[x] & 0xffffff)
             t.row[x * 4] = c.to_u8()
@@ -838,21 +883,15 @@ fn Planes.row(j: Planes, y: u64, mut t: Joined) {
     } else { for x in 0..w { for c in 0..n { t.row[x * n + c] = t.line[c][x] } } }
 }
 
-/// A row of YCbCr as RGB, going through whole pixels in `rgb` so that the sums are done many at a time.
+/// A row of YCbCr as RGB, a whole pixel in each number so that the sums are done many at a time.
 @overflow(wrap)
-priv fn ycc_row(y: [u8], cb: [u8], cr: [u8], mut rgb: [u32], mut out: [u8]) {
+priv fn ycc_row(y: [u8], cb: [u8], cr: [u8], mut rgb: [u32]) {
     let n = std.num.min<u64>(rgb.len(), std.num.min<u64>(y.len(), std.num.min<u64>(cb.len(), cr.len())))
     for x in 0..n {
         let l = y[x].to_i32() * 65536 + 32768
         let u = cb[x].to_i32() - 128
         let v = cr[x].to_i32() - 128
         rgb[x] = clip((l + 91881 * v) >> 16) | (clip((l - 22554 * u - 46802 * v) >> 16) << 8) | (clip((l + 116130 * u) >> 16) << 16)
-    }
-    for x in 0..std.num.min<u64>(n, out.len() / 3) {
-        let c = rgb[x]
-        out[x * 3] = c.to_u8()
-        out[x * 3 + 1] = (c >> 8).to_u8()
-        out[x * 3 + 2] = (c >> 16).to_u8()
     }
 }
 
@@ -980,16 +1019,22 @@ test "a JPEG for the tests is whole" {
             let same = true
             for x in 0..50 { if t.row[x * 3 + 1] != t.row[1] { same = false } }
             assert !same
+            let u = Joined {}
+            let four: Vec<u8> = Vec.filled(200, 0)
+            assert j.row4(39, mut u, mut four)
+            for x in 0..50 { assert four[x * 4 + 3] == 255 && four[x * 4..x * 4 + 3] == t.row[x * 3..x * 3 + 3] }
         }
     }
 }
 
-/// For the tests: whether a picture read by many threads at a time is the one read by groups of rows.
+/// For the tests: whether a picture read by many threads, at once or in turns, is the one read by groups of rows.
 fn same_both_ways(s: [u8], want: u64) -> bool needs { std.tasks.Tasks } {
     let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK, 1 << 40, 0, 0, 0)
-    let b = read_jpeg(s, Obj {}, want, WHOLE, MAX_WORK, 1 << 40, 0, 0, 0)
-    if a.n != b.n { return false }
-    for c in 0..a.n { if a.comps[c].px != b.comps[c].px { return false } }
+    for whole in [WHOLE, 100000] {
+        let b = read_jpeg(s, Obj {}, want, whole, MAX_WORK, 1 << 40, 0, 0, 0)
+        if a.n != b.n { return false }
+        for c in 0..a.n { if a.comps[c].px != b.comps[c].px { return false } }
+    }
     true
 }
 

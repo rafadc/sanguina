@@ -451,6 +451,8 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
 
 /// Bytes unpacked at a time.
 const PIECE: u64 = 1048576
+/// And when many threads wait for them.
+const BATCH: u64 = 4194304
 
 /// Rows without their predictor, from `y` on. Before them goes the row above the first.
 struct Plain { y: u64 = 0, n: u64 = 0, px: Vec<u8> = [] }
@@ -550,6 +552,43 @@ priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Re
             squeeze_rows(px, s, rows, pic, r, y + i, m, mut k)
         } else { squeeze_rows(from, s, rows, pic, r, y + i, m, mut k) }
         i += m
+    }
+}
+
+/// The rows of a stream that one thread unpacks, a batch while the others put the one before into the grid.
+priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, mut k: Shrink) needs { std.tasks.Tasks } {
+    let z = g.z.go_on(src)
+    let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
+    let batch = std.num.max<u64>(full, BATCH)
+    let above = std.mem.take(mut g.above)
+    let ready: Vec<u8> = []
+    let px: Vec<u8> = []
+    let at = g.at
+    let y = g.y
+    prof.enter(P_FLATE)
+    z.fill(at + batch)
+    prof.leave()
+    while y < pic.h && z.n >= at + full {
+        let from = at
+        let n = std.num.min<u64>((z.n - at) / full, pic.h - y)
+        at = z.hand_over(at + n * full, mut ready)
+        let want = at + batch
+        let more = y + n < pic.h
+        let next = std.sync.Mutex.new(z.pause())
+        scope {
+            let task = fork { if more { next.with() { mut p =>
+                let q = p.go_on(src)
+                q.fill(want)
+                p = q.pause()
+            } } }
+            rows_in(ready[from..from + n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
+            prof.enter(P_FLATE)
+            std.tasks.Task.join_ok(move task)
+            prof.leave()
+        }
+        let p = std.sync.Mutex.into_inner(move next)
+        z = p.go_on(src)
+        y += n
     }
 }
 
@@ -740,6 +779,10 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
 priv fn Reader.at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut line: [u8]) -> bool {
     if rows.planes.n > 0 {
         let t = std.mem.take(mut r.joined)
+        if r.ch == 4 && r.conv.plain && pic.key.len() == 0 && rows.planes.w == pic.w && rows.planes.row4(y, mut t, mut line) {
+            r.joined = t
+            return true
+        }
         rows.planes.row(y, mut t)
         r.row(s, pic, t.row, mut line)
         r.joined = t
@@ -769,6 +812,11 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let src = d.raw_stream(o)
         let rest = wide_rows(src, mut prof, s, rows, pic, r, d.alone, mut k)
+        if d.alone && rows.row * (pic.h - rest.y) > BATCH {
+            batches(src, mut prof, move rest, s, rows, pic, r, mut k)
+            to_bytes(k.out, mut out)
+            return out
+        }
         each_row(src, mut prof, move rest, rows, pic.h) { y, src =>
             q.row(s, pic, src, mut line)
             k.add(y, line)
@@ -1026,20 +1074,21 @@ test "a byte for each bit, whatever the width" {
     } }
 }
 
-/// A picture of samples of a byte, squeezed to 50 x 40, by many threads as far as they can or by one.
-priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, many: bool) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+/// A picture of samples of a byte, squeezed to 50 x 40, by one thread, by many as far as they can, or by batches
+/// (`how` is 0, 1 or 2).
+priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
     let s = Scene.new(50, 40)
     let prof = Prof {}
     let rows = Rows { flow: true, row: w, pred, bpp: 3 }
     let pic = Pic { w, h }
     let r = Reader {}
     let k = Shrink.new(w, h, 1, 50, 40, 0.0, 0.0, w.to_f64() / 50.0, h.to_f64() / 40.0)
-    let from = if many { wide_rows(src, mut prof, s, rows, pic, r, true, mut k) } else {
+    let from = if how == 1 { wide_rows(src, mut prof, s, rows, pic, r, true, mut k) } else {
         let z = Inflate.zlib(src)
         Flow { z: z.pause(), above: Vec.filled(w, 0) }
     }
     let y = from.y
-    each_row(src, mut prof, move from, rows, h) { y, px => k.add(y, px) }
+    if how == 2 { batches(src, mut prof, move from, s, rows, pic, r, mut k) } else { each_row(src, mut prof, move from, rows, h) { y, px => k.add(y, px) } }
     (k.out, y)
 }
 
@@ -1065,21 +1114,21 @@ test "a long picture read by many threads is the same" {
             let src = packed[10..packed.len()].to_vec()
             assert src.len() > WIDE
             let pred = if kind == 0 { 1i64 } else { 15 }
-            let (one, _a) = squeezed(src, w, h, pred, false)
-            let (many, n) = squeezed(src, w, h, pred, true)
-            assert one == many
+            let (one, _a) = squeezed(src, w, h, pred, 0)
+            let (many, n) = squeezed(src, w, h, pred, 1)
+            assert one == many && one == squeezed(src, w, h, pred, 2).0
             assert !wide || n > 0
             // cut, spoilt, and with rows missing
             let bad = src.clone()
             for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
             for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
-                let (a, _b) = squeezed(t, w, h, pred, false)
-                let (b, _c) = squeezed(t, w, h, pred, true)
-                assert a == b
+                let (a, _b) = squeezed(t, w, h, pred, 0)
+                let (b, _c) = squeezed(t, w, h, pred, 1)
+                assert a == b && a == squeezed(t, w, h, pred, 2).0
             }
-            let (a, _d) = squeezed(src, w, h + 300, pred, false)
-            let (b, _e) = squeezed(src, w, h + 300, pred, true)
-            assert a == b
+            let (a, _d) = squeezed(src, w, h + 300, pred, 0)
+            let (b, _e) = squeezed(src, w, h + 300, pred, 1)
+            assert a == b && a == squeezed(src, w, h + 300, pred, 2).0
         }
     }
 }
