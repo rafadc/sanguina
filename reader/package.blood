@@ -11,5 +11,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["sanguina_*"]
         macos: Link { c_sources: ["asked.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+        // without a console behind its window
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     } }
 }
