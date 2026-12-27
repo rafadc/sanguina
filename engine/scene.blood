@@ -498,6 +498,8 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
         fill(mut b.cov.slice_mut(x0, x1), 255)
         b.clip_row(s, o.clip, m, y, x0, x1)
         let at = (y - b.y0).to_u64() * b.w
+        // ponytail: a group takes the place of others only where it painted; its shape is not kept apart from its alpha
+        if o.replace { for x in x0..x1 { if l.px[at + x] == 0 { b.cov[x] = 0 } } }
         b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, a, o.replace)
     }
     b.spare_px.push(l.px)
@@ -873,7 +875,7 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
         for x in x0..x1 {
             let k = mul255(b.cov[x], alpha.to_u8()).to_u32()
             if k == 0 || src[x] >> 24 == 0 { continue }
-            let back = b.backdrop(s, top, at + x)
+            let back = b.backdrop(s, top, at + x, replace)
             let q = mix(mode, src[x], back)
             let d = b.layers[top].px[at + x]
             if replace {
@@ -904,12 +906,14 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
 }
 
 /// What an element of the top group is blended with: the group so far, and below it whatever non-isolated groups let show.
-fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64) -> u32 {
-    let c = b.layers[top].px[at]
+/// An element that replaces the others of its group (`fresh`), or that is in a group that does, does not see them.
+fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64, fresh: bool) -> u32 {
+    let c = if fresh { 0 } else { b.layers[top].px[at] }
     let i = top
     while i > 0 && c >> 24 != 255 && b.layers[i].op != NONE && !s.ops[b.layers[i].op.to_u64()].isolated {
+        let alone = s.ops[b.layers[i].op.to_u64()].replace
         i -= 1
-        c = over(c, b.layers[i].px[at])
+        if !alone { c = over(c, b.layers[i].px[at]) }
     }
     c
 }

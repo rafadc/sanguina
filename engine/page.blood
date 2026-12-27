@@ -521,6 +521,18 @@ test "a page that is not whole pixels is cut, not stretched" {
     }
 }
 
+test "a group that takes the place of others blends with what is below them, and only where it paints" {
+    // over blue, red that a group with green in "Screen" replaces in part
+    let inner = "/S gs 0 1 0 rg 0 0 50 100 re f"
+    let outer = "1 0 0 rg 0 0 100 50 re f /X Do"
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</X 6 0 R>>>>/Length ${outer.len}>>stream\n$outer\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Resources<</ExtGState<</S<</BM/Screen>>>>>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</X 5 0 R>>", "0 0 1 rg 0 0 100 100 re f /X Do", more)
+        assert px[2020] == 0xffffff00 && px[7020] == 0xffffff00
+        assert px[2070] == 0xffff0000 && px[7070] == 0xff0000ff
+    }
+}
+
 test "tiles through a stencil, and a soft mask on both" {
     // the mask lets the left half through, the stencil its upper half; few cells and many go different ways
     let half = "0 0 50 100 re f"

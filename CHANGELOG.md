@@ -33,6 +33,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - Type 1 fonts whose letters are asked for by number no longer show the letter next to it.
 - Text of fonts that the document does not carry, written with the numbers of their glyphs, is shown as in the usual fonts. It is
   a guess, and the page is partial.
+- A group that takes the place of others (`/K`) and blends is blended with what is below them, and leaves alone what it does not paint.
 
 ## 0.1.6 (2026-12-27)
 
