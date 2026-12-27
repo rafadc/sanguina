@@ -32,6 +32,8 @@ pub struct Inflate {
     stored: u64 = 0
     lit: Vec<u32> = []
     dist: Vec<u32> = []
+    /// In bits: from there on it stops at the first end of a block.
+    upto: u64 = std.u64.MAX
 }
 
 /// Gives all that is out in `ready` and goes on in what `ready` was, with what comes after `taken` and the window before
@@ -247,8 +249,11 @@ const SLACK: u64 = 320
 /// Decodes until there are `want` bytes in the buffer (or a little more), or the stream ends.
 pub fn Inflate.fill(mut z: Inflate, want: u64) {
     while !z.done && z.n < want {
-        if z.mode == 0 { z.block()
-            continue }
+        if z.mode == 0 {
+            if !z.last && z.at * 8 - z.nbits >= z.upto { return }
+            z.block()
+            continue
+        }
         if z.buf.len() < z.n + 65536 + SLACK {
             z.buf.resize_u8(std.num.max<u64>(z.n + 65536 + SLACK, std.num.min<u64>(z.buf.len() * 2, want + 65536 + SLACK)), 0)
         }

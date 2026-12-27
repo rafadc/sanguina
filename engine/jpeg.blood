@@ -603,9 +603,9 @@ priv fn Jpeg.resync(mut j: Jpeg) {
 }
 
 /// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs.
-fn jpeg(s: [u8], transform: Obj, want: u64) -> Planes needs { std.tasks.Tasks } { read_jpeg(s, transform, want, WHOLE, MAX_WORK) }
+fn jpeg(s: [u8], transform: Obj, want: u64, room: u64) -> Planes needs { std.tasks.Tasks } { read_jpeg(s, transform, want, WHOLE, MAX_WORK, room) }
 
-priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64) -> Planes needs { std.tasks.Tasks } {
+priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u64) -> Planes needs { std.tasks.Tasks } {
     let j = Jpeg { s, whole, work }
     let dct: Vec<Huff> = []
     let act: Vec<Huff> = []
@@ -676,7 +676,7 @@ priv fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64) -> 
             let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
             let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
             // a header that promises far more than the file can hold
-            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 { return Planes {} }
+            if mw * mh > s.len() * 64 + 65536 || mw * mh * j.hmax * j.vmax * 64 > 1200000000 || (mw * mh * j.hmax * j.vmax).saturating_mul(64 * n) > room { return Planes {} }
             for i in 0..n {
                 j.comps[i].bw = mw * j.comps[i].h
                 j.comps[i].bh = mh * j.comps[i].v
@@ -929,7 +929,7 @@ fn sample_jpeg(w: u64, h: u64, parts: [(u64, u64)], every: u64) -> Vec<u8> {
 test "a JPEG for the tests is whole" {
     provide { std.tasks.PoolTasks } {
         for every in [0u64, 3] {
-            let j = jpeg(sample_jpeg(50, 40, [(2, 2), (1, 1), (1, 1)], every), Obj {}, 0)
+            let j = jpeg(sample_jpeg(50, 40, [(2, 2), (1, 1), (1, 1)], every), Obj {}, 0, 1 << 40)
             assert j.w == 50 && j.h == 40 && j.n == 3
             // it is not all of one colour, up to its end
             let t = Joined {}
@@ -943,8 +943,8 @@ test "a JPEG for the tests is whole" {
 
 /// For the tests: whether a picture read by many threads at a time is the one read by groups of rows.
 fn same_both_ways(s: [u8], want: u64) -> bool needs { std.tasks.Tasks } {
-    let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK)
-    let b = read_jpeg(s, Obj {}, want, WHOLE, MAX_WORK)
+    let a = read_jpeg(s, Obj {}, want, 0, MAX_WORK, 1 << 40)
+    let b = read_jpeg(s, Obj {}, want, WHOLE, MAX_WORK, 1 << 40)
     if a.n != b.n { return false }
     for c in 0..a.n { if a.comps[c].px != b.comps[c].px { return false } }
     true
@@ -1005,8 +1005,8 @@ test "a cut JPEG keeps what comes before the cut" {
     provide { std.tasks.PoolTasks } {
         for every in [0u64, 9] {
             let s = sample_jpeg(160, 400, [(2, 2), (1, 1), (1, 1)], every)
-            let a = jpeg(s, Obj {}, 0)
-            let b = jpeg(s[0..s.len() / 2], Obj {}, 0)
+            let a = jpeg(s, Obj {}, 0, 1 << 40)
+            let b = jpeg(s[0..s.len() / 2], Obj {}, 0, 1 << 40)
             let t = Joined {}
             let u = Joined {}
             for y in 0u64..180 {
@@ -1028,7 +1028,7 @@ test "scans without end are not read" {
     for _i in 0..9 { t.append_copy(s[k..k + 10].to_vec()) }
     t.append_copy(s[k..s.len()].to_vec())
     provide { std.tasks.PoolTasks } {
-        assert read_jpeg(t, Obj {}, 0, WHOLE, 16000).n == 1
-        assert read_jpeg(t, Obj {}, 0, WHOLE, 15999).n == 0
+        assert read_jpeg(t, Obj {}, 0, WHOLE, 16000, 1 << 40).n == 1
+        assert read_jpeg(t, Obj {}, 0, WHOLE, 15999, 1 << 40).n == 0
     }
 }

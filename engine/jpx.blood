@@ -915,7 +915,7 @@ priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Sub>>) needs { std.tasks.Tasks } {
 const TOGETHER: u64 = 16000000
 
 /// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
-pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } {
+pub fn jpx(data: [u8], room: u64, want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } {
     let out = Coded {}
     // the boxes around the codestream
     let from: u64 = 0
@@ -976,7 +976,7 @@ pub fn jpx(data: [u8], want: u64, raw: bool) -> Coded needs { std.tasks.Tasks } 
         let w = up(up(j.x1, k.dx), cut) - ax
         let h = up(up(j.y1, k.dy), cut) - ay
         total += w * h
-        if total > JP_MAX { return out }
+        if total > std.num.min<u64>(JP_MAX, room) { return out }
         j.comps[c] = Comp2 { bits: k.bits, sign: k.sign, dx: k.dx, dy: k.dy, x0: ax, y0: ay, w, h, px: Vec.filled(w * h, 0.0) }
     }
     let zc: [u8] = NEAR
@@ -1099,5 +1099,5 @@ test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
     // SOC, SIZ of 8 by 8 with one component, SOT, SOD and the end
     let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1,
         0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
-    provide { std.tasks.PoolTasks } { for v in jpx(b, 0, false).data { assert v == 128 } }
+    provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false).data { assert v == 128 } }
 }

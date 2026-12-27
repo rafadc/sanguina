@@ -1,0 +1,194 @@
+/// Shapes smaller than a pixel. Those that lie side by side share the pixel out: each one takes its area of it, and what is
+/// left shows what was below. Painting one after another does not give that, because it cannot know that they do not lie on
+/// each other; here it is looked up in eighths of a pixel, and then their colours are only added.
+namespace sg
+
+/// Pixels across that a speck may touch, and its sides.
+const SPECK: i32 = 2
+const SPECK_SIDES: u32 = 64
+/// Area up to which it does not matter where it lies, and how much of it a pixel may have.
+const DUST: f32 = 0.015625
+const DUSTY: f32 = 0.03125
+
+@derive(Copy)
+struct Share {
+    /// Colours by the part of the pixel that they cover, and in the last place that part.
+    sum: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    /// The eighths that are taken, eight by eight.
+    taken: u64 = 0
+    dust: f32 = 0.0
+}
+
+@inline
+priv fn Share.all(c: Share) -> f32 { std.simd.f32x4.to_array(c.sum)[3] }
+
+struct Specks {
+    on: bool = false
+    cells: Vec<Share> = []
+    /// Pixels that have something, maybe more than once.
+    touched: Vec<u32> = []
+    n: u64 = 0
+    /// Those that lay on others.
+    over: u64 = 0
+}
+
+/// Whether an element is only a speck of plain colour.
+@inline
+fn Scene.speck(s: Scene, o: Op) -> bool {
+    if o.kind > O_RECT || o.r.x1 - o.r.x0 > SPECK || o.r.y1 - o.r.y0 > SPECK || o.b - o.a > SPECK_SIDES || o.paint != 0 || o.blend != 0 || o.replace { return false }
+    let c = s.clips[o.clip.to_u64()]
+    c.box[0] <= o.r.x0.to_f32() && c.box[1] <= o.r.y0.to_f32() && c.box[2] >= o.r.x1.to_f32() && c.box[3] >= o.r.y1.to_f32()
+}
+
+/// What has been added in one pixel, over what it had.
+@inline
+priv fn settle(c: Share, d: u32) -> u32 {
+    let a = c.all() / 255.0
+    let k = if a > 1.0 { 1.0 / a } else { 1.0 }
+    let rest = if a > 1.0 { 0.0 } else { 1.0 - a }
+    let v = std.simd.f32x4.to_array(c.sum)
+    let out: u32 = 0
+    for i in 0u32..4 { out |= (((d >> (i * 8)) & 255).to_f32() * rest + v[i.to_u64()] * k + 0.5).to_u32() << (i * 8) }
+    out
+}
+
+fn Specks.begin(mut q: Specks, n: u64) {
+    q.on = true
+    q.n = 0
+    q.over = 0
+    if q.cells.len() < n { q.cells = Vec.filled(n, Share {}) }
+}
+
+fn Band.settle_all(mut b: Band) {
+    let top = b.layers.len() - 1
+    for t in b.specks.touched {
+        let i = t.to_u64()
+        let c = b.specks.cells[i]
+        if c.all() > 0.0 { b.layers[top].px[i] = settle(c, b.layers[top].px[i]) }
+        b.specks.cells[i] = Share {}
+    }
+    b.specks.touched.clear()
+}
+
+/// Adds a speck to the pixels of `r`. Too many that lie on others, and `true`: the band wants a finer grid.
+fn Band.speck(mut b: Band, s: Scene, id: u32, o: Op, r: Rect) -> bool {
+    let mask = b.clip_mask(s, o.clip, id)
+    let area: f32 = 0.0
+    let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
+    let (x0, y0, x1, y1) = (o.box[0], o.box[1], o.box[2], o.box[3])
+    if o.kind == O_FILL {
+        x0 = 1e30
+        y0 = 1e30
+        x1 = -1e30
+        y1 = -1e30
+        let ox = r.x0.to_f32()
+        for e in edges {
+            if e.x0 < x0 { x0 = e.x0 }
+            if e.x0 > x1 { x1 = e.x0 }
+            if e.y0 < y0 { y0 = e.y0 }
+            if e.y0 > y1 { y1 = e.y0 }
+            if e.x1 < x0 { x0 = e.x1 }
+            if e.x1 > x1 { x1 = e.x1 }
+            if e.y1 < y0 { y0 = e.y1 }
+            if e.y1 > y1 { y1 = e.y1 }
+            area += (e.y1 - e.y0) * ((e.x0 - ox) + (e.x1 - ox)) * 0.5
+        }
+        area = std.f32.abs(area)
+    } else { area = (x1 - x0) * (y1 - y0) }
+    b.specks.n += 1
+    let one = r.x1 - r.x0 == 1 && r.y1 - r.y0 == 1 && x0 >= r.x0.to_f32() && x1 <= r.x1.to_f32() && y0 >= r.y0.to_f32() && y1 <= r.y1.to_f32()
+    if !one && o.kind == O_FILL {
+        b.acc.begin(r)
+        b.acc.add(edges, 1.0)
+    }
+    let c = mul8(o.color, Rgb.byte(o.alpha))
+    let color = std.simd.f32x4.from_array([(c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32(), (c >> 24).to_f32()])
+    let small = area < DUST
+    let lain = false
+    let part: [f32; 2] = [0.0; 2]
+    let w = (r.x1 - r.x0).to_u64()
+    for y in r.y0..r.y1 {
+        if one { part[0] = std.f32.min(area, 1.0) } else if o.kind == O_FILL { b.acc.parts((y - r.y0).to_u64(), o.eo, mut part) } else {
+            for i in 0..w { part[i] = overlap(x0, x1, (r.x0 + i.to_i32()).to_f32()) * overlap(y0, y1, y.to_f32()) }
+        }
+        // rows of eighths, then columns
+        let rows = eighths(y0, y1, y)
+        for i in 0..w {
+            let x = r.x0 + i.to_i32()
+            let at = (y - b.y0).to_u64() * b.w + x.to_u64()
+            let a = part[i]
+            if mask is .Some(m) { a *= b.masks[m].m[at].to_f32() / 255.0 }
+            if !(a > 0.0) { continue }
+            let cell = b.specks.cells[at]
+            if cell.all() == 0.0 { b.specks.touched.push(at.to_u32()) }
+            let mine = if small { 0 } else { square(eighths(x0, x1, x), rows) }
+            if cell.taken & mine != 0 || (small && cell.dust + a > DUSTY) {
+                if !small { lain = true }
+                let top = b.layers.len() - 1
+                b.layers[top].px[at] = settle(cell, b.layers[top].px[at])
+                cell = Share {}
+            }
+            if small { cell.dust += a }
+            cell.taken |= mine
+            cell.sum += color * std.simd.f32x4.splat(a)
+            b.specks.cells[at] = cell
+        }
+    }
+    if lain { b.specks.over += 1 }
+    lain && b.specks.over > 64 && b.specks.over * 16 > b.specks.n
+}
+
+/// The eighths of pixel `x` between two places, as eight bits.
+@inline
+priv fn eighths(a: f32, b: f32, x: i32) -> u64 {
+    let from = std.f32.clamp((a - x.to_f32()) * 8.0 + 0.5, 0.0, 8.0).to_u64()
+    let to = std.f32.clamp((b - x.to_f32()) * 8.0 + 0.5, 0.0, 8.0).to_u64()
+    (255u64 >> (8 - to)) & (255u64 << from)
+}
+
+/// Eight rows of eight bits: `cols` in those of `rows`.
+@inline
+@overflow(wrap)
+priv fn square(cols: u64, rows: u64) -> u64 {
+    // in each byte its bit of `rows`, and then whether there is one
+    let bit = (rows * 0x0101010101010101) & 0x8040201008040201
+    (((bit + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101) * cols
+}
+
+/// Squares of a quarter of a pixel all over a page of 40 x 40, coloured by their place in the pixel and by when they come.
+priv fn quarters(rounds: u64, step: f32, color: |u64, u64| -> u32) -> Vec<u32> needs { std.tasks.Tasks } {
+    let s = Scene.new(40, 40)
+    for t in 0..rounds {
+        for i in 0u64..25600 {
+            let x = (i % 160).to_f32() * 0.25 + step * t.to_f32()
+            let y = (i / 160).to_f32() * 0.25
+            let b = Box4 { x0: x.to_f64(), y0: y.to_f64(), x1: x.to_f64() + 0.25, y1: y.to_f64() + 0.25 }
+            s.ops.push(Op { kind: O_RECT, r: b.out().meet(Rect { x1: 40, y1: 40 }), color: color(t, i), box: [x, y, x + 0.25, y + 0.25] })
+        }
+    }
+    let prof = Prof {}
+    let out: Vec<u32> = []
+    for p in s.paint(true, mut prof) { out.append_copy(p) }
+    out
+}
+
+test "specks side by side share out the pixel, and one on another hides it" {
+    provide { std.tasks.PoolTasks } {
+        let one = quarters(1, 0.0) { _t, _i => 0xff0000ff }
+        assert one.len() == 1600
+        for c in one { assert c == 0xff0000ff }
+        // two columns of the four blue: half and half
+        let both = quarters(1, 0.0) { _t, i => if i % 4 < 2 { 0xff0000ff } else { 0xffff0000 } }
+        for c in both { assert c == 0xff800080 }
+        // the second round hides the first, exactly on it or not
+        for step in [0.0f32, 0.125] {
+            let two = quarters(2, step) { t, _i => if t == 0 { 0xff0000ff } else { 0xff00ff00 } }
+            for i in 0..1600 { if i % 40 > 0 { assert two[i] == 0xff00ff00 } }
+        }
+    }
+}
+
+test "eighths of a pixel" {
+    assert eighths(2.0, 3.0, 2) == 255 && eighths(1.0, 2.0, 2) == 0 && eighths(2.25, 2.5, 2) == 12 && eighths(2.9, 9.0, 2) == 128
+    assert square(255, 255) == std.u64.MAX && square(3, 5) == 0x030003
+}

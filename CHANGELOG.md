@@ -11,6 +11,21 @@ arena's files in another way. The README says what these numbers do not prove.
   the page is drawn, and says that it is partial.
 - Colour spaces that share a large table of a function keep one copy of it, not one each: 1500 of them took more than 5 GB. What
   the functions of a page may keep has a limit, and reading them looks at the clock.
+- A huge picture packed with Flate is unpacked, freed of its predictor and reduced by many threads, a piece at a time. The
+  page of gigapixel takes 2.8 s on its own, and took 10 to 13 (in the arena, 4 and 13 to 16); its drawing is the same to the
+  last bit. It needs about 450 MB, and needed 36 (without counting the file). A picture that shrank to less than an eighth
+  is read by one thread, as before.
+- Shapes smaller than a pixel that lie side by side share the pixel out by their areas, instead of being painted on a grid
+  four times finer. The page of abismo takes a third less, 1.1 → 0.73 s. A quarter of its pixels change, nearly all by one
+  or two levels of 255 and none by more than 38; the largest changes are where dark letters lie over tiny buildings.
+  Against a drawing eight times larger, the mean error of that page goes from 2.3 to 2.4 levels of 255; on 11 random pages
+  crowded with such shapes it goes down. Of 4178 other pages compared one changes, by one level.
+- The pictures of a page wait until its content is read, and then many threads unpack them at the same time. Pages of the
+  internet with several take from 1.4 to 2.6 times less, as 19.8 → 7.5 ms, 16.8 → 7.7 and 14.2 → 7.2. Their drawings are the
+  same to the last bit: 4946 pages compared. Turning pages needs 4 MB more on average, and 17 at most.
+- Calculator functions whose steps multiply, add and take a remainder, with whole numbers below 2^24, do it four steps at a
+  time and with numbers of 32 bits, where it is exact. The page of enigma takes 2.4 s, and took 9.3; its drawing is the same.
+- In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
 
 ## 0.1.6 (2026-12-27)
 
@@ -36,7 +51,7 @@ painted grey over good rows, and now more of the picture is kept.
 
 Against 0.1.5. Measured at bde63a8; only texts and results changed after it.
 
-<!-- figures bde63a8 c98790b 2026-12-27 -->
+<!-- figures bde63a8 c98790b 2026-12-27T03 -->
 | Suite | 525608750 | 929882226 | 840069937 |
 |---|---|---|---|
 | Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |

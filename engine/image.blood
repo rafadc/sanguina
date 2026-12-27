@@ -84,24 +84,34 @@ priv fn span(at: f64, size: f64, n: u64) -> (u32, u32, f32, f32) {
 
 /// Adds source row `y`.
 priv fn Shrink.add(mut s: Shrink, y: u64, src: [u8]) {
-    // rows of the grid that this sample row touches
+    if !s.sees(y) { return }
+    s.squeeze(src)
+    let line = std.mem.take(mut s.line)
+    s.pile(y, line)
+    s.line = line
+}
+
+/// Whether source row `y` is in the grid.
+priv fn Shrink.sees(s: Shrink, y: u64) -> bool {
+    std.f64.ceil((y.to_f64() + 1.0 - s.y0) / s.sy + 1e-9) > 0.0 && std.f64.floor((y.to_f64() - s.y0) / s.sy - 1e-9) < s.dh.to_f64()
+}
+
+/// A source row as wide as the grid, in `line`.
+priv fn Shrink.squeeze(mut s: Shrink, src: [u8]) { if s.ch == 4 { s.squash4(src) } else { s.squash(src) } }
+
+/// Adds source row `y`, squeezed already, to the rows of the grid that it touches.
+priv fn Shrink.pile(mut s: Shrink, y: u64, line: [f32]) {
     let a = std.f64.floor((y.to_f64() - s.y0) / s.sy - 1e-9)
     let b = std.f64.ceil((y.to_f64() + 1.0 - s.y0) / s.sy + 1e-9)
     if b <= 0.0 || a >= s.dh.to_f64() { return }
-    let ready = false
     for j in std.f64.max(a, 0.0).to_u64()..std.num.min<u64>(b.to_u64(), s.dh) {
         let (p, q, wa, wb) = span(s.y0 + j.to_f64() * s.sy, s.sy, s.h)
         if y < p.to_u64() || y >= q.to_u64() { continue }
         let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { std.f64.abs(1.0 / s.sy).to_f32() }
-        if !ready {
-            if s.ch == 4 { s.squash4(src) } else { s.squash(src) }
-            ready = true
-        }
         let n = s.dw * s.ch
         let at = j * n
         let dst = s.out.slice_mut(at, at + n)
-        let line = s.line.view_of()
-        for i in 0..n { dst[i] = dst[i] + line[i] * k }
+        for i in 0..std.num.min<u64>(n, line.len()) { dst[i] = dst[i] + line[i] * k }
     }
 }
 
@@ -257,7 +267,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
-        let j = jpeg(got.data, ct, want)
+        let j = jpeg(got.data, ct, want, d.room)
         d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
@@ -271,7 +281,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         rows.planes = j
     } else if got.rest == F_JPX {
         d.prof.enter(P_JPX)
-        let j = jpx(got.data, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED)
+        let j = jpx(got.data, d.room, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED)
         d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
@@ -353,7 +363,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
             c.lut.push(to_rgb(s.spaces, s.fns, pic.space, x).pack())
         }
     } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
-        c.memo_key = Vec.filled(4096, 0xffffffffffffffff)
+        // a value that belongs in another place, so that no sample is there to begin with
+        c.memo_key = Vec.filled(4096, 0)
+        c.memo_key[0] = 1
         c.memo = Vec.filled(4096, 0)
     }
     c
@@ -440,21 +452,186 @@ const PIECE: u64 = 1048576
 /// Rows without their predictor, from `y` on. Before them goes the row above the first.
 struct Plain { y: u64 = 0, n: u64 = 0, px: Vec<u8> = [] }
 
+/// Where to go on in a stream of rows: what is out from `at` on has not been seen, row `y` comes next, and `above` it is.
+struct Flow { z: Paused, at: u64 = 0, y: u64 = 0, above: Vec<u8> }
+
+/// Strands of a picture in memory at once: to begin with, and at most. And bytes of rows from which there are enough.
+const FEW: u64 = 16
+const MOST: u64 = 32
+const ENOUGH: u64 = 32000000
+/// What a strand of a picture may hold.
+const FULL: u64 = 8000000
+/// Bytes out for each one in from which a stream is nearly all copies.
+const RUNS: u64 = 8
+/// Words that rows may take once they are squeezed.
+const SQUEEZED: u64 = 8000000
+
+/// A batch of a long stream: `have` bytes in `raw`, the first ones left from the batch before.
+struct Ahead { w: Wide, raw: Vec<u8> = [], have: u64 = 0, ok: bool = true }
+
+priv fn Ahead.next(mut b: Ahead, src: [u8]) needs { std.tasks.Tasks } {
+    b.ok = !b.w.poor && b.w.batch(src)
+    if !b.ok { return }
+    let n = b.have + b.w.sum
+    if b.raw.len() < n { b.raw.resize_u8(n, 0) }
+    b.w.put(mut b.raw.slice_mut(b.have, n))
+    b.have = n
+    if b.w.sum < ENOUGH { b.w.more(MOST) }
+}
+
+/// The rows of a long stream, by many threads as far as they can: a batch is inflated while the rows of the one before go
+/// into the grid. Says where one thread has to go on.
+priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
+    let old = Inflate.zlib(src)
+    let above: Vec<u8> = Vec.filled(rows.row, 0)
+    let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
+    // long strands for a long stream, but short ones where it unpacks to much more
+    let grows = pic.h * full / (src.len() + 1) + 1
+    let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
+    // long runs of the same are copies, that one thread does as fast
+    if grows > RUNS { return Flow { z: old.pause(), above } }
+    let b = Ahead { w: Wide.open(src, FEW, each, FULL) ?? return Flow { z: old.pause(), above } }
+    let raw: Vec<u8> = []
+    let px: Vec<u8> = []
+    let y: u64 = 0
+    prof.enter(P_FLATE)
+    b.next(src)
+    prof.leave()
+    while b.ok {
+        std.mem.swap(mut raw, mut b.raw)
+        let n = std.num.min<u64>(b.have / full, pic.h - y)
+        // what is not a row yet goes before the next batch
+        let left = b.have - n * full
+        if b.raw.len() < left { b.raw.resize_u8(left, 0) }
+        b.raw.copy_from_slice(0, raw, n * full, left)
+        b.have = left
+        let more = y + n < pic.h && !b.w.done
+        let next = std.sync.Mutex.new(b)
+        scope {
+            let task = fork { if more { next.with() { mut p => p.next(src) } } }
+            rows_in(raw.view_of()[0..n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
+            prof.enter(P_FLATE)
+            std.tasks.Task.join_ok(move task)
+            prof.leave()
+        }
+        b = std.sync.Mutex.into_inner(move next)
+        y += n
+        if !more { break }
+    }
+    if y == pic.h || !b.w.begun { return Flow { z: old.pause(), y, above } }
+    // what is left goes with the last 32 KB before it
+    let z = b.w.rest(src)
+    let at: u64 = 0
+    if b.have > WINDOW {
+        z.n = b.have
+        z.buf = std.mem.take(mut b.raw)
+    } else { at = WINDOW - b.have }
+    Flow { z: z.pause(), at, y, above }
+}
+
+/// `n` rows as they are in the stream, from row `y` on, into the grid.
+priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, n: u64, mut above: Vec<u8>, mut px: Vec<u8>, mut k: Shrink) needs { std.tasks.Tasks } {
+    if n == 0 { return }
+    let full = raw.len() / n
+    let step = std.num.max<u64>(std.num.min<u64>(SQUEEZED / (k.dw * k.ch + 1), ENOUGH / full), 1)
+    let i: u64 = 0
+    while i < n {
+        let m = std.num.min<u64>(step, n - i)
+        let from = raw[i * full..(i + m) * full]
+        if rows.pred >= 10 {
+            prof.enter(P_PREDICT)
+            undo_rows(from, rows, m, mut above, mut px)
+            prof.leave()
+            squeeze_rows(px, s, rows, pic, r, y + i, m, mut k)
+        } else { squeeze_rows(from, s, rows, pic, r, y + i, m, mut k) }
+        i += m
+    }
+}
+
+/// Undoes the predictor of `m` rows. A row that does not look at the one above can be begun with, so each block of rows goes
+/// from the first such row in it; those before wait for the block above.
+priv fn undo_rows(src: [u8], rows: Rows, m: u64, mut above: Vec<u8>, mut px: Vec<u8>) needs { std.tasks.Tasks } {
+    let row = rows.row
+    let full = row + 1
+    let size = block_of(row)
+    if px.len() < m * row { px.resize_u8(m * row, 0) }
+    let blocks = (m + size - 1) / size
+    // rows of each block that wait. If all of them do, those of the next block wait for this one too
+    let wait: Vec<u64> = []
+    let whole: Vec<bool> = []
+    for b in 0..blocks {
+        let n = std.num.min<u64>(size, m - b * size)
+        let k: u64 = 0
+        while k < n && src[(b * size + k) * full] > 1 { k += 1 }
+        wait.push(k)
+        whole.push(k < n)
+    }
+    std.tasks.par_for_chunks_mut(mut px.slice_mut(0, m * row), size * row) { b, mut to => undo_some(src, rows, b * size, wait[b], to.len() / row, [], mut to) }
+    let tops: Vec<u8> = Vec.filled(blocks * row, 0)
+    for b in 1..blocks { if whole[b - 1] { tops.copy_from_slice(b * row, px, (b * size - 1) * row, row) } }
+    std.tasks.par_for_chunks_mut(mut px.slice_mut(0, m * row), size * row) { b, mut to => if b > 0 && whole[b - 1] { undo_some(src, rows, b * size, 0, wait[b], tops[b * row..(b + 1) * row], mut to) } }
+    for b in 0..blocks {
+        if b > 0 && whole[b - 1] { continue }
+        if b > 0 { above.copy_from_slice(0, px, (b * size - 1) * row, row) }
+        undo_some(src, rows, b * size, 0, wait[b], above, mut px.slice_mut(b * size * row, std.num.min<u64>((b + 1) * size, m) * row))
+    }
+    above.copy_from_slice(0, px, (m - 1) * row, row)
+}
+
+/// Rows that a thread takes at a time.
+priv fn block_of(row: u64) -> u64 { std.num.max<u64>(16, 262144 / (row + 1)) }
+
+/// Rows `a..b` of a block that begins in row `first` of `src`. `top` is the row above the block, if it matters.
+priv fn undo_some(src: [u8], rows: Rows, first: u64, a: u64, b: u64, top: [u8], mut to: [u8]) {
+    let row = rows.row
+    let full = row + 1
+    if a >= b { return }
+    let none: Vec<u8> = if top.len() == 0 { Vec.filled(row, 0) } else { [] }
+    let at = (first + a) * full
+    let _n = std.slice.copy_bytes(mut to[a * row..(a + 1) * row], src[at + 1..at + full])
+    png_row(src[at], rows.bpp, mut to[a * row..(a + 1) * row], if top.len() == 0 { none.view_of() } else { top })
+    if b > a + 1 { png_rows(src[at + full..(first + b) * full], row, rows.bpp, b - a - 1, mut to[a * row..b * row]) }
+}
+
+/// `m` rows of samples from row `y` on, into the grid.
+priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, m: u64, mut k: Shrink) needs { std.tasks.Tasks } {
+    let wide = k.dw * k.ch
+    if wide == 0 { return }
+    let lines: Vec<f32> = Vec.filled(m * wide, 0.0)
+    let size = block_of(rows.row)
+    // without the result, that would be copied for each thread
+    let out = std.mem.take(mut k.out)
+    let all = k.clone()
+    std.tasks.par_for_chunks_mut(mut lines, size * wide) { b, mut to =>
+        let q = r.clone()
+        let own = all.clone()
+        let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
+        for j in 0..to.len() / wide {
+            let i = b * size + j
+            if !own.sees(y + i) { continue }
+            q.row(s, pic, px[i * rows.row..(i + 1) * rows.row], mut line)
+            own.squeeze(line)
+            for x in 0..wide { to[j * wide + x] = own.line[x] }
+        }
+    }
+    k.out = out
+    for i in 0..m { if k.sees(y + i) { k.pile(y + i, lines[i * wide..(i + 1) * wide]) } }
+}
+
 /// Goes through every row of samples as they come out of the stream. Another thread unpacks the next ones meanwhile, and
 /// if there is a predictor one more undoes it for those in between.
-fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64, [u8]| -> ()) needs { std.tasks.Tasks } {
-    let src = d.raw_stream(o)
-    let z = Inflate.zlib(src)
+fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, f: |u64, [u8]| -> ()) needs { std.tasks.Tasks } {
+    let z = g.z.go_on(src)
     let pred = rows.pred >= 10
     let full = rows.row + if pred { 1 } else { 0 }
     let ready: Vec<u8> = []
-    let at: u64 = 0
-    let y: u64 = 0
+    let at = g.at
+    let y = g.y
     // rows undone and not seen yet, and where the next ones go
-    let seen = Plain { px: Vec.filled(rows.row, 0) }
+    let seen = Plain { px: std.mem.take(mut g.above) }
     let spare = Plain { px: Vec.filled(rows.row, 0) }
     prof.enter(P_FLATE)
-    z.fill(std.num.max<u64>(full, PIECE))
+    z.fill(at + std.num.max<u64>(full, PIECE))
     prof.leave()
     while seen.n > 0 || (y < h && z.n >= at + full) {
         let from = at
@@ -482,7 +659,7 @@ fn Doc.each_row(d: Doc, mut prof: Prof, o: Obj, mut rows: Rows, h: u64, f: |u64,
             }
             let two = fork {
                 let t = busy2.begin()
-                if pred && n > 0 { undone.with() { mut q => png_rows(ready[from..from + n * full], rows.row, rows.bpp, n, mut q.px) } }
+                if pred && n > 0 { undone.with() { mut q => png_rows(ready[from..from + n * full], rows.row, rows.bpp, n, mut q.px.slice_mut(0, (n + 1) * rows.row)) } }
                 busy2.end(t)
             }
             if pred { for i in 0..seen.n { f(seen.y + i, seen.px[(i + 1) * rows.row..(i + 2) * rows.row]) } } else { for i in 0..n { f(y + i, ready[from + i * full..from + (i + 1) * full]) } }
@@ -585,7 +762,9 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let k = shrinker(p, pic.w, pic.h, r.ch)
         let q = r.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
-        d.each_row(mut prof, o, mut rows, pic.h) { y, src =>
+        let src = d.raw_stream(o)
+        let rest = wide_rows(src, mut prof, s, rows, pic, r, mut k)
+        each_row(src, mut prof, move rest, rows, pic.h) { y, src =>
             q.row(s, pic, src, mut line)
             k.add(y, line)
         }
@@ -840,4 +1019,62 @@ test "a byte for each bit, whatever the width" {
         spell(s, t.0, t.1, mut line[0..w])
         for x in 0..w { assert line[x] == (if (s[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == 1 { t.1 } else { t.0 }) }
     } }
+}
+
+/// A picture of samples of a byte, squeezed to 50 x 40, by many threads as far as they can or by one.
+priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, many: bool) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let s = Scene.new(50, 40)
+    let prof = Prof {}
+    let rows = Rows { flow: true, row: w, pred, bpp: 3 }
+    let pic = Pic { w, h }
+    let r = Reader {}
+    let k = Shrink.new(w, h, 1, 50, 40, 0.0, 0.0, w.to_f64() / 50.0, h.to_f64() / 40.0)
+    let from = if many { wide_rows(src, mut prof, s, rows, pic, r, mut k) } else {
+        let z = Inflate.zlib(src)
+        Flow { z: z.pause(), above: Vec.filled(w, 0) }
+    }
+    let y = from.y
+    each_row(src, mut prof, move from, rows, h) { y, px => k.add(y, px) }
+    (k.out, y)
+}
+
+test "a long picture read by many threads is the same" {
+    let (w, h) = (3001u64, 2200u64)
+    provide { std.tasks.PoolTasks } {
+        let wide = std.tasks.Tasks.width() >= 3
+        // how rows are predicted: not at all, every way, all from the row above, and that but for a few
+        for kind in 0u64..4 {
+            let plain: Vec<u8> = []
+            let v: u32 = 1
+            for y in 0..h {
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                let tag = (v >> 16) % 5
+                if kind > 0 { plain.push(if kind == 1 || (kind == 3 && y % 50 == 7) { tag.to_u8() } else { 4 }) }
+                for x in 0..w {
+                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                    // noise that is stored as it is, in the middle
+                    plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
+                }
+            }
+            let packed = std.compress.gzip.compress(plain)
+            let src = packed[10..packed.len()].to_vec()
+            assert src.len() > WIDE
+            let pred = if kind == 0 { 1i64 } else { 15 }
+            let (one, _a) = squeezed(src, w, h, pred, false)
+            let (many, n) = squeezed(src, w, h, pred, true)
+            assert one == many
+            assert !wide || n > 0
+            // cut, spoilt, and with rows missing
+            let bad = src.clone()
+            for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
+            for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
+                let (a, _b) = squeezed(t, w, h, pred, false)
+                let (b, _c) = squeezed(t, w, h, pred, true)
+                assert a == b
+            }
+            let (a, _d) = squeezed(src, w, h + 300, pred, false)
+            let (b, _e) = squeezed(src, w, h + 300, pred, true)
+            assert a == b
+        }
+    }
 }

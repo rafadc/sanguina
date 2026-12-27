@@ -32,6 +32,8 @@ pub struct Doc {
     samples: u64 = 0
     /// Something of the page could not be had as the document says.
     short: bool = false
+    /// Samples that a picture may have, all its colours counted.
+    room: u64 = 1099511627776
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
@@ -615,21 +617,21 @@ pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
 }
 
 /// Undoes `n` PNG rows of `row` bytes, each one after its tag. They go in `px` after its first row, the one above them.
-fn png_rows(src: [u8], row: u64, bpp: u64, n: u64, mut px: Vec<u8>) {
+fn png_rows(src: [u8], row: u64, bpp: u64, n: u64, mut px: [u8]) {
     let up: Vec<u8> = Vec.filled(row, 0)
-    for i in 0..n { px.copy_from_slice((i + 1) * row, src, i * (row + 1) + 1, row) }
+    for i in 0..n { let _n = std.slice.copy_bytes(mut px[(i + 1) * row..(i + 2) * row], src[i * (row + 1) + 1..(i + 1) * (row + 1)]) }
     let i: u64 = 0
     while i < n {
         let at = (i + 1) * row
         let same: u64 = 0
         while same < 4 && i + same < n && src[(i + same) * (row + 1)] == 4 { same += 1 }
         if same == 4 && row >= bpp * 8 {
-            paeth4(mut px.slice_mut(at - row, at + row * 4), row, bpp)
+            paeth4(mut px[at - row..at + row * 4], row, bpp)
             i += 4
             continue
         }
         up.copy_from_slice(0, px, at - row, row)
-        png_row(src[i * (row + 1)], bpp, mut px.slice_mut(at, at + row), up)
+        png_row(src[i * (row + 1)], bpp, mut px[at..at + row], up)
         i += 1
     }
 }
@@ -981,7 +983,7 @@ test "PNG rows undone together are the same as one by one" {
                 }
             }
             let px: Vec<u8> = Vec.filled((n + 1) * row, 9)
-            png_rows(src, row, bpp, n, mut px)
+            png_rows(src, row, bpp, n, mut px.slice_mut(0, (n + 1) * row))
             let up: Vec<u8> = Vec.filled(row, 9)
             for y in 0..n {
                 let cur: Vec<u8> = []

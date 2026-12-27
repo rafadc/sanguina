@@ -84,6 +84,9 @@ pub struct Gen {
     /// Something was left undrawn because of a limit.
     pub partial: bool = false
     stop: bool = false
+    /// Whether pictures may wait, and those that do: see `Gen.fetch`.
+    waits: bool = false
+    later: Vec<Later> = []
 }
 
 pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
@@ -168,7 +171,7 @@ fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: b
     let r = b.rect().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { g.s.edges.truncate(a)
         return }
-    let o = Op { eo, a: a.to_u32(), b: g.s.edges.len().to_u32(), r, clip, blend: g.g.blend }
+    let o = Op { eo, stroke, a: a.to_u32(), b: g.s.edges.len().to_u32(), r, clip, blend: g.g.blend }
     g.colored(mut d, o, stroke)
 }
 
@@ -536,7 +539,10 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
         tokens.items.clear()
         tokens.pool.clear()
         if !g.tick(1) { break }
-        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8 + g.extra) { g.s.batch(mut d.prof) }
+        if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8 + g.extra) {
+            g.fetch(mut d)
+            g.s.batch(mut d.prof)
+        }
     }
     g.tokens = tokens
 }
@@ -1187,7 +1193,8 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     }
     if stencil && g.g.fz { return }
     d.prof.enter(P_PICTURE)
-    let made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own)
+    let made: Option<u32> = if g.waits && own is .None && under == 0 { g.put_off(mut d, x, res, m, r, g.g.fc) } else { .None }
+    if made is .None { made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) }
     d.prof.leave()
     if g.s.crowded() { g.give_up() }
     let .Some(p) = made else {

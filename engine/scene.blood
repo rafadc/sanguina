@@ -12,6 +12,8 @@ pub const O_ALL: u8 = 4
 pub struct Op {
     pub kind: u8 = 0
     pub eo: bool = false
+    /// Its sides are of the outline of a stroke, whose parts all turn the same way.
+    pub stroke: bool = false
     pub blend: u8 = 0
     pub knock: bool = false
     pub isolated: bool = true
@@ -130,6 +132,7 @@ struct Band {
     spare_px: Vec<Vec<u32>> = []
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
+    specks: Specks = Specks {}
     prof: Prof = Prof {}
 }
 
@@ -311,16 +314,14 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
         for j in 0..out.len() {
             let y0 = ((i * run + j) * BAND).to_i32()
             let r = Rect { x0: 0, y0, x1: s.w, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h) }
-            b.grid(s.detail(lists[i * run + j], r), r)
-            b.layers.push(Layer { px: if s.below.len() > 0 { finer(s.below[i * run + j], w, b.k.to_u64()) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(b.k), op: NONE })
-            b.meet_corners(s, lists[i * run + j])
-            b.work = LOOK
-            b.run(s, lists[i * run + j])
+            let list = lists[i * run + j].view_of()
+            let (k, n) = s.detail(list, r)
+            // the specks and what goes before them, and then the rest over it. If they do not lie apart, all of it again
+            let first = if n > 0 { b.part(s, [], list[0..n], 1, r, i * run + j, bare, true) } else { [] }
+            let px = if first.len() == 0 { b.part(s, [], list, k, r, i * run + j, bare, false) } else if n < list.len() { b.part(s, first, list[n..list.len()], k, r, i * run + j, bare, false) } else { first }
             b.prof.turn(T_PAPER)
-            let done = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
-            out[j].px = coarser(done.px, b.w, b.k.to_u64())
+            out[j].px = coarser(px, b.w, b.k.to_u64())
             if white && bare { for k in 0..out[j].px.len() { out[j].px[k] = over(out[j].px[k], 0xffffffff) } }
-            while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
         }
         b.prof.turn(PARTS)
         out[0].prof = b.prof
@@ -335,6 +336,26 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
     px
 }
 
+/// Paints some elements of band `i` on a grid `k` times finer, over `px`, of the size of the page, or if there is nothing over
+/// what the earlier batches left. Nothing comes back if there are specks and they do not lie apart.
+fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, i: u64, bare: bool, specks: bool) -> Vec<u32> {
+    b.prof.turn(T_PAPER)
+    b.grid(k, r)
+    let n = k.to_u64()
+    let w = s.w.to_u64()
+    b.layers.clear()
+    b.layers.push(Layer { px: if px.len() > 0 { finer(px, w, n) } else if s.below.len() > 0 { finer(s.below[i], w, n) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(k), op: NONE })
+    b.meet_corners(s, list)
+    b.work = LOOK
+    if specks { b.specks.begin(b.w * BAND) }
+    let ok = b.run(s, list)
+    if specks { b.settle_all() }
+    b.specks.on = false
+    while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
+    let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
+    if ok { l.px } else { [] }
+}
+
 /// Sides per pixel from which a band is painted on a finer grid.
 const CROWD: u64 = 2
 /// Pixels that the elements of a band may cover on the finer grid.
@@ -347,31 +368,45 @@ const FINE_PAGE: i64 = 2000000
 /// How many times finer than the page the grid of a band has to be. The coverage of each element is exact, but where
 /// the sides of several meet in a pixel nobody knows which part of it each one covers, and multiplying coverages is
 /// only right on average. That does not show where sides are few. Where more of them pass than there are pixels, it does.
-priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> i32 {
+/// Specks know how to lie side by side, so if it is only for a row of them, they do without: it says up to where in the list.
+priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let area = ((band.x1 - band.x0).to_i64() * (band.y1 - band.y0).to_i64()).to_u64()
     let sides: u64 = 0
     let work: u64 = 0
     let clip: u32 = 0
     let open: u64 = 1
     let most: u64 = 1
+    // sides of the specks in a row, and of the longest such row
+    let row: u64 = 0
+    let long: u64 = 0
+    let end: u64 = 0
+    let plain = true
     for m in s.softs { most = std.num.max<u64>(most, m.level.to_u64() * 2) }
-    for id in list {
-        let o = s.ops[id.to_u64()]
+    for i in 0..list.len() {
+        let o = s.ops[list[i].to_u64()]
         if o.kind == O_BEGIN {
             open += 1
+            plain = false
             most = std.num.max<u64>(most, open)
         }
         if o.kind == O_END && open > 1 { open -= 1 }
         let (a, n) = around(o.r.meet(band))
         work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
         if o.kind == O_FILL || o.kind == O_RECT { sides += n }
+        if s.speck(o) { row += n } else { row = 0 }
+        if row > long {
+            long = row
+            end = i + 1
+        }
         let m = s.clips[o.clip.to_u64()].mask
         if m != clip && m != 0 { sides += around(s.clips[m.to_u64()].r.meet(band)).1 }
         clip = m
     }
-    if sides < area * CROWD { return 1 }
+    if sides < area * CROWD { return (1, 0) }
     let room = area * most
-    if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { 4 } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { 2 } else { 1 }
+    // with those apart, there may be nothing that asks for more
+    let calm = if plain && sides - long < area * CROWD { end } else { 0 }
+    if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { (4, calm) } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { (2, calm) } else { (1, calm) }
 }
 
 /// The pixels of a rectangle, and about how many a shape of that size has on its sides.
@@ -454,7 +489,8 @@ fn Band.push_layer(mut b: Band, r: Rect, op: u32) {
     b.layers.push(Layer { px, r, op })
 }
 
-fn Band.run(mut b: Band, s: Scene, list: [u32]) {
+/// It says no if the specks want a finer grid.
+fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
     let i: u64 = 0
     let band = Rect { x0: 0, y0: b.y0, x1: b.w.to_i32(), y1: b.y1 }
     while i < list.len() {
@@ -481,8 +517,18 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) {
             b.work = 0
             b.over = std.perf.now_ns() > s.until || std.tasks.scope_cancelled()
         }
-        if !r.empty() && !b.over { b.paint(s, id, r) }
+        if r.empty() || b.over { continue }
+        if b.specks.on {
+            if s.speck(o) {
+                b.prof.turn(T_SMALL)
+                if b.speck(s, id, o, r) { return false }
+                continue
+            }
+            b.settle_all()
+        }
+        b.paint(s, id, r)
     }
+    true
 }
 
 /// Composites the top layer on the one below.
@@ -625,7 +671,7 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         if o.level == q.level && !o.r.times(b.k).meet(r).empty() { list.push(i) }
     }
     sub.prof = std.mem.replace(mut b.prof, Prof {})
-    sub.run(s, list)
+    let _ok = sub.run(s, list)
     b.prof = std.mem.replace(mut sub.prof, Prof {})
     b.prof.turn(T_CLIP)
     let back = q.backdrop.pack()
@@ -777,10 +823,12 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     let big = edges.len() >= 256 || (r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64() >= 4096
     b.prof.turn(if !big { T_SMALL } else if o.kind == O_FILL { T_EDGES } else { T_PLAIN })
     let deep = o.kind == O_FILL && piled(edges, r, k)
-    if deep { b.dense.begin(edges, r, k) } else if o.kind == O_FILL {
+    if o.kind == O_FILL && (!deep || o.stroke) {
         b.acc.begin(r)
         b.acc.add(edges, k)
+        if deep && b.acc.faint() { deep = false }
     }
+    if deep { b.dense.begin(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
     let a = Rgb.byte(o.alpha)

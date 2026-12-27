@@ -4,13 +4,14 @@
 /// one has to end in the very bit where the next began; if not, or if there is anything odd, one thread does it all.
 namespace sg
 
-/// Bytes from which it is worth it, bytes for each thread to begin with, and how many of those are in memory at once.
+/// Bytes from which it is worth it, bytes for each strand to begin with, and how many of those are in memory at once.
 const WIDE: u64 = 2000000
 const STRAND: u64 = 262144
 const STRANDS: u64 = 64
-/// What a strand may hold, and how many false blocks it may meet.
-const MAX_STRAND: u64 = 4000000
-const MAX_FALSE: u64 = 200
+/// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
+/// false blocks it may meet.
+const MAX_STRAND: u64 = 6400000
+const MAX_FALSE: u64 = 1000
 const WINDOW: u64 = 32768
 
 struct Strand {
@@ -20,9 +21,15 @@ struct Strand {
     /// The marks of the window and what comes out: a byte, or 32768 plus the place in the window.
     sym: Vec<u16> = []
     n: u64 = 0
+    /// Once nothing in the last 32 KB is a mark, those 32 KB again and what comes after them, in bytes. 0 if not yet.
+    tail: Vec<u8> = []
+    m: u64 = 0
     done: bool = false
     ok: bool = false
 }
+
+/// Bytes that come out.
+priv fn Strand.size(t: Strand) -> u64 { t.n - WINDOW + if t.m > 0 { t.m - WINDOW } else { 0 } }
 
 /// The first bit from `at` on, before `end`, where a block with its own codes may begin.
 @overflow(wrap)
@@ -49,13 +56,29 @@ priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
     end
 }
 
+/// Whether what is at `at` is inside data that was stored as it is: two such blocks, one after the other, begin soon after.
+/// There is nothing to look for there, and noise often looks like a block. The strand before copies it.
+@overflow(wrap)
+priv fn stored_at(src: [u8], at: u64) -> bool {
+    let end = std.num.min<u64>(at + 65541, src.len().saturating_sub(4))
+    for q in at..end {
+        let v = std.bytes.load_u32_le(src, q)
+        if (v ^ (v >> 16)) & 0xffff != 0xffff { continue }
+        let e = q + 4 + (v & 0xffff).to_u64()
+        if e + 5 > src.len() || src[e] > 1 { continue }
+        let w = std.bytes.load_u32_le(src, e + 1)
+        if (w ^ (w >> 16)) & 0xffff == 0xffff { return true }
+    }
+    false
+}
+
 /// Goes on from the bit `t.to` to the first end of a block from `stop` on, or to the end of the stream.
-priv fn Strand.run(mut t: Strand, src: [u8], stop: u64) {
-    let z = Inflate { src, at: t.to / 8 }
+priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64) {
+    let z = Inflate { src, at: t.to / 8, upto: stop }
     t.ok = false
     if !z.need(t.to & 7) { return }
     let _d = z.take(t.to & 7)
-    while true {
+    while t.m == 0 {
         if z.mode == 0 {
             t.to = z.at * 8 - z.nbits
             if t.to >= stop && !z.last { break }
@@ -63,9 +86,9 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64) {
             if z.done { break }
             continue
         }
-        if t.n + 65536 + SLACK > t.sym.len() {
-            if t.n > MAX_STRAND { return }
-            let more: Vec<u16> = Vec.filled(t.sym.len(), 0)
+        if t.n + WINDOW * 2 + SLACK > t.sym.len() {
+            if t.n > most { return }
+            let more: Vec<u16> = Vec.filled(std.num.min<u64>(t.sym.len(), most + WINDOW * 3 + SLACK - t.sym.len()), 0)
             t.sym.append_copy(more)
         }
         if z.mode == 1 {
@@ -76,38 +99,70 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64) {
                 z.stored -= 1
             }
             z.mode = 0
-            continue
+        } else {
+            let r = Regs { n: t.n, at: z.at, bits: z.bits, nbits: z.nbits, state: 2 }
+            // a little at a time, to see if there are marks left
+            let room = t.n + WINDOW
+            marked(src, z.lit.view_of(), z.dist.view_of(), mut t.sym.slice_mut(0, room + SLACK), mut r, room)
+            t.n = r.n
+            z.at = r.at
+            z.bits = r.bits
+            z.nbits = r.nbits
+            if r.state == 3 { return }
+            if r.state == 0 { z.mode = 0 }
         }
-        let r = Regs { n: t.n, at: z.at, bits: z.bits, nbits: z.nbits, state: 2 }
-        let room = t.sym.len() - SLACK
-        marked(src, z.lit.view_of(), z.dist.view_of(), mut t.sym.slice_mut(0, room + SLACK), mut r, room)
-        t.n = r.n
-        z.at = r.at
-        z.bits = r.bits
-        z.nbits = r.nbits
-        if r.state == 3 { return }
-        if r.state == 0 { z.mode = 0 }
+        if t.n >= WINDOW * 2 && !any_mark(t.sym.view_of()[t.n - WINDOW..t.n]) {
+            if t.tail.len() < WINDOW * 8 { t.tail = Vec.zeroed_u8(WINDOW * 8) }
+            for i in 0..WINDOW { t.tail[i] = t.sym[t.n - WINDOW + i].to_u8() }
+            t.m = WINDOW
+        }
     }
+    if t.m > 0 {
+        z.buf = std.mem.take(mut t.tail)
+        z.n = t.m
+        z.fill(most)
+        t.m = z.n
+        t.tail = std.mem.take(mut z.buf)
+        // no more room
+        if !z.done && (z.mode != 0 || z.at * 8 - z.nbits < stop) { return }
+    }
+    t.to = z.at * 8 - z.nbits
     t.done = z.done
     t.ok = !z.bad
 }
 
-/// Looks for its beginning and goes on until `stop`.
-priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool) {
+@inline(never)
+@overflow(wrap)
+priv fn any_mark(v: [u16]) -> bool {
+    let all: u16 = 0
+    for x in v { all |= x }
+    all >= 32768
+}
+
+/// Looks for its beginning and goes on until `stop`. The first of a batch is `sure`: it knows its beginning, and its window
+/// unless it is empty.
+priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, window: [u8], most: u64) {
     if t.sym.len() == 0 {
-        t.sym = Vec.filled(WINDOW + STRAND * 6, 0)
+        t.sym = Vec.filled(WINDOW * 8, 0)
         for i in 0..WINDOW { t.sym[i] = (WINDOW + i).to_u16() }
+    }
+    if !sure && stored_at(src, at / 8) { return }
+    let known = sure && window.len() == WINDOW
+    if known {
+        if t.tail.len() < WINDOW * 8 { t.tail = Vec.zeroed_u8(WINDOW * 8) }
+        t.tail.copy_from_slice(0, window, 0, WINDOW)
     }
     let p = at
     for _i in 0..MAX_FALSE {
         t.n = WINDOW
+        t.m = if known { WINDOW } else { 0 }
         t.ok = false
         t.done = false
         if !sure { p = next_block(src, p, stop) }
         if p >= stop { return }
         t.from = p
         t.to = p
-        t.run(src, stop)
+        t.run(src, stop, most)
         if sure { return }
         // an end found from the middle, with more than a check sum after it, is most likely false. If it is true, the strand
         // before goes on from here in the next round, and it is sure
@@ -216,94 +271,162 @@ priv fn meaning(window: [u8], mut t: Vec<u8>) {
     t.copy_from_slice(WINDOW, window, 0, WINDOW)
 }
 
+/// A stream that comes out a batch of strands at a time.
+struct Wide {
+    /// In bits: up to where it is out. It is always the beginning of a block, unless it is `done`.
+    at: u64
+    /// Bytes for each strand to begin with, and what it may hold.
+    each: u64
+    most: u64
+    /// The last 32 KB that came out, once something has.
+    window: Vec<u8> = []
+    begun: bool = false
+    done: bool = false
+    strands: Vec<Strand> = []
+    tables: Vec<Vec<u8>> = []
+    /// Whether most of the strands of the last batch found nothing: one thread is better.
+    poor: bool = false
+    /// Of the last batch: the strands that go on from one another, where each one goes, and how much they are.
+    used: Vec<u64> = []
+    place: Vec<u64> = []
+    sum: u64 = 0
+}
+
+/// None if it is not worth it. `strands` is how many are in memory at once.
+fn Wide.open(src: [u8], strands: u64, each: u64, most: u64) -> Option<Wide> needs { std.tasks.Tasks } {
+    if src.len() < WIDE || std.tasks.Tasks.width() < 3 { return .None }
+    let w = Wide { each, most, at: Inflate.zlib(src).at * 8, window: Vec.zeroed_u8(WINDOW) }
+    for _i in 0..strands {
+        w.strands.push(Strand {})
+        w.tables.push([])
+    }
+    .Some(w)
+}
+
+/// Room for more strands.
+fn Wide.more(mut w: Wide, strands: u64) {
+    for _i in w.strands.len()..strands {
+        w.strands.push(Strand {})
+        w.tables.push([])
+    }
+}
+
+/// For one thread to go on, with the last 32 KB in its buffer.
+fn Wide.rest(w: Wide, src: [u8]) -> Inflate {
+    let z = Inflate { src, at: w.at / 8, buf: w.window.clone(), n: WINDOW, done: w.done }
+    if !w.done && z.need(w.at & 7) { let _d = z.take(w.at & 7) }
+    z
+}
+
+/// Inflates the next batch. False, and everything as it was before, if one thread has to go on from here.
+fn Wide.batch(mut w: Wide, src: [u8]) -> bool needs { std.tasks.Tasks } {
+    let end = src.len() * 8
+    let at = w.at
+    let each = w.each
+    let most = w.most
+    let first = at / 8 / each
+    let window = std.mem.take(mut w.window)
+    let before = if w.begun { window[0..WINDOW] } else { window[0..0] }
+    let count = std.num.min<u64>(w.strands.len(), (src.len() - 1) / each + 1 - first)
+    std.tasks.par_for_chunks_mut(mut w.strands, 1) { i, mut t =>
+        t[0].ok = false
+        if i < count { t[0].begin(src, if i == 0 { at } else { (first + i) * each * 8 }, std.num.min<u64>((first + i + 1) * each * 8, end), i == 0, before, most) }
+    }
+    w.window = window
+    w.used.clear()
+    w.place.clear()
+    w.sum = 0
+    let last: u64 = 0
+    if !w.strands[0].ok { return false }
+    // nothing can come from before the beginning
+    if !w.begun && any_mark(w.strands[0].sym.view_of()[WINDOW..w.strands[0].n]) { return false }
+    for i in 0..count {
+        if i > 0 {
+            if !w.strands[i].ok { continue }
+            // some block that does not look like one in between
+            if w.strands[last].to < w.strands[i].from && !w.strands[last].done { w.strands[last].run(src, w.strands[i].from, most) }
+            if !w.strands[last].ok || w.strands[last].to != w.strands[i].from || w.strands[last].done { return false }
+            w.sum += w.strands[last].size()
+        }
+        w.used.push(i)
+        w.place.push(w.sum)
+        last = i
+    }
+    w.sum += w.strands[last].size()
+    let done = w.strands[last].done
+    if w.strands[last].to >= end && !done { return false }
+    let now = w.window.clone()
+    for k in 0..w.used.len() {
+        let t = w.used[k]
+        if w.strands[t].size() < WINDOW && !(done && k + 1 == w.used.len()) { return false }
+        let n = w.strands[t].n
+        if n > WINDOW { meaning(now, mut w.tables[t]) }
+        if w.strands[t].size() < WINDOW { break }
+        if w.strands[t].m > 0 { now.copy_from_slice(0, w.strands[t].tail, w.strands[t].m - WINDOW, WINDOW) } else {
+            for j in 0..WINDOW { now[j] = w.tables[t][w.strands[t].sym[n - WINDOW + j].to_u64()] }
+        }
+    }
+    w.window = now
+    w.begun = true
+    w.poor = w.used.len() * 2 < count
+    w.done = done
+    w.at = w.strands[last].to
+    true
+}
+
+/// Writes what came out of the last batch, `sum` bytes.
+fn Wide.put(w: Wide, mut out: [u8]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut out, 1u64 << 20) { i, mut part =>
+        let from = i << 20
+        let k: u64 = 0
+        while k + 1 < w.used.len() && w.place[k + 1] <= from { k += 1 }
+        let j: u64 = 0
+        while j < part.len() && k < w.used.len() {
+            let t = w.used[k]
+            let a = from + j - w.place[k]
+            let marks = w.strands[t].n - WINDOW
+            if a < marks {
+                let m = std.num.min<u64>(part.len() - j, marks - a)
+                translate(w.strands[t].sym.view_of()[WINDOW + a..WINDOW + a + m], w.tables[t], mut part[j..j + m])
+                j += m
+                continue
+            }
+            a = a - marks + WINDOW
+            let m = std.num.min<u64>(part.len() - j, w.strands[t].m.saturating_sub(a))
+            if m > 0 { copy_to(w.strands[t].tail.view_of()[a..a + m], mut part[j..j + m]) }
+            j += m
+            k += 1
+        }
+    }
+}
+
 /// Adds to `out` a whole zlib stream, up to `limit` bytes. False, and `out` as it was, if it has to be done by one thread.
 fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
-    let threads = std.tasks.Tasks.width()
-    if src.len() < WIDE || threads < 3 { return false }
+    let w = Wide.open(src, STRANDS, STRAND, MAX_STRAND) ?? return false
     let start = out.len()
-    let head = Inflate.zlib(src)
-    let at = head.at * 8
-    let end = src.len() * 8
     // `out` is longer than what is in it, which is `n`
     let n = start
-    let window: Vec<u8> = Vec.filled(WINDOW, 0)
-    let strands: Vec<Strand> = []
-    let tables: Vec<Vec<u8>> = []
-    for _i in 0..STRANDS {
-        strands.push(Strand {})
-        tables.push([])
-    }
-    let done = false
-    while !done {
-        let first = at / 8 / STRAND
-        let count = std.num.min<u64>(STRANDS, (src.len() - 1) / STRAND + 1 - first)
-        std.tasks.par_for_chunks_mut(mut strands, 1) { i, mut t =>
-            t[0].ok = false
-            if i < count { t[0].begin(src, if i == 0 { at } else { (first + i) * STRAND * 8 }, std.num.min<u64>((first + i + 1) * STRAND * 8, end), i == 0) }
-        }
-        // those that go on from one another: where each one goes in the output
-        let used: Vec<u64> = []
-        let place: Vec<u64> = []
-        let sum: u64 = 0
-        let last: u64 = 0
-        if !strands[0].ok { out.truncate(start)
+    while !w.done {
+        if !w.batch(src) || n - start + w.sum > limit { out.truncate(start)
             return false }
-        for i in 0..count {
-            if i > 0 {
-                if !strands[i].ok { continue }
-                // some block that does not look like one in between
-                if strands[last].to < strands[i].from && !strands[last].done { strands[last].run(src, strands[i].from) }
-                if !strands[last].ok || strands[last].to != strands[i].from || strands[last].done { out.truncate(start)
-                    return false }
-                sum += strands[last].n - WINDOW
-            }
-            used.push(i)
-            place.push(sum)
-            last = i
-        }
-        sum += strands[last].n - WINDOW
-        done = strands[last].done
-        if strands[last].to >= end && !done || n - start + sum > limit { out.truncate(start)
-            return false }
-        for k in 0..used.len() {
-            let t = used[k]
-            meaning(window, mut tables[t])
-            let m = strands[t].n
-            // nothing can come from before the beginning
-            if n == start && k == 0 { for j in WINDOW..m { if strands[t].sym[j] >= 32768 { out.truncate(start)
-                return false } } }
-            if m - WINDOW < WINDOW && !(done && k + 1 == used.len()) { out.truncate(start)
-                return false }
-            for j in 0..std.num.min<u64>(WINDOW, m - WINDOW) { window[j] = tables[t][strands[t].sym[std.num.max<u64>(m - WINDOW, WINDOW) + j].to_u64()] }
-        }
+        let sum = w.sum
         if out.len() < n + sum {
             // about what the rest will take, if it is like this
-            let gone = std.num.max<u64>(strands[last].to / 8, 1)
+            let gone = std.num.max<u64>(w.at / 8, 1)
             let guess = std.num.max<u64>(n + sum, std.f64.min((n + sum).to_f64() / gone.to_f64() * src.len().to_f64() * 1.05, (start + limit).to_f64()).to_u64())
             let bigger = Vec.zeroed_u8(guess)
             bigger.copy_from_slice(0, out, 0, n)
             out = bigger
         }
-        std.tasks.par_for_chunks_mut(mut out.slice_mut(n, n + sum), 1u64 << 20) { i, mut part =>
-            let from = i << 20
-            let k: u64 = 0
-            while k + 1 < used.len() && place[k + 1] <= from { k += 1 }
-            let j: u64 = 0
-            while j < part.len() {
-                let t = used[k]
-                let a = WINDOW + from + j - place[k]
-                let m = std.num.min<u64>(part.len() - j, strands[t].n - a)
-                translate(strands[t].sym.view_of()[a..a + m], tables[t], mut part[j..j + m])
-                j += m
-                k += 1
-            }
-        }
+        w.put(mut out.slice_mut(n, n + sum))
         n += sum
-        at = strands[last].to
     }
     out.truncate(n)
     true
 }
+
+@inline(never)
+priv fn copy_to(src: [u8], mut out: [u8]) { let _n = std.slice.copy_bytes(mut out, src) }
 
 @inline(never)
 priv fn translate(sym: [u16], table: [u8], mut out: [u8]) { for i in 0..std.num.min<u64>(sym.len(), out.len()) { out[i] = table[sym[i].to_u64()] } }
@@ -376,4 +499,22 @@ test "the end of another stream inside a stream is not its end" {
             if inflate_wide(bad, 1000000000, mut out) { assert out.eq(inflate_all(bad, 1000000000)) } else { assert out.len() == 0 }
         }
     }
+}
+
+test "a strand can do the work of its neighbour too" {
+    // copies from almost a whole window before, so that it is never known what is in it, and some new letters
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for i in 0u64..5000000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        plain.push(if i < 30000 || i % 40 == 0 { (v >> 24).to_u8() } else { plain[i - 30000] })
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()].to_vec()
+    let t = Strand {}
+    t.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], MAX_STRAND)
+    assert t.ok && t.done && t.m == 0 && t.size() > 4300000
+    let less = Strand {}
+    less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000)
+    assert less.from > t.from && less.sym.len() < 2000000 + WINDOW * 4
 }

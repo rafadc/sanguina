@@ -77,7 +77,9 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
-    if !g.run_pieces(mut d, data, p.res) { g.run(mut d, data, p.res) }
+    let cut = g.run_pieces(mut d, data, p.res)
+    g.waits = true
+    if !cut { g.run(mut d, data, p.res) }
     g.stop = false
     let an = d.get(p.dict, "Annots")
     if an.k == ARR {
@@ -90,6 +92,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
             if g.stop { break }
         }
     }
+    g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
     .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short })
@@ -551,5 +554,12 @@ test "a page that is not whole pixels is cut, not stretched" {
             assert p.px[0][29 * 100] == 0xffffffff
             assert p.px[0][30 * 100] & 255 == 51
         }
+    }
+}
+
+test "a sample with all its bits is a colour like the others" {
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 16/ColorSpace/DeviceCMYK/Filter/ASCIIHexDecode/Length 16>>stream\nffffffffffffffff\nendstream endobj\n")
+        for c in px { assert c & 255 < 60 && c >> 24 == 255 }
     }
 }

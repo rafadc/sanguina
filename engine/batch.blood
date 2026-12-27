@@ -17,7 +17,7 @@ const S_MUL: u8 = 4
 const S_MULV: u8 = 5
 /// a mod v, for whole numbers that are not negative.
 const S_MOD: u8 = 6
-/// Exclusive or of whole numbers that are not negative.
+/// Exclusive or of whole numbers that are not negative, a up to `to` and b up to v.
 const S_XOR: u8 = 7
 /// 1 where the comparison holds, 0 elsewhere.
 const S_LT: u8 = 8
@@ -39,9 +39,28 @@ const S_TWO: u8 = 19
 const S_COPY: u8 = 20
 /// Sine of a + v degrees.
 const S_SIN: u8 = 21
+/// Run `to` of links.
+const S_RUN: u8 = 22
 
 @derive(Copy)
-struct Step { op: u8, d: u8 = 0, a: u8 = 0, b: u8 = 0, to: u32 = 0, v: f64 = 0.0 }
+struct Step {
+    op: u8
+    d: u8 = 0
+    a: u8 = 0
+    b: u8 = 0
+    /// All that goes in and what comes out are whole numbers from 0 to 2^24, exact in 32 bits.
+    light: bool = false
+    to: u32 = 0
+    v: f64 = 0.0
+}
+
+/// Four steps in one, d = (a * b + add, and then plus or exclusive or c) mod top, all of them light. Without a register `b`
+/// it is a * times. With `rough` the remainder may be the negative one, which is as good for a sum with the same `top`.
+@derive(Copy)
+struct Link { d: u8, a: u8, b: u8, c: u8, xor: bool, rough: bool = false, times: f32, add: f32, top: f32, part: f32 }
+
+/// Links one after another, the registers that they find and those that they change.
+struct Run { from: u64, to: u64, takes: Vec<u8> = [], gives: Vec<u8> = [] }
 
 /// A value while compiling: a constant or a register, with what is known about it.
 @derive(Copy)
@@ -49,6 +68,8 @@ struct Known { reg: u8 = NOWHERE, v: f64 = 0.0, whole: bool = false, lo: f64 = -
 
 pub struct Batch {
     steps: Vec<Step> = []
+    links: Vec<Link> = []
+    runs: Vec<Run> = []
     regs: u64 = 0
     outs: Vec<Known> = []
 }
@@ -79,6 +100,9 @@ priv fn Maker.solid(mut m: Maker, k: Known) -> Option<Known> {
     .Some(q)
 }
 
+const LIGHT: f64 = 16777216.0
+priv fn Known.light(k: Known) -> bool { k.whole && k.lo >= 0.0 && k.hi < LIGHT }
+
 priv fn constant(v: f64, whole: bool) -> Known { Known { v, whole, lo: v, hi: v } }
 
 /// Pushes the result of a step whose operands `x` and `y` are given back first, so that it can reuse their registers.
@@ -88,6 +112,7 @@ priv fn Maker.emit(mut m: Maker, s: Step, x: Known, y: Known, whole: bool, lo: f
     let r = m.fresh() ?? return false
     let q = s
     q.d = r
+    q.light = x.light() && y.light() && whole && lo >= 0.0 && hi < LIGHT
     m.steps.push(q)
     m.st.push(Known { reg: r, whole, lo, hi })
     true
@@ -154,7 +179,7 @@ priv fn Maker.two(mut m: Maker, op: u8) -> bool {
     if tame && a.reg != NOWHERE && b.reg != NOWHERE && op == I_XOR {
         let top: f64 = 1.0
         while top <= a.hi || top <= b.hi { top *= 2.0 }
-        return m.emit(Step { op: S_XOR, a: a.reg, b: b.reg }, a, b, true, 0.0, top - 1.0)
+        return m.emit(Step { op: S_XOR, a: a.reg, b: b.reg, to: a.hi.to_u32(), v: b.hi }, a, b, true, 0.0, top - 1.0)
     }
     if op == I_LT || op == I_GT {
         if a.reg == NOWHERE { return m.emit(Step { op: if op == I_LT { S_LTV } else { S_GTV }, a: b.reg, v: a.v }, a, b, true, 0.0, 1.0) }
@@ -370,7 +395,143 @@ pub fn batch(f: Func) -> Option<Batch> {
     for i in m.st.len() - f.nout..m.st.len() { b.outs.push(m.st[i]) }
     b.steps = std.mem.take(mut m.steps)
     b.leaps()
+    b.join()
     .Some(b)
+}
+
+/// Link that steps `i` to `i + 3` are, if nobody looks at what they have in between.
+priv fn link(s: [Step], i: u64) -> Option<Link> {
+    if i + 4 > s.len() { return .None }
+    let (x, y, z, w) = (s[i], s[i + 1], s[i + 2], s[i + 3])
+    if (x.op != S_MUL && x.op != S_MULV) || y.op != S_ADDV || (z.op != S_ADD && z.op != S_XOR) || w.op != S_MOD { return .None }
+    if !(x.light && y.light && z.light && w.light) || w.v < 8.0 { return .None }
+    if y.a != x.d || (z.a == y.d) == (z.b == y.d) || w.a != z.d { return .None }
+    if !unseen(s, i + 3, x.d) || !unseen(s, i + 3, y.d) || !unseen(s, i + 3, z.d) { return .None }
+    // the lowest bits of an exclusive or are that of the lowest bits
+    if z.op == S_XOR {
+        let n = w.v.to_u32()
+        if n & (n - 1) != 0 || n > 4194304 || (if z.a == y.d { z.v } else { z.to.to_f64() }) >= w.v { return .None }
+    }
+    .Some(Link { d: w.d, a: x.a, b: if x.op == S_MUL { x.b } else { NOWHERE }, c: if z.a == y.d { z.b } else { z.a }, xor: z.op == S_XOR, times: x.v.to_f32(), add: y.v.to_f32(), top: w.v.to_f32(), part: 1.0 / w.v.to_f32() })
+}
+
+/// Whether register `r` is written, from step `i` on, before anybody reads it. If it is not seen soon, no.
+priv fn unseen(s: [Step], i: u64, r: u8) -> bool {
+    for k in i..std.num.min<u64>(i + 12, s.len()) {
+        let x = s[k]
+        // the first of them reads the value that is left: it is part of the link
+        if k > i && (x.op > S_MOD && x.op != S_XOR && x.op != S_SET) { return false }
+        if k > i && x.op != S_SET && (x.a == r || (x.b == r && (x.op == S_ADD || x.op == S_SUB || x.op == S_MUL || x.op == S_XOR))) { return false }
+        if x.d == r { return true }
+    }
+    false
+}
+
+/// Long runs of links go apart, on numbers of 32 bits. Only in programs without jumps, whose steps can move.
+priv fn Batch.join(mut b: Batch) {
+    for s in b.steps { if s.op == S_NONE || s.op == S_ALL { return } }
+    let old = std.mem.take(mut b.steps)
+    let i: u64 = 0
+    while i < old.len() {
+        let from = b.links.len()
+        let k = i
+        while link(old, k) is .Some(l) {
+            b.links.push(l)
+            k += 4
+        }
+        if k - i < 32 {
+            // changing the numbers from one kind to the other would cost more
+            b.links.truncate(from)
+            b.steps.push(old[i])
+            i += 1
+            continue
+        }
+        let run = Run { from, to: b.links.len() }
+        for q in from..run.to {
+            let l = b.links[q]
+            for r in [l.a, l.b, l.c] { if r != NOWHERE && !run.gives.contains(r) && !run.takes.contains(r) { run.takes.push(r) } }
+            if !run.gives.contains(l.d) { run.gives.push(l.d) }
+        }
+        for q in from..run.to { b.links[q].rough = b.rough(q, run.to) }
+        b.steps.push(Step { op: S_RUN, to: b.runs.len().to_u32() })
+        b.runs.push(run)
+        i = k
+    }
+}
+
+/// Whether the result of link `q` only goes to sums with the same `top`, and before `to` there is another one in its place.
+priv fn Batch.rough(b: Batch, q: u64, to: u64) -> bool {
+    let l = b.links[q]
+    if l.xor { return false }
+    for k in q + 1..std.num.min<u64>(to, q + 12) {
+        let x = b.links[k]
+        if (x.a == l.d || x.b == l.d) && x.top != l.top { return false }
+        if x.c == l.d && (x.xor || x.top != l.top) { return false }
+        if x.d == l.d { return true }
+    }
+    false
+}
+
+/// Adding and taking it away leaves a number below 2^22 rounded to a whole one.
+const ROUNDER_32: f32 = 12582912.0
+
+/// The same registers in vectors of eight.
+const PAIRS: u64 = 32
+
+@inline(always)
+priv fn seat(reg: u8, i: u64) -> u64 { (reg.to_u64() * PAIRS + i) & 8191 }
+
+@inline(always)
+priv fn bits_of(v: simd<f32, 8>) -> simd<u32, 8> {
+    let a = std.simd.f32x8.to_array(v)
+    std.simd.u32x8.from_array([a[0].to_bits(), a[1].to_bits(), a[2].to_bits(), a[3].to_bits(), a[4].to_bits(), a[5].to_bits(), a[6].to_bits(), a[7].to_bits()])
+}
+
+@inline(always)
+priv fn of_bits(v: simd<u32, 8>) -> simd<f32, 8> {
+    let a = std.simd.u32x8.to_array(v)
+    std.simd.f32x8.from_array([std.f32.from_bits(a[0]), std.f32.from_bits(a[1]), std.f32.from_bits(a[2]), std.f32.from_bits(a[3]), std.f32.from_bits(a[4]), std.f32.from_bits(a[5]), std.f32.from_bits(a[6]), std.f32.from_bits(a[7])])
+}
+
+/// Everything here is exact: the numbers are whole and below 2^24, and a product and what is added to it are rounded once.
+priv fn Batch.run_links(b: Batch, q: Run, mut r: [simd<f32, 8>; 8192]) {
+    let big = std.simd.f32x8.splat(ROUNDER_32)
+    let zero = std.simd.f32x8.splat(0.0)
+    for l in b.links[q.from..q.to] {
+        let add = std.simd.f32x8.splat(l.add)
+        let top = std.simd.f32x8.splat(l.top)
+        let less = std.simd.f32x8.splat(-l.top)
+        let part = std.simd.f32x8.splat(l.part)
+        let times = std.simd.f32x8.splat(l.times)
+        // the last steps are the same in all: taking away the nearest multiple of `top`
+        if l.xor {
+            // the bits of a number from 2^23 on are the number itself
+            let base = std.simd.f32x8.splat(8388608.0)
+            let sign = std.simd.u32x8.splat(0x4b000000)
+            for i in 0..PAIRS {
+                let v = std.simd.f32x8.fma(r[seat(l.a, i)], if l.b == NOWHERE { times } else { r[seat(l.b, i)] }, add)
+                let left = std.simd.f32x8.fma(std.simd.f32x8.fma(v, part, big) - big, less, v)
+                left = std.simd.f32x8.select(left < zero, left + top, left)
+                r[seat(l.d, i)] = of_bits((bits_of(left + base) ^ bits_of(r[seat(l.c, i)] + base)) | sign) - base
+            }
+        } else if l.rough && l.b == NOWHERE {
+            for i in 0..PAIRS {
+                let v = std.simd.f32x8.fma(r[seat(l.a, i)], times, add) + r[seat(l.c, i)]
+                r[seat(l.d, i)] = std.simd.f32x8.fma(std.simd.f32x8.fma(v, part, big) - big, less, v)
+            }
+        } else if l.rough {
+            for i in 0..PAIRS {
+                let v = std.simd.f32x8.fma(r[seat(l.a, i)], r[seat(l.b, i)], add) + r[seat(l.c, i)]
+                r[seat(l.d, i)] = std.simd.f32x8.fma(std.simd.f32x8.fma(v, part, big) - big, less, v)
+            }
+        } else {
+            for i in 0..PAIRS {
+                let v = std.simd.f32x8.fma(r[seat(l.a, i)], if l.b == NOWHERE { times } else { r[seat(l.b, i)] }, add) + r[seat(l.c, i)]
+                let left = std.simd.f32x8.fma(std.simd.f32x8.fma(v, part, big) - big, less, v)
+                r[seat(l.d, i)] = std.simd.f32x8.select(left < zero, left + top, left)
+            }
+        }
+    }
 }
 
 /// In a run of identical blocks that are skipped, the first jump goes to the end of the run: nothing has changed for the
@@ -427,7 +588,7 @@ const ROWS: u64 = 64
 const BANK: u64 = 16384
 
 /// The registers of one worker.
-pub struct Bank { v: Vec<[simd<f64, 4>; 16384]> = [] }
+pub struct Bank { v: Vec<[simd<f64, 4>; 16384]> = [], light: Vec<[simd<f32, 8>; 8192]> = [] }
 
 @inline(always)
 priv fn at(reg: u8, i: u64) -> u64 { (reg.to_u64() * ROWS + i) & (BANK - 1) }
@@ -468,7 +629,7 @@ const SERIES: [f64; 8] = [-2.1915353447830204e-05, 0.00046630280576761234, -0.00
 
 /// Runs the program, with the inputs in the first registers.
 @overflow(wrap)
-fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384]) {
+fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8>; 8192]>) {
     let pc: u64 = 0
     let n = b.steps.len()
     let zero = std.simd.f64x4.splat(0.0)
@@ -527,6 +688,21 @@ fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384]) {
                 }
             }
             21u8 => { for i in 0..ROWS { r[at(d, i)] = sine(r[at(x, i)] + v) } }
+            22u8 => {
+                let q = b.runs[s.to.to_u64()]
+                if light.len() == 0 { light.push([std.simd.f32x8.splat(0.0); 8192]) }
+                for k in q.takes { for i in 0..PAIRS {
+                    let g = std.simd.f64x4.to_array(r[at(k, i * 2)])
+                    let h = std.simd.f64x4.to_array(r[at(k, i * 2 + 1)])
+                    light[0][seat(k, i)] = std.simd.f32x8.from_array([g[0].to_f32(), g[1].to_f32(), g[2].to_f32(), g[3].to_f32(), h[0].to_f32(), h[1].to_f32(), h[2].to_f32(), h[3].to_f32()])
+                } }
+                b.run_links(q, mut light[0])
+                for k in q.gives { for i in 0..PAIRS {
+                    let g = std.simd.f32x8.to_array(light[0][seat(k, i)])
+                    r[at(k, i * 2)] = std.simd.f64x4.from_array([g[0].to_f64(), g[1].to_f64(), g[2].to_f64(), g[3].to_f64()])
+                    r[at(k, i * 2 + 1)] = std.simd.f64x4.from_array([g[4].to_f64(), g[5].to_f64(), g[6].to_f64(), g[7].to_f64()])
+                } }
+            }
             _ => { for i in 0..ROWS { r[at(d, i)] = r[at(x, i)] } }
         }
     }
@@ -545,7 +721,7 @@ pub fn Batch.eval(b: Batch, f: Func, mut regs: Bank, x: [f64; 256], y: [f64; 256
         regs.v[0][at(0, i)] = std.simd.f64x4.from_array(p)
         if f.nin > 1 { regs.v[0][at(1, i)] = std.simd.f64x4.from_array(q) }
     }
-    b.run(mut regs.v[0])
+    b.run(mut regs.v[0], mut regs.light)
     for k in 0..b.outs.len() {
         let q = b.outs[k]
         for i in 0..TILE {
@@ -584,4 +760,53 @@ test "functions by tiles say the same as point by point" {
             for k in 0..3 { assert std.f64.abs(out[k * TILE + i] - one[k]) < 1e-9 }
         }
     }
+}
+
+priv fn luck(mut seed: u32, n: u32) -> u32 {
+    seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+    (seed >> 8) % n
+}
+
+test "rounds of whole numbers in 32 bits say the same as point by point" {
+    let seed: u32 = 7
+    let links: u64 = 0
+    for turn in 0u32..60 {
+        let src: Vec<u8> = []
+        src.push_bytes("{ cvi exch cvi exch ")
+        let tops: [u32; 6] = [4093, 3583, 8, 4096, 4000, 11]
+        let top = tops[luck(mut seed, 6).to_u64()]
+        for _i in 0..60 {
+            // now and then another remainder, larger numbers than 32 bits can hold, or something in between
+            if luck(mut seed, if turn % 2 == 0 { 20 } else { 2 }) == 0 { top = tops[luck(mut seed, 6).to_u64()] }
+            let last = luck(mut seed, top)
+            if turn % 5 == 4 && luck(mut seed, 8) == 0 { last = 16777216 - 4092 * 4092 }
+            src.push_bytes(if luck(mut seed, 2) == 0 { "dup dup mul " } else { "dup ${luck(mut seed, 4093)} mul " })
+            src.push_bytes("$last ${if luck(mut seed, 3) == 0 { "exch " } else { "" }}add 3 -1 roll ${if luck(mut seed, 3) == 0 { "xor" } else { "add" }} $top mod ")
+            // the sum is looked at again
+            if luck(mut seed, 30) == 0 { src.push_bytes("dup dup mul 77 add dup 4 1 roll 3 -1 roll add 4001 mod 3 -1 roll 4093 mod add 4096 mod ") }
+            if luck(mut seed, 30) == 0 { src.push_bytes("1 index 3 add 4000 mod add 4093 mod ") }
+        }
+        src.push_bytes("2 copy add }")
+        let f = Func { kind: 4, nin: 2, nout: 3, domain: [0.0, 4095.0, 0.0, 4095.0], range: [-1e9, 1e9, -1e9, 1e9, -1e9, 1e9] }
+        assert compile_ps(src, mut f.code)
+        let b = batch(f) ?? return assert false
+        links += b.links.len()
+        let fns: Vec<Func> = [f]
+        let x: [f64; 256] = [0.0; 256]
+        let y: [f64; 256] = [0.0; 256]
+        for i in 0..TILE {
+            x[i] = if i < 4 { 4095.0 } else { luck(mut seed, 4096).to_f64() }
+            y[i] = if i % 4 < 2 { 4095.0 } else { luck(mut seed, 4096).to_f64() }
+        }
+        let r = Bank {}
+        let out: Vec<f64> = Vec.filled(3 * TILE, 0.0)
+        b.eval(fns[0], mut r, x, y, mut out)
+        for i in 0..TILE {
+            let one: [f64; 3] = [0.0; 3]
+            eval(fns, 0, [x[i], y[i]], mut one)
+            for k in 0..3 { assert out[k * TILE + i] == one[k] }
+        }
+    }
+    // many of them go that way
+    assert links > 500
 }
