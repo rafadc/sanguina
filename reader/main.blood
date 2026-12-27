@@ -78,6 +78,10 @@ pub enum Msg {
     CopyAddress
     /// Show the outline or hide it, open or close one of its lines, and go to it.
     Contents
+    /// Show the small pages or hide them, move them, and go to one.
+    Strip
+    Slide { dy: f64 }
+    Small { n: u64 }
     Fold { i: u64 }
     Chapter { i: u64 }
     Quit
@@ -95,12 +99,23 @@ struct Leaf {
     px: Vec<Vec<u32>> = []
 }
 
+fn Leaf.take(mut l: Leaf, move p: Option<sg.Drawn>) {
+    if move p is .Some(p) {
+        l.w = p.w
+        l.h = p.h
+        l.partial = p.partial
+        l.px = p.px
+    }
+}
+
 /// All that the window wants at a time. A new one takes the place of the one before.
 struct Ask {
     /// Pages to draw, each one with its longer side.
     draw: Vec<(u64, u64)> = []
     /// Pages to read.
     read: Vec<u64> = []
+    /// Small pages to draw, with their longer side too.
+    small: Vec<(u64, u64)> = []
     /// What to look for, and the page to start from.
     find: str = ""
     from: u64 = 0
@@ -112,6 +127,7 @@ struct Ask {
 enum Job {
     Draw { n: u64, side: u64 }
     Read { n: u64 }
+    Small { n: u64, side: u64 }
     Seek { what: str }
     Outline
 }
@@ -119,6 +135,7 @@ enum Job {
 /// What it gives back.
 enum Got {
     Leaf(Leaf)
+    Small(Leaf)
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
     Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
     Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, turn: u32 }
@@ -131,21 +148,32 @@ fn has(all: [(u64, u64)], n: u64, side: u64) -> bool {
     false
 }
 
+/// The others.
+fn but(all: [(u64, u64)], n: u64, side: u64) -> Vec<(u64, u64)> {
+    let left: Vec<(u64, u64)> = []
+    for e in all { if e.0 != n || e.1 != side { left.push(e) } }
+    left
+}
+
 fn listed(all: [u64], n: u64) -> bool {
     for e in all { if e == n { return true } }
     false
 }
 
-/// Whether a job is still worth it. Drawing goes before reading, and both before searching.
+/// Whether a job is still worth it. Drawing goes before reading, then the small pages, and searching is the last.
 fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
     if a.turn != turn { return false }
     match j {
         .Draw { n, side } => has(a.draw, n, side)
         .Read { n } => a.draw.len() == 0 && listed(a.read, n)
-        .Seek { what } => a.draw.len() == 0 && a.read.len() == 0 && a.find == what
-        .Outline => a.draw.len() == 0 && a.read.len() == 0
+        .Small { n, side } => a.draw.len() == 0 && a.read.len() == 0 && has(a.small, n, side)
+        .Seek { what } => !a.first() && a.find == what
+        .Outline => !a.first()
     }
 }
+
+/// Whether something is wanted for what is in the window: the rest waits.
+fn Ask.first(a: Ask) -> bool { a.draw.len() > 0 || a.read.len() > 0 || a.small.len() > 0 }
 
 /// Letters of the pages read that are kept, to look for something else in them.
 const KEEP_TEXT: u64 = 8000000
@@ -174,7 +202,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
     loop {
         // what is left of a search is of no use when the document closes
         if asks.is_closed() { break }
-        if ask.draw.len() == 0 && ask.read.len() == 0 && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
+        if !ask.first() && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
             ask = asks.recv() ?? break
             ready = true
         }
@@ -193,13 +221,10 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
         if ask.draw.len() > 0 {
             let (n, side) = ask.draw[0]
             let leaf = Leaf { n, side, turn: d.turn }
-            let p = page(mut d, asks, last, n, side)
-            if p is .Some(p) { leaf = Leaf { n, side, turn: d.turn, w: p.w, h: p.h, partial: p.partial, px: p.px } }
+            leaf.take(page(mut d, asks, last, .Draw { n, side }, n, side, LIMIT_NS))
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
             if !has(ask.draw, n, side) || ask.turn != d.turn { continue }
-            let left: Vec<(u64, u64)> = []
-            for e in ask.draw { if e.0 != n || e.1 != side { left.push(e) } }
-            ask.draw = left
+            ask.draw = but(ask.draw, n, side)
             let _ = done.try_send(.Leaf(leaf))
         } else if ask.read.len() > 0 {
             let n = ask.read[0]
@@ -217,6 +242,15 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
                 for e in ask.read { if e != n { left.push(e) } }
                 ask.read = left
             }
+        } else if ask.small.len() > 0 {
+            let (n, side) = ask.small[0]
+            let leaf = Leaf { n, side, turn: d.turn }
+            leaf.take(page(mut d, asks, last, .Small { n, side }, n, side, SMALL_NS))
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            // it may have been left half drawn for a page of the window
+            if !ask.wants(.Small { n, side }, d.turn) { continue }
+            ask.small = but(ask.small, n, side)
+            let _ = done.try_send(.Small(leaf))
         } else if !planned {
             let t = plan_of(mut d, asks, last)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
@@ -261,8 +295,8 @@ fn Hunt.look(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.
 }
 
 /// Draws a page while another thread listens, and stops if it is not wanted any more.
-fn page(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, side: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
-    listening(asks, last, .Draw { n, side }, d.turn) { => d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS) }.0
+fn page(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, job: Job, n: u64, side: u64, limit: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+    listening(asks, last, job, d.turn) { => d.draw_whole(n, side, std.perf.now_ns() + limit) }.0
 }
 
 /// The links of a page, and false if something else has to be done before.
@@ -353,6 +387,9 @@ fn Finds.add(mut f: Finds, n: u64, spots: Vec<Vec<[f32; 4]>>) {
     }
 }
 
+/// What there is at the side of the pages.
+enum Side { Nothing, Contents, Pages }
+
 /// What the window shows. Lengths are pixels of the screen, not points.
 pub struct App {
     // how many times all is drawn again when the window opens, and when is the next
@@ -422,7 +459,9 @@ pub struct App {
     web: str = ""
     browse: bool = false
     copy_web: bool = false
+    side: Side = Side.Nothing
     plan: Plan = Plan {}
+    strip: Strip = Strip {}
     /// The path of the document that is open: the box may say another by now.
     opened: str = ""
     /// The document needs a password.
@@ -505,7 +544,18 @@ fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Last => { a.jump(a.count, 0.0) }
         .Back => { a.travel(true) }
         .Forward => { a.travel(false) }
-        .Contents => { a.plan.shown = !a.plan.shown }
+        .Contents => {
+            if a.plan.chapters.len() > 0 || !(a.side is .Pages) { a.side = if a.side is .Contents { .Nothing } else { .Contents } }
+        }
+        .Strip => {
+            a.side = if a.side is .Pages { .Nothing } else { .Pages }
+        }
+        .Slide { dy } => {
+            a.strip.off += dy
+            a.strip.stale = true
+            return cmds
+        }
+        .Small { n } => { a.jump(n, 0.0) }
         .Fold { i } => {
             if i < a.plan.chapters.len() { a.plan.chapters[i].open = !a.plan.chapters[i].open }
             a.plan.fold()
@@ -738,18 +788,24 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
         match move got {
             .Leaf(leaf) => {
                 if leaf.turn != a.turn { continue }
-                let left: Vec<(u64, u64)> = []
-                for e in a.waiting { if e.0 != leaf.n || e.1 != leaf.side { left.push(e) } }
-                a.waiting = left
+                a.waiting = but(a.waiting, leaf.n, leaf.side)
                 a.clock += 1
                 leaf.used = a.clock
                 a.leaves.push(leaf)
                 a.drawn += 1
                 a.stale = true
             }
+            .Small(leaf) => {
+                if leaf.turn != a.turn { continue }
+                a.strip.wanted = but(a.strip.wanted, leaf.n, leaf.side)
+                // asked for again while it was on its way
+                let twice = false
+                for p in a.strip.came { twice = twice || (p.n == leaf.n && p.side == leaf.side) }
+                if !twice { a.strip.came.push(leaf) }
+            }
             .Plan { chapters, labels, less, turn } => {
                 if turn != a.turn { continue }
-                a.plan = Plan { chapters, labels, less, shown: a.plan.shown }
+                a.plan = Plan { chapters, labels, less }
                 a.plan.fold()
                 a.stale = true
             }
@@ -790,7 +846,25 @@ fn App.trim(mut a: App, since: u64) {
 }
 
 /// Whether something is to come from the other thread.
-fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
+fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.strip.wanted.len() > 0 || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
+
+/// Tells the other thread all that is wanted now.
+fn App.request(mut a: App, asks: std.sync.Channel<Ask>) {
+    let read = a.lacks()
+    a.due = read.len()
+    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read, small: a.strip.wanted.clone(), find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
+}
+
+/// Pixels as RGBA bytes, without what they let through.
+fn bytes_of(out: [u32]) -> Vec<u8> {
+    let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
+    for i in 0..out.len() {
+        bytes[i * 4] = out[i].to_u8()
+        bytes[i * 4 + 1] = (out[i] >> 8).to_u8()
+        bytes[i * 4 + 2] = (out[i] >> 16).to_u8()
+    }
+    bytes
+}
 
 /// The window as RGBA bytes. What is not drawn yet is asked for, and shown as it was with another size, or blank.
 fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) -> Vec<u8> {
@@ -846,9 +920,8 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
         if !there { a.waiting.push((s.n, s.side)) }
         if !some { blank = true }
     }
-    let read = a.lacks()
-    a.due = read.len()
-    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read, find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
+    a.line_up(mut d)
+    a.request(asks)
     // with another size of it to show, waiting only gives the drawing time to take all the cores
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
@@ -869,13 +942,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     a.page_said = a.read_out()
     if a.count > 0 { a.note = if partial { "Part of this page could not be drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
-    let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
-    for i in 0..out.len() {
-        bytes[i * 4] = out[i].to_u8()
-        bytes[i * 4 + 1] = (out[i] >> 8).to_u8()
-        bytes[i * 4 + 2] = (out[i] >> 16).to_u8()
-    }
-    bytes
+    bytes_of(out)
 }
 
 /// Where a page is in the window, in pixels, and its size in points.
@@ -1047,6 +1114,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.F { n: 8 }, none, .Dark)
         v.key(.Escape, none, .Escape)
         v.key(.F { n: 9 }, none, .Contents)
+        v.key(.F { n: 7 }, none, .Strip)
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
         v.key(.Char { ch: 91 }, cmd, .Back)
@@ -1076,15 +1144,15 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 }
                 // with nothing open there is nothing else to do
                 if a.count == 0 { return }
-                if a.plan.chapters.len() > 0 || a.back.len() > 0 || a.forth.len() > 0 {
-                    group(a, mut v, "ways") { v =>
-                        if a.plan.chapters.len() > 0 {
-                            v.button_styled("plan", "Contents", if a.plan.shown { on } else { flat }, .Contents)
-                            v.describe(if a.plan.shown { ui.EXPANDED } else { 0 }, "")
-                        }
-                        if a.back.len() > 0 { v.button_styled("back", "Back", flat, .Back) }
-                        if a.forth.len() > 0 { v.button_styled("forward", "Forward", flat, .Forward) }
+                group(a, mut v, "ways") { v =>
+                    if a.plan.chapters.len() > 0 {
+                        v.button_styled("plan", "Contents", if a.side is .Contents { on } else { flat }, .Contents)
+                        v.describe(if a.side is .Contents { ui.EXPANDED } else { 0 }, "")
                     }
+                    v.button_styled("strip", "Pages", if a.side is .Pages { on } else { flat }, .Strip)
+                    v.describe(if a.side is .Pages { ui.EXPANDED } else { 0 }, "Small pictures of the pages")
+                    if a.back.len() > 0 { v.button_styled("back", "Back", flat, .Back) }
+                    if a.forth.len() > 0 { v.button_styled("forward", "Forward", flat, .Forward) }
                 }
                 group(a, mut v, "size") { v =>
                     v.button_styled("less", "-", flat, .Zoom { by: 0.8 })
@@ -1170,7 +1238,13 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             v.row("tell", ui.Box { h: .Hug, pad: ui.Insets.all(8.0) }) { v => v.text("note", a.note, ui.StyleId.none()) }
         }
         v.row("body", ui.Box { w: .Fill, h: .Fill }) { v =>
-            if a.plan.shown && a.plan.chapters.len() > 0 && a.count > 0 { panel(a, mut v) }
+            if a.count > 0 {
+                match a.side {
+                    .Contents => { if a.plan.chapters.len() > 0 { panel(a, mut v) } }
+                    .Pages => { strip(a, mut v) }
+                    .Nothing => {}
+                }
+            }
             if a.help {
                 help(mut v)
                 return
@@ -1229,6 +1303,17 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
                 w.invalidate()
                 d.prof.leave()
             }
+        }
+        // the small pages, that move by themselves and come when they can
+        if a.strip.came.len() > 0 || a.strip.gone.len() > 0 {
+            a.hang(mut sh)
+            a.strip.stale = true
+        }
+        if a.strip.stale {
+            let missing = a.strip.wanted.clone()
+            a.line_up(mut d)
+            if a.strip.wanted != missing { a.request(asks) }
+            w.invalidate()
         }
         // a page that takes long says so
         if a.waiting.len() == 0 { a.wait_from = 0 } else if a.wait_from == 0 { a.wait_from = std.perf.now_ns() }
@@ -1361,10 +1446,12 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     let more = true
     while more {
         a.leaves.clear()
+        a.strip.clear()
+        a.strip.off = 0.0
         a.finds = Finds {}
         a.picked = Picked {}
         a.forget_text()
-        a.plan = Plan { shown: a.plan.shown }
+        a.plan = Plan {}
         a.turn = 0
         a.back.clear()
         a.forth.clear()

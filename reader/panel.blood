@@ -15,7 +15,6 @@ struct Plan {
     cut: bool = false
     /// There was no time to read it all.
     less: bool = false
-    shown: bool = false
 }
 
 fn Plan.fold(mut p: Plan) {

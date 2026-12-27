@@ -56,7 +56,7 @@ to choose it. With Ctrl, or Cmd on macOS:
   Out of the text, the mouse moves the page, and at the right edge there is a scroll bar.
 - Links go to their place, and Alt+Left comes back. One to the web shows its address, and the browser only opens if you
   say so: `http`, `https` and `mailto`. Programs, scripts and other files are never opened.
-- F9 shows the outline of the document. The page box takes the names that the document gives its pages.
+- F7 shows small pictures of the pages, and F9 the outline of the document. The page box takes the names that the document gives its pages.
 - `+`, `-` and the wheel change the zoom; `0` fits the width, `1` is the real size and `2` fits the page. `3` shows two
   pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
 
