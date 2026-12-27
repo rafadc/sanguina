@@ -26,7 +26,7 @@ fn unmap(move m: Result<std.ReadMap, std.sys.IoError>) needs { std.sys.Fs } {
 }
 
 /// `profile` is where to write the times of each part, or empty.
-fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("{\"paso\":\"motor\",\"nombre\":\"sanguina\",\"version\":\"$VERSION\"}\n")?
     let side = std.num.parse_u64(a[1]) ?? 0
     let t = std.perf.now_ns()
@@ -36,6 +36,7 @@ fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Fs, std.s
     let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     defer unmap(move extra)
     if extra is .Ok(x) { d.installed = x.view_of() }
+    d.folders = sg.own_folders()
     let n = d.page_count()
     let took = std.perf.now_ns() - t
     d.prof.note("open: ${sg.ms(took)}")
@@ -48,8 +49,7 @@ fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Fs, std.s
     for i in 3..a.len() {
         let page = std.num.parse_u64(a[i]) ?? 0
         let t0 = std.perf.now_ns()
-        if page > 0 { d.bring_fonts(page - 1) }
-        let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw(page - 1, side, t0 + LIMIT_NS) }
+        let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw_whole(page - 1, side, t0 + LIMIT_NS) }
         let ns = std.perf.now_ns() - t0
         d.prof.note("page $page: ${sg.ms(ns)}")
         if got is .Some(p) {

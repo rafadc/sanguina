@@ -32,6 +32,13 @@ pub struct Doc {
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
     shelf: Map<u64, Vec<u8>> = Map.new()
+    /// More folders of fonts to look in, besides those of the system: see `own_folders`.
+    pub folders: Vec<str> = []
+    /// Files of fonts there, once they have been listed, and what `bring_letters` has looked for and brought.
+    files: Vec<str> = []
+    listed: bool = false
+    sought: Map<u64, bool> = Map.new()
+    brought_letters: u64 = 0
     /// Tables of character codes of the Asian collections, unpacked when they are needed.
     tables: Vec<Vec<u8>> = []
     end_from: u64 = 0

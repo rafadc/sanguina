@@ -72,6 +72,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     g.page_res = p.res
     g.fonts = std.mem.take(mut d.fonts)
     if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
+    g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
     if !g.run_pieces(mut d, data, p.res) { g.run(mut d, data, p.res) }

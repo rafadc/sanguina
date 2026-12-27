@@ -24,7 +24,8 @@ given. Other programs of the same computer can see it while the command runs.
 
 Text in a font that the file does not carry uses the free fonts inside the engine. They only have the letters of
 western Europe. On macOS, Arial, Times New Roman, Impact and a few more that a document names come from the system, and
-so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. Where there is no font with a letter, the
+so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. On Linux the engine looks for them in the
+fonts installed in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`. Where there is no font with a letter, the
 page says that it is partial. The encodings of Asian fonts that PDF only names are inside the engine too.
 
 ## The reader

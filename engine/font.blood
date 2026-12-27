@@ -43,8 +43,10 @@ pub struct Font {
     to_gid: Vec<u8> = []
     /// Not in the file: a font of ours stands in, squeezed to the declared widths.
     stand_in: bool = false
-    /// Composite and not in the file: `Fonts.spare` stands in, by Unicode, which `uni` gives for each code.
+    /// Composite and not in the file: `Fonts.others` stand in, by Unicode, which `uni` gives for each code.
     spare: bool = false
+    /// Which of ours looks most like it.
+    family: u64 = 0
     uni: Option<CMap> = .None
     /// Unicode of each CID, if they are those of an Asian collection.
     order: Option<CMap> = .None
@@ -52,6 +54,8 @@ pub struct Font {
     said: Obj = Obj {}
     /// Simple fonts: codes of characters that should be seen and that the font does not have.
     lost: Vec<bool> = []
+    /// And the Unicode of each code.
+    chars: Vec<u32> = []
     slant: bool = false
     paths: Vec<Path> = []
     boxes: Vec<Box4> = []
@@ -74,9 +78,9 @@ pub struct Fonts {
     agl: Map<u64, u32> = Map.new()
     /// The usual name for each character, by Unicode.
     latin: Map<u64, u64> = Map.new()
-    /// The installed font for the letters that ours lack, shared by all that need it.
-    spare: Face = Face {}
-    looked: bool = false
+    /// Fonts of the system for the letters that ours lack, shared by all that need them, and the letters that none has.
+    others: Vec<Font> = []
+    wanted: Map<u64, bool> = Map.new()
 }
 
 pub impl std.Default for Fonts { fn default() -> Fonts { Fonts {} } }
@@ -300,6 +304,7 @@ priv fn blank(u: u32) -> bool {
 /// Notes the codes that have no glyph and should: not a space, nor of no width, nor called .notdef.
 fn Font.find_lost(mut q: Font, names: Vec<u64>, uni: Vec<u32>) {
     q.lost = Vec.filled(256, false)
+    q.chars = uni.clone()
     for c in 0..256 {
         let got = if q.type3 { q.procs[c].k == STREAM } else { q.gid[c] != 0 }
         // without a name, the code itself is all there is to go by
@@ -417,13 +422,13 @@ fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, base: Obj, mut q: Font, mut all:
 // ---------------------------------------------------------------- composite fonts
 
 /// A font with the letters of most languages that comes with the system. Whoever opens a document may give it.
-/// ponytail: only the one of macOS; add those of Linux when they can be measured there.
+/// The one of macOS; on Linux, `bring_letters` looks for them.
 pub const INSTALLED: str = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 
 /// The families of the system that documents ask for without carrying them, as their names are compared and as their
 /// files are called. Not Courier New: that of the system is so thin that readers draw it with the weight of Courier.
 const FAMILIES: [(str, str); 10] = [("arial", "Arial"), ("arialnarrow", "Arial Narrow"), ("arialblack", "Arial Black"), ("timesnewroman", "Times New Roman"), ("georgia", "Georgia"), ("verdana", "Verdana"), ("tahoma", "Tahoma"), ("trebuchet", "Trebuchet MS"), ("comicsans", "Comic Sans MS"), ("impact", "Impact")]
-/// ponytail: only the folder of macOS, as INSTALLED.
+/// The folder of macOS; on Linux, `family_file` looks for them.
 const FOLDER: str = "/System/Library/Fonts/Supplemental/"
 
 /// What the file of a font is called, going by the name in the document; empty if it is none of FAMILIES.
@@ -488,10 +493,12 @@ pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
             }
         }
     }
-    for w in names {
+    while names.try_pop() is .Some(w) {
         // one that is not there is not looked for again
         let got = try std.sys.Fs.read("$FOLDER$w.ttf")
-        d.shelf.insert(name_key(w), got.ok() ?? [])
+        let b: Vec<u8> = got.ok() ?? []
+        if b.len() == 0 { b = d.family_file(w) }
+        d.shelf.insert(name_key(w), b)
     }
 }
 
@@ -559,13 +566,10 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     // without anything that says the characters, the codes are glyphs of the very font that is missing
     let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
     if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
-        if !all.looked {
-            all.looked = true
-            let copy: Vec<u8> = []
-            copy.push_bytes(d.installed)
-            all.spare = Face.open(copy)
-        }
         q.spare = true
+        let flags = d.get(desc, "Flags").int()
+        let near = stand_in(d.st.bytes(d.get(df, "BaseFont")), flags)
+        q.family = if near < 12 { near } else { 0 }
         q.stand_in = true
         if q.said.k == STREAM || q.said.k == NAME { q.uni = .Some(d.cmap(q.said, 0)) }
     }
@@ -625,13 +629,13 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     if map.k == STREAM { q.to_gid = d.decode(map).data }
 }
 
-/// Whether a code that has no glyph is of a character that is not seen anyway, as far as the font tells.
-fn Doc.blank_code(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> bool {
+/// The Unicode of a code of a composite font, as far as the font tells; 0 if it does not.
+fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
     if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said, 0) } else { CMap { sorted: true } }) }
     let u: u32 = 0
     if q.cmap.form != 0 { u = q.cmap.next(s, 0).0 } else if q.uni is .Some(t) { u = t.next(s, 0).2 }
     if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
-    blank(u)
+    u
 }
 
 fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
@@ -1089,14 +1093,14 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     // the font of a type 3 glyph that is being drawn is away
     if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 { return }
     let q = std.mem.take(mut g.fonts.list[id])
-    if q.spare { q.face = std.mem.take(mut g.fonts.spare) }
     let mode = g.g.tr
     let seen = g.hide == 0
     let clip = g.s.clips[g.g.clip.to_u64()].r
     // letters this small run together
     let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
-    let tiny = seen && q.face.kind != FACE_NONE && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
+    let tiny = seen && (q.face.kind != FACE_NONE || q.spare) && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
     let ink: f64 = 0.0
+    let mine = Font {}
     let ax = g.g.m.x(g.tm.e, g.tm.f)
     let ay = g.g.m.y(g.tm.e, g.tm.f)
     // edges of text used as a clip pile up apart
@@ -1128,27 +1132,40 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         let gid: u32 = 0
         let w: f64 = 0.0
         let missing = q.cmap.unknown
+        // the character, if it may have to come from another font, and which one of `Fonts.others`
+        let u: u32 = 0
+        let other: u64 = 0
         if q.spare {
-            let u: u32 = 0
             if q.cmap.form != 0 { u = code } else {
                 if q.uni is .Some(t) { u = t.next(s, i - n).2 }
                 if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
             }
-            gid = q.face.look(q.face.uni, u)
-            if gid == 0 && !blank(u) { missing = true }
+            missing = missing || !blank(u)
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else if q.composite {
             if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
-            if gid == 0 && cid != 0 && w != 0.0 && seen && mode != 3 && !g.partial { missing = missing || !d.blank_code(mut q, s[i - n..i], cid) }
+            if gid == 0 && cid != 0 && w != 0.0 && seen && mode != 3 {
+                u = d.char_of(mut q, s[i - n..i], cid)
+                missing = missing || !blank(u)
+            }
         } else {
             missing = q.lost[code.to_u64()]
+            u = q.chars[code.to_u64()]
             gid = q.gid[code.to_u64()]
             w = q.width[code.to_u64()].to_f64()
-            if w < 0.0 { w = g.own_width(mut d, mut q, gid) }
         }
         // a font of the file that lacks the letter shows its own mark for that, and then nothing is left undrawn
-        if missing && seen && mode != 3 && !g.partial { g.partial = q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0 }
+        if (missing || (q.spare && u > 32)) && seen && mode != 3 && (q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0) {
+            // one of the file may be empty on purpose: over a scanned page, for example
+            if gid == 0 && (q.stand_in || q.spare || q.face.kind == FACE_NONE) {
+                let (from, k) = g.fonts.letter(mut d, u, q.family)
+                other = from
+                gid = k
+            }
+            if missing && (other == 0 || q.cmap.unknown) { g.partial = true }
+        }
+        if w < 0.0 && !q.composite { w = if other == 0 { g.own_width(mut d, mut q, gid) } else { std.f64.max(0.0, g.fonts.others[other - 1].face.advance(gid) * 1000.0) } }
         let place = pos
         let vx: f64 = 0.0
         let vy: f64 = 0.0
@@ -1161,6 +1178,12 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             vy = v[2].to_f64() * 0.001
             place = Mat { e: -vx, f: -vy }.then(pos)
         }
+        let vertical = q.cmap.vertical
+        if other != 0 {
+            // that font takes the place of this one for a letter, and nobody else can use it meanwhile
+            std.mem.swap(mut q, mut mine)
+            std.mem.swap(mut q, mut g.fonts.others[other - 1])
+        }
         if q.stand_in && w > 0.0 && gid != 0 {
             let real = g.own_width(mut d, mut q, gid)
             if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
@@ -1169,12 +1192,15 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
+        if other != 0 {
+            std.mem.swap(mut q, mut g.fonts.others[other - 1])
+            std.mem.swap(mut q, mut mine)
+        }
         let space = if n == 1 && code == 32 { g.g.tw } else { 0.0 }
-        g.tm = (if q.cmap.vertical { Mat { f: wy * 0.001 * size + g.g.tc + space } } else { Mat { e: (w * 0.001 * size + g.g.tc + space) * g.g.tz } }).then(g.tm)
+        g.tm = (if vertical { Mat { f: wy * 0.001 * size + g.g.tc + space } } else { Mat { e: (w * 0.001 * size + g.g.tc + space) * g.g.tz } }).then(g.tm)
         if !g.tick(1) { break }
     }
     if tiny { g.smear(ax, ay, ink, mut b) }
-    if q.spare { g.fonts.spare = std.mem.take(mut q.face) }
     g.fonts.list[id] = q
 }
 

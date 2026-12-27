@@ -133,16 +133,7 @@ fn Face.sfnt(mut f: Face, base: u64) {
             _ => {}
         }
     }
-    if cmap != 0 {
-        for i in 0..std.num.min<u64>(u16at(f.data, cmap + 2), 64) {
-            let e = cmap + 4 + i * 8
-            let p = u16at(f.data, e)
-            let q = u16at(f.data, e + 2)
-            let at = cmap + u32at(f.data, e + 4)
-            if at >= f.data.len() || u16at(f.data, at) == 14 { continue }
-            if p == 3 && q == 0 { f.sym = at } else if (p == 3 && q == 1 && f.uni == 0) || (p == 3 && q == 10) || (p == 0 && f.uni == 0) { f.uni = at } else if p == 1 { f.mac = at } else { f.other = at }
-        }
-    }
+    if cmap != 0 { f.maps(cmap) }
     if cff != 0 {
         f.cff(cff)
         return
@@ -156,6 +147,18 @@ fn Face.sfnt(mut f: Face, base: u64) {
     f.kind = FACE_TT
     if f.glyphs == 0 { f.glyphs = 65535 }
     if post != 0 && u32at(f.data, post) == 0x00020000 { f.post(post, post + post_len) }
+}
+
+/// Notes where each character map is, from the table of them.
+fn Face.maps(mut f: Face, cmap: u64) {
+    for i in 0..std.num.min<u64>(u16at(f.data, cmap + 2), 64) {
+        let e = cmap + 4 + i * 8
+        let p = u16at(f.data, e)
+        let q = u16at(f.data, e + 2)
+        let at = cmap + u32at(f.data, e + 4)
+        if at >= f.data.len() || u16at(f.data, at) == 14 { continue }
+        if p == 3 && q == 0 { f.sym = at } else if (p == 3 && q == 1 && f.uni == 0) || (p == 3 && q == 10) || (p == 0 && f.uni == 0) { f.uni = at } else if p == 1 { f.mac = at } else { f.other = at }
+    }
 }
 
 /// The names of format 2 of the `post` table.

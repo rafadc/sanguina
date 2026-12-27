@@ -13,6 +13,11 @@ arena's files in another way. The README says what these numbers do not prove.
 - A content that cannot be decompressed leaves the page partial.
 - A stencil filled with a tiling pattern keeps the soft mask that was set.
 - On macOS, the fonts of the system are also used in annotations, in patterns and in forms inside other forms.
+- On Linux, letters that neither the document nor the fonts of the engine have come from the fonts of the system, if any of
+  them has them. A page that needs them is drawn twice the first time. The families that macOS brings (Arial, Times New
+  Roman...) are also used if they are installed.
+- Text in fonts of two bytes that the file does not carry uses the fonts of the engine for the letters that they have. It was
+  left out where the system had no other font.
 
 ## 0.1.6 (2026-12-27)
 

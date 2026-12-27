@@ -1,0 +1,242 @@
+/// Fonts of the system for the letters that neither a document nor our own fonts have. Drawing opens no files: a page
+/// notes what it lacked, the letters are looked for, and it is drawn again.
+namespace sg
+
+/// Where Linux keeps its fonts. Whoever opens a document may add those of the user: see `Doc.folders`.
+const FOLDERS: [str; 2] = ["/usr/share/fonts", "/usr/local/share/fonts"]
+
+const MAX_FOLDERS: u64 = 3000
+const MAX_FILES: u64 = 10000
+/// How deep in the folders: links may go round.
+const MAX_BELOW: u64 = 8
+/// Bytes of a font and of its table of characters.
+const MAX_FONT: u64 = 100000000
+const MAX_TABLE: u64 = 4000000
+/// Letters to look for after a page, and fonts to bring for a document.
+const MAX_WANTED: u64 = 20000
+const MAX_BROUGHT: u64 = 12
+
+/// The key in `Doc.shelf` of font `i` of those that `bring_letters` found.
+fn letters_key(i: u64) -> u64 { name_key("letters $i") }
+
+/// The folders of fonts of a user, for `Doc.folders`.
+pub fn own_folders() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.len() == 0 { [] } else { ["$home/.local/share/fonts", "$home/.fonts"] }
+}
+
+/// All the files of fonts in the usual folders, in order. It only looks once.
+fn Doc.list_fonts(mut d: Doc) needs { std.sys.Fs } {
+    if d.listed { return }
+    d.listed = true
+    let todo: Vec<(str, u64)> = []
+    for f in FOLDERS { todo.push((f.clone(), 0)) }
+    for f in d.folders { todo.push((f.clone(), 0)) }
+    let i: u64 = 0
+    while i < todo.len() && i < MAX_FOLDERS {
+        let (folder, below) = todo[i].clone()
+        i += 1
+        let all = std.sys.Fs.list(folder) ?? continue
+        for e in all {
+            let path = "$folder/${e.name}"
+            if ends_as_font(e.name) { if d.files.len() < MAX_FILES { d.files.push(path) } } else if !(e.kind is .File) && !e.name.starts_with(".") && below < MAX_BELOW && todo.len() < MAX_FOLDERS { todo.push((path, below + 1)) }
+        }
+    }
+    d.files.sort()
+}
+
+fn ends_as_font(name: str) -> bool {
+    let b: [u8] = std.bytes.of_str(name)
+    if b.len() < 5 { return false }
+    let e = small(b[b.len() - 4..b.len()])
+    e.view_of().eq(b".ttf") || e.view_of().eq(b".otf") || e.view_of().eq(b".ttc")
+}
+
+fn small(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in s { out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    out
+}
+
+/// The letters and numbers of the name of a file, in small letters and without what it ends in.
+fn bare_name(path: [u8]) -> Vec<u8> {
+    let from: u64 = 0
+    for i in 0..path.len() { if path[i] == '/' { from = i + 1 } }
+    let out: Vec<u8> = []
+    for c in small(path[from..std.num.max<u64>(from, path.len() - std.num.min<u64>(4, path.len()))]) { if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push_byte(c) } }
+    out
+}
+
+/// The file of a family of FAMILIES in those folders: whoever installs them keeps the names, but for the spaces.
+fn Doc.family_file(mut d: Doc, name: str) -> Vec<u8> needs { std.sys.Fs } {
+    d.list_fonts()
+    let key = bare_name(std.bytes.of_str("$name.ttf"))
+    for f in d.files { if bare_name(std.bytes.of_str(f)) == key { return whole(f) } }
+    []
+}
+
+fn whole(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    try { std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(path, MAX_FONT)?) } catch { std.sys.IoError { .. } => [] }
+}
+
+/// A piece of a file, or as much of it as there is.
+fn piece_of(fd: std.os.Fd, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    let _n = std.sys.Fs.read_at(fd, at, len, mut out) ?? 0
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Only the table of characters of a file, if it has outlines.
+fn table_of(path: str) -> Face needs { std.sys.Fs } {
+    let f = Face {}
+    try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let head = piece_of(fd, 0, 16)
+        let base = if u32at(head, 0) == 0x74746366 { u32at(head, 12) } else { 0 }
+        let list = piece_of(fd, base, 12 + 16 * 64)
+        let drawn = false
+        let at: u64 = 0
+        let len: u64 = 0
+        for i in 0..std.num.min<u64>(u16at(list, 4), 64) {
+            let tag = u32at(list, 12 + i * 16)
+            if tag == 0x676c7966 || tag == 0x43464620 { drawn = true }
+            if tag == 0x636d6170 {
+                at = u32at(list, 20 + i * 16)
+                len = u32at(list, 24 + i * 16)
+            }
+        }
+        if drawn && at != 0 {
+            f.data = piece_of(fd, at, std.num.min<u64>(len, MAX_TABLE))
+            f.maps(0)
+        }
+    } catch { std.sys.IoError { .. } => {} }
+    f
+}
+
+/// How little a font looks like the plain one of its family, to choose between two that have the same letters.
+fn oddness(path: str) -> u64 {
+    let s = bare_name(std.bytes.of_str(path))
+    let n: u64 = 0
+    for w in ["bold", "black", "heavy", "medium", "semi", "light", "thin", "italic", "oblique", "mono", "cond", "narrow", "serif", "math", "unifont", "display"] { if within(w, s) { n += 1 } }
+    // "Sans Serif" and the like are not serifs, and a plain sans comes first
+    if within(b"sans", s) { n } else { n + 1 }
+}
+
+/// Looks in the folders of Linux for the letters that the last page lacked, each one only once. True if there is any new.
+pub fn Doc.bring_letters(mut d: Doc) -> bool needs { std.sys.Fs } {
+    let left: Vec<u32> = []
+    for (u, _v) in d.fonts.wanted.entries() { if !d.sought.contains(u) { left.push(u.to_u32()) } }
+    d.fonts.wanted = Map.new()
+    if left.len() == 0 { return false }
+    for u in left { d.sought.insert(u.to_u64(), true) }
+    d.list_fonts()
+    // which letters each file has, by their place in `left`
+    let have: Vec<(u64, Vec<u32>)> = []
+    for i in 0..d.files.len() {
+        let t = table_of(d.files[i])
+        if t.uni == 0 { continue }
+        let some: Vec<u32> = []
+        for k in 0..left.len() { if t.look(t.uni, left[k]) != 0 { some.push(k.to_u32()) } }
+        if some.len() > 0 { have.push((i, some)) }
+    }
+    let found: Vec<bool> = Vec.filled(left.len(), false)
+    let any = false
+    while d.brought_letters < MAX_BROUGHT {
+        let best: u64 = 0
+        let most: u64 = 0
+        let odd: u64 = 0
+        for i in 0..have.len() {
+            let n: u64 = 0
+            for k in have[i].1 { if !found[k.to_u64()] { n += 1 } }
+            if n == 0 { continue }
+            let o = oddness(d.files[have[i].0])
+            if n > most || (n == most && o < odd) {
+                best = i
+                most = n
+                odd = o
+            }
+        }
+        if most == 0 { break }
+        for k in have[best].1 { found[k.to_u64()] = true }
+        let b = whole(d.files[have[best].0])
+        if b.len() == 0 { continue }
+        d.shelf.insert(letters_key(d.brought_letters), b)
+        d.brought_letters += 1
+        any = true
+    }
+    any
+}
+
+/// Draws a page as `draw` does, with the fonts of the system that it needs.
+pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+    d.bring_fonts(n)
+    let p = d.draw(n, side, deadline)
+    if d.fonts.wanted.len() == 0 || std.tasks.scope_cancelled() || !d.bring_letters() { return p }
+    d.draw(n, side, deadline)
+}
+
+/// Ours, in `Fonts.others`: their number there is one more than what `standard_font` calls them. Each is opened when it is needed.
+const OURS: u64 = 14
+
+/// The fonts that are open: first the one that `Doc.installed` gives, then ours, then those of `bring_letters`.
+fn Fonts.open_others(mut all: Fonts, d: Doc) {
+    if all.others.len() == 0 {
+        let copy: Vec<u8> = []
+        copy.push_bytes(d.installed)
+        all.others.push(Font { face: Face.open(copy), composite: true, stand_in: true })
+        for _i in 0..OURS { all.others.push(Font { composite: true, stand_in: true }) }
+    }
+    while d.shelf.contains(letters_key(all.others.len() - 1 - OURS)) { all.others.push(Font { face: Face.open(d.shelf.get_cloned(letters_key(all.others.len() - 1 - OURS)) ?? []), composite: true, stand_in: true }) }
+}
+
+/// Which of those fonts has a letter, plus one, and its glyph there. If none has, it is noted as wanted. `family` is
+/// the one of ours that looks most like the font that is missing.
+fn Fonts.letter(mut all: Fonts, mut d: Doc, u: u32, family: u64) -> (u64, u32) {
+    if u == 0 { return (0, 0) }
+    all.open_others(d)
+    // what may be a hyphen at the end of a line is one if it was written
+    let name = all.latin_name(if u == 0xad { 0x2d } else { u }) ?? 0
+    for i in 0..all.others.len() {
+        let g: u32 = 0
+        if i > 0 && i <= OURS {
+            if i != family + 1 || name == 0 { continue }
+            if all.others[i].face.kind == FACE_NONE { all.others[i].face = Face.open(std.enc.base64_decode_vec(standard_font(family), .Standard) ?? []) }
+            g = all.others[i].face.names.get_cloned(name) ?? 0
+        } else { g = all.others[i].face.look(all.others[i].face.uni, u) }
+        // some fonts have an empty glyph for what they do not draw
+        if g == 0 { continue }
+        if i == 0 { return (1, g) }
+        let k = d.outline(mut all.others[i], g)
+        if all.others[i].paths[k].verbs.len() > 0 { return (i + 1, g) }
+    }
+    if all.wanted.len() < MAX_WANTED && !blank(u) { all.wanted.insert(u.to_u64(), true) }
+    (0, 0)
+}
+
+test "a letter that nobody has comes from the folders of Linux, and without it the page is partial" {
+    // a font with a single letter, a Cyrillic one drawn as a square
+    let font = ascii_hex("000100000007000000000000636d6170000000000000007c0000002c676c796600000000000000a8000000226865616400000000000000cc0000003668686561000000000000010400000024686d74780000000000000128000000066c6f636100000000000001300000000c6d617870000000000000013c0000002000000001000300010000000c00040020000000040004000100000416ffff00000416fffffbeb00010000000000010000000003e803e80003000001010101000003e80000fc180000000003e8000000000001000000000000000000005f0f3cf5000003e8000000000000000000000000000000000000000003e803e800000008000200010000000000010000000000000000000000000000000000000000000000000000000000000000000103e80000000000000000000000000000000000220001000000020000000000000000000000000000000000000000000000000000")
+    // the same letter by its name, by its code in a font of two bytes, and another that is not there
+    let old = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[65/afii10024/afii10025]>>>>"
+    let wide = "<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/CIDSystemInfo<</Ordering(Japan1)>>>>]>>"
+    for t in [(false, "41", true, false), (true, "0416", true, false), (false, "42", true, true), (false, "41", false, true), (true, "0041", false, false)] {
+        let file = page_of("/Font<</F ${if t.0 { wide } else { old }}>>", "BT /F 60 Tf 20 20 Td <${t.1}> Tj ET", "")
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            if t.2 {
+                std.sys.Fs.make_dir_all("/usr/share/fonts/truetype/one") ?? ()
+                std.sys.Fs.write("/usr/share/fonts/truetype/one/One.TTF", font.clone()) ?? ()
+                std.sys.Fs.write("/usr/share/fonts/truetype/broken.ttf", [0u8, 1, 0, 0, 255, 255]) ?? ()
+            }
+            let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
+            assert got is .Some(p) && p.partial == t.3
+            if got is .Some(p) { if t.2 { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == !t.3 } }
+        }
+    }
+}
+
+test "the files of a family go by their names" {
+    assert bare_name(b"/usr/share/Trebuchet_MS_Bold.ttf") == b"trebuchetmsbold".to_vec() && bare_name(b"x").len() == 0
+    assert oddness("/a/DejaVuSans.ttf") < oddness("/a/DejaVuSans-Bold.ttf") && oddness("/a/DejaVuSans.ttf") < oddness("/a/DejaVuSerif.ttf")
+}

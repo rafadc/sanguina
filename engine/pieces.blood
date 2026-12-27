@@ -674,6 +674,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
         }
         from = end
     }
+    for h in hands { for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) } }
     g.stack.clear()
     g.marks.clear()
     g.hide = 0
