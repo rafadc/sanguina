@@ -848,6 +848,24 @@ test "words, lines and the boxes of a selection" {
     }
 }
 
+test "a page that is read leaves its pictures alone, and drawing it afterwards still has them" {
+    let gray = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 250/Height 200/Filter/ASCIIHexDecode/Length 100001"
+    let more = ""
+    for i in 5..8 { more.push("$i 0 obj<<$gray>>stream\n${"40".repeat(50000)}>\nendstream endobj\n") }
+    let page = "q 40 0 0 40 0 0 cm /A Do Q q 40 0 0 40 50 0 cm /B Do Q q 40 0 0 40 0 50 cm /C Do Q BT /F 10 Tf 5 92 Td (seen) Tj ET"
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R/C 7 0 R>>/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>", page, more)
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        d.turn = 2
+        let t = d.read_page(0, 0)
+        assert t.string(0, 9).starts_with("seen") && !t.partial && d.inflated == 0 && !d.reads
+        // the turn is passed to the threads that read the pictures, and nothing of the reading is left
+        let got = d.draw(0, 100, 0)
+        assert got is .Some(_)
+        if got is .Some(p) { assert !p.partial && p.px[80 / BAND][80 % BAND * 100 + 80] == 0xff404040 && p.px[80 / BAND][80 % BAND * 100 + 30] == 0xff404040 && p.px[30 / BAND][30 % BAND * 100 + 80] == 0xff404040 && p.px[30 / BAND][30 % BAND * 100 + 30] == 0xffffffff }
+    }
+}
+
 test "a page with letters everywhere ends soon" {
     provide { std.tasks.PoolTasks } {
         let s = "BT /F 1 Tf "
