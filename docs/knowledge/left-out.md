@@ -17,7 +17,7 @@ Before trying one of these again, see whether its reason is still true.
 | Courier New of the system | Paler than in any other reader | 4ba27a5 |
 | Drawing the cells of a pattern one by one | The joints between them are seen. They come from one finer picture | 1fd1e7d |
 | firmamento with numbers of 32 bits | Its sines need 64 bits, and at most 1.4 times is left | [PR 14](https://github.com/rafadc/sanguina/pull/14) |
-| The giant page in 210 ms | Drawing it as it is read leaves 515 ms. Inflating and the first reading alone are 240, and they come before | [monsters](monsters.md) |
+| The giant page in 210 ms | Drawing it as it is read leaves 510 ms. Inflating and the first reading alone are 240, and they come before | [monsters](monsters.md) |
 | Larger blocks to inflate it, or more of them at once | No gain that can be told from the noise | the same |
 | Obeying a CropBox that does not meet the MediaBox | The four readers looked at do four different things. The MediaBox is shown | [PR 18](https://github.com/rafadc/sanguina/pull/18) |
 

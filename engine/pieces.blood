@@ -629,8 +629,7 @@ priv fn Gen.add_made(mut g: Gen, mut m: Made, base: u32) {
         g.s.ops.push(o)
     }
     g.s.edges.append_copy(m.edges)
-    // more than they take, so that they are painted sooner: that is quick, and the threads need room for theirs
-    for x in m.dots { g.s.room += x.at.len() * 8 }
+    for x in m.dots { g.s.room += x.cells.len() * 3 }
     g.s.dots.append_move(std.mem.take(mut m.dots))
 }
 

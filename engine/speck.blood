@@ -37,7 +37,7 @@ struct Specks {
     /// Those that lay on others.
     over: u64 = 0
     /// What pixels had when something lay on it, in a run that has no page below: see `Gen.hold`.
-    under: Vec<(u32, Share)> = []
+    under: Vec<Packed> = []
 }
 
 /// Whether an element is only a speck of plain colour.
@@ -71,7 +71,7 @@ fn Specks.begin(mut q: Specks, n: u64) {
 @inline
 priv fn Band.settle_one(mut b: Band, at: u64, c: Share) {
     if b.layers.len() == 0 {
-        b.specks.under.push((at.to_u32(), c))
+        b.specks.under.push(c.pack(at.to_u32()))
         return
     }
     if !(c.all() > 0.0) { return }
@@ -310,13 +310,40 @@ const THIN: f64 = 0.05
 /// Pixels of the largest page where that is done: each thread has one as large.
 const MAX_DOTTED: u64 = 2000000
 
+/// A `Share` and its pixel of the page, in 32 bytes: there may be tens of millions.
+@derive(Copy)
+struct Packed {
+    at: u32 = 0
+    /// Twice how many, and whether something is seen through.
+    n: u16 = 0
+    /// In parts of 2^20.
+    dust: u16 = 0
+    /// Each colour in parts of 64.
+    sum: u64 = 0
+    taken: u64 = 0
+    parts: u64 = 0
+}
+
+priv fn Share.pack(c: Share, at: u32) -> Packed {
+    let v = std.simd.f32x4.to_array(c.sum)
+    let sum: u64 = 0
+    for i in 0u64..4 { sum |= min32(v[i] * 64.0 + 0.5, 65535.0).to_u64() << (i * 16) }
+    Packed { at, n: ((std.num.min<u32>(c.n, 32767) << 1) | (if c.sheer { 1 } else { 0 })).to_u16(), dust: min32(c.dust * 1048576.0 + 0.5, 65535.0).to_u16(), sum, taken: c.taken, parts: c.parts }
+}
+
+@inline
+priv fn Packed.share(p: Packed) -> Share {
+    let v: [f32; 4] = [0.0; 4]
+    for i in 0u64..4 { v[i] = ((p.sum >> (i * 16)) & 65535).to_f32() / 64.0 }
+    Share { sum: std.simd.f32x4.from_array(v), taken: p.taken, dust: p.dust.to_f32() / 1048576.0, n: (p.n >> 1).to_u32(), parts: p.parts, sheer: p.n & 1 == 1 }
+}
+
 /// What a run of specks leaves in the pixels that it touches. It is not a colour yet: another run may have more for the same
 /// pixel, beside it.
 pub struct Dots {
-    /// Band `i` has those of `from[i]..from[i + 1]`: a pixel of the page and what it has. If it comes again, that goes over.
+    /// Band `i` has those of `from[i]..from[i + 1]`. If a pixel comes again, that goes over.
     from: Vec<u32> = []
-    at: Vec<u32> = []
-    cells: Vec<Share> = []
+    cells: Vec<Packed> = []
     /// The sides in each band, as `Scene.detail` counts them.
     sides: Vec<u32> = []
 }
@@ -393,26 +420,24 @@ fn Gen.end_run(mut g: Gen) {
     let d = Dots { from: Vec.filled(g.crowd.len() + 1, 0), sides: g.crowd.clone() }
     for i in 0..g.crowd.len() { g.crowd[i] = 0 }
     // by bands, and in each one what is below goes first; a pixel may be touched more than once, but is empty after the first
-    for (t, _c) in under { d.from[t.to_u64() / size + 1] += 1 }
+    for c in under { d.from[c.at.to_u64() / size + 1] += 1 }
     for i in 0..g.pad.specks.touched.len() {
         let t = g.pad.specks.touched[i]
         if g.pad.specks.cells[t.to_u64()].n == 0 { continue }
-        under.push((t, g.pad.specks.cells[t.to_u64()]))
+        under.push(g.pad.specks.cells[t.to_u64()].pack(t))
         g.pad.specks.cells[t.to_u64()] = Share {}
         d.from[t.to_u64() / size + 1] += 1
     }
     g.pad.specks.touched.clear()
     for i in 1..d.from.len() { d.from[i] += d.from[i - 1] }
     let next = d.from.clone()
-    d.at = Vec.filled(under.len(), 0)
-    d.cells = Vec.filled(under.len(), Share {})
+    d.cells = Vec.filled(under.len(), Packed {})
     let r = Rect { x0: g.s.w, y0: g.s.h, x1: 0, y1: 0 }
-    for (t, c) in under {
-        let y = t.to_u64() / w
-        let x = (t.to_u64() - y * w).to_i32()
+    for c in under {
+        let y = c.at.to_u64() / w
+        let x = (c.at.to_u64() - y * w).to_i32()
         let k = next[y / BAND].to_u64()
         next[y / BAND] += 1
-        d.at[k] = t
         d.cells[k] = c
         r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
     }
@@ -428,8 +453,8 @@ fn Band.dots(mut b: Band, d: Dots) -> bool {
     let top = b.y0.to_u64() / k * w
     if b.specks.cells.len() < w * BAND { b.specks.cells = Vec.filled(w * BAND, Share {}) }
     for j in d.from[i].to_u64()..d.from[i + 1].to_u64() {
-        let at = d.at[j].to_u64() - top
-        let c = d.cells[j]
+        let at = d.cells[j].at.to_u64() - top
+        let c = d.cells[j].share()
         let had = b.specks.cells[at]
         b.specks.n += c.n.to_u64()
         if had.n == 0 { b.specks.touched.push(at.to_u32()) } else {

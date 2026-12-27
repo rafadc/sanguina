@@ -40,8 +40,11 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - **How abismo is drawn after 0.1.8.** Each thread that reads a piece adds up at once, in a page of its own, the runs of more
   than 1024 specks of plain colour (`Gen.hold`), and leaves what they put in each pixel as one element (`Dots`). A long stroke cut
   in pieces leaves its areas by pixel (`Gen.add_up`), and one thinner than 0.05 pixels is laid along its middle (`Gen.add_thin`).
-  The simplest operators are read straight from the bytes (`Gen.quick`). By turns with main on the M4, four seeds: 736 to 750 ms
-  → 508 to 523, 5.5 → 4.2 s of processor, 2.0 → 1.8 GB. helipuerto goes from 3.0 to 1.9 s, with 6% more memory.
+  The simplest operators are read straight from the bytes (`Gen.quick`). By turns with main on the M4, four seeds: 712 to 739 ms
+  → 497 to 516, 5.4 → 4.1 s of processor, 2.0 → 1.75 GB. helipuerto goes from 3.1 to 1.9 s, with 14% more memory.
+- What a run counts for a batch (`Gen.add_made`) is a balance: each batch ends in whole pixels, so with more of them the memory goes
+  down and the error up. helipuerto, 0.153 levels off from the list, is 0.124 with 3 sides for each pixel of a run, and was 0.183
+  with 8.
 - **A run is never a colour until its band is painted**, because the next piece may have more for the same pixel, beside it. The
   first try gave colours: a page tiled with quarters of a pixel in 16 passes came out 61 levels wrong, and the giant page took 440 ms.
   Each pixel of a run (`Share`) has the colours added up, the eighths that are taken, and how much of each sixteenth is covered. The
