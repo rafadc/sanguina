@@ -55,6 +55,8 @@ pub struct Doc {
     listed: bool = false
     sought: Map<u64, bool> = Map.new()
     brought_letters: u64 = 0
+    /// Where links go: see `links`.
+    nav: Nav = Nav {}
     /// Tables of character codes of the Asian collections, unpacked when they are needed.
     tables: Vec<Vec<u8>> = []
     end_from: u64 = 0

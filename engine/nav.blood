@@ -1,0 +1,282 @@
+/// Where a document leads: the links of its pages and the places they name.
+namespace sg
+
+/// Links of a page, names of a document and nodes of a tree that are looked at. The rest is not there.
+const MAX_LINKS: u64 = 20000
+const MAX_NAMES: u64 = 1000000
+const MAX_LIMBS: u64 = 200000
+/// Bytes of the address of a web page.
+const MAX_ADDRESS: u64 = 2048
+
+/// Where a link goes.
+pub enum Goal {
+    /// Nowhere that a reader should go: programs, other files, scripts.
+    Nowhere
+    /// Page `n`, from 0, with this place at the top left of the window, in points of the page as it is seen.
+    Place { n: u64, x: f64, y: f64 }
+    /// `http`, `https` or `mailto`, in ASCII without spaces.
+    Web { to: str }
+}
+
+pub struct PageLink {
+    /// In points of the page as it is seen.
+    pub box: [f32; 4]
+    pub to: Goal
+}
+
+/// What is kept to find places.
+pub struct Nav {
+    /// The page of each dictionary, by its place in the pool.
+    pages: Map<u64, u64> = Map.new()
+    /// The places with a name.
+    names: Map<u64, Obj> = Map.new()
+    known: bool = false
+}
+
+/// The links of page `n`, from 0. The last ones are over the first.
+pub fn Doc.links(mut d: Doc, n: u64) -> Vec<PageLink> {
+    let out: Vec<PageLink> = []
+    let p = d.page(n) ?? return out
+    let an = d.get(p.dict, "Annots")
+    if an.k != ARR { return out }
+    let (b, turn, unit) = d.page_box(p)
+    let (w, h) = turned(b, turn, unit)
+    let m = facing(b, turn, w, h)
+    for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
+        if out.len() >= MAX_LINKS { break }
+        let a = d.at(an, i)
+        // hidden, or not for the screen
+        if a.k != DICT || !d.has(a, "Subtype", "Link") || d.get(a, "F").int() & 34 != 0 { continue }
+        let oc = d.get(a, "OC")
+        if oc.k == DICT && d.hidden(oc, 0) { continue }
+        let ro = d.get(a, "Rect")
+        let r = d.rect_of(ro) ?? continue
+        let to = d.goal(a)
+        if to is .Nowhere { continue }
+        // a link over several lines has a box for each one
+        let qo = d.get(a, "QuadPoints")
+        let q: Vec<f64> = if qo.k == ARR && qo.a % 8 == 0 && qo.a <= 512 { d.nums(qo) } else { [] }
+        let k: u64 = 0
+        let some = false
+        while k + 8 <= q.len() && out.len() < MAX_LINKS {
+            let xs: [f64; 4] = [q[k], q[k + 2], q[k + 4], q[k + 6]]
+            let ys: [f64; 4] = [q[k + 1], q[k + 3], q[k + 5], q[k + 7]]
+            let e = Box4 { x0: xs[0], y0: ys[0], x1: xs[0], y1: ys[0] }
+            for j in 1..4 { e = Box4 { x0: std.f64.min(e.x0, xs[j]), y0: std.f64.min(e.y0, ys[j]), x1: std.f64.max(e.x1, xs[j]), y1: std.f64.max(e.y1, ys[j]) } }
+            e = e.meet(r)
+            if !e.empty() {
+                out.push(PageLink { box: seen_box(m.box(e)), to: to.clone() })
+                some = true
+            }
+            k += 8
+        }
+        if !some { out.push(PageLink { box: seen_box(m.box(r)), to }) }
+    }
+    out
+}
+
+fn seen_box(b: Box4) -> [f32; 4] { [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
+
+/// Where something with a destination or an action goes.
+fn Doc.goal(mut d: Doc, o: Obj) -> Goal {
+    let to = d.get(o, "Dest")
+    if !to.is_null() { return d.place(to) }
+    let a = d.get(o, "A")
+    if d.has(a, "S", "GoTo") {
+        let e = d.get(a, "D")
+        return d.place(e)
+    }
+    if d.has(a, "S", "URI") {
+        let u = d.get(a, "URI")
+        if u.k == STR { if web_address(d.st.bytes(u)) is .Some(s) { return .Web { to: s } } }
+    }
+    .Nowhere
+}
+
+/// The place that a destination says, by itself or by its name.
+fn Doc.place(mut d: Doc, o: Obj) -> Goal {
+    let a = o
+    if a.k == NAME || a.k == STR {
+        d.learn_names()
+        let key = name_key(d.st.bytes(a))
+        let v = d.nav.names.get_cloned(key) ?? return .Nowhere
+        a = d.resolve(v)
+    }
+    if a.k == DICT { a = d.get(a, "D") }
+    if a.k != ARR || a.a == 0 { return .Nowhere }
+    let first = d.at(a, 0)
+    let n: u64 = 0
+    if first.k == INT {
+        if first.int() < 0 || first.int().to_u64() >= d.page_count() { return .Nowhere }
+        n = first.int().to_u64()
+    } else { n = d.page_of_dict(first) ?? return .Nowhere }
+    let p = d.page(n) ?? return .Nowhere
+    let (b, turn, unit) = d.page_box(p)
+    let (w, h) = turned(b, turn, unit)
+    let how = d.at(a, 1)
+    // what it does not say is the corner of the page
+    let x = b.x0
+    let y = b.y1
+    let v = d.nums(a)
+    let at_x: u64 = if d.is(how, "XYZ") || d.is(how, "FitR") || d.is(how, "FitV") || d.is(how, "FitBV") { 2 } else { 0 }
+    let at_y: u64 = if d.is(how, "XYZ") { 3 } else if d.is(how, "FitR") { 5 } else if d.is(how, "FitH") || d.is(how, "FitBH") { 2 } else { 0 }
+    if at_x > 0 && d.at(a, at_x).is_num() { x = std.f64.clamp(v[at_x], b.x0, b.x1) }
+    if at_y > 0 && d.at(a, at_y).is_num() { y = std.f64.clamp(v[at_y], b.y0, b.y1) }
+    let m = facing(b, turn, w, h)
+    .Place { n, x: std.f64.clamp(m.x(x, y), 0.0, w), y: std.f64.clamp(m.y(x, y), 0.0, h) }
+}
+
+/// The number of a page, from its dictionary.
+fn Doc.page_of_dict(mut d: Doc, p: Obj) -> Option<u64> {
+    if p.k != DICT || p.a == 0 || d.page_count() == 0 { return .None }
+    if d.pages.walked {
+        if d.nav.pages.len() == 0 { for i in 0..d.pages.list.len() { d.nav.pages.insert(d.pages.list[i].dict.b, i) } }
+        return d.nav.pages.get_cloned(p.b)
+    }
+    // in a huge tree, up to the root, adding what goes before in each node
+    let sum: u64 = 0
+    let node = p
+    let steps: u64 = 0
+    for _deep in 0..64 {
+        let up = d.get(node, "Parent")
+        if up.k != DICT { break }
+        let kids = d.get(up, "Kids")
+        let found = false
+        for i in 0..kids.a.to_u64() {
+            steps += 1
+            if steps > MAX_LIMBS { return .None }
+            let k = d.at(kids, i)
+            if k.k == DICT && k.b == node.b {
+                found = true
+                break
+            }
+            sum += if d.is_tree_node(k) { std.num.clamp<i64>(d.get(k, "Count").int(), 0, 1000000000).to_u64() } else { 1 }
+        }
+        if !found { return .None }
+        node = up
+    }
+    if sum < d.pages.count { .Some(sum) } else { .None }
+}
+
+/// Finds out all the places with a name, the first time that one is needed.
+fn Doc.learn_names(mut d: Doc) {
+    if d.nav.known { return }
+    d.nav.known = true
+    let root = d.trail("Root")
+    let old = d.get(root, "Dests")
+    if old.k == DICT {
+        for i in 0..std.num.min<u64>(old.a.to_u64(), MAX_NAMES) {
+            let k = d.st.items[old.b + i * 2]
+            d.nav.names.insert(name_key(d.st.bytes(k)), d.st.items[old.b + i * 2 + 1])
+        }
+    }
+    let names = d.get(root, "Names")
+    let tree = d.st.raw(names, "Dests")
+    for e in d.pairs(tree, "Names") { d.nav.names.insert(name_key(d.st.bytes(e.0)), e.1) }
+}
+
+/// Keys and values of a tree of names or of numbers, in order.
+fn Doc.pairs(mut d: Doc, tree: Obj, key: str) -> Vec<(Obj, Obj)> {
+    let out: Vec<(Obj, Obj)> = []
+    let seen: Map<u64, u8> = Map.new()
+    let stack: Vec<Obj> = [tree]
+    let nodes: u64 = 0
+    while stack.try_pop() is .Some(o) {
+        nodes += 1
+        if nodes > MAX_LIMBS || out.len() >= MAX_NAMES { break }
+        if o.k == REF {
+            if seen.contains(o.a.to_u64()) { continue }
+            seen.insert(o.a.to_u64(), 1)
+        }
+        let node = d.resolve(o)
+        let all = d.get(node, key)
+        if all.k == ARR {
+            for i in 0..all.a.to_u64() / 2 {
+                if out.len() >= MAX_NAMES { break }
+                let k = d.at(all, i * 2)
+                out.push((k, d.st.items[all.b + i * 2 + 1]))
+            }
+        }
+        let kids = d.get(node, "Kids")
+        if kids.k == ARR && stack.len() + kids.a.to_u64() <= MAX_LIMBS {
+            let i = kids.a.to_u64()
+            while i > 0 {
+                i -= 1
+                stack.push(d.st.items[kids.b + i])
+            }
+        }
+    }
+    out
+}
+
+/// An address that is safe to give to a browser, or nothing. What is not ASCII goes as `%XX`.
+pub fn web_address(s: [u8]) -> Option<str> {
+    if s.len() > MAX_ADDRESS { return .None }
+    let out: Vec<u8> = []
+    for c in s {
+        if c > 32 && c < 127 && c != '"' && c != '<' && c != '>' && c != '\\' && c != '`' && c != '\'' { out.push_byte(c) } else if c >= 127 || c >= 32 {
+            let hex: [u8] = "0123456789ABCDEF"
+            out.push_byte('%')
+            out.push_byte(hex[c.to_u64() >> 4])
+            out.push_byte(hex[c.to_u64() & 15])
+        } else { return .None }
+    }
+    let low: Vec<u8> = [if c >= 'A' && c <= 'Z' { c + 32 } else { c } for c in out]
+    if has_at(low, 0, "www.") {
+        let whole: Vec<u8> = []
+        whole.push_bytes("http://")
+        whole.push_bytes(out)
+        out = whole
+    } else {
+        let from: u64 = if has_at(low, 0, "http://") { 7 } else if has_at(low, 0, "https://") { 8 } else if has_at(low, 0, "mailto:") { 7 } else { return .None }
+        if low.len() == from || low[from] == '/' { return .None }
+    }
+    .Some(std.text.from_utf8(out) ?? return .None)
+}
+
+test "only addresses of the web and of mail are given" {
+    for s in ["http://a.b/c?d=e&f#g", "https://a.b", "mailto:a@b.c"] { assert (web_address(s) ?? "") == s }
+    assert (web_address("HTTP://A.b/x y") ?? "") == "HTTP://A.b/x%20y"
+    assert (web_address("http://a.b/ñ'`") ?? "") == "http://a.b/%C3%B1%27%60"
+    assert (web_address("www.a.b") ?? "") == "http://www.a.b"
+    for s in ["", "a.b", "file:///etc/passwd", "javascript:alert(1)", " http://a.b", "http://", "http:///x", "https:a.b", "ftp://a.b", "http://a.b\nX: y", "vbscript:x", "-a http://b.c", "data:text/html,x"] { assert web_address(s) is .None }
+    let long = "http://a.b/"
+    for _i in 0..3000 { long.push("a") }
+    assert web_address(long) is .None
+}
+
+test "the links of a page, to places by themselves and by name, and to the web" {
+    let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Dests<</old[4 0 R/FitH 150]>>/Names<</Dests 5 0 R>>>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]/MediaBox[0 0 100 200]>>endobj\n"
+    let mine = [
+        "/Rect[10 180 30 190]/Dest[4 0 R/XYZ 20 170 null]",
+        "/Rect[10 160 30 170]/A<</S/GoTo/D(new)>>",
+        "/Rect[10 140 30 150]/Dest/old",
+        "/Rect[10 100 90 130]/QuadPoints[50 130 90 130 50 120 90 120 10 110 40 110 10 100 40 100]/A<</S/URI/URI(https://a.b/)>>",
+        // none of these goes anywhere
+        "/Rect[0 0 9 9]/A<</S/Launch/F(x.exe)>>",
+        "/Rect[0 0 9 9]/A<</S/JavaScript/JS(app.alert\\(1\\))>>",
+        "/Rect[0 0 9 9]/A<</S/URI/URI(file:///x)>>",
+        "/Rect[0 0 9 9]/A<</S/GoToR/F(x.pdf)/D[0/Fit]>>",
+        "/Rect[0 0 9 9]/Dest(nobody)",
+        "/Rect[0 0 9 9]/Dest[1 0 R/Fit]",
+        "/Rect[0 0 9 9]/F 2/Dest[4 0 R/Fit]",
+        "/Rect[0 0 9 9]/Dest(loop)",
+    ]
+    let all = ""
+    for a in mine { all.push("<</Subtype/Link$a>>") }
+    file.push("3 0 obj<</Type/Page/Parent 2 0 R/Annots[$all]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/Rotate 90>>endobj\n")
+    // a tree that goes round
+    file.push("5 0 obj<</Kids[6 0 R 5 0 R]>>endobj\n6 0 obj<</Kids[5 0 R]/Names[(loop)7 0 R(new)<</D[4 0 R/Fit]>>]>>endobj\n7 0 obj 7 0 R endobj\ntrailer<</Root 1 0 R>>\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    let got = d.links(0)
+    assert got.len() == 5
+    assert got[0].box == [10.0, 10.0, 30.0, 20.0]
+    // the second page is turned: up is to the right
+    assert got[0].to is .Place { n, x, y } && n == 1 && x == 170.0 && y == 20.0
+    assert got[1].to is .Place { n, x, y } && n == 1 && x == 200.0 && y == 0.0
+    assert got[2].to is .Place { n, x, y } && n == 1 && x == 150.0 && y == 0.0
+    // one link in two lines
+    assert got[3].box == [50.0, 70.0, 90.0, 80.0] && got[4].box == [10.0, 90.0, 40.0, 100.0]
+    assert got[4].to is .Web { to } && to == "https://a.b/"
+    assert d.links(1).len() == 0 && d.links(2).len() == 0
+}
