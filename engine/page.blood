@@ -47,6 +47,15 @@ pub fn Doc.page_size(mut d: Doc, n: u64) -> (f64, f64) {
     turned(b, turn, unit)
 }
 
+/// From user space to a page of that size as it is seen, with y downwards.
+fn facing(b: Box4, turn: u32, w: f64, h: f64) -> Mat {
+    let bw = b.x1 - b.x0
+    let bh = b.y1 - b.y0
+    // through the unit square of the box
+    let to = Mat { a: 1.0 / bw, d: 1.0 / bh, e: -b.x0 / bw, f: -b.y0 / bh }
+    to.then(if turn == 0 { Mat { a: w, d: -h, f: h } } else if turn == 1 { Mat { a: 0.0, b: h, c: w, d: 0.0 } } else if turn == 2 { Mat { a: -w, d: h, e: w } } else { Mat { a: 0.0, b: -h, c: -w, d: 0.0, e: w, f: h } })
+}
+
 /// Draws page `n` (from 0) with its longer side of `side` pixels.
 pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return .None
@@ -57,8 +66,6 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     d.samples = 0
     d.short = false
     let (b, turn, unit) = d.page_box(p)
-    let bw = b.x1 - b.x0
-    let bh = b.y1 - b.y0
     let (pw, ph) = turned(b, turn, unit)
     let k = side.to_f64() / std.f64.max(pw, ph)
     let w = std.num.max<u64>(1, std.f64.floor(pw * k + 0.5).to_u64())
@@ -66,9 +73,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     // the same scale both ways: stretched to whole pixels, letters would drift up to half a pixel along the page
     let fw = std.f64.max(pw * k, 1.0)
     let fh = std.f64.max(ph * k, 1.0)
-    // unit square of the box to pixels, with y downwards
-    let to = Mat { a: 1.0 / bw, d: 1.0 / bh, e: -b.x0 / bw, f: -b.y0 / bh }
-    let m = to.then(if turn == 0 { Mat { a: fw, d: -fh, f: fh } } else if turn == 1 { Mat { a: 0.0, b: fh, c: fw, d: 0.0 } } else if turn == 2 { Mat { a: -fw, d: fh, e: fw } } else { Mat { a: 0.0, b: -fh, c: -fw, d: 0.0, e: fw, f: fh } })
+    let m = facing(b, turn, fw, fh)
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
     g.partial = d.st.crypt.locked
@@ -81,20 +86,10 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
     let cut = g.run_pieces(mut d, data, p.res)
+    // a page that is only read has no pictures: nothing waits there
     g.waits = true
     if !cut { g.run(mut d, data, p.res) }
-    g.stop = false
-    let an = d.get(p.dict, "Annots")
-    if an.k == ARR {
-        for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
-            let a = d.at(an, i)
-            g.g = Gs { m }
-            g.base = m
-            g.path.clear()
-            g.annotation(mut d, a)
-            if g.stop { break }
-        }
-    }
+    g.annotations(mut d, p, m)
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
@@ -142,6 +137,22 @@ fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.
     d.prof.leave()
     d.inflated += out.len() - had
     done
+}
+
+/// What the annotations of a page look like, over the rest.
+fn Gen.annotations(mut g: Gen, mut d: Doc, p: Page, m: Mat) needs { std.tasks.Tasks } {
+    g.stop = false
+    let an = d.get(p.dict, "Annots")
+    if an.k == ARR {
+        for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
+            let a = d.at(an, i)
+            g.g = Gs { m }
+            g.base = m
+            g.path.clear()
+            g.annotation(mut d, a)
+            if g.stop { break }
+        }
+    }
 }
 
 /// The form that an annotation is drawn with, in the state it is in.

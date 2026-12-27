@@ -23,6 +23,8 @@ struct CMap {
     ranges: Vec<CRange> = []
     /// `ranges` are in order, for binary search.
     sorted: bool = false
+    /// The codes that stand for several characters, or for one beyond 16 bits.
+    long: Map<u64, Vec<u32>> = Map.new()
 }
 
 pub struct Font {
@@ -52,6 +54,9 @@ pub struct Font {
     order: Option<CMap> = .None
     /// The font's ToUnicode, for when it is needed.
     said: Obj = Obj {}
+    /// Simple fonts: names of the codes, and what `Doc.meaning` makes of them and of `chars` when a page is read.
+    names: Vec<u64> = []
+    sense: Sense = Sense {}
     /// Simple fonts: codes of characters that should be seen and that the font does not have.
     lost: Vec<bool> = []
     /// And the Unicode of each code; for composite fonts, of each glyph that only has its number.
@@ -304,6 +309,7 @@ priv fn blank(u: u32) -> bool {
 
 /// Notes the codes that have no glyph and should: not a space, nor of no width, nor called .notdef.
 fn Font.find_lost(mut q: Font, names: Vec<u64>, uni: Vec<u32>) {
+    q.names = names.clone()
     q.lost = Vec.filled(256, false)
     q.chars = uni.clone()
     for c in 0..256 {
@@ -895,6 +901,7 @@ fn CMap.read(mut c: CMap, data: [u8]) {
             while i + 1 < n {
                 let a = st.bytes(args[i])
                 c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: first_char(st, args[i + 1]) })
+                c.keep_long(code_of(a), st, args[i + 1], 0)
                 i += 2
             }
         } else if w.eq(b"endbfrange") {
@@ -904,8 +911,16 @@ fn CMap.read(mut c: CMap, data: [u8]) {
                 let lo = code_of(a)
                 let o = args[i + 2]
                 if o.k == ARR {
-                    for j in 0..std.num.min<u64>(std.num.min<u64>(o.a.to_u64(), 65536), 0x100000000 - lo.to_u64()) { c.ranges.push(CRange { len: a.len().to_u8(), lo: lo + j.to_u32(), hi: lo + j.to_u32(), cid: first_char(st, st.items[o.b + j]) }) }
-                } else { c.ranges.push(CRange { len: a.len().to_u8(), lo, hi: code_of(st.bytes(args[i + 1])), cid: first_char(st, o) }) }
+                    for j in 0..std.num.min<u64>(std.num.min<u64>(o.a.to_u64(), 65536), 0x100000000 - lo.to_u64()) {
+                        c.ranges.push(CRange { len: a.len().to_u8(), lo: lo + j.to_u32(), hi: lo + j.to_u32(), cid: first_char(st, st.items[o.b + j]) })
+                        c.keep_long(lo + j.to_u32(), st, st.items[o.b + j], 0)
+                    }
+                } else {
+                    let hi = code_of(st.bytes(args[i + 1]))
+                    c.ranges.push(CRange { len: a.len().to_u8(), lo, hi, cid: first_char(st, o) })
+                    // only the last byte counts up
+                    if hi >= lo { for j in 0..std.num.min<u32>(hi - lo, 255) + 1 { c.keep_long(lo + j, st, o, j) } }
+                }
                 i += 3
             }
         } else if w.eq(b"usecmap") { had = true } else if w.eq(b"def") && n >= 2 && st.is(args[n - 2], "WMode") { c.vertical = args[n - 1].int() == 1 }
@@ -1131,7 +1146,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     if !g.fonts.list[id].composite && !g.fonts.list[id].type3 && g.fonts.list[id].gid.len() < 256 { return }
     let q = std.mem.take(mut g.fonts.list[id])
     let mode = g.g.tr
-    let seen = g.hide == 0
+    let seen = g.hide == 0 && !g.reads
     let clip = g.s.clips[g.g.clip.to_u64()].r
     // letters this small run together
     let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
@@ -1161,6 +1176,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
                 if q.lost[code.to_u64()] { g.partial = true }
                 g.type3(mut d, q, code, pos)
             }
+            if g.reads { g.letter(mut d, mut q, id, s[i - n..i], cid, 0, pos, q.m.a * w) }
             let adv = q.m.a * w * size + g.g.tc + if code == 32 { g.g.tw } else { 0.0 }
             g.tm = Mat { e: adv * g.g.tz }.then(g.tm)
             continue
@@ -1245,6 +1261,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             // but one of almost nothing is no width: the letter would not be seen
             if real > w + 1.0 && real < w * 10.0 { place = Mat { a: w / real }.then(place) }
         }
+        if g.reads { g.letter(mut d, mut q, id, s[i - n..i], cid, gid, place, w * 0.001) }
         if tiny {
             let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())

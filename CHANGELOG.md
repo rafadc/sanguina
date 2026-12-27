@@ -7,6 +7,11 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+The reader is becoming one for every day.
+
+- The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
+  reader: drawing is the same and takes the same.
+
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.
 - Colour spaces that share a large table of a function keep one copy of it, not one each: 1500 of them took more than 5 GB. What
