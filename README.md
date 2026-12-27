@@ -30,10 +30,14 @@ F1 shows all the keys, and [the guide](docs/reader.md) explains them.
 
 ## How to get it
 
-On a Mac with an Apple processor and macOS 15 or newer, download `sanguina-reader-…-macos-arm64.zip` from the
-[last version](https://github.com/rafadc/sanguina/releases/latest), open it and move the app to Applications. It is not signed
-with an Apple account, so the first time macOS does not open it, and says that it "could not verify" it. Press Done, and then
-Open Anyway in System Settings, Privacy & Security: [how to allow it](docs/downloads.md#macos-the-first-time), step by step.
+Download it from the [last version](https://github.com/rafadc/sanguina/releases/latest):
+
+- **macOS** 15 or newer, on Apple processors: `sanguina-reader-…-macos-arm64.zip`. Open it and move the app to Applications. It
+  is not signed with an Apple account, so the first time macOS does not open it, and says that it "could not verify" it. Press
+  Done, and then Open Anyway in System Settings, Privacy & Security:
+  [how to allow it](docs/downloads.md#macos-the-first-time), step by step.
+- **Linux**, x86-64 or arm64, from Ubuntu 22.04 on: `sanguina-reader-…-linux-….tar.gz`. Take it out and run `sanguina-reader`:
+  [how to put it in the menu](docs/downloads.md#linux).
 
 Or build it, with Blood 0.0.23 and clang 16 or newer:
 
@@ -41,7 +45,7 @@ Or build it, with Blood 0.0.23 and clang 16 or newer:
     cd sanguina
     sh reader/build.sh app
 
-That leaves `sanguina-reader.app` in the folder, to open with a double click. On Linux it has to be built, and needs a few more
+That leaves `sanguina-reader.app` in the folder, to open with a double click. On Linux it needs a few more
 things: [how to build it](docs/build.md) says which, and has the command that turns pages into pictures.
 
 ## What it does not do yet
