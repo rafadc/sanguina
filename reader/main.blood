@@ -350,6 +350,9 @@ fn Finds.add(mut f: Finds, n: u64, spots: Vec<Vec<[f32; 4]>>) {
 
 /// What the window shows. Lengths are pixels of the screen, not points.
 pub struct App {
+    // how many times all is drawn again when the window opens, and when is the next
+    redraws: u64 = 0
+    redraw_at: u64 = 0
     path: str = ""
     page_text: str = ""
     note: str = ""
@@ -1191,9 +1194,15 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             let _ = sh.a11y_announce(said, true)
             a.said = said
         }
+        // macOS loses a frame that comes while the window is opening, and says nothing: a few more follow
+        if a.redraws > 0 && std.perf.now_ns() > a.redraw_at {
+            a.redraws -= 1
+            a.redraw_at = std.perf.now_ns() + 500000000
+            w.invalidate()
+        }
         d.prof.enter(sg.P_SHOW)
         let kind = w.step_with(a, mut sh, text, draw)
-        // the system may not take a frame, as when the window has just come: then it goes again
+        // the system may not take a frame: then it goes again
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
         d.prof.leave()
         if fresh {
@@ -1264,7 +1273,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         return 1
     }
     let w = ui.Scene.open<Msg>(64, 1000.0, 800.0)
-    let a = App {}
+    let a = App { redraws: if std.os.target_os() == MACOS { 4 } else { 0 } }
     let args = std.os.args()
     let profile = sg.profile_flag(mut args)
     if profile.len() > 0 { a.prof = sg.Prof.start() }
