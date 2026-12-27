@@ -58,9 +58,10 @@ fn Plan.page(p: Plan, text: str, count: u64) -> Option<u64> {
     if n > 0 { .Some(n - 1) } else { .None }
 }
 
-/// How many pages there are, and the number of this one if it is called otherwise.
+/// How many pages there are, and the number of this one if it is called otherwise. And what the window is waiting for.
 fn App.counted(a: App) -> str {
-    if a.plan.labels.len() > 0 && a.page_text != "${a.page + 1}" { "(${a.page + 1} of ${a.count})" } else { "of ${a.count}" }
+    let more = if a.picked.copy { ", copying..." } else if a.slow { ", drawing..." } else { "" }
+    if a.plan.labels.len() > 0 && a.page_text != "${a.page + 1}" { "(${a.page + 1} of ${a.count})$more" } else { "of ${a.count}$more" }
 }
 
 fn panel(a: App, mut v: ui.View<Msg>) {
