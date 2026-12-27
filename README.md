@@ -82,7 +82,7 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
-| Suite | 525608750 | 929882226 | 840069937 | 759911325 |
+| Suite | 525608750 | 929882226 | 840069937 | 273788506 |
 |---|---|---|---|---|
 | Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 |
 | Conformance | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 |
@@ -91,17 +91,18 @@ Poppler 26.12.0 and PDFKit.
 | Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
 | Real pages, pdf.js | 791 / 792 | the same | the same | the same |
 | Real pages, internet | 2433 / 2433 | the same | the same | the same |
-| Fidelity | 0.974 | 0.972 | 0.972 | 0.977 |
-| Interactivity | 0.956 | 0.956 | 0.956 | 0.962 |
-| **Overall, as the arena computes it** | **0.986** | **0.985** | **0.985** | **0.988** |
+| Fidelity | 0.974 | 0.972 | 0.972 | 0.971 |
+| Interactivity | 0.974 | 0.974 | 0.975 | 0.974 |
+| **Overall, as the arena computes it** | **0.990** | **0.989** | **0.989** | **0.989** |
+| The same, before the work on pictures and scans (v0.1.5) | 0.986 | 0.986 | 0.986 | not measured |
 | The same, before the work on shared sides (v0.1.3) | 0.984 | 0.982 | 0.982 | not measured |
 | The same, before the work on interactivity (v0.1.2) | 0.979 | 0.977 | 0.978 | not measured |
 | The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 | not measured |
 | The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 | not measured |
 
 The first seed is the published one. The next two were drawn at random to measure v0.1.1, and nothing was adjusted to
-them. The last one was drawn when the engine was finished, and run once, with this engine only. All the engines were
-measured the same day, one after the other. v0.1.4 got the same as this one but for the noise of the clock.
+them. The last one was drawn when the engine was finished, and run once, with this engine only. This engine and
+v0.1.5 were measured on 27 December 2026, one after the other, and the earlier ones the day before.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No

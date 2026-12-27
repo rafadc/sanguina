@@ -9,6 +9,43 @@ arena's files in another way. The README says what these numbers do not prove.
 
 Nothing yet.
 
+## 0.1.6 (2026-12-27)
+
+Pages with photographs, faxes, large letters or the same small picture many times are drawn sooner.
+
+- A picture that comes again on a page, enlarged, is not unpacked again if its data, resources and colour are the same. What
+  is kept for this has a limit, 256 MB for each page; past it, pictures are read each time, as before.
+- JPEG: where the file has markers to start again from, several threads read it, and otherwise the pixels are worked out
+  while the rest is read.
+- Faxes are read by whole bytes, and grey pictures stay as they are until they are painted.
+- The points of a curve are worked out two numbers at a time.
+- A JPEG can ask for its whole picture to be read again in every ten bytes. 0.1.5 had not finished one of 1 MB after 40 s.
+  Now there is a limit, that file takes less than 4 s, and the page says that it is partial.
+
+By turns with 0.1.5, median of eight, in pages of the internet: enlarged to 4000 pixels, 15.9 → 11.6 ms, 58 → 48 and
+12.4 → 10.5; at 1000 pixels, 60 → 41 and 27 → 17. Most pages, which have none of this, take the same.
+
+Known cost: a JPEG with those markers takes up to 34 MB more. The rest of the memory is the same.
+
+The drawings are the same: 4178 pages and the 51 of the monsters, to the last bit. In damaged files some differ: of 1200
+JPEG and fax pages with bytes spoiled on purpose, 4. In the four the damage looks like the start of another scan; 0.1.5
+painted grey over good rows, and now more of the picture is kept.
+
+Against 0.1.5. Measured at bde63a8; only texts and results changed after it.
+
+<!-- figures bde63a8 c98790b 2026-12-27 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.974 | 0.972 | 0.972 |
+| Interactivity | 0.958 → 0.974 | 0.959 → 0.974 | 0.960 → 0.975 |
+| **Overall, as the arena computes it** | 0.986 → 0.990 | 0.986 → 0.989 | 0.986 → 0.989 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 273788506, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.971,
+interactivity 0.974, overall 0.989.
+
 ## 0.1.5 (2026-12-26)
 
 Some files with a very long content are drawn sooner, and two kinds of broken file no longer stop the program.
