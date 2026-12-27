@@ -12,6 +12,12 @@ arena's files in another way. The README says what these numbers do not prove.
   after another) and those pages 13% less in all. Up to 1 MB of sides is kept for each thread, plus one letter, and a page
   where every letter has another size takes no longer than before. Two of every three pages change, in 0.015% of their
   pixels: nearly all by one level of 255 and none by more than 17, where a curve is cut into one piece more or less.
+
+## 0.1.7 (2026-12-27)
+
+Huge and crowded pages, and pages with several pictures, are drawn sooner. Documents with a password open, and more of what
+a page can have is drawn: annotations, form fields, and colours with the profile of a printing press.
+
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.
 - Colour spaces that share a large table of a function keep one copy of it, not one each: 1500 of them took more than 5 GB. What
