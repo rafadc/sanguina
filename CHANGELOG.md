@@ -11,6 +11,9 @@ The reader is becoming one for every day.
 
 - The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
   reader: drawing is the same and takes the same.
+- Arabic and Hebrew are read from right to left, with the numbers and the Latin words in them as they go, their columns too,
+  and with letters instead of shapes of letters. Vowels and points do not matter to find a word. Where the document says what
+  a piece of it stands for (`ActualText`), that is what is found and copied.
 - The reader finds words: Ctrl+F (Cmd+F on macOS), Enter or F3 for the next one and with Shift for the one before. Case,
   accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
 - Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a

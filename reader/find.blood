@@ -21,7 +21,9 @@ fn Plain.new() -> Plain {
         for c in w.chars() { if base == 0 { base = c.to_u64().to_u32() } else { p.of.insert(c.to_u64(), base) } }
     }
     // Greek with its tonos, and the last sigma
-    for v in [(0x3acu64, 0x3b1u32), (0x3ad, 0x3b5), (0x3ae, 0x3b7), (0x3af, 0x3b9), (0x3cc, 0x3bf), (0x3cd, 0x3c5), (0x3ce, 0x3c9), (0x3c2, 0x3c3), (0x451, 0x435)] { p.of.insert(v.0, v.1) }
+    for v in [(0x3acu64, 0x3b1u32), (0x3ad, 0x3b5), (0x3ae, 0x3b7), (0x3af, 0x3b9), (0x3cc, 0x3bf), (0x3cd, 0x3c5), (0x3ce, 0x3c9), (0x3c2, 0x3c3), (0x451, 0x435),
+        // alef with its marks, and the yeh and the kaf of Persian
+        (0x622, 0x627), (0x623, 0x627), (0x625, 0x627), (0x671, 0x627), (0x649, 0x64a), (0x6cc, 0x64a), (0x6a9, 0x643)] { p.of.insert(v.0, v.1) }
     p
 }
 
@@ -33,6 +35,13 @@ fn Plain.add(p: Plain, u: u32, mut out: Vec<u32>) {
     }
     // marks by themselves
     if u >= 0x300 && u < 0x370 { return }
+    // points of Hebrew, short vowels of Arabic and the line that makes a word longer: hardly anybody writes them
+    if (u >= 0x591 && u <= 0x5c7 && u != 0x5be) || (u >= 0x610 && u <= 0x61a) || (u >= 0x64b && u <= 0x65f) || u == 0x670 || u == 0x640 || (u >= 0x6d6 && u <= 0x6ed) { return }
+    // digits of Arabic and of Persian
+    if (u >= 0x660 && u <= 0x669) || (u >= 0x6f0 && u <= 0x6f9) {
+        out.push(48 + (u & 15))
+        return
+    }
     let c = std.text.fold_char(std.text.Char(u)).to_u64().to_u32()
     if c == 0xdf || c == 0x1e9e { add_all(mut out, [115, 115]) } else if c == 0xe6 { add_all(mut out, [97, 101]) } else if c == 0x153 { add_all(mut out, [111, 101]) } else if c == 0x2018 || c == 0x2019 { out.push(39) } else if c == 0x201c || c == 0x201d { out.push(34) } else if c >= 0x2010 && c <= 0x2014 { out.push(45) } else { out.push(p.of.get_cloned(c.to_u64()) ?? c) }
 }
@@ -107,6 +116,8 @@ test "reader: words are found whatever their case, accents and breaks" {
     // letters that become two, on both sides
     assert p.look("Straße und STRASSE", "strasse") == [(0, 6), (11, 18)]
     assert p.look("œuvre", "OEUVRE") == [(0, 5)] && p.look("don\u{2019}t", "don't") == [(0, 5)]
+    // Arabic and Hebrew, with and without vowels
+    assert p.look("\u{623}\u{64e}\u{628}\u{62c}\u{62f} \u{661}\u{662}", "\u{627}\u{628}\u{62c}\u{62f} 12") == [(0, 8)] && p.look("\u{5e9}\u{5c1}\u{5b8}\u{5dc}", "\u{5e9}\u{5dc}") == [(0, 4)]
     assert p.look("aaaaa", "aa") == [(0, 2), (2, 4)]
     assert p.look("abc", "").len() == 0 && p.look("", "a").len() == 0 && p.look("ab", "abc").len() == 0 && p.look("a", "  ").len() == 0
 }
