@@ -1,0 +1,105 @@
+/// JPEG without loss, with Huffman coding (ITU-T T.81, annex H): each sample is what its neighbours say plus a difference.
+namespace sg
+
+/// The size of the picture is known: room for its samples. False if it is more than the file or the memory can hold.
+fn Jpeg.lossless_room(mut j: Jpeg, room: u64) -> bool {
+    let mw = (j.w + j.hmax - 1) / j.hmax
+    let mh = (j.h + j.vmax - 1) / j.vmax
+    let all = mw * mh * j.hmax * j.vmax
+    // a sample takes a bit at least
+    if mw * mh > j.s.len() * 8 + 65536 || all > 400000000 || all.saturating_mul(3 * j.comps.len()) > room { return false }
+    for i in 0..j.comps.len() {
+        // the rest of the reader counts in blocks
+        j.comps[i].bw = (mw * j.comps[i].h + 7) / 8
+        j.comps[i].bh = (mh * j.comps[i].v + 7) / 8
+        j.comps[i].px = Vec.filled(j.comps[i].bw * j.comps[i].bh * 64, 128)
+    }
+    true
+}
+
+/// One scan. `how` says which neighbours count, and the samples of `bits` bits have lost their last `lost`.
+@overflow(wrap)
+fn Jpeg.lossless(mut j: Jpeg, codes: Vec<Huff>, which: Vec<u64>, how: u64, lost: u32, bits: u32) {
+    j.acc = 0
+    j.n = 0
+    j.dry = 0
+    if lost >= bits { return }
+    let one = which.len() == 1
+    let mw = (j.w + j.hmax - 1) / j.hmax
+    let mh = (j.h + j.vmax - 1) / j.vmax
+    if one {
+        // alone, a component has only the samples it needs
+        let c = j.comps[which[0]]
+        mw = (j.w * c.h + j.hmax - 1) / j.hmax
+        mh = (j.h * c.v + j.vmax - 1) / j.vmax
+    }
+    let kept: Vec<Vec<u16>> = []
+    for c in which { kept.push(Vec.filled(j.comps[c].bw * j.comps[c].bh * 64, 0)) }
+    let half = 1i32 << (bits - lost - 1).to_i32()
+    let left = j.restart
+    // the units before this one and the row before it do not count
+    let from: u64 = 0
+    for unit in 0..mw * mh {
+        if j.restart > 0 {
+            if left == 0 {
+                j.resync()
+                left = j.restart
+                from = unit
+            }
+            left -= 1
+        }
+        if j.dry > 16 { break }
+        let mx = unit % mw
+        let my = unit / mw
+        for i in 0..which.len() {
+            let c = which[i]
+            let wide = j.comps[c].bw * 8
+            let h = if one { 1 } else { j.comps[c].h }
+            let v = if one { 1 } else { j.comps[c].v }
+            for by in 0..v { for bx in 0..h {
+                let x = mx * h + bx
+                let y = my * v + by
+                let at = y * wide + x
+                let up = by > 0 || (my > 0 && unit - mw >= from)
+                let back = bx > 0 || (mx > 0 && unit > from)
+                let guess = half
+                if up && back {
+                    let a = kept[i][at - 1].to_i32()
+                    let b = kept[i][at - wide].to_i32()
+                    let k = kept[i][at - wide - 1].to_i32()
+                    guess = if how == 1 { a } else if how == 2 { b } else if how == 3 { k } else if how == 4 { a + b - k } else if how == 5 { a + ((b - k) >> 1) } else if how == 6 { b + ((a - k) >> 1) } else if how == 7 { (a + b) >> 1 } else { 0 }
+                } else if back { guess = kept[i][at - 1].to_i32() } else if up { guess = kept[i][at - wide].to_i32() }
+                let t = j.symbol(codes[j.comps[c].dc])
+                let more = if t >= 16 { 32768 } else { extend(j.bits(t), t) }
+                kept[i][at] = ((guess + more) & 0xffff).to_u16()
+            } }
+        }
+    }
+    let most = (1i32 << bits.to_i32()) - 1
+    for i in 0..which.len() {
+        for k in 0..kept[i].len() {
+            let v = std.num.min<i32>(kept[i][k].to_i32() << lost.to_i32(), most)
+            j.comps[which[i]].px[k] = ((v * 255 + most / 2) / most).to_u8()
+        }
+    }
+}
+
+test "a JPEG without loss gives its samples as they were, and a damaged one ends" {
+    // by its neighbours in four ways, with and without restart markers, with the second and the third halved, and of 16 bits
+    provide { std.tasks.PoolTasks } {
+        for t in [("ffd8ffc30011080007000903011100021100031100ffc400240000000000110000000000000000000000000102030405060708090a0b0c0d0e0f10ffdd00040009ffda000c0301000200030004000043fa1fcffcb701465b80a32dc05196e028cb701465b80a32dc05196e028fffd03a743f9ff96e4928cb7249465b924a32dc925196e4928cb7249465b924a32dc9251fffd131e87f3ff2dcb228cb72c8a32dcb228cb72c8a32dcb228cb72c8a32dcb228d02c59147ffd223a1fcff00cb72eca32dcbb28cb72eca32dcbb28cb72eca340b1765196e5d9465b97651fffd334087f3ff2dcd21465b9a428cb73485196e690a340b1a428cb73485196e690a32dd04651ff00ffd43c843f9ff96e6b4a32dcd694681635a5196e6b4a32dcd69465ba0b0a32dcd69465b9ad28ff00ffd53f043f9ffa058db1465b9b628cb736c5196e6d8a32dd06a5196e6d8a32dcdb1465b9b628ff00ffd9", 3u64, false), ("ffd8ffc30011080007000903011100021100031100ffc400240000000000110000000000000000000000000102030405060708090a0b0c0d0e0f10ffdd00040012ffda000c0301000200030006000043fa1fcffcb701465b80a32dc05196e028cb701465b80a32dc05196e028cd40005a12405a13805a16402d0b701685d80b434002d0d200b43520fffd031e87f3ff2dcb228cb72c8a32dcb228cb72c8a32dcb228cb72c8a32dcb228d02c591466a0002d09202d09c02d0b201685b80b42ec08133400393348044a1a907ffd134087f3ff2dcd21465b9a428cb73485196e690a340b1a428cb73485196e690a32dd046519a8000b42480b427010265900e4cb702250bb016881f016874602d11520fffd23f043f9ffa058db1465b9b628cb736c5196e6d8a32dd06a5196e6d8a32dcdb1465b9b628ff00ffd9", 3u64, false), ("ffd8ffc30011080007000903011100021100031100ffc400240000000000110000000000000000000000000102030405060708090a0b0c0d0e0f10ffda000c0301000200030007000043fa1fcffcb701465b80a32dc05196e028cb701465b80a32dc05196e028cd400068092413404e209a02c882680b7209a02ec82680d0104d01a4209a035241350001a027104d0164413405b904d01764134068082680d2104d01a920a07cd6904d4000680b2209a02dc82680bb209a0340413406908281f3524139f35a413406c8826a0003405b904d01764134068082680d210503e6a482680d6904d01b2209a041a904d4000680bb209a03404140f9a4209cf9a9209a035a41340831209a03b5209a03764135000207cd0104e7cd2104d01a9209a035a41340831209a036c413406ec82680df907ffd9", 3u64, false), ("ffd8ffc30011080007000903012200021100031100ffc400240000000000110000000000000000000000000102030405060708090a0b0c0d0e0f10ffdd00040005ffda000c0301000200030005000043f96e6a09887f3ff2dcb72613005196e5b93098028cb72dc984c01465b809800147ffd031e5b9a82621fcff00cb72dc984c249465b96e4c26124a32dcb74059309251a058088c0124a3ffd13405b9a82621fcff00cb72dc9880b2c8a32dd02c4c4461645196e5b93098591465b809802c8a3fffd23f040b00e2d0fe7fe5b96e4c261765196e5b930985d9465b96e4c261765196e02600bb28ff00ffd9", 3u64, true), ("ffd8ffc3000b100007000901011100ffc400240000000000110000000000000000000000000102030405060708090a0b0c0d0e0f10ffda0008010100010000836e2edb8bb6e2edb8bb6e2edb8bb6e2edb8bba8286dc5db7176dc5db7176dc5db7176dc5db71775050db8bb6e2edb8bb6e2edb8bb6e2edb8bb6c2eea0a1b7176dc5db7176dc5db7176d85db7176dc5dd41436e2edb8bb6e2edb8bb6c2edb8bb6e2edb8bba8286dc5db7176d85db7176dc5db7176dc5db71775050db0bb6e2edb8bb6e2edb8bb6e2edb8bb6e2fffd9", 1u64, false)] {
+            let s = ascii_hex(t.0)
+            let a = jpeg(s, Obj {}, 0, 1 << 40, 0, 0)
+            assert a.n == t.1 && a.w == 9 && a.h == 7 && !a.ycc
+            for c in 0..if t.2 { 1 } else { a.n } { for y in 0u64..7 { for x in 0u64..9 {
+                let v = if c == 0 { x * 23 + y * 40 } else if c == 1 { x * y * 9 } else { 255 - x * 28 }
+                assert a.comps[c].px[y * 16 + x].to_u64() == v & 255
+            } } }
+            for i in 0..s.len() {
+                let bad = s.clone()
+                bad[i] = bad[i] ^ (1u8 << (i % 8).to_u8())
+                assert jpeg(bad, Obj {}, 0, 1 << 40, 0, 0).n <= 4 && jpeg(s[0..i], Obj {}, 0, 1 << 40, 0, 0).n <= 4
+            }
+        }
+    }
+}
