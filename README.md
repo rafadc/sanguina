@@ -228,6 +228,11 @@ measuring.
 The judges draw again only if they or the lists change. The suites without a clock run at the same time; those with one run
 alone, and the command does not start if another measurement is running.
 
+The table also has an estimate of the score on the arena's own Mac, an M1 Pro: the times measured here, 1.45 times longer,
+with the arena's own sums and the times of the judges that it publishes. It takes for granted that every page slows down the
+same and that nothing else changes, so it is good to choose what to work on, not to announce. `--table` with the arenas
+gives it for older results too, while the checkouts keep them.
+
 A seed that was never run is for the last check before a release, because after that it is not new: other seeds need
 `--release`, and the table marks the first run of each one.
 

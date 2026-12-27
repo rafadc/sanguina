@@ -2,7 +2,7 @@
 """round.py: measures an engine with the arena's own scripts, keeps the result, and compares it with an earlier engine.
 
     python3 test/arena/round.py [COMMIT] --before COMMIT ARENA...      # measure what is not stored, then the table
-    python3 test/arena/round.py [COMMIT] --before COMMIT --table       # only the table, from the file
+    python3 test/arena/round.py [COMMIT] --before COMMIT --table [ARENA...]    # only the table, from what is stored
     python3 test/arena/round.py --check                                # do the figures of CHANGELOG.md agree with the file?
 
 ARENA is a checkout of pdf-arena prepared with one seed (README, "Reproduce"). To compare two engines, only the seeds in
@@ -25,6 +25,7 @@ JUDGES = ('mupdf', 'pdfium', 'poppler', 'pdfkit')
 CORPORA = ('reales_corpus.json', 'internet_corpus.json')
 CAP = 8 << 30           # bytes that one process of the engine may use
 PASSES = 4              # of the check of the clock
+SLOWER = 1.45           # what a page takes on the arena's M1 Pro, against this machine: for the estimate, not measured here
 NOISE = 0.05            # two whole runs of one engine, on the same day, differ by up to this (26 Dec 2026)
 TOO_NOISY = 0.10        # if the passes of the check differ by more than this, the machine is busy
 
@@ -247,6 +248,51 @@ def score(arena):
     return json.loads(out('node', os.path.join(HERE, 'score.js'), 'docs', cwd=arena))[0]
 
 
+def overall(scores):
+    """The score of the arena's page, from those of its axes."""
+    return statistics.fmean(scores[k] for k in ('conformance', 'performance', 'stability', 'fidelity', 'interactivity')) * (
+        scores['everyday'] + scores['real']) / 2
+
+
+def slowed(reg, by):
+    """A result of internet.py or of interactividad.py, as if every page had taken `by` times longer."""
+    out = {k: v * by if k.endswith('_ms') and v is not None else v for k, v in reg.items()}
+    if reg.get('salto_muestras'):
+        out['salto_muestras'] = [v if v is None else v * by for v in reg['salto_muestras']]
+    if 'ms' in reg:
+        out['ms'] = {p: {q: v * by for q, v in pages.items()} for p, pages in reg['ms'].items()}
+    return out
+
+
+def strict(arena, line, by=SLOWER, corpus=None):
+    """An ESTIMATE of the score on the arena's own Mac: these times made longer, against the times of the judges that the
+    arena publishes, with the arena's own sums. None if the checkout no longer has the results of that engine."""
+    sys.path[:0] = [arena, os.path.join(arena, 'medir')]
+    import interactividad, internet     # only the first arena that is asked for
+    last = {}
+    for name in ('internet', 'interactividad'):
+        for r in map(json.loads, read(arena, 'medir/%s.jsonl' % name).splitlines()):
+            if r['lector'] == 'sanguina' and r.get('binario') == line['binary'] and r['fecha'] <= line['date']:
+                last[name] = r
+    if len(last) < 2 or last['interactividad'].get('semilla') != line['seed']:
+        return None
+    corpus = corpus or json.loads(out('git', 'show', 'HEAD:medir/internet_corpus.json', cwd=arena))     # the working file is ours
+    parts, inter = interactividad.puntuar(slowed(last['interactividad'], by), internet.puntuar(slowed(last['internet'], by), corpus))
+    return {'interactivity': round(inter, 5), 'overall': round(overall({**line['scores'], 'interactivity': inter}), 5),
+            'parts': {k: round(v, 4) for k, v in parts.items()}}
+
+
+def with_strict(arena, line):
+    if 'strict' in line:
+        return line
+    own = json.loads(read(arena, 'medir/internet_corpus.json'))
+    if not (same := strict(arena, line, 1, own)):
+        return line
+    if abs(same['overall'] - line['overall']) > 0.0002:     # the sums above must give the score itself with nothing changed
+        raise SystemExit('the estimate does not follow the sums of the arena: %s, %s' % (same, line['overall']))
+    return {**line, 'strict': strict(arena, line)}
+
+
 def summary(folder, binary, seed, s):
     """The part of a line that comes from the arena's result files in `folder`, for that binary, and from its score `s`."""
     def rows(name, *key):
@@ -310,8 +356,8 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
     for a, s in zip(arenas, scores):
         part = summary(os.path.join(a, 'medir'), binary, nows[a]['seed'], s)
         part['memory_mb']['footprint'] = peak[0] >> 20
-        new.append({'commit': commit, 'engine': code_id, 'binary': binary,
-                    'first': all(l['seed'] != nows[a]['seed'] for l in all_lines), **nows[a], **part})
+        new.append(with_strict(a, {'commit': commit, 'engine': code_id, 'binary': binary,
+                                   'first': all(l['seed'] != nows[a]['seed'] for l in all_lines), **nows[a], **part}))
     with open(RESULTS, 'a', encoding='utf-8') as f:
         f.writelines(json.dumps(l, ensure_ascii=False) + '\n' for l in new)
     print('  measured in %.1f minutes' % ((time.time() - t0) / 60), flush=True)
@@ -337,7 +383,7 @@ def results_of(ref, arenas, nows, again=False):
     todo = [a for a in arenas if not have[a]]
     if todo:
         have.update(zip(todo, measure(todo, exe, commit, code_id, nows, all_lines)))
-    return [have[a] for a in arenas]
+    return [with_strict(a, have[a]) for a in arenas]
 
 
 # ------------------------------------------------------------------------------------------ tables
@@ -345,6 +391,8 @@ def results_of(ref, arenas, nows, again=False):
 ROWS = (('Everyday pages', 'everyday'), ('Conformance', 'conformance'), ('Performance (monsters drawn and accepted)', 'monsters'),
         ('Stability, hostile files', 'hostile'), ('Stability, mutations', 'mutations'), ('Real pages, pdf.js', 'pdfjs'),
         ('Real pages, internet', 'internet'))
+
+PARTS = {'pasar': 'turn a page', 'abrir': 'open', 'ampliar': 'zoom', 'scroll': 'scroll', 'salto': 'jump', 'zoom': 'zoom of the scroll', 'gigante': 'giant page'}
 
 
 def table(after, before=None, short=False):
@@ -361,6 +409,12 @@ def table(after, before=None, short=False):
     for name, f in (('Fidelity', lambda l: '%.3f' % l['scores']['fidelity']), ('Interactivity', lambda l: '%.3f' % l['scores']['interactivity']),
                     ('**Overall, as the arena computes it**', lambda l: '%.3f' % l['overall'])):
         rows.append((name, map(cell, pair(f))))
+    if all('strict' in l for l in after + (before or [])):
+        for name, k in (('Interactivity', 'interactivity'), ('Overall', 'overall')):
+            rows.append(('%s, estimate for the arena\'s M1 Pro' % name, map(cell, pair(lambda l: '%.4f' % l['strict'][k]))))
+        if not short:
+            for k in after[0]['strict']['parts']:
+                rows.append(('Estimate, %s' % PARTS.get(k, k), map(cell, pair(lambda l: '%.3f' % l['strict']['parts'][k]))))
     if not short:
         t = lambda k: lambda l: '%.1f' % l['times'][k]
         rows += [('Internet: turn a page / open / zoom, ms', map(cell, pair(lambda l: ' / '.join(t(k)(l) for k in ('turn_ms', 'open_ms', 'zoom_ms'))))),
@@ -418,6 +472,8 @@ def main():
         p.error('neither a prepared arena nor the only commit: ' + ' '.join(refs))
     if o.table:
         after, before = pairs(lines(), engine(refs[0])[1], engine(o.before)[1] if o.before else None)
+        where = {conditions(a)['seed']: a for a in arenas}      # with arenas, older lines get their estimate too
+        after, before = ([with_strict(where[l['seed']], l) if l['seed'] in where else l for l in ls] if ls else ls for ls in (after, before))
         raise SystemExit('nothing stored for that' if not after else print(table(after, before)))
     if not arenas:
         p.error('no prepared arena')
