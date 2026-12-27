@@ -1179,11 +1179,13 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     let spare = std.sync.Mutex.new<Vec<u8>>(password.clone())
     let given = password.len() > 0
     let folders = sg.own_folders()
+    let from = a.prof.clock()
     let d = sg.Doc.open_with(file, a.prof.on, move password)
     a.locked = d.st.crypt.locked
     // nothing of a locked document can be drawn
     a.count = if a.locked { 0 } else { d.page_count() }
     if file.len() > 0 && a.count == 0 { a.note = if !a.locked { "This is not a PDF, or it is too broken to show" } else if given { "That is not the password" } else { "This document needs a password" } }
+    if a.prof.on { a.prof.note("the file is ready ${sg.ms(std.perf.now_ns() - from)} after it was read") }
     let asks = std.sync.Channel.unbounded<Ask>()
     let done = std.sync.Channel.unbounded<Got>()
     let timed = a.prof.on

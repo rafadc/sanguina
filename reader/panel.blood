@@ -5,7 +5,7 @@ namespace sanguina.reader
 /// in sight would allow more.
 const MAX_ROWS: u64 = 1000
 /// Pages whose names are looked at to find one.
-const MAX_NAMED: u64 = 200000
+const MAX_NAMED: u64 = 50000
 
 struct Plan {
     chapters: Vec<sg.Chapter> = []
