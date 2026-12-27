@@ -27,6 +27,11 @@ pub struct Doc {
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
+    /// When the page has to be given up, or 0, and samples of functions kept for it.
+    until: u64 = 0
+    samples: u64 = 0
+    /// Something of the page could not be had as the document says.
+    short: bool = false
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
@@ -47,6 +52,9 @@ const MAX_OBJECTS: u64 = 12000000
 const MAX_STREAM: u64 = 1073741824
 const MAX_INFLATED: u64 = 6442450944
 const MAX_LOADS: u32 = 64
+
+/// Whether the page still has time.
+fn Doc.spare_time(d: Doc) -> bool { d.until == 0 || (std.perf.now_ns() <= d.until && !std.tasks.scope_cancelled()) }
 
 pub fn Doc.at(mut d: Doc, a: Obj, i: u64) -> Obj {
     if a.k != ARR || i >= a.a.to_u64() { return Obj {} }
