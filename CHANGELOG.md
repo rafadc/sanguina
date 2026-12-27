@@ -75,8 +75,10 @@ arena's files in another way. The README says what these numbers do not prove.
 - Pages and fonts that a file writes as streams are read.
 
 What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
-at 1000 pixels wide, 31 → 37 ms). A page that comes after one with several pictures may take about 10% longer. The page of
-marcas_abiertas goes from 0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
+at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several pictures takes up to
+1.5 times longer, 1 ms more in the pages looked at: with many cores at work the processor lowers its speed, and takes a
+moment to raise it again. With a pause between both pages it takes the same as before. The page of marcas_abiertas goes from
+0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
 
 ## 0.1.6 (2026-12-27)
 
