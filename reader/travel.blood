@@ -14,7 +14,7 @@ fn App.jump(mut a: App, n: u64, y: f64) {
 }
 
 /// The page at the top and how far down it is, in points, or where it is about to go.
-fn App.here(a: App) -> (u64, f64) { a.place ?? (a.page, a.off / (a.zoom * a.scale)) }
+fn App.here(a: App) -> (u64, f64) { a.place ?? (a.page, a.off / a.unit()) }
 
 /// Goes back, or forward again.
 fn App.travel(mut a: App, back: bool) {
@@ -45,6 +45,21 @@ fn App.follow(mut a: App, to: sg.Goal) {
     }
 }
 
+/// Letters shown of who an address leads to, and of the whole of it.
+const MAX_HOST: u64 = 60
+const MAX_ADDRESS: u64 = 100
+
+/// A text without what does not fit, and saying so. Of a host the end is what counts.
+fn clipped(s: str, most: u64, end: bool) -> str {
+    let all: Vec<u32> = [c.to_u64().to_u32() for c in s.chars()]
+    if all.len() <= most { return s.clone() }
+    let out: Vec<u8> = []
+    if end { out.push_bytes("(${all.len() - most} more characters)...") }
+    for i in 0..most { sg.push_char(mut out, all[if end { all.len() - most + i } else { i }]) }
+    if !end { out.push_bytes("... (${all.len() - most} more characters)") }
+    std.text.from_utf8(out) ?? ""
+}
+
 /// Gives an address to the browser of the system.
 fn browse(to: str) -> bool needs { std.sys.Process } {
     // it comes from the file: looked at again just before leaving the program
@@ -63,7 +78,7 @@ test "reader: links go to their place and back, and one to the web only asks" {
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", [], false, "") }
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             calm(mut a, mut d, asks, done)
             // a page of 200 pixels in a window of 120: 40 are out on the left
             assert a.link_at(0.0, 30.0) is .Some(g) && g is .Place { n, y, .. } && n == 2 && y == 50.0
@@ -84,12 +99,28 @@ test "reader: links go to their place and back, and one to the web only asks" {
             a.follow(.Web { to: "http://a.b" })
             assert a.web == "http://a.b" && a.place is .None
             assert !browse("file:///etc/passwd")
+            // where the pages are as big as they can be, the place is still the same
+            a.zoom = 40.0
+            a.travel(true)
+            a.follow(.Place { n: 1, x: 0.0, y: 150.0 })
+            calm(mut a, mut d, asks, done)
+            assert a.page == 1 && a.off == 4500.0 && a.here().1 == 150.0
+            a.zoom_to(40.0)
+            assert a.zoom == 30.0 && a.off == 4500.0
             asks.close()
             let _ = std.tasks.Task.join_ok(move task)
         }
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move done)
     }
+}
+
+test "reader: an address that does not fit says so, and of a host the end is seen" {
+    let long = ""
+    for _i in 0..30 { long.push("abc.") }
+    assert clipped("a.b", 3, true) == "a.b"
+    assert clipped("${long}evil.example", 12, true) == "(120 more characters)...evil.example"
+    assert clipped("http://$long", 11, false) == "http://abc.... (116 more characters)"
 }
 
 /// Waits until the other thread has nothing to do.

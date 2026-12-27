@@ -55,6 +55,9 @@ pub struct Doc {
     pub turn: u32 = 0
     /// Where links go: see `links`.
     nav: Nav = Nav {}
+    watch: Watch = Watch {}
+    /// A page is being read, not drawn.
+    reads: bool = false
     /// Tables of character codes of the Asian collections, unpacked when they are needed.
     tables: Vec<Vec<u8>> = []
     end_from: u64 = 0
@@ -80,7 +83,10 @@ pub fn Doc.at(mut d: Doc, a: Obj, i: u64) -> Obj {
     d.resolve(d.st.items[a.b + i])
 }
 
-pub fn Doc.get(mut d: Doc, o: Obj, key: str) -> Obj { d.resolve(d.st.raw(o, key)) }
+pub fn Doc.get(mut d: Doc, o: Obj, key: str) -> Obj {
+    if d.watch.on && o.k == DICT && !d.spend(o.a.to_u64() / 8) { return Obj {} }
+    d.resolve(d.st.raw(o, key))
+}
 
 pub fn Doc.trail(mut d: Doc, key: str) -> Obj {
     let t = d.trailer
@@ -102,6 +108,7 @@ pub fn Doc.has(mut d: Doc, o: Obj, key: str, word: str) -> bool {
 }
 
 pub fn Doc.resolve(mut d: Doc, o: Obj) -> Obj {
+    if d.watch.on && !d.spend(1) { return Obj {} }
     let r = o
     let hops: u32 = 0
     while r.k == REF {
@@ -127,11 +134,12 @@ fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
 
 pub fn Doc.open(file: [u8]) -> Doc { Doc.open_timed(file, false) }
 
-pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc { Doc.open_with(file, timed, b"") }
+pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc { Doc.open_with(file, timed, []) }
 
 /// `password` is the text as it was typed, in UTF-8; empty is none. If the document needs one and this is not it, `st.crypt.locked` says so.
-pub fn Doc.open_with(file: [u8], timed: bool, password: [u8]) -> Doc {
-    let d = Doc { file, installed: file[0..0], password: password.to_vec() }
+/// It is overwritten as soon as it is used.
+pub fn Doc.open_with(file: [u8], timed: bool, move password: Vec<u8>) -> Doc {
+    let d = Doc { file, installed: file[0..0], password }
     if timed { d.prof = Prof.start() }
     d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
@@ -140,6 +148,9 @@ pub fn Doc.open_with(file: [u8], timed: bool, password: [u8]) -> Doc {
         let root = d.trail("Root")
         if d.get(root, "Pages").k != DICT { d.repair() }
     }
+    // it is not needed any more, even if there was nothing to open with it
+    d.password.zeroize()
+    d.password = []
     d.prof.leave()
     d
 }
@@ -329,7 +340,12 @@ pub fn Doc.load(mut d: Doc, num: u32) -> Obj {
     if d.depth > MAX_LOADS { return Obj {} }
     d.depth += 1
     d.prof.enter(P_OBJECT)
+    // what is kept has to be whole, even if whoever asks for it is in a hurry
+    let hurry = d.watch.on
+    d.watch.on = false
     let o = d.load_new(num)
+    d.watch.on = hurry
+    let _ = d.spend(64)
     d.prof.leave()
     d.depth -= 1
     o
@@ -936,6 +952,9 @@ struct Rung { node: Obj, page: Page }
 
 fn Doc.walk_pages(mut d: Doc) {
     d.prof.enter(P_TREE)
+    let hurry = d.watch.on
+    d.watch.on = false
+    defer d.watch.on = hurry
     d.pages.walked = true
     d.pages.list.clear()
     let root = d.trail("Root")
@@ -980,6 +999,10 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
     if n >= total { return .None }
     if d.pages.walked { return .Some(d.pages.list[n]) }
     if d.pages.last is .Some((k, p)) { if k == n { return .Some(p) } }
+    // the page is kept, so it has to be the one, even if whoever asks for it is in a hurry
+    let hurry = d.watch.on
+    d.watch.on = false
+    defer d.watch.on = hurry
     let root = d.trail("Root")
     let node = d.get(root, "Pages")
     let q = d.inherit(Page {}, node)

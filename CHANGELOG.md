@@ -19,14 +19,16 @@ The reader is becoming one for every day.
 - Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a
   click make the selection longer, and Ctrl+A takes the page. Out of the text, the mouse still moves the pages.
 - The reader follows the links of a document, and Alt+Left and Alt+Right (Cmd+[ and Cmd+]) go back and forward. A link to the
-  web shows its address and only opens it, in the browser, if you say so; only `http`, `https` and `mailto`. Links to programs,
-  scripts and other files do nothing.
+  web shows where it goes, the host first and by itself, and only opens it, in the browser, if you say so; only `http`,
+  `https` and `mailto`. Links to programs, scripts and other files do nothing.
 - The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
   calls them (iv, A-3), and the page box takes those names too.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
-  from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them.
+  from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them: the password is
+  overwritten as soon as it is used, and its field has only dots, also to copy from.
 - The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
   whole screen (Ctrl+Shift+F). F1 has the list of keys.
+- A file that another program cuts short or writes again while it is open no longer ends the reader, up to 256 MB.
 - The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
   Blood's window library has one to talk to: macOS, not Linux.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with

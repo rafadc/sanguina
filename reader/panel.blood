@@ -103,6 +103,6 @@ test "reader: the outline opens and closes, and knows where the reader is" {
 test "reader: pages are found by the names that the document gives them" {
     let file = std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/PageLabels<</Nums[0<</S/r>>2<</S/D>>]>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\ntrailer<</Root 1 0 R>>\n")
     let d = sg.Doc.open(file)
-    let p = Plan { labels: d.labels() }
+    let p = Plan { labels: d.labels(std.perf.now_ns() + LINKS_NS) }
     assert (p.page("ii", 9) ?? 99u64) == 1 && (p.page("1", 9) ?? 99u64) == 2 && (p.page("9", 9) ?? 99u64) == 8
 }

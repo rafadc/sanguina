@@ -25,6 +25,8 @@ struct CMap {
     sorted: bool = false
     /// The codes that stand for several characters, or for one beyond 16 bits.
     long: Map<u64, Vec<u32>> = Map.new()
+    /// How many more of them may be kept: none unless the page is read.
+    room: u64 = 0
 }
 
 pub struct Font {
@@ -79,6 +81,10 @@ pub struct Fonts {
     ids: Map<u64, u32> = Map.new()
     /// Where each one of the list came from.
     asked: Vec<Obj> = []
+    /// What the ToUnicode streams say, each one once, however many fonts share it, and how much all of them take.
+    maps: Vec<CMap> = [CMap {}]
+    map_ids: Map<u64, u64> = Map.new()
+    codes: u64 = 0
     /// Glyph name to Unicode.
     agl: Map<u64, u32> = Map.new()
     /// The usual name for each character, by Unicode.
@@ -671,7 +677,7 @@ fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
 }
 
 fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
-    let c = CMap {}
+    let c = CMap { room: if d.reads { MAX_LONG_CODES } else { 0 } }
     if o.k == NAME {
         d.named_cmap(mut c, d.st.bytes(o).to_vec())
         return c
@@ -685,6 +691,8 @@ fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
     let wm = d.get(o, "WMode")
     if wm.is_num() { c.vertical = wm.int() == 1 }
     let data = d.decode(o).data
+    // whoever only reads the page cannot wait for more than any true one has
+    if d.reads { data.truncate(std.num.min<u64>(data.len(), MAX_MAP)) }
     c.read(data)
     c
 }
@@ -1251,6 +1259,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             if lying { place = Mat { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.12, f: 0.88 }.then(place) }
         }
         let vertical = q.cmap.vertical
+        // as wide as the font says, before one that stands in is squeezed
+        if g.reads { g.letter(mut d, mut q, id, s[i - n..i], cid, gid, place, w * 0.001) }
         if other != 0 {
             // that font takes the place of this one for a letter, and nobody else can use it meanwhile
             std.mem.swap(mut q, mut mine)
@@ -1262,7 +1272,6 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             // but one of almost nothing is no width: the letter would not be seen
             if real > w + 1.0 && real < w * 10.0 { place = Mat { a: w / real }.then(place) }
         }
-        if g.reads { g.letter(mut d, mut q, id, s[i - n..i], cid, gid, place, w * 0.001) }
         if tiny {
             let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())
