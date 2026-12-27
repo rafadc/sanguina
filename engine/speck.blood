@@ -138,12 +138,13 @@ fn Band.speck(mut b: Band, s: Scene, id: u32, o: Op, r: Rect) -> bool {
     lain && b.specks.over > 64 && b.specks.over * 16 > b.specks.n
 }
 
-/// The eighths of pixel `x` between two places, as eight bits.
+/// The eighths of pixel `x` between two places, as eight bits. At least one, if something of it is between them.
 @inline
 priv fn eighths(a: f32, b: f32, x: i32) -> u64 {
     let from = std.f32.clamp((a - x.to_f32()) * 8.0 + 0.5, 0.0, 8.0).to_u64()
     let to = std.f32.clamp((b - x.to_f32()) * 8.0 + 0.5, 0.0, 8.0).to_u64()
-    (255u64 >> (8 - to)) & (255u64 << from)
+    let m = (255u64 >> (8 - to)) & (255u64 << from)
+    if m == 0 && b > x.to_f32() && a < x.to_f32() + 1.0 { 1u64 << std.f32.clamp((a - x.to_f32()) * 8.0, 0.0, 7.0).to_u64() } else { m }
 }
 
 /// Eight rows of eight bits: `cols` in those of `rows`.
@@ -190,5 +191,7 @@ test "specks side by side share out the pixel, and one on another hides it" {
 
 test "eighths of a pixel" {
     assert eighths(2.0, 3.0, 2) == 255 && eighths(1.0, 2.0, 2) == 0 && eighths(2.25, 2.5, 2) == 12 && eighths(2.9, 9.0, 2) == 128
+    // too thin to reach the middle of one
+    assert eighths(2.27, 2.31, 2) == 4 && eighths(2.98, 3.0, 2) == 128 && eighths(1.5, 2.02, 2) == 1 && eighths(3.0, 3.1, 2) == 0
     assert square(255, 255) == std.u64.MAX && square(3, 5) == 0x030003
 }
