@@ -77,6 +77,8 @@ pub struct Scene {
     whole: Map<u64, Whole> = Map.new()
     /// What `MAX_HELD` limits.
     held: u64 = 0
+    /// Pixels of `images`, in words. `MAX_STORED` limits them.
+    stored: u64 = 0
     pub spaces: Vec<Space> = []
     /// Where the ones made from an array are, by its place and that of the spaces it was read with: see `Doc.space_in`.
     space_ids: Map<(u64, u64), u32> = Map.new()
@@ -500,8 +502,15 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
         i += 1
         let o = s.ops[id.to_u64()]
         let r = o.r.times(b.k).meet(band)
+        // the end of a group is as much work as a picture of its size
+        let area = if o.kind == O_END { b.layers[b.layers.len() - 1].r } else { r }
+        b.work += 64 + (if o.kind == O_FILL { (o.b - o.a).to_u64() } else { 0 }) + (if area.empty() { 0 } else { (area.x1 - area.x0).to_u64() * (area.y1 - area.y0).to_u64() })
+        if b.work > LOOK && s.until != 0 {
+            b.work = 0
+            b.over = std.perf.now_ns() > s.until || std.tasks.scope_cancelled()
+        }
         if o.kind == O_BEGIN {
-            if r.empty() || (o.alpha <= 0.0 && o.blend == 0) {
+            if r.empty() || b.over || (o.alpha <= 0.0 && o.blend == 0) {
                 // nothing of the group shows here
                 while i < list.len() && list[i] <= o.b { i += 1 }
                 continue
@@ -513,11 +522,6 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
         if o.kind == O_END {
             b.close(s, id)
             continue
-        }
-        b.work += 64 + (if o.kind == O_FILL { (o.b - o.a).to_u64() } else { 0 })
-        if b.work > LOOK && s.until != 0 {
-            b.work = 0
-            b.over = std.perf.now_ns() > s.until || std.tasks.scope_cancelled()
         }
         if r.empty() || b.over { continue }
         if b.specks.on {
@@ -1036,4 +1040,21 @@ pub fn serial(mut s: Scene, mut prof: Prof) -> Vec<u32> {
     let out: Vec<u32> = []
     provide { std.tasks.Tasks.Deterministic } { for p in s.paint(false, mut prof) { out.append_copy(p) } }
     out
+}
+
+test "groups as large as the page do not go on after the time is over" {
+    provide { std.tasks.PoolTasks } {
+        let s = Scene.new(1500, 1500)
+        let r = Rect { x0: 0, y0: 0, x1: 1500, y1: 1500 }
+        for i in 0u32..20000 {
+            s.ops.push(Op { kind: O_BEGIN, r, blend: 15, b: i * 3 + 2 })
+            s.ops.push(Op { kind: O_ALL, r, color: 0xff00ff00 + i, blend: 15 })
+            s.ops.push(Op { kind: O_END, r, a: i * 3 })
+        }
+        let from = std.perf.now_ns()
+        s.deadline = from
+        let prof = Prof {}
+        let _px = s.paint(true, mut prof)
+        assert s.late && std.perf.now_ns() - from < 3 * GRACE_NS
+    }
 }

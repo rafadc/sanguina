@@ -76,6 +76,9 @@ pub struct Gen {
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
     page_res: Obj = Obj {}
+    /// The resources of what is being run, and those of the page if they are to be tried after them: see `Gen.named`.
+    near: Obj = Obj {}
+    spare: Obj = Obj {}
     /// The spaces that stand for the three device ones, and one more than the resources that say so.
     device_ids: [u32; 3] = [0, 1, 2]
     device_res: u64 = 0
@@ -108,6 +111,9 @@ fn Gen.give_up(mut g: Gen) {
     g.partial = true
     g.stop = true
 }
+
+/// Something that the page asks for is not in the file, or makes no sense: it is not drawn, and the page says so.
+fn Gen.lost(mut g: Gen) { if g.hide == 0 { g.partial = true } }
 
 /// Counts work and looks at the clock now and then.
 @inline(always)
@@ -224,6 +230,14 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     }
 }
 
+/// Whether a shading is of those that are kept as a picture, and no more of them fit.
+fn Gen.too_much(mut g: Gen, mut d: Doc, sh: Obj) -> bool {
+    let kind = d.get(sh, "ShadingType").int()
+    if !g.s.crowded() || kind == 2 || kind == 3 { return false }
+    g.give_up()
+    true
+}
+
 fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.tasks.Tasks } {
     let key = g.base.key(pat.b)
     if g.paint_ids.get_cloned(key) is .Some(v) { return if v == 0 { .None } else { .Some(v) } }
@@ -231,8 +245,9 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
     let sh = d.get(pat, "Shading")
     let v: u32 = 0
+    if !g.tick(2048) || g.too_much(mut d, sh) { return .None }
     d.prof.enter(P_SHADING)
-    if d.shading(mut g.s, sh, Obj {}, m, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }, true) is .Some(k) { v = k + 1 }
+    if d.shading(mut g.s, sh, Obj {}, m, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }, true) is .Some(k) { v = k + 1 } else if m.inverse() is .Some(_i) { g.lost() }
     d.prof.leave()
     g.paint_ids.insert(key, v)
     if v == 0 { .None } else { .Some(v) }
@@ -413,8 +428,7 @@ fn Gen.clip_box_of(mut g: Gen, b: Box4) {
 fn Gen.pic(mut g: Gen, id: u32) -> u32 {
     if g.used_pics.get_cloned(id.to_u64()) is .Some(k) { return k }
     let p = g.pics[id.to_u64()]
-    g.s.images.push(Image { w: p.w, h: p.h, px: p.px.clone() })
-    let k = (g.s.images.len() - 1).to_u32()
+    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone() })
     g.used_pics.insert(id.to_u64(), k)
     k
 }
@@ -434,6 +448,9 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.busy = g.busy.clone()
     c.depth = g.depth + 1
     c.hide = 0
+    c.page_res = g.page_res
+    c.near = g.near
+    c.spare = g.spare
     c
 }
 /// After painting the list: what it needs goes away.
@@ -511,7 +528,17 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
         g.streams.insert(s.b, at)
     }
     let data = std.mem.take(mut g.decoded[at])
+    // the text that was being written goes on where it was
+    let tm = g.tm
+    let tlm = g.tlm
+    let tclip = std.mem.take(mut g.tclip)
+    let tbox = g.tbox
+    g.tbox = Bounds {}
     g.run(mut d, data, res)
+    g.tm = tm
+    g.tlm = tlm
+    g.tclip = tclip
+    g.tbox = tbox
     g.decoded[at] = data
 }
 
@@ -524,7 +551,10 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     let floor = g.stack.len()
     let marks = g.marks.len()
     let hide = g.hide
+    let near = g.near
+    g.near = res
     g.steps(mut d, data, res, floor)
+    g.near = near
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
     if g.actual.on && g.actual.marks >= marks { g.actual_to() }
@@ -653,8 +683,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 }
                 'f' => {
                     if n >= 2 {
-                        let list = d.get(res, "Font")
-                        let f = d.find(list, t.bytes(a[n - 2]))
+                        let f = g.named(mut d, res, "Font", t.bytes(a[n - 2]))
                         let had = g.fonts.list.len()
                         g.g.font = d.font(f, mut g.fonts) + 1
                         // reading one can take long: then the clock is looked at
@@ -680,20 +709,17 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             if n >= 1 { g.set_space(mut d, t, a[n - 1], res, c0 == 'C') }
         } else if c0 == 's' && c1 == 'c' { g.set_color(mut d, a, t, res, false) } else if c0 == 'S' && c1 == 'C' { g.set_color(mut d, a, t, res, true) } else if c0 == 's' && c1 == 'h' {
             if n >= 1 {
-                let list = d.get(res, "Shading")
-                let sh = d.find(list, t.bytes(a[n - 1]))
+                let sh = g.named(mut d, res, "Shading", t.bytes(a[n - 1]))
                 g.shade(mut d, sh, res)
             }
         } else if c0 == 'D' && c1 == 'o' {
             if n >= 1 {
-                let list = d.get(res, "XObject")
-                let x = d.find(list, t.bytes(a[n - 1]))
+                let x = g.named(mut d, res, "XObject", t.bytes(a[n - 1]))
                 g.xobject(mut d, x, res)
             }
         } else if c0 == 'g' && c1 == 's' {
             if n >= 1 {
-                let list = d.get(res, "ExtGState")
-                let e = d.find(list, t.bytes(a[n - 1]))
+                let e = g.named(mut d, res, "ExtGState", t.bytes(a[n - 1]))
                 g.state(mut d, e, res)
             }
         } else if c0 == 'B' && c1 == 'T' {
@@ -707,8 +733,8 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
         if n >= 2 && t.is(a[n - 2], "OC") {
             let o = a[n - 1]
             if o.k == NAME {
-                let list = d.get(res, "Properties")
-                hid = d.hidden(d.find(list, t.bytes(o)))
+                let layer = g.named(mut d, res, "Properties", t.bytes(o))
+                hid = d.hidden(layer)
             }
         }
         if g.reads && n >= 2 { g.actual_from(mut d, a[n - 1], t, res) }
@@ -861,8 +887,7 @@ pub fn base_spaces(mut all: Vec<Space>) {
 fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: bool) {
     if g.fixed { return }
     let name = d.st.put(NAME, t.bytes(o))
-    let list = d.get(res, "ColorSpace")
-    let v = d.resolve(d.st.raw_name(list, name))
+    let v = g.named(mut d, res, "ColorSpace", t.bytes(o))
     let id = d.space_in(if v.k == ARR { v } else { name }, res, mut g.s)
     if id == NONE { return }
     if stroke { g.g.scs = id } else { g.g.fcs = id }
@@ -880,9 +905,11 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
     let last = a[a.len() - 1]
     let c: [f64; 32] = [0.0; 32]
     if last.k == NAME {
-        let list = d.get(res, "Pattern")
-        let p = d.find(list, t.bytes(last))
-        if p.k != DICT && p.k != STREAM { return }
+        let p = g.named(mut d, res, "Pattern", t.bytes(last))
+        if p.k != DICT && p.k != STREAM {
+            g.lost()
+            return
+        }
         let base = g.s.spaces[id.to_u64()].base
         if g.s.spaces[id.to_u64()].kind == CS_PATTERN && base != NONE && a.len() > 1 {
             for i in 0..std.num.min<u64>(32, a.len() - 1) { c[i] = a[i].num() }
@@ -912,11 +939,11 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks 
     if b.len() >= 4 { g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }) }
     let clip = g.clip_now()
     let r = g.s.clips[clip.to_u64()].r
-    if !r.empty() {
+    if !r.empty() && g.tick(2048) && !g.too_much(mut d, sh) {
         d.prof.enter(P_SHADING)
         let made = d.shading(mut g.s, sh, res, g.g.m, r, false)
         d.prof.leave()
-        if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) }
+        if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) } else if g.g.m.inverse() is .Some(_i) { g.lost() }
     }
     g.g.clip = save
 }
@@ -1020,8 +1047,6 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     let fixed = g.fixed
     let hide = g.hide
     let path = std.mem.take(mut g.path)
-    let tm = g.tm
-    let tlm = g.tlm
     g.level += 1
     g.knock = false
     g.fixed = false
@@ -1034,8 +1059,6 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.fixed = fixed
     g.hide = hide
     g.path = path
-    g.tm = tm
-    g.tlm = tlm
     q.b = g.s.ops.len().to_u32()
     // a mask that paints nothing at all is taken as no mask, as other readers do
     let id: u32 = 0
@@ -1050,7 +1073,10 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
 // ---------------------------------------------------------------- forms and pictures
 
 fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks } {
-    if x.k != STREAM { return }
+    if x.k != STREAM {
+        g.lost()
+        return
+    }
     let oc = d.get(x, "OC")
     if oc.k == DICT && d.hidden(oc) { return }
     if d.has(x, "Subtype", "Image") { g.image(mut d, x, res, .None) } else if d.has(x, "Subtype", "Form") || d.get(x, "BBox").k == ARR { g.form(mut d, x, res, false) }
@@ -1071,8 +1097,6 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let own = d.get(x, "Resources")
         let grp = d.get(x, "Group")
         let knock = g.knock
-        let tm = g.tm
-        let tlm = g.tlm
         let group = !bare && !g.reads && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
         let key: u64 = 0
@@ -1112,8 +1136,6 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
             let now = g.s.edges.len() + g.s.ops.len()
             g.spent.insert(key, (g.spent.get_cloned(key) ?? 0) + (if now > before { now - before } else { 0 }) + 1)
         }
-        g.tm = tm
-        g.tlm = tlm
     }
     g.path = path
     g.pend = 0
@@ -1223,12 +1245,15 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         }
     }
     if stencil && g.g.fz { return }
+    if g.s.crowded() {
+        g.give_up()
+        return
+    }
     d.prof.enter(P_PICTURE)
     let made: Option<u32> = if g.waits && own is .None && under == 0 { g.put_off(mut d, x, res, m, r, g.g.fc) } else { .None }
     // reading one takes long: the clock is looked at each time
     if made is .None && g.tick(2048) { made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) }
     d.prof.leave()
-    if g.s.crowded() { g.give_up() }
     let .Some(p) = made else {
         // a picture that cannot be read
         g.partial = true
@@ -1301,6 +1326,16 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
 }
 
 /// The value under a name that comes from a content stream.
+/// What a name stands for. The letters of a Type 3 font without resources take those of the form where they are written,
+/// and then those of the page.
+fn Gen.named(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
+    let list = d.get(res, kind)
+    let v = d.find(list, name)
+    if v.k != NULL || g.spare.k != DICT { return v }
+    let more = d.get(g.spare, kind)
+    d.find(more, name)
+}
+
 pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj {
     if dict.k != DICT { return Obj {} }
     let i = dict.b

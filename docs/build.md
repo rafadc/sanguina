@@ -23,6 +23,11 @@ the arguments of a program while it runs.
 `--profile FILE` writes where the time goes: see [measuring.md](measuring.md#where-the-time-goes).
 What happens with fonts that a file does not carry is in [reader.md](reader.md#fonts).
 
+[COVERAGE.md](../COVERAGE.md) says what the engine does of the PDF 2.0 standard, and what not.
+
+`python3 test/extremes.py` puts hostile numbers in real PDFs, and `python3 test/mix.py ./sanguina 1000 1 FOLDER...` mixes the
+objects of several, and both look for crashes, hangs and too much memory. They need a folder of PDFs.
+
 ## The reader
 
 A small window over the engine, made with Blood's own `ui` library:

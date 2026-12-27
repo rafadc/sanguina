@@ -531,6 +531,8 @@ priv fn Jpx.open(mut j: Jpx, s: [u8]) -> bool {
         let from = p + 4
         let end = std.num.min<u64>(p + 2 + len, s.len())
         if len < 2 || from > end { return j.tiles.len() > 0 }
+        // the blocks of part 15 of the standard (high throughput) are coded in another way, which is not read
+        if code == 0x50 { return false }
         if code == 0x51 {
             j.x1 = be(s, from + 2, 4)
             j.y1 = be(s, from + 6, 4)
@@ -1100,4 +1102,19 @@ test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
     let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1,
         0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
     provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false).data { assert v == 128 } }
+}
+
+test "a JPEG 2000 picture of high throughput is not taken for a common one" {
+    // like the one above, with the marker CAP
+    let siz: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1]
+    let end: Vec<u8> = [0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
+    let cap: Vec<u8> = [0xff, 0x50, 0, 8, 0, 2, 0, 0, 0, 0]
+    provide { std.tasks.PoolTasks } {
+        for high in [false, true] {
+            let b = siz.clone()
+            if high { b.append_copy(cap) }
+            b.append_copy(end)
+            assert (jpx(b, JP_MAX, 0, false).n == 0) == high
+        }
+    }
 }

@@ -919,7 +919,17 @@ priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
 /// almost nothing to draw again, and each time leaves another paint.
 const MAX_HELD: u64 = 64000000
 const PAINT: u64 = 100
-fn Scene.crowded(s: Scene) -> bool { s.held > MAX_HELD }
+/// Pixels of all the pictures of a list, in words, as they are there until it is painted: this many, or four times the page.
+const MAX_STORED: u64 = 180000000
+fn Scene.crowded(s: Scene) -> bool { s.held > MAX_HELD || s.stored > s.most_stored() }
+fn Scene.most_stored(s: Scene) -> u64 { std.num.max<u64>(MAX_STORED, s.w.to_u64() * s.h.to_u64() * 4) }
+
+/// Adds a picture, and tells its place.
+fn Scene.store(mut s: Scene, move im: Image) -> u32 {
+    s.stored += im.px.len() + im.grey.len() / 4
+    s.images.push(im)
+    (s.images.len() - 1).to_u32()
+}
 
 /// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
 priv fn Scene.again(mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
@@ -1018,8 +1028,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
         paint.inv = (m.inverse() ?? return .None).then(cells)
     }
-    s.images.push(im)
-    paint.image = (s.images.len() - 1).to_u32()
+    paint.image = s.store(im)
     s.paints.push(paint)
     .Some((s.paints.len() - 1).to_u32())
 }

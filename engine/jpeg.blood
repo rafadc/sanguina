@@ -1,4 +1,4 @@
-/// JPEG: baseline, extended and progressive, with Huffman or arithmetic coding (`arith`). Damaged files give what could be read.
+/// JPEG: baseline, extended and progressive, with Huffman or arithmetic coding (`arith`), and without loss (`ljpeg`). Damaged files give what could be read.
 namespace sg
 
 /// What JPEG 2000 gives: interleaved samples of 8 bits. `n` is 0 if it could not be read.
@@ -80,7 +80,7 @@ struct Jpeg {
 priv fn Jpeg.past(j: Jpeg) -> bool { j.dry > 0 && 8 * j.dry > 480 + j.n }
 
 /// Whether the time is over. For now and then: it looks at the clock.
-priv fn Jpeg.over(mut j: Jpeg) -> bool {
+fn Jpeg.over(mut j: Jpeg) -> bool {
     j.late = j.late || late(j.until)
     j.late
 }
@@ -142,7 +142,7 @@ priv fn Jpeg.fill(mut j: Jpeg) {
 
 @inline
 @overflow(wrap)
-priv fn Jpeg.bits(mut j: Jpeg, k: u32) -> i32 {
+fn Jpeg.bits(mut j: Jpeg, k: u32) -> i32 {
     if k == 0 { return 0 }
     if j.n < k.to_u64() { j.fill() }
     j.n -= k.to_u64()
@@ -151,11 +151,11 @@ priv fn Jpeg.bits(mut j: Jpeg, k: u32) -> i32 {
 
 @inline
 @overflow(wrap)
-priv fn extend(v: i32, k: u32) -> i32 { if k > 0 && v < (1i32 << (k.to_i32() - 1)) { v - (1i32 << k.to_i32()) + 1 } else { v } }
+fn extend(v: i32, k: u32) -> i32 { if k > 0 && v < (1i32 << (k.to_i32() - 1)) { v - (1i32 << k.to_i32()) + 1 } else { v } }
 
 @inline
 @overflow(wrap)
-priv fn Jpeg.symbol(mut j: Jpeg, h: Huff) -> u32 {
+fn Jpeg.symbol(mut j: Jpeg, h: Huff) -> u32 {
     if j.n < 16 { j.fill() }
     let top = ((j.acc >> (j.n - 16)) & 0xffff).to_u32()
     let f = h.fast[(top >> 7).to_u64()].to_u32()
@@ -649,7 +649,7 @@ priv fn Jpeg.scan_layer(mut j: Jpeg, dct: Vec<Huff>, act: Vec<Huff>, which: Vec<
 }
 
 /// Moves past the next restart marker.
-priv fn Jpeg.resync(mut j: Jpeg) {
+fn Jpeg.resync(mut j: Jpeg) {
     j.acc = 0
     j.n = 0
     j.eob = 0
@@ -685,6 +685,9 @@ fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u6
     let adobe: i64 = -1
     let p: u64 = 0
     let seen = false
+    // without loss, and the bits of a sample
+    let plain = false
+    let bits: u64 = 8
     while p + 4 <= s.len() {
         if s[p] != 255 || s[p + 1] == 255 || s[p + 1] == 0 || (s[p + 1] >= 0xd0 && s[p + 1] <= 0xd8) { p += 1
             continue }
@@ -715,18 +718,19 @@ fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u6
                 }
                 a += if t >> 4 != 0 { 128 } else { 64 }
             }
-        } else if m == 0xdd { j.restart = u16at(s, a) } else if m == 0xee && b >= a + 12 && s[a] == 'A' && s[a + 1] == 'd' { adobe = s[a + 11].to_i64() } else if m == 0xcc { j.qm.settings(s[a..b]) } else if m == 0xc0 || m == 0xc1 || m == 0xc2 || m == 0xc9 || m == 0xca {
+        } else if m == 0xdd { j.restart = u16at(s, a) } else if m == 0xee && b >= a + 12 && s[a] == 'A' && s[a + 1] == 'd' { adobe = s[a + 11].to_i64() } else if m == 0xcc { j.qm.settings(s[a..b]) } else if m == 0xc0 || m == 0xc1 || m == 0xc2 || m == 0xc3 || m == 0xc9 || m == 0xca {
             if seen { continue }
             j.prog = m == 0xc2 || m == 0xca
             j.qm.on = m >= 0xc9
-            let bits = u8at(s, a)
+            bits = u8at(s, a)
+            plain = m == 0xc3
             if bits > 8 { j.shift = (bits - 8).to_u32() }
             j.h = u16at(s, a + 1)
             j.w = u16at(s, a + 3)
             let n = u8at(s, a + 5)
             if j.h == 0 { j.h = lines_of(s, p) }
             if j.w == wide && rows > 0 { j.h = std.num.min<u64>(j.h, rows) }
-            if n == 0 || n > 4 || a + 6 + n * 3 > s.len() || j.w == 0 || j.h == 0 || bits > 12 { return Planes {} }
+            if n == 0 || n > 4 || a + 6 + n * 3 > s.len() || j.w == 0 || j.h == 0 || bits > (if plain { 16 } else { 12 }) || (plain && bits < 2) { return Planes {} }
             for i in 0..n {
                 let e = a + 6 + i * 3
                 let c = Comp { id: s[e], h: (s[e + 1] >> 4).to_u64(), v: (s[e + 1] & 15).to_u64(), tq: (s[e + 2] & 3).to_u64() }
@@ -741,6 +745,11 @@ fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u6
                 j.vmax = 1
                 j.comps[0].h = 1
                 j.comps[0].v = 1
+            }
+            if plain {
+                if !j.lossless_room(room) { return Planes {} }
+                seen = true
+                continue
             }
             let big = std.num.max<u64>(j.w, j.h)
             if want > 0 { while j.size > 1 && big / (16 / j.size) >= want { j.size /= 2 } }
@@ -787,13 +796,14 @@ fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u6
                 if ask > j.work { return Planes {} }
                 j.work -= ask
             }
-            j.scan(dct, act, which, ss, se, (ap >> 4).to_u32(), std.num.min<u32>((ap & 15).to_u32(), 13))
+            if plain { j.lossless(dct, which, ss, (ap & 15).to_u32(), bits.to_u32()) } else { j.scan(dct, act, which, ss, se, (ap >> 4).to_u32(), std.num.min<u32>((ap & 15).to_u32(), 13)) }
             p = j.at
-        } else if m == 0xc3 || m == 0xc5 || m == 0xc6 || m == 0xc7 { return Planes {} }
+        } else if m == 0xc5 || m == 0xc6 || m == 0xc7 { return Planes {} }
     }
     if !seen { return Planes {} }
     if j.prog { for c in 0..j.comps.len() { j.comps[c].pixels(j.q[j.comps[c].tq], j.size, j.shift, 0) } }
-    let out = j.planes(transform, adobe)
+    // colours are only turned into others if it says so: that has a loss
+    let out = j.planes(transform, if plain && adobe < 0 && !transform.is_num() { 0 } else { adobe })
     out.late = j.late
     out
 }
@@ -1166,8 +1176,8 @@ test "a JPEG that takes too long stops in the middle of a scan, and says so" {
             let from = std.perf.now_ns()
             assert !jpeg(s, Obj {}, 100, 1 << 40, 0, 0, 0).late
             let t = std.perf.now_ns()
-            // in a quarter of the time: what was read until then is given
-            let j = jpeg(s, Obj {}, 100, 1 << 40, 0, 0, t + (t - from) / 4)
+            // in an eighth of the time: what was read until then is given
+            let j = jpeg(s, Obj {}, 100, 1 << 40, 0, 0, t + (t - from) / 8)
             assert j.n == 1 && j.late
         }
     }

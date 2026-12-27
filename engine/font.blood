@@ -1167,12 +1167,19 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
 }
 
 fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
-    if g.g.font == 0 { return }
+    let shown = s.len() > 0 && g.g.tr != 3
+    if g.g.font == 0 {
+        if shown { g.lost() }
+        return
+    }
     let id = (g.g.font - 1).to_u64()
     // the font of a type 3 glyph that is being drawn is away
-    if !g.fonts.has(id) { return }
+    if !g.fonts.has(id) {
+        if shown { g.lost() }
+        return
+    }
     let q = std.mem.take(mut g.fonts.list[id])
-    if q[0].composite || q[0].type3 || q[0].gid.len() >= 256 { g.text_in(mut d, mut q[0], s, mut b) }
+    if q[0].composite || q[0].type3 || q[0].gid.len() >= 256 { g.text_in(mut d, mut q[0], s, mut b) } else if shown { g.lost() }
     g.fonts.list[id] = q
 }
 
@@ -1302,7 +1309,7 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         if tiny {
             let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())
-        } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
+        } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, (id, other), gid, place, mode, clip, mut b) }
         if other != 0 {
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }
@@ -1368,7 +1375,23 @@ fn Fonts.straight(mut all: Fonts, mut q: Font, k: u64, m: Mat, flip: bool, mut o
     Bounds { x0: s.box.x0 + x, y0: s.box.y0 + y, x1: s.box.x1 + x, y1: s.box.y1 + y }
 }
 
-fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
+/// Fills or strokes a letter. The cells of a pattern may use the font that is being drawn: it goes back to its place meanwhile.
+/// `home` is its number, and one more than that of the other font that is there instead, if any.
+fn Gen.fill_letter(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), a: u64, c: Bounds, stroke: bool) needs { std.tasks.Tasks } {
+    let lend = (if stroke { g.g.sp } else { g.g.fp }).k != NULL
+    if lend {
+        if home.1 != 0 { std.mem.swap(mut q, mut g.fonts.others[home.1 - 1]) }
+        g.fonts.list[home.0] = [std.mem.take(mut q)]
+    }
+    g.fill_edges(mut d, a, c, false, stroke)
+    if lend {
+        let own = std.mem.take(mut g.fonts.list[home.0])
+        std.mem.swap(mut q, mut own[0])
+        if home.1 != 0 { std.mem.swap(mut q, mut g.fonts.others[home.1 - 1]) }
+    }
+}
+
+fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
     let k = d.outline(mut q, gid)
     if q.paths[k].verbs.len() == 0 { return }
     let m = place.then(g.g.m)
@@ -1386,7 +1409,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
     if mode & 3 == 0 || mode & 3 == 2 {
         let a = g.s.edges.len()
         let c = g.fonts.straight(mut q, k, m, flip, mut g.s.edges)
-        if mode & 3 == 2 { g.fill_edges(mut d, a, c, false, false) } else {
+        if mode & 3 == 2 { g.fill_letter(mut d, mut q, home, a, c, false) } else {
             b.add(c.x0, c.y0)
             b.add(c.x1, c.y1)
         }
@@ -1405,7 +1428,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, gid: u32, place: Mat, mode: i6
         g.blur_dashes()
         let (c, work) = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
         g.worked(work)
-        g.fill_edges(mut d, a, c, false, true)
+        g.fill_letter(mut d, mut q, home, a, c, true)
         g.g = dashed
     }
 }
@@ -1415,8 +1438,6 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     if p.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(p.b) { return }
     let save = g.g
     let fixed = g.fixed
-    let tm = g.tm
-    let tlm = g.tlm
     let path = std.mem.take(mut g.path)
     g.g.m = q.m.then(pos).then(g.g.m)
     g.g.sc = g.g.fc
@@ -1424,15 +1445,16 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.g.pen = Pen {}
     g.g.dash1 = g.g.dash0
     g.busy.push(p.b)
-    let res = if q.res.k == DICT { q.res } else { g.page_res }
+    let spare = g.spare
+    let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
+    g.spare = if q.res.k == DICT { Obj {} } else { g.page_res }
     // the current font may be used inside: put it back for a moment
     g.stream(mut d, p, res)
+    g.spare = spare
     let _p = g.busy.try_pop()
     g.path = path
     g.fixed = fixed
     g.g = save
-    g.tm = tm
-    g.tlm = tlm
 }
 
 fn Gen.end_text(mut g: Gen) {
@@ -1443,6 +1465,50 @@ fn Gen.end_text(mut g: Gen) {
     let b = g.tbox
     g.tbox = Bounds {}
     g.clip_edges(a, b, false)
+}
+
+test "letters of a Type 3 font without resources take those of the form, and then those of the page" {
+    let square = "/Subtype/Form/BBox[0 0 1 1]/Length 26>>stream\n"
+    let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Resources<</Font<</F 6 0 R>>/XObject<<HERE>>>>/Length 34>>stream\nBT /F 80 Tf 10 10 Td (a) Tj ET    \nendstream endobj\n6 0 obj<</Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 7 0 R>>>>endobj\n7 0 obj<</Length 12>>stream\n1 0 d0 /G Do\nendstream endobj\n8 0 obj<<${square}1 0 0 rg 0 0 1 1 re f     \nendstream endobj\n9 0 obj<<${square}0 0 1 rg 0 0 1 1 re f     \nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/G 8 0 R", "", 0xff0000ffu32), ("", "/G 9 0 R", 0xffff0000), ("/G 8 0 R", "/G 9 0 R", 0xff0000ff)] {
+            assert drawn("/XObject<</X 5 0 R${t.1}>>", "/X Do", more.replace("HERE", t.0))[5050] == t.2
+        }
+    }
+}
+
+test "the cells of a pattern may use the font of the letters that they fill" {
+    let cell = "BT /F 60 Tf -5 -5 Td 1 0 0 rg (MMM) Tj ET"
+    let more = "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>endobj\n6 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 20]/XStep 20/YStep 20/Resources<</Font<</F 5 0 R>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for mode in 0..3 {
+            let px = drawn("/Font<</F 5 0 R>>/Pattern<</P 6 0 R>>", "/Pattern cs /P scn /Pattern CS /P SCN 5 w BT /F 90 Tf $mode Tr 10 15 Td (M) Tj ET", more)
+            let red: u64 = 0
+            for c in px { if c == 0xff0000ff { red += 1 } }
+            assert red > 100
+        }
+    }
+}
+
+test "text in the cells of a pattern does not move the text that it fills" {
+    let font = "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for mode in 0..8 {
+            if mode == 3 { continue }
+            // letters in the cells that nobody sees, and the same ones without them
+            let page = "/Pattern cs /P scn /Pattern CS /P SCN 2 w BT /F 40 Tf $mode Tr 5 60 Td (Ma) Tj (b) Tj 0 -45 Td [(c) (dM)] TJ ET 0 1 0 rg 0 0 100 100 re f"
+            if mode < 4 { page = page.replace("0 1 0 rg 0 0 100 100 re f", "") }
+            let got: Vec<Vec<u32>> = []
+            for text in ["", "BT /F 9 Tf 1 1 Td 3 Tr (MMM) Tj 0 5 Td 7 Tr (a) Tj ET"] {
+                let cell = "q $text Q 1 0 0 rg 0 0 60 60 re f"
+                got.push(drawn("/Font<</F 5 0 R>>/Pattern<</P 6 0 R>>", page, "${font}6 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 60 60]/XStep 60/YStep 60/Resources<</Font<</F 5 0 R>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"))
+            }
+            assert got[0] == got[1]
+            let ink: u64 = 0
+            for c in got[0] { if c != 0xffffffff { ink += 1 } }
+            assert ink > 500 && ink < 9000
+        }
+    }
 }
 
 test "brackets, commas and long vowels stand up in vertical writing" {

@@ -7,6 +7,7 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     blood test                                 # unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
     python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
+    python3 test/mix.py ./sanguina 1000 1 FOLDER...          # the objects of several PDFs of a folder, mixed
     python3 test/arena/round.py --check        # the figures of CHANGELOG.md against the stored results
     test/arena/                                # overall score of a pdf-arena checkout (docs/measuring.md, "Reproduce")
     sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
@@ -21,6 +22,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - [docs/downloads.md](docs/downloads.md): before changing what a version brings to download, or what macOS says of it.
 - [docs/reader.md](docs/reader.md): before changing what the reader does, its keys or its limits, and to write the change there.
 - [docs/results.md](docs/results.md): before saying anything about the score, and after running a whole suite.
+- [COVERAGE.md](COVERAGE.md): what is done of PDF 2.0, clause by clause. Change it with what the engine draws.
 - [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
 
 ## Layout
