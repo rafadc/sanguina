@@ -8,9 +8,10 @@ namespace sg
 const WIDE: u64 = 2000000
 const STRAND: u64 = 262144
 const STRANDS: u64 = 64
-/// What a strand may hold, and how many false blocks it may meet.
-const MAX_STRAND: u64 = 4000000
-const MAX_FALSE: u64 = 200
+/// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
+/// false blocks it may meet.
+const MAX_STRAND: u64 = 6400000
+const MAX_FALSE: u64 = 1000
 const WINDOW: u64 = 32768
 
 struct Strand {
@@ -87,7 +88,7 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64) {
         }
         if t.n + WINDOW * 2 + SLACK > t.sym.len() {
             if t.n > most { return }
-            let more: Vec<u16> = Vec.filled(t.sym.len(), 0)
+            let more: Vec<u16> = Vec.filled(std.num.min<u64>(t.sym.len(), most + WINDOW * 3 + SLACK - t.sym.len()), 0)
             t.sym.append_copy(more)
         }
         if z.mode == 1 {
@@ -498,4 +499,22 @@ test "the end of another stream inside a stream is not its end" {
             if inflate_wide(bad, 1000000000, mut out) { assert out.eq(inflate_all(bad, 1000000000)) } else { assert out.len() == 0 }
         }
     }
+}
+
+test "a strand can do the work of its neighbour too" {
+    // copies from almost a whole window before, so that it is never known what is in it, and some new letters
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for i in 0u64..5000000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        plain.push(if i < 30000 || i % 40 == 0 { (v >> 24).to_u8() } else { plain[i - 30000] })
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()].to_vec()
+    let t = Strand {}
+    t.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], MAX_STRAND)
+    assert t.ok && t.done && t.m == 0 && t.size() > 4300000
+    let less = Strand {}
+    less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000)
+    assert less.from > t.from && less.sym.len() < 2000000 + WINDOW * 4
 }
