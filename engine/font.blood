@@ -1177,6 +1177,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
 }
 
 fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
+    let id = (g.g.font - 1).to_u64()
     let mode = g.g.tr
     let seen = g.hide == 0 && !g.reads
     let clip = g.s.clips[g.g.clip.to_u64()].r
