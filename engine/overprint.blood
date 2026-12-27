@@ -1,0 +1,151 @@
+/// Overprint: a colour that leaves on the paper the inks of below that it does not have. It needs the page in its inks
+/// (see `Inks`), so first the list for the screen says if there is something to leave.
+namespace sg
+
+/// Which of the four inks a colour lays, a bit each from cyan to black, and which it can leave.
+@derive(Copy)
+pub struct Ware {
+    lays: u8 = 8
+    leaves: u8 = 0
+    /// It has inks that are none of the four. Printed over others, it darkens them.
+    // ponytail: the same ink twice in a place darkens too; a plate for each ink would do it right
+    spot: bool = false
+    /// Given as cyan, magenta, yellow and black: those that it does not have are left only in overprint mode 1.
+    direct: bool = false
+    screen: bool = false
+}
+
+/// What the list of a page has laid until now: for each ink, a bit in each of 64 by 64 cells.
+@derive(std.Default)
+pub struct Laid {
+    cells: Vec<u64> = []
+    /// Something is printed over inks that it leaves.
+    crossed: bool = false
+    screen: bool = false
+}
+
+const INK_NAMES: [str; 4] = ["Cyan", "Magenta", "Yellow", "Black"]
+
+/// See `Space.named`. `names` is a name or an array of them.
+fn Doc.named(mut d: Doc, names: Obj) -> u8 {
+    let out: u8 = 0
+    for i in 0..if names.k == ARR { std.num.min<u64>(names.a.to_u64(), 32) } else { 1 } {
+        let v = if names.k == ARR { d.at(names, i) } else { names }
+        if d.is(v, "None") { continue }
+        if d.is(v, "All") { return 15 }
+        let bit: u8 = 16
+        for k in 0u8..4 { if d.is(v, INK_NAMES[k.to_u64()]) { bit = 1 << k } }
+        out |= bit
+    }
+    out
+}
+
+/// The inks of a colour of a space, or of any if there is none.
+fn Scene.ware(s: Scene, id: u32, c: Option<[f64; 32]>) -> Ware {
+    let sp = s.spaces[id.to_u64()]
+    if sp.kind == CS_INDEXED && sp.base != NONE { return s.ware_of(sp.base, .None) }
+    s.ware_of(id, c)
+}
+
+priv fn Scene.ware_of(s: Scene, id: u32, c: Option<[f64; 32]>) -> Ware {
+    let sp = s.spaces[id.to_u64()]
+    if sp.kind == CS_TINT {
+        if sp.named & 16 != 0 { return Ware { lays: 15, leaves: 15, spot: true } }
+        return Ware { lays: sp.named, leaves: 15 ^ sp.named }
+    }
+    if sp.kind == CS_GRAY {
+        let white = if c is .Some(v) { v[0] >= 1.0 } else { false }
+        return Ware { lays: if white { 0 } else { 8 } }
+    }
+    if sp.kind == CS_CMYK || (sp.kind == CS_TABLE && sp.n == 4) {
+        let .Some(v) = c else { return Ware { lays: 15 } }
+        let lays: u8 = 0
+        for k in 0u8..4 { if v[k.to_u64()] > 0.0 { lays |= 1 << k } }
+        return Ware { lays, leaves: if id == 2 { 15 ^ lays } else { 0 }, direct: true }
+    }
+    Ware { lays: 15, screen: true }
+}
+
+/// Notes the inks of an element and, if it is printed over others, how it is blended in the half of the page that this is.
+fn Gen.wear(g: Gen, mut o: Op, w: Ware, stroke: bool) {
+    o.ink = w.lays
+    o.screen = w.screen
+    // ponytail: with another blend mode it only blends, which in most is the same: they leave alone the inks that it lacks
+    if !(if stroke { g.g.so } else { g.g.fo }) || w.leaves == 0 || (w.direct && !g.g.opm) || o.blend != 0 { return }
+    o.ink |= w.leaves << 4
+    if g.s.inks.plate == 0 { return }
+    if w.spot {
+        o.blend = 1
+        return
+    }
+    let left = if g.s.inks.plate == 1 { w.leaves & 7 } else if w.leaves & 8 != 0 { 7 } else { 0 }
+    if left != 0 { o.blend = 16 | left }
+}
+
+/// The same for a picture or a gradient, by its colour space.
+fn Gen.wear_space(mut g: Gen, mut d: Doc, mut o: Op, x: Obj, res: Obj, stroke: bool) {
+    let cs = d.get2(x, "ColorSpace", "CS")
+    let id = if cs.k == NULL { NONE } else { d.space_in(cs, res, mut g.s) }
+    g.wear(mut o, if id == NONE { Ware { lays: 15 } } else { g.s.ware(id, .None) }, stroke)
+}
+
+/// Looks for elements printed over inks that they leave, in a list that begins or goes on.
+fn Scene.notice(mut s: Scene) {
+    let l = std.mem.take(mut s.laid)
+    if l.cells.len() == 0 { l.cells = Vec.filled(256, 0) }
+    for o in s.ops {
+        if o.kind == O_BEGIN || o.kind == O_END || o.r.empty() { continue }
+        l.screen = l.screen || o.screen
+        if l.crossed { continue }
+        let x0 = cell(o.r.x0, s.w)
+        let x1 = cell(o.r.x1 - 1, s.w)
+        let row = (0xffffffffffffffffu64 >> (63 - (x1 - x0)).to_u32()) << x0.to_u32()
+        for y in cell(o.r.y0, s.h)..cell(o.r.y1 - 1, s.h) + 1 {
+            for k in 0u64..4 {
+                let at = k * 64 + y
+                if (o.ink >> (k + 4).to_u8()) & 1 == 1 && l.cells[at] & row != 0 { l.crossed = true }
+                if (o.ink >> k.to_u8()) & 1 == 1 { l.cells[at] |= row }
+            }
+        }
+    }
+    s.laid = l
+}
+
+priv fn cell(v: i32, size: i32) -> u64 { (std.num.clamp<i64>(v.to_i64(), 0, std.num.max<i64>(size.to_i64() - 1, 0)) * 64 / std.num.max<i64>(size.to_i64(), 1)).to_u64() }
+
+/// Whether the page does not say in which colours it blends.
+fn Doc.no_group(mut d: Doc, page: Obj) -> bool {
+    let group = d.get(page, "Group")
+    d.get(group, "CS").k == NULL
+}
+
+test "overprint leaves the inks that a colour does not have" {
+    let states = "/ExtGState<</A<</OP true/OPM 1>>/B<</op true>>/C<</OP true/op false/OPM 1>>>>"
+    let tint = "/FunctionType 2/Domain[0 1]/N 1/C0[0 0 0 0]/C1"
+    let spaces = "/ColorSpace<</M[/Separation/Magenta/DeviceCMYK<<$tint[0 1 0 0]>>]/O[/Separation/Orange/DeviceCMYK<<$tint[0 .5 1 0]>>]/T[/Separation/All/DeviceCMYK<<$tint[1 1 1 1]>>]>>"
+    provide { std.tasks.PoolTasks } {
+        // what is painted on .8 of cyan, and the plain colour that it has to be
+        for t in [
+            ("/A gs 0 1 0 0 k", ".8 1 0 0 k"),
+            ("/A gs 0 0 0 1 k", ".8 0 0 1 k"),
+            ("/A gs 0 0 0 0 k", ".8 0 0 0 k"),
+            ("/A gs .3 1 0 0 k", ".3 1 0 0 k"),
+            ("/B gs 0 1 0 0 k", "0 1 0 0 k"),
+            ("/B gs /M cs 1 scn", ".8 1 0 0 k"),
+            ("/B gs /O cs 1 scn", ".8 .5 1 0 k"),
+            ("/C gs 0 1 0 0 k", "0 1 0 0 k"),
+            ("/M cs 1 scn", "0 1 0 0 k")
+        ] {
+            // the group is of inks, or none and then all the colours have to be of a press
+            for group in ["", ">>/Group<</S/Transparency/CS/DeviceCMYK>>/X<<"] {
+                let a = drawn("$states$spaces$group", ".8 0 0 0 k 0 0 100 100 re f ${t.0} 0 0 100 100 re f", "")[5050]
+                assert close(a, drawn("", "${t.1} 0 0 100 100 re f", "")[5050], 5)
+            }
+        }
+        // with a colour of the screen in the page, or a group of it, it is the one of the screen
+        let over = ".8 0 0 0 k 0 0 100 100 re f /A gs 0 1 0 0 k 0 0 100 100 re f"
+        let plain = drawn("", "0 1 0 0 k 0 0 100 100 re f", "")[5050]
+        assert drawn(states, "1 0 0 rg 0 0 1 1 re f $over", "")[5050] == plain
+        assert drawn("$states>>/Group<</S/Transparency/CS/DeviceRGB>>/X<<", over, "")[5050] == plain
+    }
+}

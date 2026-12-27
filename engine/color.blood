@@ -36,6 +36,8 @@ pub struct Space {
     nodes: Vec<f32> = []
     /// Tint of a Separation /None: paints nothing.
     pub nothing: bool = false
+    /// Tint: which of the four inks it has, and 16 if there are others.
+    named: u8 = 0
 }
 
 @derive(Copy)
@@ -128,7 +130,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
                 if !d.is(ink, "None") { none = false }
             }
         }
-        let s = Space { kind: CS_TINT, n, base, nothing: none }
+        let s = Space { kind: CS_TINT, n, base, nothing: none, named: d.named(names) }
         if fo.k == ARR {
             for i in 0..std.num.min<u64>(32, fo.a.to_u64()) {
                 let g = d.at(fo, i)

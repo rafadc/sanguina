@@ -69,7 +69,9 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     let partial = g.partial
     let px: Vec<Vec<u32>> = []
     let inks: Option<u32> = if g.stop { .None } else { d.page_inks(p.dict, p.res, mut g.s) }
-    if inks is .Some(space) && g.s.mixes() {
+    if !g.stop { g.s.notice() }
+    if inks is .None && g.s.laid.crossed && !g.s.laid.screen && d.no_group(p.dict) { inks = .Some(2) }
+    if inks is .Some(space) && (g.s.laid.crossed || g.s.mixes()) {
         g.s = Scene.new(1, 1)
         // made for the first half if it is needed
         let table: Vec<f32> = []

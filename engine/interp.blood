@@ -30,6 +30,12 @@ struct Gs {
     sa: f32 = 1.0
     blend: u8 = 0
     soft: u32 = 0
+    /// The inks of the colours, whether they are printed over those of below, and the mode of that.
+    fw: Ware = Ware {}
+    sw: Ware = Ware {}
+    fo: bool = false
+    so: bool = false
+    opm: bool = false
 }
 
 const MAX_DEPTH: u32 = 110
@@ -191,12 +197,14 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     let pat = if stroke { g.g.sp } else { g.g.fp }
     if pat.k == NULL {
         q.color = if stroke { g.g.sc } else { g.g.fc }
+        g.wear(mut q, if stroke { g.g.sw } else { g.g.fw }, stroke)
         g.push(q)
         return
     }
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat) ?? return
         let sh = d.get(pat, "Shading")
+        g.wear_space(mut d, mut q, sh, Obj {}, stroke)
         let bo = d.get(sh, "BBox")
         let b = d.nums(bo)
         if b.len() >= 4 {
@@ -440,6 +448,9 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.s.space_ids = std.mem.replace(mut c.s.space_ids, Map.new())
     g.s.inks = std.mem.take(mut c.s.inks)
     if c.s.mixes() { g.s.mixed = true }
+    c.s.notice()
+    g.s.laid.crossed = g.s.laid.crossed || c.s.laid.crossed
+    g.s.laid.screen = g.s.laid.screen || c.s.laid.screen
     g.pics = std.mem.take(mut c.pics)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
@@ -807,11 +818,14 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
 fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
     let v = g.s.exact(id, c).pack()
     let none = g.s.spaces[id.to_u64()].nothing
+    let w = g.s.ware(id, .Some(c))
     if stroke {
+        g.g.sw = w
         g.g.sc = v
         g.g.sz = none
         g.g.sp = Obj {}
     } else {
+        g.g.fw = w
         g.g.fc = v
         g.g.fz = none
         g.g.fp = Obj {}
@@ -898,7 +912,11 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks 
         d.prof.enter(P_SHADING)
         let made = d.shading(mut g.s, sh, res, g.g.m, r, false)
         d.prof.leave()
-        if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) }
+        if made is .Some(p) {
+            let o = Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }
+            g.wear_space(mut d, mut o, sh, res, false)
+            g.push(o)
+        }
     }
     g.g.clip = save
 }
@@ -919,6 +937,15 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
     if v.is_num() { g.g.sa = std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
     v = d.get(e, "ca")
     if v.is_num() { g.g.fa = std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
+    v = d.get(e, "OP")
+    if v.k == BOOL {
+        g.g.so = v.truth()
+        g.g.fo = g.g.so
+    }
+    v = d.get(e, "op")
+    if v.k == BOOL { g.g.fo = v.truth() }
+    v = d.get(e, "OPM")
+    if v.is_num() { g.g.opm = v.int() == 1 }
     v = d.get(e, "D")
     if v.k == ARR {
         let arr = d.at(v, 0)
@@ -1234,6 +1261,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         return
     }
     let o = Op { kind: O_RECT, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
+    if !stencil { g.wear_space(mut d, mut o, x, res, false) } else { g.wear(mut o, if under == 0 { g.g.fw } else { Ware { lays: 15 } }, false) }
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}
         q.rect(0.0, 0.0, 1.0, 1.0)

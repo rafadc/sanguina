@@ -50,6 +50,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Pages and fonts that a file writes as streams are read.
 - A page whose group is of four inks (CMYK) and that has something transparent blends in those inks, as Ghostscript and MuPDF do, not
   in the colours of the screen. It takes two or three times as long; the other pages, the same as before.
+- Overprint: a colour printed over others leaves the inks that it does not have, as Ghostscript does if it is asked to. Only on pages
+  whose group is of four inks, or that have none and no colours of the screen; the pages where it changes something take twice as long.
 
 ## 0.1.6 (2026-12-27)
 

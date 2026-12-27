@@ -29,6 +29,10 @@ pub struct Op {
     pub box: [f32; 4] = [0.0; 4]
     /// How many soft masks deep it is: 0 is the page itself.
     pub level: u32 = 0
+    /// The inks that it lays and, 4 bits higher, those of below that it leaves: see `Ware`.
+    ink: u8 = 15
+    /// Its colour is one of a screen, that a press may not have.
+    screen: bool = false
 }
 
 @derive(Copy)
@@ -80,6 +84,7 @@ pub struct Scene {
     pub inks: Inks = Inks {}
     /// A picture with a mask, or a pattern, lets see what is below.
     pub mixed: bool = false
+    laid: Laid = Laid {}
     /// Where the ones made from an array are, by its place and that of the spaces it was read with: see `Doc.space_in`.
     space_ids: Map<(u64, u64), u32> = Map.new()
     pub fns: Vec<Func> = []
@@ -253,6 +258,7 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
 /// Only between elements: with a group open or a soft mask made, their numbers are still in use.
 pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
     s.mixed = s.mixes()
+    s.notice()
     s.below = s.paint(false, mut prof)
     s.ops.clear()
     s.parts.clear()
@@ -925,7 +931,8 @@ fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64, fresh: bool) -> u32 {
     c
 }
 
-/// Source colour once blended with the backdrop, still with the alpha of the source, premultiplied.
+/// Source colour once blended with the backdrop, still with the alpha of the source, premultiplied. From 16 on, `mode` is
+/// an overprint, with a bit for each of the three colours that stay as they are below.
 priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
     let sa = (s >> 24).to_f32()
     let da = (d >> 24).to_f32() / 255.0
@@ -937,7 +944,7 @@ priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
         cb[i.to_u64()] = std.f32.min(1.0, ((d >> (i * 8)) & 255).to_f32() / 255.0 / da)
     }
     let r: [f32; 3] = [0.0; 3]
-    if mode < 12 { for i in 0..3 { r[i] = separable(mode, cb[i], cs[i]) } } else if mode == 12 { r = set_lum(set_sat(cs, sat(cb)), lum(cb)) } else if mode == 13 { r = set_lum(set_sat(cb, sat(cs)), lum(cb)) } else if mode == 14 { r = set_lum(cs, lum(cb)) } else { r = set_lum(cb, lum(cs)) }
+    if mode > 15 { for i in 0u64..3 { r[i] = if (mode >> i.to_u8()) & 1 == 1 { cb[i] } else { cs[i] } } } else if mode < 12 { for i in 0..3 { r[i] = separable(mode, cb[i], cs[i]) } } else if mode == 12 { r = set_lum(set_sat(cs, sat(cb)), lum(cb)) } else if mode == 13 { r = set_lum(set_sat(cb, sat(cs)), lum(cb)) } else if mode == 14 { r = set_lum(cs, lum(cb)) } else { r = set_lum(cb, lum(cs)) }
     let out = s & 0xff000000
     for i in 0u32..3 {
         let v = cs[i.to_u64()] + da * (r[i.to_u64()] - cs[i.to_u64()])
