@@ -7,6 +7,9 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+- A huge picture packed with Flate is unpacked, freed of its predictor and reduced by many threads, a piece at a time. The
+  page of gigapixel takes 2.8 s, and took 10 to 13; its drawing is the same to the last bit. It needs about 450 MB, and
+  needed 36 (without counting the file). A picture that shrank to less than an eighth is read by one thread, as before.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
 
 ## 0.1.6 (2026-12-27)
