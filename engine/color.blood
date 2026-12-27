@@ -110,7 +110,15 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let base = d.space(bo, res, mut all, mut fns, depth + 1) ?? NONE
         if base == NONE { return .None }
         let fo = d.at(o, 3)
-        let s = Space { kind: CS_TINT, n, base, nothing: d.is(names, "None") }
+        let none = d.is(names, "None")
+        if names.k == ARR {
+            none = true
+            for i in 0..n {
+                let ink = d.at(names, i)
+                if !d.is(ink, "None") { none = false }
+            }
+        }
+        let s = Space { kind: CS_TINT, n, base, nothing: none }
         if fo.k == ARR {
             for i in 0..std.num.min<u64>(32, fo.a.to_u64()) {
                 let g = d.at(fo, i)
@@ -357,5 +365,15 @@ priv fn from_xyz(x: f64, y: f64, z: f64) -> Rgb {
         r: srgb(unit(3.2406 * x - 1.5372 * y - 0.4986 * z)).to_f32()
         g: srgb(unit(-0.9689 * x + 1.8758 * y + 0.0415 * z)).to_f32()
         b: srgb(unit(0.0557 * x - 0.2040 * y + 1.0570 * z)).to_f32()
+    }
+}
+
+test "inks that are all /None paint nothing, whatever else is said of them" {
+    let zero = "<</FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1]/Length 13>>stream\n{pop pop 0 0 0}\nendstream"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/None/None", 0xffffffffu32), ("/None/Spot", 0xff000000)] {
+            let px = drawn("/ColorSpace<</A[/DeviceN[${t.0}]/DeviceRGB 5 0 R]>>", "/A cs 1 1 scn 0 0 100 100 re f", "5 0 obj$zero endobj\n")
+            assert px[5050] == t.1
+        }
     }
 }
