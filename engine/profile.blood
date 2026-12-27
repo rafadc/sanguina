@@ -1,93 +1,275 @@
 /// ICC profiles made of a table: those of printing presses, and of some scanners.
 namespace sg
 
-/// Points per axis of the table that is kept, at most, and in all of it.
+/// Points per axis of a table, at most, and in all of it.
 const MAX_GRID: u64 = 64
 const MAX_NODES: u64 = 1000000
 
-/// The space of a profile of `n` components with a table to Lab (`mft1` or `mft2`), or nothing if it is of another kind.
-/// The colours of the table are taken to the screen once; from there on a colour is a mean of its neighbours.
-/// ponytail: tables of version 4 (`mAB `) go on as before, as inks or as the screen; few presses use them.
-fn table_profile(p: [u8], n: u64) -> Option<Space> {
-    if be(p, 16, 4) != (if n == 4 { 0x434d594b } else { 0x52474220 }) || be(p, 20, 4) != 0x4c616220 { return .None }
-    // the table that measures colours, or if not the one that makes them nice
+/// A table of a profile: from numbers to colours (`A2B`) or back (`B2A`). Its order is curves, table and curves; one of
+/// version 4 can also have a matrix, between other curves on the side of the colours.
+struct Lut {
+    n: u64 = 0
+    m: u64 = 0
+    /// Of version 4, and whether it goes back.
+    late: bool = false
+    back: bool = false
+    /// Points per axis, 0 without a table; where it is, and the bytes of each number.
+    grid: [u64; 4] = [0; 4]
+    table: u64 = 0
+    size: u64 = 1
+    /// Where the curves before and after are, and their points (version 2).
+    from: u64 = 0
+    ins: u64 = 256
+    after: u64 = 0
+    outs: u64 = 256
+    /// The curves on the side of the numbers, those of the middle and those on the side of the colours, and the matrix.
+    a: [u64; 4] = [0; 4]
+    mid: [u64; 4] = [0; 4]
+    b: [u64; 4] = [0; 4]
+    matrix: u64 = 0
+}
+
+/// The table under one of those names, the first that is there, of `n` numbers to `m`.
+fn lut_of(p: [u8], names: [u64], n: u64, m: u64) -> Option<Lut> {
     let at: u64 = 0
-    for i in 0..std.num.min<u64>(be(p, 128, 4), 100) {
-        let tag = be(p, 132 + i * 12, 4)
-        if tag == 0x41324231 || (tag == 0x41324230 && at == 0) { at = be(p, 136 + i * 12, 4) }
+    for name in names { for i in 0..std.num.min<u64>(be(p, 128, 4), 100) { if at == 0 && be(p, 132 + i * 12, 4) == name { at = be(p, 136 + i * 12, 4) } } }
+    if at == 0 || at + 32 > p.len() || be(p, at + 8, 1) != n || be(p, at + 9, 1) != m || n == 0 || n > 4 || m == 0 || m > 4 { return .None }
+    let kind = be(p, at, 4)
+    let l = Lut { n, m }
+    let nodes: u64 = 1
+    if kind == 0x6d667431 || kind == 0x6d667432 {
+        let g = be(p, at + 10, 1)
+        for i in 0..n {
+            l.grid[i] = g
+            nodes *= g
+        }
+        let wide = kind == 0x6d667432
+        if wide {
+            l.size = 2
+            l.ins = be(p, at + 48, 2)
+            l.outs = be(p, at + 50, 2)
+        }
+        l.from = at + if wide { 52 } else { 48 }
+        l.table = l.from + n * l.ins * l.size
+        l.after = l.table + nodes * m * l.size
+        if g < 2 || g > MAX_GRID || l.ins < 2 || l.outs < 2 || nodes > MAX_NODES || l.after + m * l.outs * l.size > p.len() { return .None }
+        return .Some(l)
     }
-    if at == 0 || at + 52 > p.len() { return .None }
-    let wide = be(p, at, 4) == 0x6d667432
-    if (!wide && be(p, at, 4) != 0x6d667431) || be(p, at + 8, 1) != n || be(p, at + 9, 1) != 3 { return .None }
-    let grid = be(p, at + 10, 1)
-    let ins: u64 = if wide { be(p, at + 48, 2) } else { 256 }
-    let outs: u64 = if wide { be(p, at + 50, 2) } else { 256 }
-    if grid < 2 || grid > MAX_GRID || ins < 2 || outs < 2 { return .None }
+    if kind != 0x6d414220 && kind != 0x6d424120 { return .None }
+    l.late = true
+    l.back = kind == 0x6d424120
+    let numbers = if l.back { m } else { n }
+    let colours = if l.back { n } else { m }
+    if colours != 3 { return .None }
+    let part: [u64; 5] = [0; 5]
+    for i in 0..5 {
+        let k = be(p, at + 12 + i * 4, 4)
+        if k > 0 { part[i] = at + k }
+        if k > 0 && part[i] + 12 > p.len() { return .None }
+    }
+    // without a table the numbers are those of the matrix
+    if part[0] == 0 || (part[3] == 0 && numbers != 3) || (part[3] != 0) != (part[4] != 0) { return .None }
+    if part[3] != 0 {
+        for i in 0..n {
+            l.grid[i] = be(p, part[3] + i, 1)
+            if l.grid[i] < 2 || nodes * l.grid[i] > MAX_NODES { return .None }
+            nodes *= l.grid[i]
+        }
+        l.size = be(p, part[3] + 16, 1)
+        l.table = part[3] + 20
+        if l.size < 1 || l.size > 2 || l.table + nodes * m * l.size > p.len() { return .None }
+    }
+    l.b = curve_places(p, part[0], 3)
+    l.matrix = part[1]
+    l.mid = curve_places(p, part[2], 3)
+    l.a = curve_places(p, part[4], numbers)
+    .Some(l)
+}
+
+/// Where each of `n` curves in a row begins. None is at 0.
+priv fn curve_places(p: [u8], at: u64, n: u64) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    if at == 0 { return out }
+    let q = at
+    for i in 0..n {
+        if q + 12 > p.len() { return out }
+        out[i] = q
+        q += if be(p, q, 4) == 0x70617261 { 12 + 4 * [1u64, 3, 4, 5, 7][std.num.min<u64>(be(p, q + 8, 2), 4)] } else { (12 + be(p, q + 8, 4) * 2 + 3) / 4 * 4 }
+    }
+    out
+}
+
+priv fn curved(p: [u8], at: u64, x: f64) -> f64 { if at == 0 { x } else { unit(icc_curve(p, at, unit(x))) } }
+
+/// The first curve of input `i`. After it, `rest` gives the other steps.
+fn Lut.first(l: Lut, p: [u8], i: u64, x: f64) -> f64 {
+    if !l.late { along(p, l.from + i * l.ins * l.size, l.ins, l.size, unit(x)) } else if l.back { curved(p, l.b[i], x) } else { curved(p, l.a[i], x) }
+}
+
+/// The curves after a table of version 2.
+priv fn Lut.last(l: Lut, p: [u8], x: [f64; 4]) -> [f64; 4] {
+    let v = x
+    for i in 0..l.m { v[i] = along(p, l.after + i * l.outs * l.size, l.outs, l.size, v[i]) }
+    v
+}
+
+fn Lut.rest(l: Lut, p: [u8], x: [f64; 4]) -> [f64; 4] {
+    if !l.late { return l.last(p, l.look(p, x)) }
+    let v = x
+    if l.back {
+        v = l.turn(p, v)
+        for i in 0..3 { v[i] = curved(p, l.mid[i], v[i]) }
+        if l.table != 0 { v = l.look(p, v) }
+        for i in 0..l.m { v[i] = curved(p, l.a[i], v[i]) }
+        return v
+    }
+    if l.table != 0 { v = l.look(p, v) }
+    for i in 0..3 { v[i] = curved(p, l.mid[i], v[i]) }
+    v = l.turn(p, v)
+    for i in 0..3 { v[i] = curved(p, l.b[i], v[i]) }
+    v
+}
+
+priv fn Lut.all(l: Lut, p: [u8], x: [f64; 4]) -> [f64; 4] {
+    let v = x
+    for i in 0..l.n { v[i] = l.first(p, i, x[i]) }
+    l.rest(p, v)
+}
+
+priv fn Lut.turn(l: Lut, p: [u8], v: [f64; 4]) -> [f64; 4] {
+    if l.matrix == 0 { return v }
+    let out: [f64; 4] = [0.0; 4]
+    for i in 0..3 {
+        out[i] = fixed(p, l.matrix + 36 + i * 4)
+        for k in 0..3 { out[i] += fixed(p, l.matrix + (i * 3 + k) * 4) * v[k] }
+    }
+    out
+}
+
+/// The mean of the neighbours in the table.
+priv fn Lut.look(l: Lut, p: [u8], x: [f64; 4]) -> [f64; 4] {
+    let part: [f64; 4] = [0.0; 4]
+    let step: [u64; 4] = [0; 4]
+    let at: u64 = 0
+    let stride = l.m * l.size
+    for j in 0..l.n {
+        let i = l.n - 1 - j
+        let t = unit(x[i]) * (l.grid[i] - 1).to_f64()
+        let c = std.num.min<u64>(t.to_u64(), l.grid[i] - 2)
+        part[i] = t - c.to_f64()
+        step[i] = stride
+        at += c * stride
+        stride *= l.grid[i]
+    }
+    let out: [f64; 4] = [0.0; 4]
+    for q in 0..(1u64 << l.n.to_u32()) {
+        let w = 1.0
+        let k = l.table + at
+        for i in 0..l.n {
+            if (q >> i.to_u32()) & 1 == 1 {
+                w *= part[i]
+                k += step[i]
+            } else { w *= 1.0 - part[i] }
+        }
+        if w == 0.0 { continue }
+        for i in 0..l.m { out[i] += w * be(p, k + i * l.size, l.size).to_f64() }
+    }
+    for i in 0..l.m { out[i] /= if l.size == 2 { 65535.0 } else { 255.0 } }
+    out
+}
+
+/// What those three numbers are in XYZ, with the white of profiles, D50.
+priv fn Lut.xyz(l: Lut, v: [f64; 4], lab: bool) -> [f64; 3] {
+    if !lab { return [v[0] * 65535.0 / 32768.0, v[1] * 65535.0 / 32768.0, v[2] * 65535.0 / 32768.0] }
+    // in the two bytes of version 2, 100 and 128 are not at the end
+    let old = !l.late && l.size == 2
+    let m = ((if old { v[0] * 6553500.0 / 65280.0 } else { v[0] * 100.0 }) + 16.0) / 116.0
+    let a = if old { v[1] * 65535.0 / 256.0 - 128.0 } else { v[1] * 255.0 - 128.0 }
+    let b = if old { v[2] * 65535.0 / 256.0 - 128.0 } else { v[2] * 255.0 - 128.0 }
+    [0.9642 * cube(m + a / 500.0), cube(m), 0.8249 * cube(m - b / 200.0)]
+}
+
+/// The space of a profile of `n` components with a table, or nothing if it has none.
+/// The colours of the table are taken to the screen once; from there on a colour is a mean of its neighbours.
+fn table_profile(p: [u8], n: u64) -> Option<Space> {
+    let lab = be(p, 20, 4) == 0x4c616220
+    if be(p, 16, 4) != (if n == 4 { 0x434d594b } else if n == 3 { 0x52474220 } else { 0x47524159 }) || (!lab && be(p, 20, 4) != 0x58595a20) { return .None }
+    // the table that measures colours, or if not the one that makes them nice
+    let l = lut_of(p, [0x41324231u64, 0x41324230], n, 3) ?? return .None
+    if !lab && !l.late && l.size == 1 { return .None }
+    // one of version 4 may have as few as two points, and the shape in the curves after them: it goes on a finer one
+    let grid = if !l.late { l.grid[0] } else if n == 4 { 17u64 } else if n == 3 { 33 } else { 256 }
     let nodes: u64 = 1
     for _i in 0..n { nodes *= grid }
-    let size: u64 = if wide { 2 } else { 1 }
-    let from = at + if wide { 52 } else { 48 }
-    let table = from + n * ins * size
-    let after = table + nodes * 3 * size
-    if nodes > MAX_NODES || after + 3 * outs * size > p.len() { return .None }
-    let top = if wide { 65535.0 } else { 255.0 }
+    if nodes > MAX_NODES { return .None }
     let s = Space { kind: CS_TABLE, n, grid }
-    for i in 0..n { for k in 0..256 { s.curves.push(along(p, from + i * ins * size, ins, size, k.to_f64() / 255.0).to_f32()) } }
-    let labs: Vec<f64> = []
-    for i in 0..nodes {
-        for k in 0..3 {
-            let v = along(p, after + k * outs * size, outs, size, be(p, table + (i * 3 + k) * size, size).to_f64() / top)
-            // in two bytes, 100 and 128 are not at the end
-            labs.push(if k == 0 { if wide { v * 6553500.0 / 65280.0 } else { v * 100.0 } } else if wide { v * 65535.0 / 256.0 - 128.0 } else { v * 255.0 - 128.0 })
-        }
-    }
-    // the darkest that the press does is the black of the screen
-    let dark = if n == 4 { cube((std.f64.clamp(darkest(s, labs, press_black(p)), 0.0, 50.0) + 16.0) / 116.0) } else { 0.0 }
+    for i in 0..n { for k in 0..256 { s.curves.push((if l.late { k.to_f64() / 255.0 } else { l.first(p, i, k.to_f64() / 255.0) }).to_f32()) } }
+    // the darkest that it does is the black of the screen
+    let dark = std.f64.clamp(l.xyz(l.all(p, if n == 4 { press_black(p, lab) } else { [0.0, 0.0, 0.0, 0.0] }), lab)[1], 0.0, 0.1842)
     let gain = 1.0 / (1.0 - dark)
     for i in 0..nodes {
-        let m = (labs[i * 3] + 16.0) / 116.0
-        let x = 0.9642 * (cube(m + labs[i * 3 + 1] / 500.0) - dark) * gain
-        let y = (cube(m) - dark) * gain
-        let z = 0.8249 * (cube(m - labs[i * 3 + 2] / 200.0) - dark) * gain
-        // from the white of profiles, D50, to the one of the screen, and to its red, green and blue
+        let v: [f64; 4] = [0.0; 4]
+        if l.late {
+            let k = i
+            for j in 0..n {
+                v[n - 1 - j] = (k % grid).to_f64() / (grid - 1).to_f64()
+                k /= grid
+            }
+            v = l.all(p, v)
+        } else {
+            for j in 0..3 { v[j] = be(p, l.table + (i * 3 + j) * l.size, l.size).to_f64() / (if l.size == 2 { 65535.0 } else { 255.0 }) }
+            v = l.last(p, v)
+        }
+        let c = l.xyz(v, lab)
+        let x = (c[0] - 0.9642 * dark) * gain
+        let y = (c[1] - dark) * gain
+        let z = (c[2] - 0.8249 * dark) * gain
+        // from the white of profiles to the one of the screen, and to its red, green and blue
         let a = 0.9555766 * x - 0.0230393 * y + 0.0631636 * z
         let b = -0.0282895 * x + 1.0099416 * y + 0.0210077 * z
-        let c = 0.0122982 * x - 0.0204830 * y + 1.3299098 * z
+        let e = 0.0122982 * x - 0.0204830 * y + 1.3299098 * z
         // what the screen cannot show is kept, for the means with it to be right
-        s.nodes.push(srgb(3.2406 * a - 1.5372 * b - 0.4986 * c).to_f32())
-        s.nodes.push(srgb(-0.9689 * a + 1.8758 * b + 0.0415 * c).to_f32())
-        s.nodes.push(srgb(0.0557 * a - 0.2040 * b + 1.0570 * c).to_f32())
+        s.nodes.push(srgb(3.2406 * a - 1.5372 * b - 0.4986 * e).to_f32())
+        s.nodes.push(srgb(-0.9689 * a + 1.8758 * b + 0.0415 * e).to_f32())
+        s.nodes.push(srgb(0.0557 * a - 0.2040 * b + 1.0570 * e).to_f32())
     }
     .Some(s)
 }
 
-/// How light those inks are.
-priv fn darkest(s: Space, labs: Vec<f64>, inks: [f64; 32]) -> f64 {
-    let q = Space { n: s.n, grid: s.grid, curves: s.curves.clone() }
-    for i in 0..labs.len() / 3 { for _k in 0..3 { q.nodes.push((labs[i * 3] / 100.0).to_f32()) } }
-    q.from_table(inks).r.to_f64() * 100.0
+/// The inks that a press uses for black, from the table of the profile that goes from colours to them. All of them if it
+/// is not there: more than the paper takes, as a rule.
+priv fn press_black(p: [u8], lab: bool) -> [f64; 4] {
+    let l = lut_of(p, [0x42324130u64], 3, 4) ?? return [1.0, 1.0, 1.0, 1.0]
+    // no light, and neither a nor b
+    let mid = if !lab { 0.0 } else if !l.late && l.size == 2 { 32768.0 / 65535.0 } else { 128.0 / 255.0 }
+    l.all(p, [0.0, mid, mid, 0.0])
 }
 
-/// The inks that a press uses for black, from the table of the profile that goes from Lab to them. All of them if it is
-/// not there: more than the paper takes, as a rule.
-priv fn press_black(p: [u8]) -> [f64; 32] {
-    let v: [f64; 32] = [1.0; 32]
+/// The space of a grey that gives that much light, by 256 steps. The one of the screen if it is nearly that.
+fn grey_space(light: Vec<f64>) -> Option<Space> {
+    let s = Space { kind: CS_TABLE, n: 1, grid: 256 }
+    let far = 0.0
+    for k in 0..256 {
+        let x = k.to_f64() / 255.0
+        let v = srgb(unit(light[k]))
+        far = std.f64.max(far, std.f64.abs(v - x))
+        s.curves.push(x.to_f32())
+        for _i in 0..3 { s.nodes.push(v.to_f32()) }
+    }
+    if far > 0.01 { .Some(s) } else { .None }
+}
+
+/// The grey of a profile with a curve.
+fn grey_profile(p: [u8], n: u64) -> Option<Space> {
     let at: u64 = 0
-    for i in 0..std.num.min<u64>(be(p, 128, 4), 100) { if be(p, 132 + i * 12, 4) == 0x42324130 { at = be(p, 136 + i * 12, 4) } }
-    if at == 0 || at + 52 > p.len() { return v }
-    let wide = be(p, at, 4) == 0x6d667432
-    if (!wide && be(p, at, 4) != 0x6d667431) || be(p, at + 8, 1) != 3 || be(p, at + 9, 1) != 4 { return v }
-    let grid = be(p, at + 10, 1)
-    let ins: u64 = if wide { be(p, at + 48, 2) } else { 256 }
-    let outs: u64 = if wide { be(p, at + 50, 2) } else { 256 }
-    let size: u64 = if wide { 2 } else { 1 }
-    let table = at + (if wide { 52 } else { 48 }) + 3 * ins * size
-    let after = table + grid * grid * grid * 4 * size
-    if outs < 2 || after + 4 * outs * size > p.len() { return v }
-    // no light, and neither a nor b
-    let mid = grid / 2 * (grid + 1)
-    for k in 0..4 { v[k] = along(p, after + k * outs * size, outs, size, be(p, table + (mid * 4 + k) * size, size).to_f64() / (if wide { 65535.0 } else { 255.0 })) }
-    v
+    for i in 0..std.num.min<u64>(be(p, 128, 4), 100) { if be(p, 132 + i * 12, 4) == 0x6b545243 { at = be(p, 136 + i * 12, 4) } }
+    if n != 1 || be(p, 16, 4) != 0x47524159 || at == 0 || at + 12 > p.len() { return .None }
+    let light: Vec<f64> = []
+    for k in 0..256 {
+        let v = curved(p, at, k.to_f64() / 255.0)
+        light.push(if be(p, 20, 4) == 0x4c616220 { cube((v * 100.0 + 16.0) / 116.0) } else { v })
+    }
+    grey_space(light)
 }
 
 /// A curve of `n` samples of `size` bytes, at `x` from 0 to 1.
@@ -167,4 +349,70 @@ test "the inks of a profile are those of its table" {
     }
     // cut anywhere, it is not one
     for n in [100u64, 150, 195, 1300, p.len() - 1] { assert table_profile(p[0..n], 4) is .None }
+}
+
+test "a table of version 4 gives the same as one of version 2, and one without points is a matrix" {
+    // the two colours of the test above, with curves that change nothing on each side
+    let p: Vec<u8> = Vec.filled(16, 0)
+    p.push_bytes("CMYKLab ")
+    p.append_copy(Vec.filled(107, 0u8))
+    p.push_byte(1)
+    p.push_bytes("A2B1")
+    p.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])
+    let curve = [99u8, 117, 114, 118, 0, 0, 0, 0, 0, 0, 0, 0]
+    // where the curves of the colours are, no matrix nor curves with it, the table and the curves of the inks
+    p.push_bytes("mAB ")
+    p.push_bytes([0u8, 0, 0, 0, 4, 3, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 68, 0, 0, 0, 136])
+    for _i in 0..3 { p.push_bytes(curve) }
+    for i in 0..16 { p.push_byte(if i < 4 { 2 } else { 0 }) }
+    p.push_bytes([1u8, 0, 0, 0])
+    for i in 0..16 { p.push_bytes(if i == 0 { [255u8, 128, 128] } else if i == 8 { [128u8, 128, 78] } else { [51u8, 128, 128] }) }
+    for _i in 0..4 { p.push_bytes(curve) }
+    let got = table_profile(p, 4)
+    assert got is .Some(_)
+    if got is .Some(s) {
+        let v: [f64; 32] = [0.0; 32]
+        assert s.from_table(v).pack() == 0xffffffff
+        v[0] = 1.0
+        let c = s.from_table(v)
+        assert c.r < c.g && c.g < c.b && c.b > 0.7
+        v[3] = 1.0
+        assert s.from_table(v).pack() == 0xff000000
+    }
+    for n in [150u64, 180, 230, 279] { assert table_profile(p[0..n], 4) is .None }
+    // three numbers that are already the colour
+    let q: Vec<u8> = Vec.filled(16, 0)
+    q.push_bytes("RGB Lab ")
+    q.append_copy(Vec.filled(107, 0u8))
+    q.push_byte(1)
+    q.push_bytes("A2B0")
+    q.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])
+    q.push_bytes("mAB ")
+    q.push_bytes([0u8, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 32])
+    q.append_copy(Vec.filled(16, 0u8))
+    for _i in 0..3 { q.push_bytes(curve) }
+    let same = table_profile(q, 3)
+    assert same is .Some(_)
+    if same is .Some(s) {
+        let v: [f64; 32] = [0.0; 32]
+        v[0] = 0.5
+        v[1] = 128.0 / 255.0
+        v[2] = 128.0 / 255.0
+        // a lightness of 50
+        let c = s.from_table(v).pack()
+        for k in 0u32..3 { assert (c >> (k * 8)) & 255 >= 118 && (c >> (k * 8)) & 255 <= 120 }
+    }
+}
+
+test "greys are as light as their curve says" {
+    // half of the light is lighter than half of the screen
+    let none = "00000000000000000000000000000000"
+    let icc = "${none}4752415958595a20$none$none$none$none$none${none}0000000000000000000000016b54524300000090000000006375727600000000000000000000000000"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/ICCBased 5 0 R", 188u32), ("/CalGray<</WhitePoint[.95 1 1.09]>>", 188), ("/CalGray<</WhitePoint[.95 1 1.09]/Gamma 2.2>>", 128)] {
+            let px = drawn("/ColorSpace<</C[${t.0}]>>", "/C cs .5 sc 0 0 100 100 re f", "5 0 obj<</N 1/Filter/ASCIIHexDecode/Length ${icc.len}>>stream\n$icc\nendstream endobj\n")
+            let v = px[5050] & 255
+            assert v + 1 >= t.1 && v <= t.1 + 1 && px[5050] >> 24 == 255
+        }
+    }
 }

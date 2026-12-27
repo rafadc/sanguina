@@ -41,6 +41,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Colour spaces that share a large table of a function keep one copy of it, not one each: 1500 of them took more than 5 GB. What
   the functions of a page may keep has a limit, and reading them looks at the clock.
 - JPEG with arithmetic coding, sequential and progressive, is read.
+- Colours with a profile whose table is of version 4 (`mAB`), greys with a profile, and `CalGray` and `CalRGB` with their gamma and
+  their white, are the ones they say.
 
 ## 0.1.6 (2026-12-27)
 
