@@ -8,10 +8,19 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
     python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
     python3 test/arena/round.py --check        # the figures of CHANGELOG.md against the stored results
-    test/arena/                                # overall score of a pdf-arena checkout (README, "Reproduce")
-    sh reader/build.sh [test]                  # the reader (see the README for Linux)
+    test/arena/                                # overall score of a pdf-arena checkout (docs/measuring.md, "Reproduce")
+    sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
 
 Needs clang 16 or newer.
+
+## Documents
+
+The README is for who would use sanguina: keep it short, and put the rest in `docs/`.
+
+- [docs/build.md](docs/build.md): before building the command or the reader, above all on Linux, or changing how they are used.
+- [docs/reader.md](docs/reader.md): before changing what the reader does, its keys or its limits, and to write the change there.
+- [docs/results.md](docs/results.md): before saying anything about the score, and after running a whole suite.
+- [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
 
 ## Layout
 
@@ -59,8 +68,9 @@ Needs clang 16 or newer.
 
 ## Measuring
 
-See "Reproduce" in the README. Update its table whenever you run a whole suite.
+See "Reproduce" in `docs/measuring.md`. Update the table of `docs/results.md`, and the score in the README, whenever you run a
+whole suite.
 
-To compare with an earlier version: `test/arena/round.py` (README, "Measure a round"). It decides whether the old engine must
-be measured again; don't do it by hand, nor edit `test/arena/results.jsonl`. No new seeds except before a release. A change
+To compare with an earlier version: `test/arena/round.py` (`docs/measuring.md`, "Measure a round"). It decides whether
+the old engine must be measured again; don't do it by hand, nor edit `test/arena/results.jsonl`. No new seeds except before a release. A change
 that is seen from outside goes in `CHANGELOG.md`, under Unreleased.

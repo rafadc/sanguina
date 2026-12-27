@@ -3,7 +3,7 @@
 What changes for whoever uses sanguina. Each version has its figures in the [arena](https://pdf-arena.com), on a MacBook
 with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.jsonl), which also has the times and the
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
-arena's files in another way. The README says what these numbers do not prove.
+arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
 ## Unreleased
 
@@ -291,7 +291,8 @@ Pages closer to the exact drawing, where many sides meet in a pixel.
   seldom need it, and take the same time.
 - A page that is not a whole number of pixels is cut at its edge, not stretched to fill the last one.
 - Patterns and groups drawn as shrunk pictures are read between their points, not at the nearest one.
-- The measurements are kept in the repository, and one command compares two versions (README, "Measure a round").
+- The measurements are kept in the repository, and one command compares two versions
+  ([docs/measuring.md](docs/measuring.md#measure-a-round)).
 
 Known cost: crowded pages take longer, also when zooming in the reader. The worst of the arena's, cebolla, takes about 1 s
 more.
