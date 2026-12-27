@@ -7,6 +7,10 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+## 0.1.9 (2026-12-27)
+
+Pages with millions of tiny shapes are drawn sooner, the layers of a document can be chosen, and links open on Windows.
+
 - On Windows, links to the web open in the browser, as in the other systems.
 - When the browser does not open, the reader says so, and the address stays to be copied. It said nothing, on any system.
 - The layers of a document, as those of a plan or a map, are seen or not as you like (F6, or Layers, only there when it has some):
@@ -17,6 +21,23 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   and the page says that it is partial.
 - Pages with millions of tiny shapes, as a map of a whole city seen from far, are drawn in about 70% of the time and with a
   little less memory, and their smallest details are closer to what they should be.
+
+What gets worse: a page with 22 million lines without length needs 14% more memory, 2.0 → 2.3 GB, though it takes 1.9 s and took
+3.1. Shapes of a third of a pixel, repeated by the thousand over the same place, are 0.1 levels of 255 further from the right colour.
+
+Against 0.1.8. Measured at aeccfb3; only texts, results and the number of the version changed after it.
+
+<!-- figures aeccfb3 a833eae 2026-12-27T15 -->
+| Suite | 525608750 |
+|---|---|
+| Real pages, pdf.js | 791 / 792 |
+| Fidelity | 0.974 |
+| Interactivity | 0.982 → 0.991 |
+| **Overall, as the arena computes it** | 0.991 → 0.993 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9722 → 0.9805 |
+| Overall, estimate for the arena's M1 Pro | 0.9891 → 0.9908 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
 
 ## 0.1.8 (2026-12-27)
 

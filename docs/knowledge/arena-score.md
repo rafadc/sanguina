@@ -29,19 +29,19 @@ results.
 
 ## Where the margin is
 
-With v0.1.8 and seed 525608750, notes for the arena's M1 Pro, as `round.py` estimates them:
+With v0.1.9 and seed 525608750, notes for the arena's M1 Pro, as `round.py` estimates them:
 
 | Part | Note | What the overall score gains if it were 1 |
 |---|---|---|
 | Fidelity | 0.974 | 0.005 |
-| Giant page | 0.685 | 0.004 |
+| Giant page | 0.771 | 0.003 |
 | Turning pages | 0.987 | 0.0007 |
 | Enlarging | 0.994 | 0.0003 |
 | Opening, scroll, jump, zoom | 1.0 | nothing |
 | Everything else | 1, but for one real page | under 0.001 |
 
 The last column is computed from the sums above: a fifth for each part, a quarter of it for each of the internet tests and a
-sixteenth for each fixed one. The estimate of the overall score is 0.990; measured on the M4 it is 0.992
+sixteenth for each fixed one. The estimate of the overall score is 0.991; measured on the M4 it is 0.993
 ([results.md](../results.md)).
 
 - Making fast pages faster gives nothing. Neither do the monsters, but for abismo ([monsters](monsters.md)).

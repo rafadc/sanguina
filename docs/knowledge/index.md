@@ -7,8 +7,8 @@ description: Cards for whoever changes the engine, with what the code does not s
 # What is not obvious about sanguina
 
 Read the card of the part that you are going to change. Each one ends with when it has to be changed. All were checked against
-the code of version 0.1.8 (a833eae). They link to the comments, documents and pull requests that explain something, and do not
-repeat them.
+the code of version 0.1.8 (a833eae), and after it those whose part changed. They link to the comments, documents and pull requests
+that explain something, and do not repeat them.
 
 The format is [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) 0.3: Markdown files with
 a small header, of which only `type` is required. There is nothing to run.

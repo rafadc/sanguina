@@ -13,16 +13,17 @@ Poppler 26.12.0 and PDFKit.
 
 | Suite | 525608750 | 759649128 | 929882226 | 840069937 | 301844034 |
 |---|---|---|---|---|---|
-| Everyday pages | 320 / 320 | 320 / 320 |  |  |  |
-| Conformance | 99 / 99 | 99 / 99 |  |  |  |
-| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 |  |  |  |
-| Stability, hostile files | 142 / 142 | 142 / 142 |  |  |  |
-| Stability, mutations | 150 / 150 | 150 / 150 |  |  |  |
-| Real pages, pdf.js | 791 / 792 | the same |  |  |  |
-| Real pages, internet | 2433 / 2433 | the same |  |  |  |
-| Fidelity | 0.974 | 0.975 |  |  |  |
-| Interactivity | 0.985 | 0.983 |  |  |  |
-| **Overall, as the arena computes it** | **0.992** | **0.991** | not measured | not measured | not measured |
+| Everyday pages | 320 / 320 |  |  |  |  |
+| Conformance | 99 / 99 |  |  |  |  |
+| Performance (monsters drawn and accepted) | 16 / 16 |  |  |  |  |
+| Stability, hostile files | 142 / 142 |  |  |  |  |
+| Stability, mutations | 150 / 150 |  |  |  |  |
+| Real pages, pdf.js | 791 / 792 |  |  |  |  |
+| Real pages, internet | 2433 / 2433 |  |  |  |  |
+| Fidelity | 0.974 |  |  |  |  |
+| Interactivity | 0.991 |  |  |  |  |
+| **Overall, as the arena computes it** | **0.993** | not measured | not measured | not measured | not measured |
+| The same, before the work on the giant page (v0.1.8) | 0.991 | 0.991 | not measured | not measured | not measured |
 | The same, before the work on letters and photographs (v0.1.7) | 0.991 | 0.990 | 0.991 | 0.991 | 0.992 |
 | The same, before the work on huge and crowded pages (v0.1.6) | 0.990 | not measured | 0.988 | 0.989 | 0.990 |
 | The same, before the work on pictures and scans (v0.1.5) | 0.986 | not measured | 0.986 | 0.986 | not measured |
@@ -31,15 +32,14 @@ Poppler 26.12.0 and PDFKit.
 | The same, before the work on fidelity (v0.1.1) | 0.972 | not measured | 0.972 | 0.972 | not measured |
 | The same, before the work on text (dd64f1f) | 0.966 | not measured | 0.966 | 0.966 | not measured |
 
-The first seed is the published one. The second was drawn when this engine (v0.1.8) was finished, and run once with it and once
-with v0.1.7: a new one is drawn for each release. The next two were drawn at random to measure v0.1.1, and nothing was adjusted
-to them, and the last one was the new one of v0.1.7, that had the same suites full. This engine, v0.1.7, v0.1.6 and v0.1.5 were
-measured on 27 December 2026, and the others the day before. v0.1.7 opened pages slower in its run with the second seed than in
-the others, and part of that difference is noise.
+The first seed is the published one, and this engine (v0.1.9, measured at aeccfb3) has only been measured with it. The second was
+the new one of v0.1.8, that had the same suites full: a new one is drawn for each release. The next two were drawn at random to
+measure v0.1.1, and nothing was adjusted to them, and the last one was the new one of v0.1.7, full too. This engine, v0.1.8,
+v0.1.7, v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before. v0.1.7 opened
+pages slower in its run with the second seed than in the others, and part of that difference is noise.
 
-With the giant page drawn as it is read (93069c2, after v0.1.8), one run with the first seed gives an interactivity of 0.993 and
-0.993 overall. v0.1.8, measured again just before it, had 0.984 and 0.992. The other suites are the same.
-That engine painted some specks wrong; corrected, the giant page takes 510 ms where it took 440, and the round has not been repeated.
+v0.1.8 was measured again just before this engine. Its interactivity was then 0.982, and is now 0.991: the giant page goes from
+848 to 506 ms, and the rest is the same. In two earlier rounds of that day v0.1.8 had 0.984 and 0.985, and 0.992 overall.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No

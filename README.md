@@ -61,7 +61,7 @@ Blood 0.0.23 is pre-alpha, a very early stage, and so is this. Expect faults, an
 
 ## How it scores
 
-With the tests of [PDF Arena](https://pdf-arena.com), run by us on a MacBook with an M4, version 0.1.8 gets 0.991 to 0.992 out of 1:
+With the tests of [PDF Arena](https://pdf-arena.com), run by us on a MacBook with an M4, version 0.1.9 gets 0.993 out of 1:
 [the results, and what they do not say](docs/results.md).
 
 ## More

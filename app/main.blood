@@ -2,7 +2,7 @@
 /// sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]
 namespace sanguina
 
-const VERSION: str = "0.1.8"
+const VERSION: str = "0.1.9"
 /// A page that is not done by then comes out as it is, and says so.
 const LIMIT_NS: u64 = 80000000000
 
