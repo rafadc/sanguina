@@ -1,0 +1,259 @@
+/// The layers of a document, for somebody to turn them on and off: see `Doc.shown`.
+namespace sg
+
+/// Lines of the list, letters of each name, and layers in all the groups that shut one another.
+const MAX_LAYERS: u64 = 100000
+const MAX_LAYER_NAME: u64 = 200
+
+/// A line of the list: a layer, or words over the ones that go inside.
+pub struct LayerLine {
+    /// The number of its object, or 0 if it is only words.
+    pub id: u64 = 0
+    pub name: str = ""
+    /// 0 for the ones that are inside no other.
+    pub level: u64 = 0
+    /// Whether it has others inside.
+    pub has: bool = false
+    /// How the document has it.
+    pub on: bool = true
+    /// The document asks for it not to be changed.
+    pub locked: bool = false
+}
+
+pub struct Layers {
+    /// In the order of the document. One may come more than once.
+    pub all: Vec<LayerLine> = []
+    /// Of the ones in each group, only one can be on.
+    pub apart: Vec<Vec<u64>> = []
+    /// There may be more: there are too many, or there was no time.
+    pub less: bool = false
+}
+
+/// The layers that the document shows in its list, and how it has them. At `deadline`, or if its scope is cancelled, it gives none.
+/// ponytail: only its first way of seeing them (`D`), not the others that it may have (`Configs`).
+pub fn Doc.layers(mut d: Doc, deadline: u64) -> Layers {
+    d.start_watch(deadline)
+    let out = Layers {}
+    d.layers_of(mut out)
+    d.end_watch()
+    // half of the states would be wrong
+    if d.hurried() { Layers { less: true } } else { out }
+}
+
+priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
+    let props = d.get(d.trail("Root"), "OCProperties")
+    let conf = d.get(props, "D")
+    let order = d.get(conf, "Order")
+    // without an order, all of them; the ones that an order leaves out are not to be shown
+    let some = order.k == ARR && order.a > 0
+    d.list_layers(if some { order } else { d.get(props, "OCGs") }, some, mut out)
+    if out.all.len() == 0 { return }
+    let off: Map<u64, bool> = Map.new()
+    if !d.has(conf, "BaseState", "OFF") { for l in out.all { off.insert(l.id, false) } } else { for l in out.all { off.insert(l.id, true) } }
+    let list = d.get(conf, "OFF")
+    d.mark_all(list, true, mut off)
+    list = d.get(conf, "ON")
+    d.mark_all(list, false, mut off)
+    // what they say of themselves goes over that, as in `veiled`
+    let said: Map<u64, bool> = Map.new()
+    let auto = d.get(conf, "AS")
+    for i in 0..std.num.min<u64>(d.count_of(auto), 20) {
+        let e = d.at(auto, i)
+        if !d.has(e, "Event", "View") { continue }
+        let who = d.get(e, "OCGs")
+        let here: Map<u64, bool> = Map.new()
+        for j in 0..d.count_of(who) {
+            let r = d.st.raw_at(who, j)
+            if !d.spend(1) { break }
+            let id = r.a.to_u64()
+            if r.k != REF || here.contains(id) { continue }
+            here.insert(id, true)
+            let state = off.get_cloned(id) ?? continue
+            let once = said.contains(id)
+            d.usage(d.resolve(r), e, mut state, mut once)
+            off.insert(id, state)
+            if once { said.insert(id, true) }
+        }
+    }
+    let shut: Map<u64, bool> = Map.new()
+    list = d.get(conf, "Locked")
+    for i in 0..d.count_of(list) {
+        let r = d.st.raw_at(list, i)
+        if !d.spend(1) { break }
+        if r.k == REF && off.contains(r.a.to_u64()) { shut.insert(r.a.to_u64(), true) }
+    }
+    for i in 0..out.all.len() {
+        let id = out.all[i].id
+        if id == 0 { continue }
+        out.all[i].on = !(off.get_cloned(id) ?? false)
+        out.all[i].locked = shut.contains(id)
+    }
+    let groups = d.get(conf, "RBGroups")
+    let sum: u64 = 0
+    for i in 0..d.count_of(groups) {
+        let g = d.at(groups, i)
+        let one: Vec<u64> = []
+        for j in 0..d.count_of(g) {
+            let r = d.st.raw_at(g, j)
+            if !d.spend(1) || sum >= MAX_LAYERS {
+                out.less = true
+                return
+            }
+            sum += 1
+            if r.k == REF && off.contains(r.a.to_u64()) { one.push(r.a.to_u64()) }
+        }
+        if one.len() > 1 { out.apart.push(one) }
+    }
+}
+
+/// Writes down a state for the ones of a list that are known.
+priv fn Doc.mark_all(mut d: Doc, list: Obj, state: bool, mut all: Map<u64, bool>) {
+    for i in 0..d.count_of(list) {
+        let r = d.st.raw_at(list, i)
+        if !d.spend(1) { break }
+        if r.k == REF && all.contains(r.a.to_u64()) { all.insert(r.a.to_u64(), state) }
+    }
+}
+
+priv fn Doc.count_of(d: Doc, list: Obj) -> u64 { if list.k == ARR { list.a.to_u64() } else { 0 } }
+
+/// Writes down the lines of a list with others inside. `nested` is whether arrays count.
+priv fn Doc.list_layers(mut d: Doc, top: Obj, nested: bool, mut out: Layers) {
+    // each list once: it may contain itself
+    let seen: Map<u64, bool> = Map.new()
+    let names: Map<u64, str> = Map.new()
+    // a list, where it goes, its level, and whether what came before in it is a layer
+    let stack: Vec<(Obj, u64, u64, bool)> = [(top, 0, 0, false)]
+    seen.insert(top.b, true)
+    while stack.try_pop() is .Some((list, i, level, after)) {
+        if i >= d.count_of(list) { continue }
+        if !d.spend(1) { break }
+        if out.all.len() >= MAX_LAYERS {
+            out.less = true
+            return
+        }
+        let r = d.st.raw_at(list, i)
+        let o = d.resolve(r)
+        if o.k == ARR && nested {
+            stack.push((list, i + 1, level, false))
+            if o.a == 0 || stack.len() > MAX_LEVEL || seen.contains(o.b) { continue }
+            seen.insert(o.b, true)
+            let head = d.at(o, 0)
+            if head.k == STR {
+                out.all.push(LayerLine { name: text_of(d.st.bytes(head), MAX_LAYER_NAME), level, has: o.a > 1 })
+                stack.push((o, 1, level + 1, false))
+            } else if after {
+                out.all[out.all.len() - 1].has = true
+                stack.push((o, 0, level + 1, false))
+            } else { stack.push((o, 0, level, false)) }
+            continue
+        }
+        let good = r.k == REF && o.k == DICT && !d.has(o, "Type", "OCMD")
+        if good {
+            let id = r.a.to_u64()
+            let name = names.get_cloned(id) ?? {
+                let t = d.get(o, "Name")
+                let s = text_of(d.st.bytes(t), MAX_LAYER_NAME)
+                let _ = d.spend(s.len / 8)
+                names.insert(id, s.clone())
+                s
+            }
+            out.all.push(LayerLine { id, name, level })
+        }
+        stack.push((list, i + 1, level, good))
+    }
+}
+
+/// A document with a page, its layers from object 5 on, and what the first way of seeing them says.
+priv fn layered(content: str, props: str, count: u64, conf: str, objects: str) -> Vec<u8> {
+    let list = ""
+    let all = ""
+    for i in 5..5 + count {
+        list.push("$i 0 R ")
+        all.push("$i 0 obj<</Type/OCG/Name(Layer ${i - 4})>>endobj\n")
+    }
+    let text = str.from_utf8(page_of("/Properties<<$props>>/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>", content, "$all$objects")) ?? ""
+    std.bytes.of_str(text.replace("/Pages 2 0 R", "/Pages 2 0 R/OCProperties<</OCGs[$list]/D<<$conf>>>>"))
+}
+
+priv fn in_words(l: Layers) -> str {
+    let s = ""
+    for e in l.all { s.push("${e.level}${if e.id == 0 { "#" } else if e.on { "+" } else { "-" }}${if e.locked { "!" } else { "" }}${if e.has { ">" } else { "" }}${e.name};") }
+    s
+}
+
+test "the layers of a document, in its order, with their groups and how they are" {
+    let cases = [
+        // no order: all of them
+        ("", "0+Layer 1;0+Layer 2;0+Layer 3;0+Layer 4;"),
+        ("/Order[]/BaseState/OFF/ON[6 0 R]", "0-Layer 1;0+Layer 2;0-Layer 3;0-Layer 4;"),
+        // words with some under them, a layer with others inside, and one that is left out
+        ("/Order[[(Water) 5 0 R][(Land)[6 0 R[7 0 R]]]]/OFF[6 0 R 7 0 R]/ON[7 0 R]/Locked[5 0 R]", "0#>Water;1+!Layer 1;0#>Land;1->Layer 2;2+Layer 3;"),
+        ("/Order[5 0 R[(Inside) 6 0 R]7 0 R[8 0 R]null 9 (x)]", "0+Layer 1;0#>Inside;1+Layer 2;0+>Layer 3;1+Layer 4;"),
+        ("/Order 9 0 R", "0+>Layer 1;1+Layer 2;"),
+    ]
+    for c in cases {
+        // the order of object 9 has itself inside, twice
+        let d = Doc.open(layered("", "", 4, c.0, "9 0 obj[5 0 R[9 0 R 6 0 R 9 0 R]]endobj\n"))
+        assert in_words(d.layers(0)) == c.1
+        assert !d.watch.on && d.until == 0
+        for l in d.layers(0).all { if l.id != 0 { assert d.hidden(Obj { k: REF, a: l.id.to_u32() }) != l.on } }
+    }
+    let d = Doc.open(layered("", "", 4, "/RBGroups[[5 0 R 6 0 R][7 0 R][6 0 R 8 0 R 99 0 R]5]", ""))
+    let g = d.layers(0).apart
+    assert g.len() == 2 && g[0] == [5, 6] && g[1] == [6, 8]
+    // what a layer says of itself, and names that try to deceive
+    let own = "10 0 obj<</Type/OCG/Name<FEFF0041202E000A0042>/Usage<</View<</ViewState/OFF>>>>>>endobj\n11 0 obj<</Type/OCG/Name 5>>endobj\n"
+    let e = Doc.open(layered("", "", 1, "/Order[10 0 R 11 0 R 5 0 R]/AS[<</Event/View/Category[/View]/OCGs[10 0 R]>>]", own))
+    assert in_words(e.layers(0)) == "0-A B;0+;0+Layer 1;"
+    let none = Doc.open(page_of("", "", ""))
+    assert none.layers(0).all.len() == 0
+}
+
+test "too many layers, or an order without end, do not keep the document busy" {
+    let deep = ""
+    for _i in 0..50000 { deep.push("[") }
+    let many = ""
+    for _i in 0..150000 { many.push("5 0 R ") }
+    let t = std.perf.now_ns()
+    for c in ["/Order[$many]/OFF[$many]/Locked[$many]/RBGroups[[$many]]/AS[<</Event/View/Category[/View]/OCGs[$many]>>]", "/Order[$deep 5 0 R", "/Order[[[[[[5 0 R]]]]]]"] {
+        let d = Doc.open(layered("", "", 1, c, ""))
+        let l = d.layers(std.perf.now_ns() + 5000000000)
+        assert l.all.len() <= MAX_LAYERS && !d.hurried()
+    }
+    let d = Doc.open(layered("", "", 100000, "", ""))
+    let l = d.layers(0)
+    assert l.all.len() == 100000 && l.all[99999].name == "Layer 100000" && !l.less
+    // without time it says so
+    assert d.layers(1).less && d.layers(1).all.len() == 0
+    let long = "5 0 obj<</Name(${"a".repeat(1000000)})>>endobj\n"
+    let f = Doc.open(layered("", "", 0, "/Order[5 0 R 5 0 R]", long))
+    assert f.layers(0).all.len() == 2 && f.layers(0).all[1].name.len == MAX_LAYER_NAME
+    assert std.perf.now_ns() - t < 20000000000
+}
+
+test "a page is drawn, read and followed with the layers that somebody turns on and off" {
+    // four quarters: a layer, a form of another one, one that is seen if both are, and one that is seen if the first is not
+    let objects = "7 0 obj<</Type/OCMD/OCGs[5 0 R 6 0 R]/P/AllOn>>endobj\n8 0 obj<</Type/OCMD/VE[/Not 5 0 R]>>endobj\n"
+    let content = "/A BDC 0 0 50 50 re f EMC /OC /A BDC 0 50 50 50 re f BT /F 8 Tf 5 40 Td (one) Tj ET EMC /OC /B BDC 50 50 50 50 re f BT /F 8 Tf 60 40 Td (two) Tj ET EMC /OC /C BDC 0 0 50 50 re f EMC /OC /D BDC 50 0 50 50 re f EMC"
+    let link = "<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(http://a.b)>>/OC"
+    let text = str.from_utf8(layered(content, "/A 5 0 R/B 6 0 R/C 7 0 R/D 8 0 R", 2, "/OFF[6 0 R]", objects)) ?? ""
+    let file = std.bytes.of_str(text.replace("/Contents 4 0 R", "/Contents 4 0 R/Annots[$link 6 0 R>>$link 7 0 R>>]"))
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        for t in [("..", "one", [true, false, false]), (".+", "onetwo", [true, true, false]), ("-.", "", [false, false, true]), ("-+", "two", [false, true, true]), ("..", "one", [true, false, false])] {
+            d.shown = Map.new()
+            let how: [u8] = t.0
+            for i in 0u64..2 { if how[i] != '.' { d.shown.insert(5 + i, how[i] == '+') } }
+            let px: Vec<u32> = []
+            if d.draw(0, 100, 0) is .Some(p) { for strip in p.px { for c in strip { px.push(c) } } }
+            assert px.len() == 10000
+            for q in [(25u64, 5u64, 0u64), (90, 5, 1), (75, 95, 2)] { assert (px[q.1 * 100 + q.0] == 0xff000000) == t.2[q.2] }
+            let r = d.read_page(0, 0)
+            assert r.string(0, 100).replace("\n", "").replace(" ", "") == t.1
+            // a link of the second layer, and another one that is there if both are
+            let on = d.links(0, 0).len()
+            assert on == (if t.0 == ".+" { 2 } else if t.0 == "-+" { 1 } else { 0 })
+        }
+    }
+}

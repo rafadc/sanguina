@@ -96,20 +96,11 @@ fn watch(quit: std.sync.Channel<u8>, done: std.sync.Channel<Got>, path: str, fil
 /// seen until the new pages come.
 fn App.renew(mut a: App) {
     a.place = .Some(a.here())
-    for i in 0..a.leaves.len() { a.leaves[i].side = 0 }
-    for i in 0..a.strip.kept.len() { a.strip.kept[i].side = 0 }
-    a.strip.came.clear()
-    a.strip.wanted.clear()
-    a.forget_text()
+    a.again()
     a.seen.clear()
     a.press = .None
     a.told = ""
     a.old = true
-    let shown = a.finds.shown
-    a.look_for(a.finds.what.clone())
-    a.finds.shown = shown
-    // the window does not go to the first place found
-    a.finds.quiet = true
 }
 
 /// Opens the lines of a new outline that were open in the one before.
