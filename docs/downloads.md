@@ -11,6 +11,7 @@ machine free to build them. A file that is not there could not be built, or did 
 | `sanguina-reader-VERSION-linux-x86_64.tar.gz` | The reader | Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9), on processors with AVX2, from about 2013 on |
 | `sanguina-VERSION-linux-x86_64.tar.gz` | The command | The same |
 | `sanguina-reader-VERSION-linux-arm64.tar.gz`, `sanguina-VERSION-linux-arm64.tar.gz` | The reader and the command | Linux with glibc 2.34 or newer, on ARM of 64 bits |
+| `sanguina-reader-VERSION-windows-x86_64.zip`, `sanguina-VERSION-windows-x86_64.zip` | The reader and the command, as an experiment | Windows 10 or 11, on processors with AVX2, from about 2013 on |
 
 `SHA256SUMS-SYSTEM.txt` has the sums of the files of a system. To check them, with the files in the same folder:
 
@@ -64,3 +65,14 @@ To have it in the menu and in "Open with", for your user only:
 `~/.local/bin` has to be in the `PATH`; in many systems it is, after the next login. To take it away, delete those files.
 
 On Wayland, a desktop that leaves the title bar to the programs shows the window without one: Ctrl+Q closes it.
+
+## Windows
+
+This is an experiment: Blood itself calls Windows experimental, and nobody has used the reader there for long. Take the whole
+folder out of the zip first, and leave `vcruntime140.dll` beside the program. Nothing is installed. For "Open with", choose
+`sanguina-reader.exe` in the list of other programs.
+
+The programs are not signed, so Windows may say the first time that it "protected your PC". If you trust this page, press More
+info and then Run anyway. A computer with Smart App Control on does not let them run.
+
+The sums are checked in PowerShell with `Get-FileHash FILE`.

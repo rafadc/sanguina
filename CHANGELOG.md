@@ -9,9 +9,10 @@ arena's files in another way. The README says what these numbers do not prove.
 
 The reader is becoming one for every day.
 
-- Each version has files to download, for macOS on Apple processors and for Linux (x86-64 and ARM): the reader and the
-  command, with their sums. [docs/downloads.md](docs/downloads.md) says how to begin, and what macOS answers to what is not
+- Each version has files to download, for macOS on Apple processors and for Linux (x86-64 and ARM), and for Windows
+  as an experiment: the reader and the command, with their sums. [docs/downloads.md](docs/downloads.md) says how to begin, and what macOS answers to what is not
   signed with an Apple account.
+- On Windows, letters that a document lacks come from the fonts of the system.
 - The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
   reader: drawing is the same and takes the same.
 - Arabic and Hebrew are read from right to left, with the numbers and the Latin words in them as they go, their columns too,
