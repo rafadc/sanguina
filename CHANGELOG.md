@@ -11,6 +11,8 @@ The reader is becoming one for every day.
 
 - The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
   reader: drawing is the same and takes the same.
+- The reader finds words: Ctrl+F (Cmd+F on macOS), Enter or F3 for the next one and with Shift for the one before. Case,
+  accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
 
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.

@@ -1,0 +1,112 @@
+/// Finding words in the text of a page, whatever their case and accents.
+namespace sanguina.reader
+
+/// Letters of what is looked for. The rest is not looked at.
+const MAX_QUERY: u64 = 200
+/// Places kept of one page.
+const MAX_SPOTS: u64 = 2000
+/// The hyphen at the end of a line: it may be part of a word or only break it.
+const BREAK: u32 = 1
+
+/// The small letters that are another one with a mark, behind it.
+const BASES: [str; 22] = ["aàáâãäåāăąǎǟǻạảấầẩẫậắằẳẵặ", "bḃḅ", "cçćĉċč", "dďđḋḍ", "eèéêëēĕėęěẹẻẽếềểễệ", "gĝğġģǧ", "hĥħḣḥ", "iìíîïĩīĭįıǐỉị", "jĵ", "kķǩḱ", "lĺļľŀłḷ", "mṁṃ", "nñńņňŉṅṇ", "oòóôõöøōŏőơǒǫọỏốồổỗộớờởỡợ", "pṗ", "rŕŗřṙṛ", "sśŝşšșṡṣ", "tţťŧțṫṭ", "uùúûüũūŭůűųưǔụủứừửữự", "wŵẁẃẅ", "yýÿŷỳỵỷỹ", "zźżžẑẓ"]
+
+/// Each marked letter to the one below its mark.
+struct Plain { of: Map<u64, u32> }
+
+fn Plain.new() -> Plain {
+    let p = Plain { of: Map.new() }
+    for w in BASES {
+        let base: u32 = 0
+        for c in w.chars() { if base == 0 { base = c.to_u64().to_u32() } else { p.of.insert(c.to_u64(), base) } }
+    }
+    // Greek with its tonos, and the last sigma
+    for v in [(0x3acu64, 0x3b1u32), (0x3ad, 0x3b5), (0x3ae, 0x3b7), (0x3af, 0x3b9), (0x3cc, 0x3bf), (0x3cd, 0x3c5), (0x3ce, 0x3c9), (0x3c2, 0x3c3), (0x451, 0x435)] { p.of.insert(v.0, v.1) }
+    p
+}
+
+/// A character as it is compared: small, without marks. A few become two.
+fn Plain.add(p: Plain, u: u32, mut out: Vec<u32>) {
+    if u < 128 {
+        out.push(if u >= 'A' && u <= 'Z' { u + 32 } else { u })
+        return
+    }
+    // marks by themselves
+    if u >= 0x300 && u < 0x370 { return }
+    let c = std.text.fold_char(std.text.Char(u)).to_u64().to_u32()
+    if c == 0xdf || c == 0x1e9e { add_all(mut out, [115, 115]) } else if c == 0xe6 { add_all(mut out, [97, 101]) } else if c == 0x153 { add_all(mut out, [111, 101]) } else if c == 0x2018 || c == 0x2019 { out.push(39) } else if c == 0x201c || c == 0x201d { out.push(34) } else if c >= 0x2010 && c <= 0x2014 { out.push(45) } else { out.push(p.of.get_cloned(c.to_u64()) ?? c) }
+}
+
+/// Adds several, for the letters that become two.
+fn add_all(mut v: Vec<u32>, all: [u32]) { for x in all { v.push(x) } }
+
+/// A text ready to look in: what is compared, and the letter that each piece comes from.
+struct Folded { u: Vec<u32> = [], at: Vec<u32> = [] }
+
+fn Plain.fold(p: Plain, all: [u32]) -> Folded {
+    let out = Folded {}
+    let i: u64 = 0
+    while i < all.len() {
+        let u = all[i]
+        let from = i.to_u32()
+        i += 1
+        if (u == '-' || u == 0x2010) && i < all.len() && all[i] == '\n' {
+            i += 1
+            out.u.push(BREAK)
+        } else if u == ' ' || u == '\n' || u == '\t' {
+            if out.u.len() > 0 && out.u[out.u.len() - 1] != ' ' { out.u.push(' ') }
+        } else { p.add(u, mut out.u) }
+        while out.at.len() < out.u.len() { out.at.push(from) }
+    }
+    out
+}
+
+/// What is typed in the box, ready to look for. Empty if there is nothing to look for.
+fn Plain.query(p: Plain, s: str) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for c in s.trim().chars() { if all.len() < MAX_QUERY { all.push(c.to_u64().to_u32()) } }
+    p.fold(all).u
+}
+
+/// Where `q` is in a text: letters from..to, one after another.
+fn Folded.places(t: Folded, q: Vec<u32>) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    if q.len() == 0 { return out }
+    let i: u64 = 0
+    while i < t.u.len() && out.len() < MAX_SPOTS {
+        let k = i
+        let j: u64 = 0
+        while j < q.len() && k < t.u.len() {
+            if t.u[k] == q[j] { j += 1 } else if t.u[k] != BREAK || j == 0 { break } else if q[j] == '-' { j += 1 }
+            k += 1
+        }
+        if j < q.len() {
+            i += 1
+            continue
+        }
+        out.push((t.at[i], t.at[k - 1] + 1))
+        i = k
+    }
+    out
+}
+
+/// Where some words are in a text.
+fn Plain.look(p: Plain, text: str, q: str) -> Vec<(u32, u32)> {
+    let all: Vec<u32> = [c.to_u64().to_u32() for c in text.chars()]
+    p.fold(all).places(p.query(q))
+}
+
+test "reader: words are found whatever their case, accents and breaks" {
+    let p = Plain.new()
+    assert p.look("El AÑO, el año y el ano", "año") == [(3, 6), (11, 14), (20, 23)]
+    assert p.look("ÉCOLE école", "Ecole") == [(0, 5), (6, 11)]
+    // a word that goes on in the next line, with a hyphen of its own or not, and two words in two lines
+    assert p.look("diffi-\ncult", "difficult") == [(0, 11)]
+    assert p.look("well-\nknown", "well-known") == [(0, 11)]
+    assert p.look("one\ntwo  three", " One two   THREE ") == [(0, 14)]
+    // letters that become two, on both sides
+    assert p.look("Straße und STRASSE", "strasse") == [(0, 6), (11, 18)]
+    assert p.look("œuvre", "OEUVRE") == [(0, 5)] && p.look("don\u{2019}t", "don't") == [(0, 5)]
+    assert p.look("aaaaa", "aa") == [(0, 2), (2, 4)]
+    assert p.look("abc", "").len() == 0 && p.look("", "a").len() == 0 && p.look("ab", "abc").len() == 0 && p.look("a", "  ").len() == 0
+}
