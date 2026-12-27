@@ -930,7 +930,8 @@ test "a page with many fonts that say long things ends in time, and they share w
         let file = page_of("/Font<<$apart>>", "BT 5 50 Td $use ET", "$more$own")
         let e = Doc.open(file)
         let u = std.perf.now_ns()
-        assert e.read_page(0, u + 50000000).partial && std.perf.now_ns() - u < 3000000000
+        // far from the other limit, that also makes it partial
+        assert e.read_page(0, u + 10000000).partial && e.fonts.codes < MAX_CODES && std.perf.now_ns() - u < 3000000000
         // without a deadline, there is a limit for all of them, that is near here
         let f = Doc.open(file)
         f.fonts.codes = MAX_CODES - 300000

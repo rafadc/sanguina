@@ -1,0 +1,99 @@
+# Checking a change
+
+The times are of 27 December 2026, on a shared Linux server with 4 of its 8 processors (x86-64, clang 19), and while others used
+it: on a computer of your own they are shorter.
+
+## When to run what
+
+**While working**, the least that answers the question:
+
+| Command | Time after a change in the engine |
+|---|---|
+| `blood check` | 3 to 4 s |
+| `blood test -k TEXT`: the tests with TEXT in their names | 5 to 9 s (with `--release`, 16 to 32) |
+| `blood build --dev sanguina.main -o sanguina-dev` | 6 to 9 s (the normal build, 13) |
+
+An engine built with `--dev` draws the same pixels, but some pages take ten times longer: it is to try a page, not to compare
+or to time.
+
+**Once before handing over**, with everything in its place:
+
+    blood test --release --timeout 90
+    blood build sanguina.main -o sanguina && python3 test/smoke.py ./sanguina
+    python3 test/compare.py OLD ./sanguina          # if it touches the engine: OLD is the engine of main
+    sh reader/build.sh test                         # if it touches the reader, or what it uses of the engine
+
+If it touches what reads a file, also `mix.py` and `extremes.py`; if it touches threads, also the thread sanitizer.
+
+**Before a merge**, `compare.py` with `--all`.
+
+**Before a release**, all of the above, whatever has changed, and a round of the arena with a new seed
+([measuring.md](measuring.md#measure-a-round)).
+
+## What each one looks for
+
+| Check | What it finds | Time |
+|---|---|---|
+| `blood test --release --timeout 90` | What each piece must do, next to its code. Numbers that overflow and places out of bounds stop the test | 30 s after a change, 70 s the first time |
+| `test/smoke.py` | Whether the command draws at all: a page, a cut file, passwords, `--profile` | Under 1 s |
+| `test/compare.py` | Pages that change, wanted or not | 30 s to 1 minute; with `--all`, 2 to 3 |
+| `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
+| `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
+| `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
+| `test/arena/round.py --check` | Figures in CHANGELOG.md that are not those stored | Under 1 s |
+| `test/arena/round.py` | The score, and whether it is faster: the only one that decides about times | see [measuring.md](measuring.md) |
+
+`mix.py` and `extremes.py` need a folder of PDFs: that of `compare.py` serves.
+
+## Why the tests go with `--release`
+
+Without optimising, correct tests passed their limit of 30 seconds. Nothing that the tests count on is lost: Blood 0.0.23 also
+stops there at an overflow, a shift that is too long, an index or a slice out of bounds, a division by zero, a `requires` that is
+not met and an `assert` that fails. They were tried one by one. What is lost is `dbg(...)`, which prints nothing, and the names in
+the trace of a crash: for those, run that test again without `--release`.
+
+`--guard` is another thing, that neither way has by itself: it looks for memory used after it is freed, or out of its block.
+
+The tests of the reader go without `--release`: they are few and quick, and optimising them takes two or three times the processor
+time.
+
+## The comparator
+
+    python3 test/compare.py OLD NEW                 # the sample
+    python3 test/compare.py OLD NEW --all           # everything in corpus.txt
+    python3 test/compare.py OLD NEW FOLDER...       # PDFs of your own
+
+It draws the first three pages of each file with the two engines, says which ones differ, the worst first, and leaves both drawings
+in `compare.noindex`. A page counts if a pixel changes, or if it says `partial` with only one of them. It says how the times compare
+too, but only to have an idea: on a busy computer they mean nothing.
+
+[corpus.txt](../test/corpus.txt) has the addresses of 1181 public test files, of pdf.js, pypdf and the PDF Association, each at a
+fixed commit and with its sum. They are downloaded once, 75 MB for the sample and 171 MB for all, to `~/.cache/sanguina` (or
+`$XDG_CACHE_HOME/sanguina`), which all the checkouts share. No PDF goes in the repository.
+
+The sample is 324 of them: the fewest that were found to run every piece of the engine that any of the 1181 runs, counted with
+`blood build --pgo generate`. What none of them runs, and only the unit tests and the arena look at, is mostly huge contents cut in
+pieces, crowds of shapes smaller than a pixel, JPEG with arithmetic coding or without loss, and reading text for the reader.
+
+## What GitHub checks
+
+- A pull request waits only for Linux: the unit tests of the engine and of the reader, both builds, `smoke.py`, `compare.py` with false
+  engines, and the figures of the changelog.
+- After each merge, the same on Linux and macOS. For a branch that touches the window or the system, ask for it before:
+  `gh workflow run ci.yml --ref BRANCH`.
+- With the tag of a version, the files to download are built and tried on macOS, Linux and Windows. It is the only place where the
+  unit tests run on Windows.
+
+`compare.py`, `mix.py`, `extremes.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
+
+## When a test passes its time
+
+A test has 30 seconds if nothing else is said, and `--timeout 90` gives it more, because on a busy computer correct ones have passed
+30. If one still does, run it by itself:
+
+    blood test --release --timeout 300 -k "NAME OF THE TEST"
+
+If it passes, it was the computer. If it always takes more than a few seconds, make it smaller, and break the code that it looks at to
+see that it still fails. If it does not end, it is an error.
+
+A test that wants to see something stop for lack of time must not count on a slow computer: give it much less time than it needs.
