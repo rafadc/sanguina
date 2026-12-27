@@ -25,8 +25,11 @@ What each thread has:
 - Copied: the objects read so far, the table of references and the cache. In `pieces.blood` also the fonts of the system.
 - That copy costs. From `MAX_COPY` objects, or if the work saved is less than the copy (`WORTH`), there are no threads. So a
   document with a million objects can be slower in a page that looks simple.
-- In `pieces.blood` also the sides of the clips of before the piece (`Gen.old_edges`), and a page of pixels, only while it has at most
-  2 million (`MAX_DOTTED`).
+- In `pieces.blood` also the sides of the clips of before the piece (`Gen.old_edges`), and a page of 48 bytes a pixel for the
+  runs of specks, only up to 2 million pixels (`MAX_DOTTED`) and if the content has 16 bytes for each of them (`Doc.dotted`): with
+  less, those pages would take more than the list.
+- What a run takes counts for `Gen.long_enough` and for `Gen.after`. If only one of them knew it, each piece from then on would be run
+  again by the main thread alone: helipuerto went from 1.8 to 3.7 s.
 - Shared: the bytes of the file.
 - Smaller budgets: `samples` and `nodes` begin high, so that all the threads together do not keep many times the limit.
 - What does not fit in that budget is read again by the main thread. The result must be the same as with one thread, and tests

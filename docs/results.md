@@ -39,6 +39,7 @@ the others, and part of that difference is noise.
 
 With the giant page drawn as it is read (93069c2, after v0.1.8), one run with the first seed gives an interactivity of 0.993 and
 0.993 overall. v0.1.8, measured again just before it, had 0.984 and 0.992. The other suites are the same.
+That engine painted some specks wrong; corrected, the giant page takes 515 ms where it took 440, and the round has not been repeated.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No

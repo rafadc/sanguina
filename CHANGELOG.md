@@ -15,8 +15,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   them. Nothing of this is written in the file or kept.
 - A group of thousands of layers that has itself inside kept a page busy for seconds, past any limit of time. Now it ends at once,
   and the page says that it is partial.
-- Pages with millions of tiny shapes, as a map of a whole city seen from far, are drawn in about two thirds of the time and with
-  less memory. The smallest details may change by a shade.
+- Pages with millions of tiny shapes, as a map of a whole city seen from far, are drawn in about 70% of the time and with a
+  little less memory, and their smallest details are closer to what they should be.
 
 ## 0.1.8 (2026-12-27)
 

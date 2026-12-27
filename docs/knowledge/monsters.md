@@ -37,16 +37,22 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - abismo is sensitive to everything small: joining some branches made short functions stop being inlined, and it was 7 to 8%
   slower (56272c0, [PR 16](https://github.com/rafadc/sanguina/pull/16)). Measure it, and cebolla too, after any change in `interp`, `path`,
   `raster` or `font`, even one that does not touch it.
-- **How abismo is drawn after 0.1.8.** Each thread that reads a piece draws at once, in a page of its own, the runs of more than
-  1024 specks of plain colour (`Gen.hold`, `Gen.fill_live`), and leaves the pixels that they touched as one element. A long
-  stroke cut in pieces leaves its areas by pixel (`Gen.add_up`), and one thinner than 0.05 pixels is laid along its middle
-  (`Gen.add_thin`). The simplest operators are read straight from the bytes (`Gen.quick`). By turns with main on the M4, four
-  seeds: 703 to 744 ms → 441 to 448, 5.4 → 3.6 s of processor, 2.0 → 1.6 GB.
-- What does not fit goes back to the list, in two ways: a piece whose specks lie on each other is read again (`Gen.redo`), and
-  a page whose stroke covers a pixel too many times is drawn again whole (`Scene.again`).
-- Of those 445 ms, about 165 are inflating, 75 the first reading that looks for where to cut, 185 the pieces, and 40 joining,
-  painting and writing.
-- It is a little further from the same page drawn eight times larger: 1.10 levels on average, and it was 1.03.
+- **How abismo is drawn after 0.1.8.** Each thread that reads a piece adds up at once, in a page of its own, the runs of more
+  than 1024 specks of plain colour (`Gen.hold`), and leaves what they put in each pixel as one element (`Dots`). A long stroke cut
+  in pieces leaves its areas by pixel (`Gen.add_up`), and one thinner than 0.05 pixels is laid along its middle (`Gen.add_thin`).
+  The simplest operators are read straight from the bytes (`Gen.quick`). By turns with main on the M4, four seeds: 736 to 750 ms
+  → 508 to 523, 5.5 → 4.2 s of processor, 2.0 → 1.8 GB. helipuerto goes from 3.0 to 1.9 s, with 6% more memory.
+- **A run is never a colour until its band is painted**, because the next piece may have more for the same pixel, beside it. The
+  first try gave colours: a page tiled with quarters of a pixel in 16 passes came out 61 levels wrong, and the giant page took 440 ms.
+  Each pixel of a run (`Share`) has the colours added up, the eighths that are taken, and how much of each sixteenth is covered. The
+  band joins the runs with the rule of `Band.speck`, and chooses its grid as if it had the list, for each run says how many sides it
+  has: 19 of the 27 bands of abismo with runs want the finer one. There each sixteenth goes to its place.
+- Against the same page drawn eight times larger, abismo is 0.66 levels off on average, and from the list 1.03. The list paints on
+  the finer grid specks that lie side by side one over another, and in a run they are added.
+- Of a stroke whose pieces cover some pixel too much when they are together, only the list knows more: the page is drawn again
+  whole (`Scene.again`), and that is seen when the stroke ends, before anything of it is painted.
+- To try this code on the small pages of the samples, build an engine with `piece` 1000 and `dotted` 0 (`doc.blood`) and `RUN` 16
+  (`speck.blood`): 12 of 8032 pages change, and none is worse by more than 0.001 levels. With the usual numbers no page of the samples is large enough.
 - It is one long Flate stream too. A thread that inflated from the middle could take a false end for the real one, and then
   everything was done again by a single thread (a096418).
 - firmamento cannot go to 32 bits: its sines need 64. At most 1.4 times is left there (PR 14).
