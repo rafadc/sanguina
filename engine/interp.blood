@@ -232,6 +232,7 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
     let v: u32 = 0
     d.prof.enter(P_SHADING)
     if d.shading(mut g.s, sh, Obj {}, m, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }, true) is .Some(k) { v = k + 1 } else if m.inverse() is .Some(_i) { g.lost() }
+    if g.s.crowded() { g.give_up() }
     d.prof.leave()
     g.paint_ids.insert(key, v)
     if v == 0 { .None } else { .Some(v) }
@@ -907,6 +908,7 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks 
         let made = d.shading(mut g.s, sh, res, g.g.m, r, false)
         d.prof.leave()
         if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) } else if g.g.m.inverse() is .Some(_i) { g.lost() }
+        if g.s.crowded() { g.give_up() }
     }
     g.g.clip = save
 }

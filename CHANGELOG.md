@@ -80,7 +80,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Brotli with large windows.
 - Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
 - The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
-- The pixels of all the pictures of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops at about 0.6 GB and says that it is partial.
+- The pixels of all the pictures and shadings of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops
+  below 1 GB and says that it is partial.
 - A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
 - Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
 - A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
