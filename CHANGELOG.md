@@ -83,6 +83,23 @@ at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several 
 moment to raise it again. With a pause between both pages it takes the same as before. The page of marcas_abiertas goes from
 0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
 
+Against 0.1.6. Measured at 47e085b; only texts and results changed after it.
+
+<!-- figures 47e085b bde63a8 2026-12-27T07 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.974 | 0.972 | 0.972 |
+| Interactivity | 0.974 → 0.983 | 0.971 → 0.983 | 0.974 → 0.982 |
+| **Overall, as the arena computes it** | 0.990 → 0.991 | 0.988 → 0.991 | 0.989 → 0.991 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9568 → 0.9659 | 0.9533 → 0.9653 | 0.9568 → 0.9647 |
+| Overall, estimate for the arena's M1 Pro | 0.9861 → 0.9879 | 0.9849 → 0.9873 | 0.9856 → 0.9872 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 301844034, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.975,
+interactivity 0.973 → 0.984, overall 0.990 → 0.992.
+
 ## 0.1.6 (2026-12-27)
 
 Pages with photographs, faxes, large letters or the same small picture many times are drawn sooner.
