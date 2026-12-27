@@ -510,6 +510,8 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         g.s.softs.clear()
         g.s.paints.clear()
         g.s.images.clear()
+        g.s.whole = Map.new()
+        g.s.held = 0
         g.s.ready = Map.new()
         g.paint_ids = Map.new()
         g.soft_ids = Map.new()

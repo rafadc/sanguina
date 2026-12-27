@@ -713,3 +713,77 @@ priv fn Comp.view_line(c: Comp, y: u64, hm: u64, vm: u64, size: u64, w: u64, h: 
     for x in 0..w { out[x] = c.px[sy * st + x * c.h / hm] }
     true
 }
+
+/// A JPEG for the tests, of w x h and with pseudorandom blocks. `parts` has the h and v of each component, and `every` the
+/// units between restart markers, or 0.
+fn sample_jpeg(w: u64, h: u64, parts: [(u64, u64)], every: u64) -> Vec<u8> {
+    let out: Vec<u8> = [255, 0xd8, 255, 0xdb, 0, 67, 0]
+    for i in 0u8..64 { out.push_byte(2 + i / 4) }
+    out.append_copy([255, 0xc0, 0, 8 + parts.len().to_u8() * 3, 8, (h >> 8).to_u8(), (h & 255).to_u8(), (w >> 8).to_u8(), (w & 255).to_u8(), parts.len().to_u8()])
+    let hm: u64 = 1
+    let vm: u64 = 1
+    for i in 0..parts.len() {
+        out.append_copy([i.to_u8() + 1, (parts[i].0 * 16 + parts[i].1).to_u8(), 0])
+        hm = std.num.max<u64>(hm, parts[i].0)
+        vm = std.num.max<u64>(vm, parts[i].1)
+    }
+    // the lengths of the numbers with 4 bits each, and eight pairs of zeros and length with 5
+    out.append_copy([255, 0xc4, 0, 29, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    out.append_copy([255, 0xc4, 0, 27, 16, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 0x11, 0x12, 0x21, 0xf0])
+    if every > 0 { out.append_copy([255, 0xdd, 0, 4, (every >> 8).to_u8(), (every & 255).to_u8()]) }
+    out.append_copy([255, 0xda, 0, 6 + parts.len().to_u8() * 2, parts.len().to_u8()])
+    for i in 0..parts.len() { out.append_copy([i.to_u8() + 1, 0]) }
+    out.append_copy([0, 63, 0])
+    let units = ((w + 8 * hm - 1) / (8 * hm)) * ((h + 8 * vm - 1) / (8 * vm))
+    let blocks: u64 = 0
+    for p in parts { blocks += if parts.len() == 1 { 1 } else { p.0 * p.1 } }
+    let seed: u32 = 12345
+    let acc: u64 = 0
+    let n: u32 = 0
+    for u in 0..units {
+        for _b in 0..blocks {
+            for k in 0..6 {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                let r = seed >> 16
+                let s = if k == 0 { r % 6 } else if k < 5 { 1 + r % 6 } else { 0 }
+                let code: u32 = if k == 0 { 4 } else { 5 }
+                acc = (acc << code) | s.to_u64()
+                n += code
+                let len = if k == 0 { s } else { [0u32, 1, 2, 3, 1, 2, 1, 0][s.to_u64()] }
+                acc = (acc << len) | (r >> 8 & ((1 << len) - 1)).to_u64()
+                n += len
+                while n >= 8 {
+                    n -= 8
+                    let c = (acc >> n).to_u8()
+                    out.push_byte(c)
+                    if c == 255 { out.push_byte(0) }
+                }
+                acc &= (1u64 << n) - 1
+            }
+        }
+        let last = u + 1 == units
+        if last || (every > 0 && (u + 1) % every == 0) {
+            if n > 0 { out.push_byte(((acc << (8 - n)) | ((1u64 << (8 - n)) - 1)).to_u8())
+                if out[out.len() - 1] == 255 { out.push_byte(0) } }
+            acc = 0
+            n = 0
+            out.append_copy([255, if last { 0xd9 } else { 0xd0 + ((u + 1) / every - 1 & 7).to_u8() }])
+        }
+    }
+    out
+}
+
+test "a JPEG for the tests is whole" {
+    provide { std.tasks.PoolTasks } {
+        for every in [0u64, 3] {
+            let j = jpeg(sample_jpeg(50, 40, [(2, 2), (1, 1), (1, 1)], every), Obj {}, 0)
+            assert j.w == 50 && j.h == 40 && j.n == 3
+            // it is not all of one colour, up to its end
+            let t = Joined {}
+            j.row(39, mut t)
+            let same = true
+            for x in 0..50 { if t.row[x * 3 + 1] != t.row[1] { same = false } }
+            assert !same
+        }
+    }
+}

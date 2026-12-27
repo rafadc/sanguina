@@ -29,6 +29,9 @@ pub struct Paint {
     pub box: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
     /// Pictures: size, place on the grid, pixels.
     pub image: u32 = 0
+    /// For `PT_GROW`, where the picture begins: the same pixels may be in many places.
+    pub x: i32 = 0
+    pub y: i32 = 0
     /// For a stencil, what shows through it: a colour, or paint `under - 1`.
     pub tint: u32 = 0
     pub under: u32 = 0
@@ -60,10 +63,10 @@ priv impl std.Default for Row { fn default() -> Row { Row {} } }
 @overflow(wrap)
 fn Stretch.row(mut q: Stretch, p: Paint, id: u32, im: Image, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     if q.paint != id { q = Stretch { paint: id } }
-    let v = pair(p.inv.f, p.inv.d, (y - im.y).to_u64(), im.h.to_u64())
+    let v = pair(p.inv.f, p.inv.d, (y - p.y).to_u64(), im.h.to_u64())
     if q.a.y != v >> 8 && q.b.y == v >> 8 { std.mem.swap(mut q.a, mut q.b) }
     q.a.fill(p, im, v >> 8)
-    let from = (x0.to_i64() - im.x.to_i64()).to_u64()
+    let from = (x0.to_i64() - p.x.to_i64()).to_u64()
     let n = x1 - x0
     let to = row.slice_mut(x0, x1)
     let a = q.a.px[from..from + n]

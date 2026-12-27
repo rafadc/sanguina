@@ -71,6 +71,10 @@ pub struct Scene {
     pub softs: Vec<Soft> = []
     pub paints: Vec<Paint> = []
     pub images: Vec<Image> = []
+    /// Pictures at hand to be stretched again, by their stream.
+    whole: Map<u64, Whole> = Map.new()
+    /// What `MAX_HELD` limits.
+    held: u64 = 0
     pub spaces: Vec<Space> = []
     pub fns: Vec<Func> = []
     /// Gradients already prepared: which one, the resources it was used with, and its paint.

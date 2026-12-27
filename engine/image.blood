@@ -654,12 +654,49 @@ priv fn upright_row(c: [u8], p: Place, y: u64, ch: u64, gray: bool, mut line: [u
 @overflow(wrap)
 priv fn to_bytes(v: [f32], mut to: [u8]) { for x in 0..std.num.min<u64>(to.len(), v.len()) { to[x] = byte_of(v[x]).to_u8() } }
 
+/// A picture in `Scene.images` with all its samples, and what they depended on besides its stream.
+@derive(Copy)
+struct Whole { image: u32, res: Obj, tint: u32, stencil: bool }
+
+/// Paint `p` stretches a whole picture, `w` samples wide, over cells `r`.
+priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
+    held += r.dw + PAINT
+    p.x = r.x
+    p.y = r.y
+    p.inv = Mat { a: r.sx, d: r.sy, e: r.x0, f: r.y0 }
+    for i in 0..r.dw { p.lut.push(pair(r.x0, r.sx, i, w)) }
+}
+
+/// Columns and paints of stretched pictures that a list may hold, in words: a picture that is already there costs a page
+/// almost nothing to draw again, and each time leaves another paint.
+const MAX_HELD: u64 = 64000000
+const PAINT: u64 = 100
+fn Scene.crowded(s: Scene) -> bool { s.held > MAX_HELD }
+
+/// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
+priv fn Scene.again(mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
+    let k = s.whole.get_cloned(o.b) ?? return .None
+    let w = s.images[k.image.to_u64()].w.to_u64()
+    let h = s.images[k.image.to_u64()].h.to_u64()
+    if k.res.k != res.k || k.res.b != res.b || (k.tint != tint && k.stencil) { return .None }
+    let p = place(m, w, h, vis) ?? return .None
+    if !p.grows() { return .None }
+    let paint = Paint { kind: PT_GROW, tint, image: k.image }
+    paint.stretch(p, w, mut s.held)
+    s.paints.push(paint)
+    .Some((s.paints.len() - 1).to_u32())
+}
+
+priv fn Place.grows(p: Place) -> bool { p.grid && !p.turned && std.f64.abs(p.sx) <= 1.0 && std.f64.abs(p.sy) <= 1.0 }
+
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
     let rows = Rows {}
     let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
+    let kept = o.k == STREAM && own is .None && under == 0
+    if kept { if s.again(o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
     if !d.samples(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
     let p = place(m, pic.w, pic.h, vis) ?? return .None
     let sm = d.get(o, "SMask")
@@ -667,7 +704,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     // A picture that grows stays as it is and is stretched while painting.
     let veil = if sm.k == STREAM { sm } else { mk }
     let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64())
-    let grow = fits && p.grid && !p.turned && !rows.flow && under == 0 && std.f64.abs(p.sx) <= 1.0 && std.f64.abs(p.sy) <= 1.0
+    let grow = fits && p.grows() && !rows.flow && under == 0
     let real = p
     if grow { p = Place { grid: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } }
     let im = Image { stencil, x: p.x, y: p.y }
@@ -722,10 +759,9 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     if grow {
         if stencil { for i in 0..total { im.px[i] = mul8(tint, im.px[i]) } }
         im.stencil = false
-        im.x = real.x
-        im.y = real.y
-        paint.inv = Mat { a: real.sx, d: real.sy, e: real.x0, f: real.y0 }
-        for i in 0..real.dw { paint.lut.push(pair(real.x0, real.sx, i, pic.w)) }
+        paint.stretch(real, pic.w, mut s.held)
+        // one read at less detail would not do for a larger place
+        if kept && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
     if !p.grid {
         // device to unit square to cells, with row 0 on top

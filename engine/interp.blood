@@ -1189,6 +1189,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     d.prof.enter(P_PICTURE)
     let made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own)
     d.prof.leave()
+    if g.s.crowded() { g.give_up() }
     let .Some(p) = made else {
         // a picture that cannot be read
         g.partial = true

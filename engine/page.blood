@@ -368,6 +368,59 @@ test "a picture squeezed to nothing does not stop the page" {
     }
 }
 
+const HEX: str = "0123456789abcdef"
+
+test "a picture drawn again is as if it were another one" {
+    // the same samples, each time under another number: what each drawing would give without the one before
+    let grey = "/Type/XObject/Subtype/Image/Width 4/Height 2/BitsPerComponent 8/Filter/ASCIIHexDecode"
+    let data = "/Length 16>>stream\n004080c0ff102030\nendstream endobj\n"
+    let mask = "/Type/XObject/Subtype/Image/Width 8/Height 2/ImageMask true/Filter/ASCIIHexDecode/Length 4>>stream\na55a\nendstream endobj\n"
+    // F is a form where the name of the colour space means another one: black where the page has white
+    let form = "20 0 0 20 70 10 cm /I Do"
+    let more = ""
+    for i in 0u64..2 {
+        let k = i * 10
+        more.push("${5 + k} 0 obj<<$grey/ColorSpace/C$data")
+        more.push("${6 + k} 0 obj<<$mask")
+        more.push("${7 + k} 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</ColorSpace<</C[/Indexed/DeviceGray 255 9 0 R]>>/XObject<</I ${5 + k} 0 R>>>>/Length ${form.len}>>stream\n$form\nendstream endobj\n")
+    }
+    let table = ""
+    for _i in 0..256 { table.push("33") }
+    more.push("9 0 obj<</Filter/ASCIIHexDecode/Length 512>>stream\n$table\nendstream endobj\n")
+    let res = "/ColorSpace<</C/DeviceGray>>/XObject<</I 5 0 R/J 15 0 R/M 6 0 R/N 16 0 R/F 7 0 R/G 17 0 R>>"
+    provide { std.tasks.PoolTasks } {
+        // where it is drawn first, and then: elsewhere, larger, upside down, turned, smaller than its samples, in a form
+        for q in ["30 0 0 30 40 10", "40 0 0 57 3.5 40", "20 0 0 -20 60 80", "0 20 -20 0 90 50", "3 0 0 1 50 90"] {
+            assert drawn(res, "q 20 0 0 20 5 5 cm /I Do Q $q cm /I Do", more) == drawn(res, "q 20 0 0 20 5 5 cm /J Do Q $q cm /I Do", more)
+            // a stencil takes the colour of each time
+            assert drawn(res, "1 0 0 rg q 20 0 0 20 5 5 cm /M Do Q 0 0 1 rg $q cm /M Do", more) == drawn(res, "1 0 0 rg q 20 0 0 20 5 5 cm /N Do Q 0 0 1 rg $q cm /M Do", more)
+        }
+        let two = drawn(res, "q 20 0 0 20 5 5 cm /I Do Q /F Do", more)
+        assert two == drawn(res, "q 20 0 0 20 5 5 cm /J Do Q /F Do", more)
+        assert two[80 * 100 + 80] == 0xff333333 && two[80 * 100 + 6] != 0xff333333
+        // read small first, all its samples are needed later
+        let hex = ""
+        for c in sample_jpeg(32, 32, [(1, 1)], 0) { hex.push(HEX[(c >> 4).to_u64()..(c >> 4).to_u64() + 1])
+            hex.push(HEX[(c & 15).to_u64()..(c & 15).to_u64() + 1]) }
+        let photo = "<</Type/XObject/Subtype/Image/Width 32/Height 32/BitsPerComponent 8/ColorSpace/DeviceGray/Filter[/ASCIIHexDecode/DCTDecode]/Length ${hex.len}>>stream\n$hex\nendstream endobj\n"
+        let both = "5 0 obj${photo}6 0 obj$photo"
+        for n in [8u64, 16, 17, 32, 40] {
+            let first = "q $n 0 0 $n 60 60 cm /I Do Q 55 0 0 55 2 2 cm"
+            assert drawn("/XObject<</I 5 0 R/J 6 0 R>>", "$first /I Do", both) == drawn("/XObject<</I 5 0 R/J 6 0 R>>", "$first /J Do", both)
+        }
+        // it is read once, and what the paints take has an end
+        let d = Doc.open(page_of(res, "", more))
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, "q 20 0 0 20 5 5 cm /I Do Q q 30 0 0 30 40 40 cm /I Do Q 50 0 0 50 1 1 cm /J Do", p.res)
+        assert g.s.images.len() == 2 && g.s.paints.len() == 3 && !g.partial
+        g.s.held = MAX_HELD
+        g.run(mut d, "50 0 0 50 1 1 cm /I Do", p.res)
+        assert g.partial && g.stop
+    }
+}
+
 test "a letter our fonts lack is a letter and its mark" {
     provide { std.tasks.PoolTasks } {
         let (a, b) = marks("A")
