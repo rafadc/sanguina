@@ -18,6 +18,12 @@ found.
   the loops of pixels compare `bitmask()`, which is always in place (`ONES`, `scene.blood`).
 - `v.get(i)` and `map.get(k)` clone what they give. Index, or use `get_view` (skill, `references/traps.md`).
 - `std.f64.max` is in some builds a call for each number: it was a tenth of a page of text (`larger`, `path.blood`).
+- `std.f32.min` and `max` are another: they ask `is_nan`, and after a change that did not touch them that became a call for each side
+  of each letter, up to 3% of a page of text. In what draws use `min32` and `max32` (`raster.blood`).
+- To find such a case: the instructions that `/usr/bin/time -l` counts on macOS change by 0.2% between runs, when the time changes by
+  3%, and so tell which commit it was. Then compare which functions are called in two builds with `--symbols` (`otool -tvV`).
+- To time pages of 1 ms, write the drawings to a disk in memory: on the SSD two copies of one engine differed by up to 4%, and on it by
+  0.3% after 40 rounds.
 - An atomic inside `Doc` made everything a tenth slower (`Busy`, `prof.blood`).
 - Arithmetic is checked, also in release. The loops of pixels and bits have `@overflow(wrap)`, and there nobody checks the
   sums: look at their bounds.

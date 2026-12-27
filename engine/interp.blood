@@ -174,10 +174,10 @@ fn Gen.clip_now(mut g: Gen) -> u32 {
 fn Gen.clip_box(mut g: Gen, b: Box4) {
     let c = g.s.clips[g.g.clip.to_u64()]
     let q = Clip { parent: g.g.clip, mask: c.mask, box: c.box }
-    q.box[0] = std.f32.max(q.box[0], b.x0.to_f32())
-    q.box[1] = std.f32.max(q.box[1], b.y0.to_f32())
-    q.box[2] = std.f32.min(q.box[2], b.x1.to_f32())
-    q.box[3] = std.f32.min(q.box[3], b.y1.to_f32())
+    q.box[0] = max32(q.box[0], b.x0.to_f32())
+    q.box[1] = max32(q.box[1], b.y0.to_f32())
+    q.box[2] = min32(q.box[2], b.x1.to_f32())
+    q.box[3] = min32(q.box[3], b.y1.to_f32())
     if q.box == c.box { return }
     q.r = c.r.meet(Rect { x0: std.f32.floor(q.box[0]).to_i32(), y0: std.f32.floor(q.box[1]).to_i32(), x1: std.f32.ceil(q.box[2]).to_i32(), y1: std.f32.ceil(q.box[3]).to_i32() })
     g.g.clip = g.s.clips.len().to_u32()

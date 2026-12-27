@@ -737,7 +737,7 @@ fn Band.clip_row(mut b: Band, s: Scene, clip: u32, mask: Option<u64>, y: i32, x0
     let k = b.k.to_f32()
     for i in 0..4 { c[i] *= k }
     let top = y.to_f32()
-    let ky = std.f32.min(c[3], top + 1.0) - std.f32.max(c[1], top)
+    let ky = min32(c[3], top + 1.0) - max32(c[1], top)
     if ky < 1.0 { scale_row(mut b.cov.slice_mut(x0, x1), ky) }
     let l = x0.to_f32()
     if c[0] > l && x1 > x0 { scale_row(mut b.cov.slice_mut(x0, x0 + 1), l + 1.0 - c[0]) }
@@ -843,7 +843,7 @@ priv fn scale_row(mut c: [u8], k: f32) {
 /// Coverage of [a, b) in the pixel that starts at x.
 @inline
 fn overlap(a: f32, b: f32, x: f32) -> f32 {
-    let v = std.f32.min(b, x + 1.0) - std.f32.max(a, x)
+    let v = min32(b, x + 1.0) - max32(a, x)
     if v > 0.0 { v } else { 0.0 }
 }
 
@@ -1014,8 +1014,8 @@ priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
     let cs: [f32; 3] = [0.0; 3]
     let cb: [f32; 3] = [0.0; 3]
     for i in 0u32..3 {
-        cs[i.to_u64()] = std.f32.min(1.0, ((s >> (i * 8)) & 255).to_f32() / sa)
-        cb[i.to_u64()] = std.f32.min(1.0, ((d >> (i * 8)) & 255).to_f32() / 255.0 / da)
+        cs[i.to_u64()] = min32(1.0, ((s >> (i * 8)) & 255).to_f32() / sa)
+        cb[i.to_u64()] = min32(1.0, ((d >> (i * 8)) & 255).to_f32() / 255.0 / da)
     }
     let r: [f32; 3] = [0.0; 3]
     if mode < 12 { for i in 0..3 { r[i] = separable(mode, cb[i], cs[i]) } } else if mode == 12 { r = set_lum(set_sat(cs, sat(cb)), lum(cb)) } else if mode == 13 { r = set_lum(set_sat(cb, sat(cs)), lum(cb)) } else if mode == 14 { r = set_lum(cs, lum(cb)) } else { r = set_lum(cb, lum(cs)) }
@@ -1033,10 +1033,10 @@ priv fn separable(m: u8, b: f32, s: f32) -> f32 {
     if m == 1 { return b * s }
     if m == 2 { return b + s - b * s }
     if m == 3 { return separable(8, s, b) }
-    if m == 4 { return std.f32.min(b, s) }
-    if m == 5 { return std.f32.max(b, s) }
-    if m == 6 { return if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { std.f32.min(1.0, b / (1.0 - s)) } }
-    if m == 7 { return if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - std.f32.min(1.0, (1.0 - b) / s) } }
+    if m == 4 { return min32(b, s) }
+    if m == 5 { return max32(b, s) }
+    if m == 6 { return if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { min32(1.0, b / (1.0 - s)) } }
+    if m == 7 { return if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - min32(1.0, (1.0 - b) / s) } }
     if m == 8 { return if s <= 0.5 { b * 2.0 * s } else { b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0) } }
     if m == 9 {
         if s <= 0.5 { return b - (1.0 - 2.0 * s) * b * (1.0 - b) }
@@ -1049,8 +1049,8 @@ priv fn separable(m: u8, b: f32, s: f32) -> f32 {
 }
 
 priv fn lum(c: [f32; 3]) -> f32 { 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] }
-priv fn low(c: [f32; 3]) -> f32 { std.f32.min(c[0], std.f32.min(c[1], c[2])) }
-priv fn high(c: [f32; 3]) -> f32 { std.f32.max(c[0], std.f32.max(c[1], c[2])) }
+priv fn low(c: [f32; 3]) -> f32 { min32(c[0], min32(c[1], c[2])) }
+priv fn high(c: [f32; 3]) -> f32 { max32(c[0], max32(c[1], c[2])) }
 priv fn sat(c: [f32; 3]) -> f32 { high(c) - low(c) }
 priv fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
     let d = l - lum(c)

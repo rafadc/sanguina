@@ -107,7 +107,7 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
     let part: [f32; 2] = [0.0; 2]
     let w = (r.x1 - r.x0).to_u64()
     for y in r.y0..r.y1 {
-        if one { part[0] = std.f32.min(area, 1.0) } else if o.kind == O_FILL { b.acc.parts((y - r.y0).to_u64(), o.eo, mut part) } else {
+        if one { part[0] = min32(area, 1.0) } else if o.kind == O_FILL { b.acc.parts((y - r.y0).to_u64(), o.eo, mut part) } else {
             for i in 0..w { part[i] = overlap(x0, x1, (r.x0 + i.to_i32()).to_f32()) * overlap(y0, y1, y.to_f32()) }
         }
         // rows of eighths, then columns
@@ -497,7 +497,7 @@ priv fn Acc.lay(mut a: Acc, x0: f32, y0: f32, x1: f32, y1: f32, all: f32) {
     let ny = if dy > 0.0 { (y.to_f32() + 1.0 - y0) * ky } else if dy < 0.0 { (y0 - y.to_f32()) * ky } else { 1e30 }
     let t = t0
     while true {
-        let next = std.f32.min(std.f32.min(nx, ny), t1)
+        let next = min32(min32(nx, ny), t1)
         if next > t { a.spot(x, y, all * (next - t))
             t = next }
         if next >= t1 { return }
@@ -518,8 +518,8 @@ priv fn cut_to(p: f32, d: f32, end: f32, mut t0: f32, mut t1: f32) -> bool {
     if d == 0.0 { return p >= 0.0 && p < end }
     let a = -p / d
     let b = (end - p) / d
-    t0 = std.f32.max(t0, std.f32.min(a, b))
-    t1 = std.f32.min(t1, std.f32.max(a, b))
+    t0 = max32(t0, min32(a, b))
+    t1 = min32(t1, max32(a, b))
     t1 > t0
 }
 
