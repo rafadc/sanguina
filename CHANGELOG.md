@@ -83,6 +83,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - The pixels of all the pictures of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops at about 0.6 GB and says that it is partial.
 - A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
 - Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
+- A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
 
 What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
 at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several pictures takes up to
