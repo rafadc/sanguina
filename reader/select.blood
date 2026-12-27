@@ -3,6 +3,8 @@ namespace sanguina.reader
 
 /// Letters kept by the window: the text of the pages it shows and of the ones selected.
 const HOLD: u64 = 4000000
+/// Pages kept by the window.
+const HOLD_PAGES: u64 = 5000
 /// How far from a letter, in points, the mouse still takes it.
 const REACH: f64 = 6.0
 const PICKED: u32 = 0xffffcea8
@@ -15,6 +17,8 @@ fn Caret.before(a: Caret, b: Caret) -> bool { a.n < b.n || (a.n == b.n && a.i < 
 
 /// What is selected.
 struct Picked {
+    /// There is a place, even if nothing is selected from it yet.
+    set: bool = false
     from: Caret = Caret {}
     to: Caret = Caret {}
     /// Where it began: the ends of the word or line that is always in it.
@@ -40,7 +44,7 @@ fn Picked.on(p: Picked, n: u64) -> (u64, u64) {
 fn App.lacks(a: App) -> Vec<u64> {
     let out: Vec<u64> = []
     for s in a.seen { if !a.texts.contains(s.n) { out.push(s.n) } }
-    if a.picked.some() && a.held() < HOLD {
+    if a.picked.some() && a.held < HOLD && a.texts.len() < HOLD_PAGES {
         for n in a.picked.from.n..a.picked.to.n + 1 {
             if out.len() >= 64 { break }
             if !a.texts.contains(n) && !listed(out, n) { out.push(n) }
@@ -49,30 +53,36 @@ fn App.lacks(a: App) -> Vec<u64> {
     out
 }
 
-/// Letters of all the pages that the window keeps.
-fn App.held(a: App) -> u64 {
-    let sum: u64 = 0
-    for (_, t) in a.texts.entries() { sum += t.letters.len() }
-    sum
+/// Lets go of the text of all the pages.
+fn App.forget_text(mut a: App) {
+    a.texts = Map.new()
+    a.links = Map.new()
+    a.held = 0
+    a.picked = Picked {}
 }
 
 /// Keeps the text and the links of a page, and lets go of those that are not in the window nor selected.
 fn App.hold(mut a: App, n: u64, move t: sg.PageText, move links: Vec<sg.PageLink>) {
-    if a.held() + t.letters.len() > HOLD || a.texts.len() > 1000 {
+    if a.held + t.letters.len() > HOLD || a.texts.len() > 1000 {
         let old: Vec<u64> = []
-        for (k, _) in a.texts.entries() {
+        for k in a.texts.keys() {
             let (from, to) = a.picked.on(k)
             let used = from < to
             for s in a.seen { used = used || s.n == k }
             if !used { old.push(k) }
         }
-        for k in old {
-            a.texts.remove(k)
-            a.links.remove(k)
-        }
+        for k in old { a.let_go(k) }
     }
+    a.let_go(n)
+    a.held += t.letters.len()
     a.texts.insert(n, t)
     a.links.insert(n, links)
+}
+
+fn App.let_go(mut a: App, n: u64) {
+    if a.texts.get_view(n) is .Some(t) { a.held -= t.letters.len() }
+    let _ = a.texts.remove(n)
+    let _ = a.links.remove(n)
 }
 
 /// The page under a place of the window, or the nearest one, and the place in it, in points.
@@ -109,7 +119,7 @@ fn App.piece(a: App, x: f64, y: f64, grain: u32, far: f64) -> Option<(Caret, Car
 
 /// Starts a selection, or makes the one there is longer. False if there is no text there.
 fn App.pick(mut a: App, x: f64, y: f64, clicks: u32, longer: bool) -> bool {
-    if longer && a.picked.grain > 0 && a.picked.last.i + a.picked.to.i > 0 {
+    if longer && a.picked.set {
         a.picked.going = true
         a.stretch(x, y)
         return true
@@ -118,7 +128,7 @@ fn App.pick(mut a: App, x: f64, y: f64, clicks: u32, longer: bool) -> bool {
     let p = a.piece(x, y, grain, REACH)
     a.picked = Picked {}
     if p is .Some(p) {
-        a.picked = Picked { from: p.0, to: p.1, first: p.0, last: p.1, grain, going: true }
+        a.picked = Picked { set: true, from: p.0, to: p.1, first: p.0, last: p.1, grain, going: true }
         return true
     }
     false
@@ -140,7 +150,7 @@ fn App.pick_page(mut a: App) {
     if a.under(a.vw * 0.5, a.vh * 0.5) is .Some(u) {
         if a.texts.get_view(u.0) is .Some(t) {
             let to = Caret { n: u.0, i: t.letters.len() }
-            a.picked = Picked { from: Caret { n: u.0 }, to, first: Caret { n: u.0 }, last: to }
+            a.picked = Picked { set: true, from: Caret { n: u.0 }, to, first: Caret { n: u.0 }, last: to }
         }
     }
 }
@@ -171,7 +181,7 @@ test "reader: text is selected by letters, words and lines, over two pages, and 
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", [], false, "") }
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             calm(mut a, mut d, asks, done)
             assert a.texts.len() == 2
             // far from the text there is nothing to take
@@ -197,9 +207,54 @@ test "reader: text is selected by letters, words and lines, over two pages, and 
             assert a.take() == "one two\nthree (four)"
             let px = whole(mut a, mut d, asks, done)
             assert rgb(px, 24, 101) == [168, 206, 255] && rgb(px, 100, 40) == [255, 255, 255]
+            // also from before the first letter of all
+            assert a.pick(18.0, 97.0, 1, false) && a.picked.to.i == 0 && a.pick(110.0, 97.0, 1, true)
+            assert a.take() == "one two"
             a.pick_page()
             // the second page is the one nearer to the middle
             assert a.take() == "three (four)\n"
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: more pages are copied than are asked for at a time" {
+    let all: Vec<str> = []
+    for i in 0..200 { all.push("p$i") }
+    let file = written(all)
+    let d = sg.Doc.open(file)
+    let a = App { count: 200, vw: 120.0, vh: 220.0, fit: false }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            calm(mut a, mut d, asks, done)
+            a.picked = Picked { set: true, to: Caret { n: 199, i: 9 }, copy: true }
+            // as the window does: another picture only when there is something new in it
+            a.stale = true
+            let text = "nothing"
+            for _i in 0..4000 {
+                if a.stale {
+                    a.stale = false
+                    let _ = a.compose(mut d, asks, done)
+                }
+                a.gather(done, 0)
+                if a.copied() is .Some(t) {
+                    text = t
+                    break
+                }
+                std.tasks.sleep(std.time.millis(1)) ?? ()
+            }
+            assert text.starts_with("p0\np1\n") && text.ends_with("p198\np199\n") && !a.busy()
+            let sum: u64 = 0
+            for k in a.texts.keys() { if a.texts.get_view(k) is .Some(t) { sum += t.letters.len() } }
+            assert a.held == sum && sum > 600
+            a.forget_text()
+            assert a.held == 0 && a.texts.len() == 0
             asks.close()
             let _ = std.tasks.Task.join_ok(move task)
         }

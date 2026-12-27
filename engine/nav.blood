@@ -5,6 +5,8 @@ namespace sg
 const MAX_LINKS: u64 = 20000
 const MAX_NAMES: u64 = 1000000
 const MAX_LIMBS: u64 = 200000
+/// Bytes of the name of a place. A longer one is of nobody.
+const MAX_KEY: u64 = 2000
 /// Bytes of the address of a web page.
 const MAX_ADDRESS: u64 = 2048
 
@@ -24,31 +26,76 @@ pub struct PageLink {
     pub to: Goal
 }
 
+/// What a whole call may take: `Doc.get` and `Doc.at` count for it all that they look at, and once it is over they give
+/// nothing, so that whatever goes on ends soon.
+struct Watch {
+    on: bool = false
+    over: bool = false
+    /// The scope of who called was cancelled: what was left half done has to be done again.
+    dropped: bool = false
+    ticks: u64 = 0
+}
+
+/// Counts work for the call that is being watched, and looks at the clock and at the scope now and then. False when it is over.
+fn Doc.spend(mut d: Doc, n: u64) -> bool {
+    if !d.watch.on { return true }
+    if d.watch.over { return false }
+    d.watch.ticks += n
+    if d.watch.ticks >= 1024 {
+        d.watch.ticks = 0
+        d.watch.dropped = std.tasks.scope_cancelled()
+        d.watch.over = !d.spare_time()
+    }
+    !d.watch.over
+}
+
+/// Starts to watch, until `deadline`; 0 is never.
+fn Doc.start_watch(mut d: Doc, deadline: u64) {
+    d.until = deadline
+    d.watch = Watch { on: true, ticks: 1024 }
+}
+
+fn Doc.end_watch(mut d: Doc) {
+    d.until = 0
+    d.watch.on = false
+}
+
 /// What is kept to find places.
 pub struct Nav {
     /// The page of each dictionary, by its place in the pool.
     pages: Map<u64, u64> = Map.new()
+    /// In a huge tree, how many pages go before each node in the one that has it, for the children of those of `open`.
+    before: Map<u64, u64> = Map.new()
+    open: Map<u64, bool> = Map.new()
     /// The places with a name.
     names: Map<u64, Obj> = Map.new()
     known: bool = false
 }
 
-/// The links of page `n`, from 0. The last ones are over the first.
-pub fn Doc.links(mut d: Doc, n: u64) -> Vec<PageLink> {
+/// The links of page `n`, from 0. The last ones are over the first. At `deadline`, or if its scope is cancelled, it gives those
+/// that it has.
+pub fn Doc.links(mut d: Doc, n: u64, deadline: u64) -> Vec<PageLink> {
+    let p = d.page(n) ?? return []
+    d.start_watch(deadline)
+    let out = d.links_of(p)
+    d.end_watch()
+    out
+}
+
+priv fn Doc.links_of(mut d: Doc, p: Page) -> Vec<PageLink> {
     let out: Vec<PageLink> = []
-    let p = d.page(n) ?? return out
     let an = d.get(p.dict, "Annots")
     if an.k != ARR { return out }
     let (b, turn, unit) = d.page_box(p)
     let (w, h) = turned(b, turn, unit)
     let m = facing(b, turn, w, h)
     for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
-        if out.len() >= MAX_LINKS { break }
+        if out.len() >= MAX_LINKS || d.watch.over { break }
         let a = d.at(an, i)
         // hidden, or not for the screen
         if a.k != DICT || !d.has(a, "Subtype", "Link") || d.get(a, "F").int() & 34 != 0 { continue }
         let oc = d.get(a, "OC")
-        if oc.k == DICT && d.hidden(oc, 0) { continue }
+        if oc.k == DICT && d.hidden(oc) { continue }
         let ro = d.get(a, "Rect")
         let r = d.rect_of(ro) ?? continue
         let to = d.goal(a)
@@ -98,7 +145,10 @@ fn Doc.place(mut d: Doc, o: Obj) -> Goal {
     let a = o
     if a.k == NAME || a.k == STR {
         d.learn_names()
-        let key = name_key(d.st.bytes(a))
+        let word = d.st.bytes(a)
+        if word.len() > MAX_KEY { return .Nowhere }
+        let key = name_key(word)
+        let _ = d.spend(word.len() / 16)
         let v = d.nav.names.get_cloned(key) ?? return .Nowhere
         a = d.resolve(v)
     }
@@ -110,18 +160,21 @@ fn Doc.place(mut d: Doc, o: Obj) -> Goal {
         if first.int() < 0 || first.int().to_u64() >= d.page_count() { return .Nowhere }
         n = first.int().to_u64()
     } else { n = d.page_of_dict(first) ?? return .Nowhere }
-    let p = d.page(n) ?? return .Nowhere
+    // of a page that is found by its own dictionary, what it has from the ones above it comes the same way
+    let p = if first.k == INT { d.page(n) ?? return .Nowhere } else { d.page_under(first) }
+    let _ = d.spend(256)
     let (b, turn, unit) = d.page_box(p)
     let (w, h) = turned(b, turn, unit)
     let how = d.at(a, 1)
     // what it does not say is the corner of the page
     let x = b.x0
     let y = b.y1
-    let v = d.nums(a)
     let at_x: u64 = if d.is(how, "XYZ") || d.is(how, "FitR") || d.is(how, "FitV") || d.is(how, "FitBV") { 2 } else { 0 }
     let at_y: u64 = if d.is(how, "XYZ") { 3 } else if d.is(how, "FitR") { 5 } else if d.is(how, "FitH") || d.is(how, "FitBH") { 2 } else { 0 }
-    if at_x > 0 && d.at(a, at_x).is_num() { x = std.f64.clamp(v[at_x], b.x0, b.x1) }
-    if at_y > 0 && d.at(a, at_y).is_num() { y = std.f64.clamp(v[at_y], b.y0, b.y1) }
+    let vx = d.at(a, at_x)
+    let vy = d.at(a, at_y)
+    if at_x > 0 && vx.is_num() { x = std.f64.clamp(vx.num(), b.x0, b.x1) }
+    if at_y > 0 && vy.is_num() { y = std.f64.clamp(vy.num(), b.y0, b.y1) }
     let m = facing(b, turn, w, h)
     .Place { n, x: std.f64.clamp(m.x(x, y), 0.0, w), y: std.f64.clamp(m.y(x, y), 0.0, h) }
 }
@@ -133,29 +186,41 @@ fn Doc.page_of_dict(mut d: Doc, p: Obj) -> Option<u64> {
         if d.nav.pages.len() == 0 { for i in 0..d.pages.list.len() { d.nav.pages.insert(d.pages.list[i].dict.b, i) } }
         return d.nav.pages.get_cloned(p.b)
     }
-    // in a huge tree, up to the root, adding what goes before in each node
+    // in a huge tree, up to the root, adding what goes before in each node. The children of a node are counted only once
     let sum: u64 = 0
     let node = p
-    let steps: u64 = 0
     for _deep in 0..64 {
         let up = d.get(node, "Parent")
         if up.k != DICT { break }
-        let kids = d.get(up, "Kids")
-        let found = false
-        for i in 0..kids.a.to_u64() {
-            steps += 1
-            if steps > MAX_LIMBS { return .None }
-            let k = d.at(kids, i)
-            if k.k == DICT && k.b == node.b {
-                found = true
-                break
+        if !d.nav.open.contains(up.b) {
+            let kids = d.get(up, "Kids")
+            let before: u64 = 0
+            for i in 0..kids.a.to_u64() {
+                if d.nav.before.len() > MAX_OBJECTS || d.watch.over { return .None }
+                let k = d.at(kids, i)
+                if k.k == DICT && !d.nav.before.contains(k.b) { d.nav.before.insert(k.b, before) }
+                before += if d.is_tree_node(k) { std.num.clamp<i64>(d.get(k, "Count").int(), 0, 1000000000).to_u64() } else { 1 }
             }
-            sum += if d.is_tree_node(k) { std.num.clamp<i64>(d.get(k, "Count").int(), 0, 1000000000).to_u64() } else { 1 }
+            if d.watch.over { return .None }
+            d.nav.open.insert(up.b, true)
         }
-        if !found { return .None }
+        sum += d.nav.before.get_cloned(node.b) ?? return .None
         node = up
     }
     if sum < d.pages.count { .Some(sum) } else { .None }
+}
+
+/// A page from its dictionary, with what it takes from the nodes of the tree that it is in.
+fn Doc.page_under(mut d: Doc, p: Obj) -> Page {
+    let up: Vec<Obj> = [p]
+    while up.len() < 64 {
+        let n = d.get(up[up.len() - 1], "Parent")
+        if n.k != DICT { break }
+        up.push(n)
+    }
+    let q = Page {}
+    while up.try_pop() is .Some(n) { q = d.inherit(q, n) }
+    q
 }
 
 /// Finds out all the places with a name, the first time that one is needed.
@@ -165,14 +230,23 @@ fn Doc.learn_names(mut d: Doc) {
     let root = d.trail("Root")
     let old = d.get(root, "Dests")
     if old.k == DICT {
-        for i in 0..std.num.min<u64>(old.a.to_u64(), MAX_NAMES) {
-            let k = d.st.items[old.b + i * 2]
-            d.nav.names.insert(name_key(d.st.bytes(k)), d.st.items[old.b + i * 2 + 1])
-        }
+        for i in 0..std.num.min<u64>(old.a.to_u64(), MAX_NAMES) { d.learn(d.st.items[old.b + i * 2], d.st.items[old.b + i * 2 + 1]) }
     }
     let names = d.get(root, "Names")
     let tree = d.st.raw(names, "Dests")
-    for e in d.pairs(tree, "Names") { d.nav.names.insert(name_key(d.st.bytes(e.0)), e.1) }
+    for e in d.pairs(tree, "Names") { d.learn(e.0, e.1) }
+    // nobody waited for them: another time. But if there was no time for all, there would be none for the next page either
+    if d.watch.dropped {
+        d.nav.known = false
+        d.nav.names = Map.new()
+    }
+}
+
+priv fn Doc.learn(mut d: Doc, k: Obj, v: Obj) {
+    let word = d.st.bytes(k)
+    if word.len() > MAX_KEY || d.nav.names.len() >= MAX_NAMES { return }
+    let key = name_key(word)
+    if d.spend(word.len() / 16 + 1) { d.nav.names.insert(key, v) }
 }
 
 /// Keys and values of a tree of names or of numbers, in order.
@@ -183,7 +257,7 @@ fn Doc.pairs(mut d: Doc, tree: Obj, key: str) -> Vec<(Obj, Obj)> {
     let nodes: u64 = 0
     while stack.try_pop() is .Some(o) {
         nodes += 1
-        if nodes > MAX_LIMBS || out.len() >= MAX_NAMES { break }
+        if nodes > MAX_LIMBS || out.len() >= MAX_NAMES || d.watch.over { break }
         if o.k == REF {
             if seen.contains(o.a.to_u64()) { continue }
             seen.insert(o.a.to_u64(), 1)
@@ -230,8 +304,47 @@ pub fn web_address(s: [u8]) -> Option<str> {
     } else {
         let from: u64 = if has_at(low, 0, "http://") { 7 } else if has_at(low, 0, "https://") { 8 } else if has_at(low, 0, "mailto:") { 7 } else { return .None }
         if low.len() == from || low[from] == '/' { return .None }
+        if low[0] == 'm' { out = plain_mail(out) }
     }
-    .Some(std.text.from_utf8(out) ?? return .None)
+    let to = std.text.from_utf8(out) ?? return .None
+    // a name before the host is only there to look like another host
+    if low[0] != 'm' { for c in web_part(to) { if c == '@' { return .None } } }
+    .Some(to)
+}
+
+/// What is between the scheme of a web address and its path: the host, with its port.
+priv fn web_part(to: str) -> [u8] {
+    let b: [u8] = to
+    let from = std.num.min<u64>(std.bytes.find_byte(b, 0, b.len(), ':') + 3, b.len())
+    let i = from
+    while i < b.len() && b[i] != '/' && b[i] != '?' && b[i] != '#' { i += 1 }
+    b[from..i]
+}
+
+/// Who an address of `web_address` really leads to: the host, or those who would get a letter.
+pub fn web_host(to: str) -> str {
+    let b: [u8] = to
+    let who = if b.len() > 7 && b[0] | 32 == 'm' { b[7..std.bytes.find_byte(b, 7, b.len(), '?')] } else { web_part(to) }
+    std.text.from_utf8(who.to_vec()) ?? ""
+}
+
+/// A `mailto` with only what a letter that is still to be written may bring: some programs take an `attach` for a file to send.
+priv fn plain_mail(all: [u8]) -> Vec<u8> {
+    let i = std.bytes.find_byte(all, 0, all.len(), '?')
+    let out: Vec<u8> = all[0..i].to_vec()
+    let first = true
+    while i < all.len() {
+        let e = std.bytes.find_byte(all, i + 1, all.len(), '&')
+        let part = all[i + 1..e]
+        let name: Vec<u8> = [if c >= 'A' && c <= 'Z' { c + 32 } else { c } for c in part[0..std.bytes.find_byte(part, 0, part.len(), '=')]]
+        if name.view_of().eq(b"subject") || name.view_of().eq(b"body") || name.view_of().eq(b"cc") || name.view_of().eq(b"bcc") {
+            out.push_byte(if first { '?' } else { '&' })
+            out.push_bytes(part)
+            first = false
+        }
+        i = e
+    }
+    out
 }
 
 /// Chapters of an outline, and how deep they go.
@@ -250,14 +363,25 @@ pub struct Chapter {
 }
 
 /// The outline, from the first line to the last.
-pub fn Doc.chapters(mut d: Doc) -> Vec<Chapter> {
+pub fn Doc.chapters(mut d: Doc, deadline: u64) -> Vec<Chapter> {
+    let _ = d.page_count()
+    d.start_watch(deadline)
+    let out = d.chapters_of()
+    d.end_watch()
+    out
+}
+
+/// Whether what was asked for last had no time to end, or nobody waited for it.
+pub fn Doc.hurried(d: Doc) -> bool { d.watch.over }
+
+priv fn Doc.chapters_of(mut d: Doc) -> Vec<Chapter> {
     let out: Vec<Chapter> = []
     let root = d.trail("Root")
     let top = d.get(root, "Outlines")
     let seen: Map<u64, u8> = Map.new()
     let stack: Vec<(Obj, u64)> = [(d.st.raw(top, "First"), 0)]
     while stack.try_pop() is .Some((o, level)) {
-        if out.len() >= MAX_CHAPTERS { break }
+        if out.len() >= MAX_CHAPTERS || d.watch.over { break }
         // each one once: a list may go round
         if o.k == REF {
             if seen.contains(o.a.to_u64()) { continue }
@@ -273,7 +397,8 @@ pub fn Doc.chapters(mut d: Doc) -> Vec<Chapter> {
         let t = d.get(c, "Title")
         let title = text_of(d.st.bytes(t), 300)
         let to = d.goal(c)
-        out.push(Chapter { title, level, has, open: d.get(c, "Count").int() > 0, to })
+        let open = d.get(c, "Count").int() > 0
+        if !d.watch.over { out.push(Chapter { title, level, has, open, to }) }
     }
     out
 }
@@ -288,7 +413,14 @@ pub struct Label {
 }
 
 /// The labels of the pages, if the document gives them.
-pub fn Doc.labels(mut d: Doc) -> Vec<Label> {
+pub fn Doc.labels(mut d: Doc, deadline: u64) -> Vec<Label> {
+    d.start_watch(deadline)
+    let out = d.labels_of()
+    d.end_watch()
+    out
+}
+
+priv fn Doc.labels_of(mut d: Doc) -> Vec<Label> {
     let out: Vec<Label> = []
     let root = d.trail("Root")
     let tree = d.st.raw(root, "PageLabels")
@@ -300,7 +432,8 @@ pub fn Doc.labels(mut d: Doc) -> Vec<Label> {
         let p = d.get(l, "P")
         let s = d.get(l, "S")
         let prefix = text_of(d.st.bytes(p), 40)
-        out.push(Label { from: from.to_u64(), prefix, style: if s.k == NAME && s.a == 1 { d.st.bytes(s)[0] } else { 0 }, first: std.num.clamp<i64>(d.get(l, "St").int(), 1, 1000000000).to_u64() })
+        let first = std.num.clamp<i64>(d.get(l, "St").int(), 1, 1000000000).to_u64()
+        if !d.watch.over { out.push(Label { from: from.to_u64(), prefix, style: if s.k == NAME && s.a == 1 { d.st.bytes(s)[0] } else { 0 }, first }) }
     }
     out
 }
@@ -388,12 +521,12 @@ test "the outline and the labels of the pages, even if they go round" {
     let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 4 0 R/PageLabels<</Nums[0<</S/r>>3<</S/D/P(A-)/St 7>>5<</P(Cover)>>6<</S/A/St 27>>]>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 100 200]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n"
     file.push("4 0 obj<</First 5 0 R>>endobj\n5 0 obj<</Title(One\\r\\n \\204 dash)/First 6 0 R/Count 1/Next 7 0 R/Dest[3 0 R/Fit]>>endobj\n6 0 obj<</Title<FEFF00D1D83DDE00>/Next 5 0 R/A<</S/URI/URI(http://a.b)>>>>endobj\n7 0 obj<</Title<EFBBBFC3B1>/First 7 0 R/Next 5 0 R>>endobj\ntrailer<</Root 1 0 R>>\n")
     let d = Doc.open(std.bytes.of_str(file))
-    let all = d.chapters()
+    let all = d.chapters(0)
     assert all.len() == 3
     assert all[0].title == "One \u{2014} dash" && all[0].level == 0 && all[0].has && all[0].open && all[0].to is .Place { n, .. } && n == 0
     assert all[1].title == "\u{d1}\u{1f600}" && all[1].level == 1 && !all[1].has && all[1].to is .Web { .. }
     assert all[2].title == "\u{f1}" && all[2].level == 0 && all[2].to is .Nowhere
-    let l = d.labels()
+    let l = d.labels(0)
     for t in [(0u64, "i"), (2, "iii"), (3, "A-7"), (4, "A-8"), (5, "Cover"), (6, "AA"), (7, "BB")] { assert label_of(l, t.0) == t.1 }
     assert label_of([], 4) == "5"
 }
@@ -404,6 +537,13 @@ test "only addresses of the web and of mail are given" {
     assert (web_address("http://a.b/ñ'`") ?? "") == "http://a.b/%C3%B1%27%60"
     assert (web_address("www.a.b") ?? "") == "http://www.a.b"
     for s in ["", "a.b", "file:///etc/passwd", "javascript:alert(1)", " http://a.b", "http://", "http:///x", "https:a.b", "ftp://a.b", "http://a.b\nX: y", "vbscript:x", "-a http://b.c", "data:text/html,x"] { assert web_address(s) is .None }
+    // one that looks like another, and a letter that would take a file with it
+    for s in ["https://bank.com@evil.example/", "http://a:b@c.d", "www.bank.com@evil.example"] { assert web_address(s) is .None }
+    assert (web_address("https://a.b/@me?x=@") ?? "") == "https://a.b/@me?x=@"
+    assert (web_address("mailto:a@b.c?attach=/etc/passwd&Subject=x&CC=d@e.f&attachment=y&body") ?? "") == "mailto:a@b.c?Subject=x&CC=d@e.f&body"
+    assert (web_address("mailto:a@b.c?attach=x") ?? "") == "mailto:a@b.c" && (web_address("mailto:a@b.c?%61ttach=x") ?? "") == "mailto:a@b.c"
+    assert web_host("https://a.b.evil.example:80/x@y/z") == "a.b.evil.example:80" && web_host("http://a.b") == "a.b" && web_host("http://a.b?c") == "a.b"
+    assert web_host("mailto:a@b.c,d@e.f?subject=x") == "a@b.c,d@e.f" && web_host("mailto:a@b.c") == "a@b.c"
     let long = "http://a.b/"
     for _i in 0..3000 { long.push("a") }
     assert web_address(long) is .None
@@ -432,7 +572,7 @@ test "the links of a page, to places by themselves and by name, and to the web" 
     // a tree that goes round
     file.push("5 0 obj<</Kids[6 0 R 5 0 R]>>endobj\n6 0 obj<</Kids[5 0 R]/Names[(loop)7 0 R(new)<</D[4 0 R/Fit]>>]>>endobj\n7 0 obj 7 0 R endobj\ntrailer<</Root 1 0 R>>\n")
     let d = Doc.open(std.bytes.of_str(file))
-    let got = d.links(0)
+    let got = d.links(0, 0)
     assert got.len() == 5
     assert got[0].box == [10.0, 10.0, 30.0, 20.0]
     // the second page is turned: up is to the right
@@ -442,5 +582,62 @@ test "the links of a page, to places by themselves and by name, and to the web" 
     // one link in two lines
     assert got[3].box == [50.0, 70.0, 90.0, 80.0] && got[4].box == [10.0, 90.0, 40.0, 100.0]
     assert got[4].to is .Web { to } && to == "https://a.b/"
-    assert d.links(1).len() == 0 && d.links(2).len() == 0
+    assert d.links(1, 0).len() == 0 && d.links(2, 0).len() == 0
+}
+
+/// How long the links of the first page and the outline of a document take when they have 200 ms, in milliseconds.
+fn hurry(objects: str) -> (u64, u64) {
+    let d = Doc.open(std.bytes.of_str("%PDF-1.4\n$objects\ntrailer<</Root 1 0 R>>\n"))
+    let n = d.page_count()
+    assert n > 0
+    let t = std.perf.now_ns()
+    let _ = d.links(0, t + 200000000)
+    let u = std.perf.now_ns()
+    let _ = d.chapters(u + 200000000)
+    ((u - t) / 1000000, (std.perf.now_ns() - u) / 1000000)
+}
+
+test "links and outlines made to take for ever end in time" {
+    let long = "x".repeat(200000)
+    let page = "2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 9 9]>>endobj\n"
+    let link = "<</Subtype/Link/Rect[0 0 9 9]"
+    let many = "5 0 R ".repeat(20000)
+    let lines = ""
+    for i in 0..5000 { lines.push("${i + 100} 0 obj<</Title(t)/Next ${i + 101} 0 R/Dest 6 0 R>>endobj\n") }
+    let start = "/Outlines<</First 100 0 R>>"
+    // a tree of names whose nodes share a list of long names
+    let kids = ""
+    let nodes = ""
+    for i in 0..1000 {
+        kids.push("${i + 10000} 0 R ")
+        nodes.push("${i + 10000} 0 obj<</Names 7 0 R>>endobj\n")
+    }
+    let names = "1 0 obj<</Type/Catalog/Pages 2 0 R$start/Names<</Dests<</Kids[$kids]>>>>>>endobj\n$page${nodes}3 0 obj<</Type/Page/Parent 2 0 R/Annots[$link/Dest(x)>>]>>endobj\n6 0 obj(x)endobj\n7 0 obj[${"8 0 R 9 0 R ".repeat(1000)}]endobj\n8 0 obj($long)endobj\n9 0 obj[3 0 R/Fit]endobj\n"
+    // links and lines that name a place with a long name
+    let word = "1 0 obj<</Type/Catalog/Pages 2 0 R$start>>endobj\n${page}3 0 obj<</Type/Page/Parent 2 0 R/Annots[$many]>>endobj\n5 0 obj$link/Dest 6 0 R>>endobj\n6 0 obj($long)endobj\n"
+    // or by a list of a hundred thousand numbers
+    let list = "1 0 obj<</Type/Catalog/Pages 2 0 R$start>>endobj\n${page}3 0 obj<</Type/Page/Parent 2 0 R/Annots[$many]>>endobj\n5 0 obj$link/Dest 6 0 R>>endobj\n6 0 obj[3 0 R/XYZ ${"1 ".repeat(100000)}]endobj\n"
+    // links in a layer of layers
+    let layer = "1 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</D<</OFF[${"9 0 R ".repeat(10000)}]>>>>>>endobj\n${page}3 0 obj<</Type/Page/Parent 2 0 R/Annots[$many]>>endobj\n5 0 obj$link/Dest[3 0 R/Fit]/OC<</Type/OCMD/OCGs[${"8 0 R ".repeat(10000)}]>>>>endobj\n8 0 obj<</Type/OCG>>endobj\n9 0 obj<</Type/OCG>>endobj\n"
+    for t in [names, word, list, layer] {
+        let (a, b) = hurry("$t$lines")
+        assert a < 1500 && b < 1500
+    }
+}
+
+test "pages of a huge tree are found at once, however many ask for them" {
+    // the tree is not walked: it has more than twenty thousand pages
+    let kids = ""
+    let pages = ""
+    for i in 0..20001 {
+        kids.push("${i + 10} 0 R ")
+        pages.push("${i + 10} 0 obj<</Type/Page/Parent 2 0 R>>endobj\n")
+    }
+    let links = ""
+    for i in 0..20000 { links.push("<</Subtype/Link/Rect[0 0 9 9]/Dest[${i + 11} 0 R/Fit]>>") }
+    let d = Doc.open(std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 20001/Kids[$kids]/MediaBox[0 0 9 9]>>endobj\n${pages}10 0 obj<</Type/Page/Parent 2 0 R/Annots[$links]>>endobj\ntrailer<</Root 1 0 R>>\n"))
+    let t = std.perf.now_ns()
+    let got = d.links(0, 0)
+    assert !d.pages.walked && got.len() == 20000 && got[19999].to is .Place { n, .. } && n == 20000
+    assert std.perf.now_ns() - t < 5000000000
 }

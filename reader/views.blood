@@ -5,9 +5,7 @@ namespace sanguina.reader
 fn App.turn_by(mut a: App, quarters: u32) {
     a.turn = (a.turn + quarters) % 4
     a.leaves.clear()
-    a.texts = Map.new()
-    a.links = Map.new()
-    a.picked = Picked {}
+    a.forget_text()
     a.seen.clear()
     // the places are others: only the pages are remembered
     a.place = .Some((a.page, 0.0))
@@ -113,7 +111,7 @@ test "reader: pages turn, fit whole and go in pairs" {
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", [], false, "") }
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             // pages of 100 by 200: three times as big, or as they are
             calm(mut a, mut d, asks, done)
             assert a.zoom == 3.0

@@ -175,23 +175,23 @@ priv fn Gen.spread(mut g: Gen, was: [Glyph], text: [u32]) {
     }
 }
 
-priv fn told(s: str) -> str needs { std.tasks.Tasks } { said("BT /F 10 Tf 5 80 Td $s ET") }
+priv fn stood(s: str) -> str needs { std.tasks.Tasks } { said("BT /F 10 Tf 5 80 Td $s ET") }
 
 test "a piece of a page says what the document says that it does" {
     provide { std.tasks.PoolTasks } {
-        assert told("(a) Tj /Span<</ActualText(three)>>BDC (3) Tj EMC (b) Tj") == "athreeb\n"
+        assert stood("(a) Tj /Span<</ActualText(three)>>BDC (3) Tj EMC (b) Tj") == "athreeb\n"
         // in the other direction: a letter in many pieces, nothing at all, and only a space
-        assert told("/Span<</ActualText<FEFF00C9>>>BDC (E) Tj (') Tj EMC (x) Tj") == "Éx\n"
-        assert told("(a) Tj /Span<</ActualText()>>BDC (zzz) Tj EMC") == "a\n" && told("(a) Tj /S<</ActualText( )>>BDC (_) Tj EMC (b) Tj") == "a b\n"
+        assert stood("/Span<</ActualText<FEFF00C9>>>BDC (E) Tj (') Tj EMC (x) Tj") == "Éx\n"
+        assert stood("(a) Tj /Span<</ActualText()>>BDC (zzz) Tj EMC") == "a\n" && stood("(a) Tj /S<</ActualText( )>>BDC (_) Tj EMC (b) Tj") == "a b\n"
         // one in another, without its end, and without letters
-        assert told("/S<</ActualText(out)>>BDC (1) Tj /S<</ActualText(in)>>BDC (2) Tj EMC (3) Tj EMC (x) Tj") == "outx\n"
-        assert told("/S<</ActualText(end)>>BDC (1) Tj") == "end\n" && told("/S<</ActualText(end)>>BDC EMC EMC (x) Tj") == "x\n"
+        assert stood("/S<</ActualText(out)>>BDC (1) Tj /S<</ActualText(in)>>BDC (2) Tj EMC (3) Tj EMC (x) Tj") == "outx\n"
+        assert stood("/S<</ActualText(end)>>BDC (1) Tj") == "end\n" && stood("/S<</ActualText(end)>>BDC EMC EMC (x) Tj") == "x\n"
         // a word cut by the end of a line stays in the first one, and the rest goes on in the second
-        assert told("/S<</ActualText(example of it)>>BDC (exam-) Tj 0 -12 Td (ple of it) Tj EMC") == "example\nof it\n"
+        assert stood("/S<</ActualText(example of it)>>BDC (exam-) Tj 0 -12 Td (ple of it) Tj EMC") == "example\nof it\n"
         // a place where a word may be cut, that is not and that is
-        assert told("(Mit) Tj /S<</ActualText(\\255)>>BDC (-) Tj EMC (ar) Tj /S<</ActualText(\\255)>>BDC (-) Tj EMC") == "Mitar-\n"
+        assert stood("(Mit) Tj /S<</ActualText(\\255)>>BDC (-) Tj EMC (ar) Tj /S<</ActualText(\\255)>>BDC (-) Tj EMC") == "Mitar-\n"
         // from right to left
-        assert told("/S<</ActualText<FEFF05D005D105D2>>>BDC (abc) Tj EMC") == "\u{5d0}\u{5d1}\u{5d2}\n"
+        assert stood("/S<</ActualText<FEFF05D005D105D2>>>BDC (abc) Tj EMC") == "\u{5d0}\u{5d1}\u{5d2}\n"
         // in the structure: the first element has two marks, and the second is inside one that says it
         let d = Doc.open(std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/StructTreeRoot<</ParentTree<</Kids[<</Limits[0 3]/Nums[3[]]>><</Limits[4 9]/Nums[4[6 0 R 8 0 R 6 0 R 9 0 R]]>>]>>>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/StructParents 4/MediaBox[0 0 100 100]/Contents 5 0 R/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>endobj\n5 0 obj<</Length 164>>stream\nBT /F 10 Tf 5 80 Td /P<</MCID 0>>BDC (1) Tj EMC /P<</MCID 1>>BDC (2) Tj EMC /P<</MCID 2>>BDC (3) Tj EMC /P<</MCID 3>>BDC (4) Tj EMC /P<</MCID 77>>BDC (5) Tj EMC ET\nendstream endobj\n6 0 obj<</ActualText(one)>>endobj\n7 0 obj<</ActualText(two)/P 7 0 R>>endobj\n8 0 obj<</P 7 0 R>>endobj\n9 0 obj<</P 9 0 R>>endobj\ntrailer<</Root 1 0 R>>\n"))
         let t = d.read_page(0, std.perf.now_ns() + 10000000000)

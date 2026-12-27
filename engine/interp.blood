@@ -1383,6 +1383,7 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
 fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
     if list.k != ARR { return false }
     for i in 0..list.a.to_u64() {
+        if d.watch.over && d.watch.on { return false }
         let v = d.at(list, i)
         if v.k == DICT && v.b == o.b { return true }
     }
