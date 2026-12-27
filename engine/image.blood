@@ -353,7 +353,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
             c.lut.push(to_rgb(s.spaces, s.fns, pic.space, x).pack())
         }
     } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
-        c.memo_key = Vec.filled(4096, 0xffffffffffffffff)
+        // a value that belongs in another place, so that no sample is there to begin with
+        c.memo_key = Vec.filled(4096, 0)
+        c.memo_key[0] = 1
         c.memo = Vec.filled(4096, 0)
     }
     c

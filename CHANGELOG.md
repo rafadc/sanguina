@@ -7,7 +7,7 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+- In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
 
 ## 0.1.6 (2026-12-27)
 
