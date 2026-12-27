@@ -1,0 +1,93 @@
+# What people download. It runs when the tag of a version is pushed, and adds its files to the release, which is published by
+# hand as always and waits for nothing. By hand, `gh workflow run downloads.yml --ref v0.1.8` does it again and replaces them;
+# with a branch it only leaves them as artifacts. Each system goes by itself: if one fails, the others come out.
+name: downloads
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: downloads-${{ github.ref }}
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Blood toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -sfLO "https://github.com/anomalyco/blood/releases/download/v0.0.23/$TAR"
+          echo "$SHA  $TAR" | shasum -a 256 -c
+          tar xzf "$TAR"
+          home=$(dirname "$(find "$PWD" -name blood -type f | head -1)")
+          echo "$home" >> "$GITHUB_PATH"
+          echo "BLOOD_HOME=$home" >> "$GITHUB_ENV"
+        env:
+          TAR: blood-0.0.23-macos-arm64.tar.gz
+          SHA: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+      - name: Build
+        run: |
+          blood build sanguina.main -o sanguina
+          sh reader/build.sh app
+          sh tools/pack.sh macos-arm64 "$BLOOD_HOME"
+      # from here on, only what is in the files, with the mark that a browser puts on them
+      - name: Try them as downloaded
+        run: |
+          mkdir "$RUNNER_TEMP/got" && cd "$RUNNER_TEMP/got"
+          cp "$GITHUB_WORKSPACE"/dist/* .
+          shasum -a 256 -c SHA256SUMS-macos-arm64.txt
+          for f in *.zip *.tar.gz; do xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$f"; done
+          ditto -x -k *.zip . && tar xzf *.tar.gz
+          python3 "$GITHUB_WORKSPACE/test/smoke.py" sanguina-*-macos-arm64/sanguina
+          app=$(echo "$PWD"/sanguina-reader-*/sanguina-reader.app)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # allowed, as its owner would do in System Settings
+          xattr -dr com.apple.quarantine "$app"
+          python3 "$GITHUB_WORKSPACE/test/window.py" make page.pdf
+          open -a "$app" page.pdf
+          sleep 10
+          screencapture -x screen.png
+          sips -s format bmp screen.png --out screen.bmp > /dev/null
+          python3 "$GITHUB_WORKSPACE/test/window.py" look screen.bmp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-macos-arm64
+          path: ${{ runner.temp }}/got/screen.png
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-macos-arm64
+          path: dist
+          retention-days: 7
+
+  # the only jobs that can write, and they build nothing
+  publish-macos:
+    needs: macos
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-macos-arm64
+          path: dist
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the tag may come before its release
+          for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber
