@@ -135,18 +135,21 @@ fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.
     done
 }
 
+/// The form that an annotation is drawn with, in the state it is in.
+fn Doc.appearance(mut d: Doc, a: Obj) -> Obj {
+    let n = d.get(d.get(a, "AP"), "N")
+    if n.k != DICT { return n }
+    let st = d.get(a, "AS")
+    d.resolve(d.st.raw_name(n, st))
+}
+
 fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     if a.k != DICT { return }
     let flags = d.get(a, "F").int()
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
     let oc = d.get(a, "OC")
     if oc.k == DICT && d.hidden(oc, 0) { return }
-    let ap = d.get(a, "AP")
-    let n = d.get(ap, "N")
-    if n.k == DICT {
-        let st = d.get(a, "AS")
-        n = d.resolve(d.st.raw_name(n, st))
-    }
+    let n = d.appearance(a)
     if n.k != STREAM { return }
     let ro = d.get(a, "Rect")
     let r = d.rect_of(ro) ?? return

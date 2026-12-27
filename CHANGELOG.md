@@ -12,6 +12,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
 - A content that cannot be decompressed leaves the page partial.
 - A stencil filled with a tiling pattern keeps the soft mask that was set.
+- On macOS, the fonts of the system are also used in annotations, in patterns and in forms inside other forms.
 
 ## 0.1.6 (2026-12-27)
 
