@@ -44,6 +44,7 @@ pub struct Store {
     pub crypt: Crypt = Crypt {}
 }
 
+@inline(always)
 pub fn is_space(c: u8) -> bool { c == 32 || (c >= 9 && c <= 13 && c != 11) || c == 0 }
 pub fn is_delim(c: u8) -> bool {
     c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' || c == '{' || c == '}' || c == '/' || c == '%'
@@ -84,6 +85,7 @@ pub fn Obj.is_num(o: Obj) -> bool { o.k == INT || o.k == REAL }
 pub fn Obj.is_null(o: Obj) -> bool { o.k == NULL }
 
 /// The value of a number, or 0. Never NaN nor infinite.
+@inline(always)
 pub fn Obj.num(o: Obj) -> f64 {
     if o.k == INT { return o.b.to_i64().to_f64() }
     if o.k == REAL { return std.f64.from_bits(o.b) }

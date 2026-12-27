@@ -103,6 +103,7 @@ fn Gen.give_up(mut g: Gen) {
 }
 
 /// Counts work and looks at the clock now and then.
+@inline(always)
 fn Gen.tick(mut g: Gen, n: u64) -> bool {
     g.ticks += n
     if g.ticks >= 2048 {

@@ -1136,7 +1136,6 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
     let tiny = seen && (q.face.kind != FACE_NONE || q.spare) && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
     let ink: f64 = 0.0
-    let mine = Font {}
     let ax = g.g.m.x(g.tm.e, g.tm.f)
     let ay = g.g.m.y(g.tm.e, g.tm.f)
     // edges of text used as a clip pile up apart
@@ -1237,7 +1236,6 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         let vertical = q.cmap.vertical
         if other != 0 {
             // that font takes the place of this one for a letter, and nobody else can use it meanwhile
-            std.mem.swap(mut q, mut mine)
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }
         // down a column the width says nothing
@@ -1252,7 +1250,6 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, gid, place, mode, clip, mut b) }
         if other != 0 {
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
-            std.mem.swap(mut q, mut mine)
         }
         let space = if n == 1 && code == 32 { g.g.tw } else { 0.0 }
         g.tm = (if vertical { Mat { f: wy * 0.001 * size + g.g.tc + space } } else { Mat { e: (w * 0.001 * size + g.g.tc + space) * g.g.tz } }).then(g.tm)
