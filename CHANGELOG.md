@@ -12,6 +12,11 @@ arena's files in another way. The README says what these numbers do not prove.
   after another) and those pages 13% less in all. Up to 1 MB of sides is kept for each thread, plus one letter, and a page
   where every letter has another size takes no longer than before. Two of every three pages change, in 0.015% of their
   pixels: nearly all by one level of 255 and none by more than 17, where a curve is cut into one piece more or less.
+- Pages with large photographs are drawn sooner. A JPEG without restart markers is read by many threads too, each from a place in
+  the middle; one with them is read by many threads however large it is; and a Flate picture that unpacks to more than eight
+  times its size is reduced by many. On pages of the internet, from the engine with the change above to this one: 32.7 → 11.5 ms
+  with a photograph of 10 megapixels, 8.0 → 5.6 ms with one of 5, and 11.1 → 7.7 ms with a Flate picture of 9. The pixels
+  are the same. It costs memory in some: those pages take 35 → 34, 21 → 28 and 29 → 60 MB.
 
 ## 0.1.7 (2026-12-27)
 
