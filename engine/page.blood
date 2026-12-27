@@ -332,6 +332,17 @@ test "long lists of layers, and resources that all lead to the same ones, do not
     assert std.perf.now_ns() - t < 5000000000
 }
 
+test "a space over another that the page changes is the same in a gradient and after it" {
+    // the inks of the page are black whatever they are
+    let ps = "{pop pop pop pop 0 0 0}"
+    let more = "5 0 obj[/Separation/A/DeviceCMYK<</FunctionType 2/Domain[0 1]/C0[0 0 0 0]/C1[0 1 0 0]/N 1>>]endobj\n6 0 obj<</FunctionType 4/Domain[0 1 0 1 0 1 0 1]/Range[0 1 0 1 0 1]/Length ${ps.len}>>stream\n$ps\nendstream endobj\n"
+    let shade = "/Shading<</S<</ShadingType 2/ColorSpace 5 0 R/Coords[0 0 100 0]/Function<</FunctionType 2/Domain[0 1]/C0[1]/C1[1]/N 1>>>>>>"
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("$shade/ColorSpace<</X 5 0 R/DefaultCMYK[/DeviceN[/C/M/Y/K]/DeviceRGB 6 0 R]>>", "q 0 0 50 100 re W n /S sh Q /X cs 1 sc 50 0 50 100 re f", more)
+        assert px[5020] == 0xff000000 && px[5080] == 0xff000000
+    }
+}
+
 test "many large profiles do not take the page beyond its time" {
     // 31 points for each of the four inks, all black
     let p: Vec<u8> = Vec.filled(16, 0)
@@ -343,21 +354,28 @@ test "many large profiles do not take the page beyond its time" {
     p.push_bytes("mft1")
     p.push_bytes([0u8, 0, 0, 0, 4, 3, 31, 0])
     p.append_copy(Vec.filled(36 + 4 * 256 + 923521 * 3 + 3 * 256, 0u8))
-    let packed = std.compress.gzip.compress(p)
-    let hex = "7801"
-    for b in packed[10..packed.len()] { for k in [b >> 4, b & 15] { hex.push(if k < 10 { "$k" } else { "${["a", "b", "c", "d", "e", "f"][(k - 10).to_u64()]}" }) } }
     let names = ""
     let uses = ""
-    let objects = ""
-    for i in 0..100 {
+    let objects = ["", ""]
+    let first = ""
+    for i in 0..12 {
         names.push("/C$i[/ICCBased ${i + 5} 0 R]")
         uses.push("/C$i cs ")
-        objects.push("${i + 5} 0 obj<</N 4/Filter[/AHx/Fl]/Length ${hex.len}>>stream
-$hex
-endstream endobj
-")
+        p[p.len() - 1] = i.to_u8()
+        let packed = std.compress.gzip.compress(p)
+        let hex = "7801"
+        for b in packed[10..packed.len()] { for v in [b >> 4, b & 15] { hex.push(str.from_utf8([if v < 10 { 48 + v } else { 87 + v }]) ?? "") } }
+        if i == 0 { first = hex.clone() }
+        for (k, x) in [(0u64, first.clone()), (1, hex)] {
+            objects[k].push("${i + 5} 0 obj<</N 4/Filter[/AHx/Fl]/Length ${x.len}>>stream\n$x\nendstream endobj\n")
+        }
     }
-    provide { std.tasks.PoolTasks } { assert gives_up(page_of("/ColorSpace<<$names>>", uses, objects)) }
+    provide { std.tasks.PoolTasks } {
+        // copies of one are the same one; with another number at its end they are not
+        let (_px, partial) = told(page_of("/ColorSpace<<$names>>", uses, objects[0]))
+        assert !partial
+        assert gives_up(page_of("/ColorSpace<<$names>>", uses, objects[1]))
+    }
 }
 
 test "an annotation that does not turn with the page hangs upright from its corner" {
@@ -631,7 +649,7 @@ test "a picture drawn again is as if it were another one" {
         let hex = ""
         for c in sample_jpeg(32, 32, [(1, 1)], 0) { hex.push(HEX[(c >> 4).to_u64()..(c >> 4).to_u64() + 1])
             hex.push(HEX[(c & 15).to_u64()..(c & 15).to_u64() + 1]) }
-        let photo = "<</Type/XObject/Subtype/Image/Width 32/Height 32/BitsPerComponent 8/ColorSpace/DeviceGray/Filter[/ASCIIHexDecode/DCTDecode]/Length ${hex.len}>>stream\n$hex\nendstream endobj\n"
+        let photo = "<</Type/XObject/Subtype/Image/Width 32/Height 32/BitsPerComponent 8/ColorSpace/DeviceGray/Filter[/ASCIIHexDecode/DCTDecode]/Length ${hex.len + 1}>>stream\n$hex>\nendstream endobj\n"
         let both = "5 0 obj${photo}6 0 obj$photo"
         for n in [8u64, 16, 17, 32, 40] {
             let first = "q $n 0 0 $n 60 60 cm /I Do Q 55 0 0 55 2 2 cm"

@@ -27,9 +27,10 @@ pub struct Space {
     lab: [f64; 7] = [0.9505, 1.0, 1.089, -100.0, 100.0, -100.0, 100.0]
     /// CalRGB: gammas, then the matrix to XYZ with the white of the space moved to the one of the screen.
     cal: [f64; 12] = [0.0; 12]
-    /// Curves of a profile instead of the gammas, 256 values each, and the stream it came from.
+    /// Curves of a profile instead of the gammas, 256 values each, the streams that have it, and their digest.
     curves: Vec<f32> = []
-    icc: u64 = 0
+    icc: Vec<u64> = []
+    sum: u64 = 0
     /// Table of a profile: points per axis, and red, green and blue of each.
     grid: u64 = 0
     nodes: Vec<f32> = []
@@ -195,9 +196,16 @@ fn Doc.space_in(mut d: Doc, o: Obj, res: Obj, mut s: Scene) -> u32 {
         v = next
     }
     // and /Pattern alone, which has no array
-    let key = if v.k == ARR { v.b } else if d.is(v, "Pattern") { 0xffffffffffffffff } else { return d.space(v, res, mut s.spaces, mut s.fns, 0) ?? NONE }
+    let list = d.get(res, "ColorSpace")
+    let none: u64 = 0xffffffffffffffff
+    let key = if v.k == ARR { (v.b, if list.k == DICT { list.b } else { none }) } else if d.is(v, "Pattern") { (none, none) } else { return d.space(v, res, mut s.spaces, mut s.fns, 0) ?? NONE }
     if s.space_ids.get_cloned(key) is .Some(k) { return k }
-    let k = d.space(v, res, mut s.spaces, mut s.fns, 0) ?? return NONE
+    if !d.spare_time() {
+        d.short = true
+        return NONE
+    }
+    // one that makes no sense is remembered too
+    let k = d.space(v, res, mut s.spaces, mut s.fns, 0) ?? NONE
     s.space_ids.insert(key, k)
     k
 }
@@ -220,7 +228,7 @@ fn Space.stands_for(s: Space, i: u32) -> bool { s.kind != CS_INDEXED && s.kind !
 priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
     let plain: u32 = if n == 4 { 2 } else { 1 }
     if o.k != STREAM { return plain }
-    for i in 0..all.len() { if all[i].icc == o.b + 1 && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
+    for i in 0..all.len() { if all[i].icc.contains(o.b) && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
     // each one takes a while to read: many of them would be all the time and memory that there is
     if d.nodes > MAX_NODES * 3 || !d.spare_time() {
         d.short = true
@@ -229,15 +237,22 @@ priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
     let p = d.decode(o).data
     // even if it has no table
     d.nodes += 1000
+    // the same profile may come many times: each picture brings its own copy
+    let sum = std.hash.wyhash(p, 0)
+    for i in 0..all.len() { if all[i].icc.len() > 0 && all[i].sum == sum && all[i].n == n {
+        all[i].icc.push(o.b)
+        return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain }
+    } }
     let made = table_profile(p, n) ?? Space { kind: plain.to_u8(), n }
     if made.kind == CS_TABLE || n == 4 {
-        made.icc = o.b + 1
+        made.icc.push(o.b)
+        made.sum = sum
         let tabled = made.kind == CS_TABLE
         d.nodes += made.nodes.len() / 3
         all.push(made)
         return if tabled { (all.len() - 1).to_u32() } else { plain }
     }
-    let s = Space { kind: CS_CAL, n: 3, icc: o.b + 1 }
+    let s = Space { kind: CS_CAL, n: 3, icc: [o.b], sum }
     let tags: [u64; 6] = [0x7258595a, 0x6758595a, 0x6258595a, 0x72545243, 0x67545243, 0x62545243]
     let good = be(p, 16, 4) == 0x52474220
     for t in 0..6 {
@@ -435,4 +450,14 @@ test "inks that are all /None paint nothing, whatever else is said of them" {
             assert px[5050] == t.1
         }
     }
+}
+
+test "a space that makes no sense is looked at once" {
+    let d = Doc.open(std.bytes.of_str("%PDF-1.4\n1 0 obj<</S[/Indexed[/Indexed[/Lab<<>>]0<00>]0<00>]>>endobj\ntrailer<</Root 1 0 R>>\n"))
+    let root = d.trail("Root")
+    let o = d.get(root, "S")
+    let s = Scene.new(10, 10)
+    assert d.space_in(o, Obj {}, mut s) == NONE
+    let many = s.spaces.len()
+    assert many > 0 && d.space_in(o, Obj {}, mut s) == NONE && s.spaces.len() == many
 }
