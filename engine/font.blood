@@ -471,6 +471,8 @@ pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
             let n = d.appearance(d.at(an, i))
             todo.push(d.get(n, "Resources"))
         }
+        // what fields without a drawing are written with
+        todo.push(d.get(d.get(d.trail("Root"), "AcroForm"), "DR"))
     }
     // the first ones are of the page itself
     let seen: Map<u64, bool> = Map.new()
@@ -1165,7 +1167,10 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             }
             if missing && (other == 0 || q.cmap.unknown) { g.partial = true }
         }
-        if w < 0.0 && !q.composite { w = if other == 0 { g.own_width(mut d, mut q, gid) } else { std.f64.max(0.0, g.fonts.others[other - 1].face.advance(gid) * 1000.0) } }
+        if w < 0.0 && (!q.composite || other != 0) { w = if other == 0 { g.own_width(mut d, mut q, gid) } else if g.fonts.others[other - 1].face.advance(gid) >= 0.0 { g.fonts.others[other - 1].face.advance(gid) * 1000.0 } else {
+            let k = d.outline(mut g.fonts.others[other - 1], gid)
+            g.fonts.others[other - 1].wides[k]
+        } }
         let place = pos
         let vx: f64 = 0.0
         let vy: f64 = 0.0

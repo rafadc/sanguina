@@ -18,6 +18,9 @@ arena's files in another way. The README says what these numbers do not prove.
   Roman...) are also used if they are installed.
 - Text in fonts of two bytes that the file does not carry uses the fonts of the engine for the letters that they have. It was
   left out where the system had no other font.
+- Annotations that do not bring their own drawing are drawn: borders of links, highlights, underlines, lines, shapes, ink, free
+  text, notes and stamps. Form fields too: texts, lists, check boxes and buttons, with their borders and colours. Arabic and
+  Hebrew in them are written letter by letter, and the page is partial.
 
 ## 0.1.6 (2026-12-27)
 

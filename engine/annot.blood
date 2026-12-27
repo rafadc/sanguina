@@ -1,0 +1,661 @@
+/// Annotations and form fields that do not bring their own drawing (`/AP`): it is made here from what they say they are.
+namespace sg
+
+/// Points, letters and options of one annotation that are looked at.
+const MAX_MARKS: u64 = 20000
+
+/// Draws an annotation without appearance. The matrix goes from the page to the device; `r` is its /Rect.
+fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } {
+    let kind = d.get(a, "Subtype")
+    if kind.k != NAME || !g.tick(64) { return }
+    if d.is(kind, "Widget") {
+        g.field(mut d, a, r)
+        return
+    }
+    let ca = d.get(a, "CA")
+    if ca.is_num() {
+        g.g.fa = std.f64.clamp(ca.num(), 0.0, 1.0).to_f32()
+        g.g.sa = g.g.fa
+    }
+    let e = d.edge(a, r)
+    let ink = d.ink(a, "C", true) ?? "0 G "
+    let bare = d.get(a, "C").k == ARR && ink.len() == 0
+    let fill = d.ink(a, "IC", false) ?? ""
+    let c = "${e.w} w ${e.dash}$ink$fill"
+    let op = if e.w <= 0.0 || bare { if fill.len() > 0 { "f " } else { "n " } } else if fill.len() > 0 { "B " } else { "S " }
+    let mid = Box4 { x0: r.x0 + e.w / 2.0, y0: r.y0 + e.w / 2.0, x1: r.x1 - e.w / 2.0, y1: r.y1 - e.w / 2.0 }
+    if d.is(kind, "Link") {
+        // the standard gives a border to those that say nothing of it; no reader that people use does
+        if e.w <= 0.0 || bare || (d.get(a, "BS").k == NULL && d.get(a, "Border").k == NULL) { return }
+        c.push(if e.style == 'U' { "${r.x0} ${mid.y0} m ${r.x1} ${mid.y0} l S" } else { "${rounded(mid, e.rx, e.ry)}S" })
+    } else if d.is(kind, "Square") || d.is(kind, "Circle") {
+        let v = d.numbers(a, "RD")
+        if v.len() == 4 {
+            let q = Box4 { x0: mid.x0 + v[0], y0: mid.y0 + v[1], x1: mid.x1 - v[2], y1: mid.y1 - v[3] }
+            if !q.empty() { mid = q }
+        }
+        let round = d.is(kind, "Circle")
+        c.push(rounded(mid, if round { (mid.x1 - mid.x0) / 2.0 } else { 0.0 }, if round { (mid.y1 - mid.y0) / 2.0 } else { 0.0 }))
+        c.push(op)
+    } else if d.is(kind, "Line") || d.is(kind, "PolyLine") || d.is(kind, "Polygon") {
+        let v = d.numbers(a, if d.is(kind, "Line") { "L" } else { "Vertices" })
+        let closed = d.is(kind, "Polygon")
+        c.push(chain(v))
+        c.push(if closed { "h $op" } else if bare || e.w <= 0.0 { "n " } else { "S " })
+        let n = v.len() / 2
+        if !closed && n >= 2 && !bare && e.w > 0.0 {
+            c.push("[] 0 d ")
+            let le = d.get(a, "LE")
+            for i in 0..2 {
+                let (p, q) = if i == 0 { (0u64, 1u64) } else { (n - 1, n - 2) }
+                let w = d.at(le, i)
+                c.push(ending(d.st.bytes(w), v[p * 2], v[p * 2 + 1], v[q * 2], v[q * 2 + 1], e.w, fill.len() > 0))
+            }
+        }
+    } else if d.is(kind, "Ink") {
+        if bare || e.w <= 0.0 { return }
+        let list = d.get(a, "InkList")
+        c.push("1 J 1 j ")
+        for i in 0..std.num.min<u64>(if list.k == ARR { list.a.to_u64() } else { 0 }, MAX_MARKS) {
+            let o = d.at(list, i)
+            c.push(chain(d.nums(o)))
+        }
+        c.push("S ")
+    } else if d.is(kind, "Highlight") {
+        // a black one would hide the text: yellow is what everybody expects
+        if bare { return }
+        c.push(d.ink(a, "C", false) ?? "1 1 0 rg ")
+        for q in d.quads(a, r) { c.push("${q[0]} ${q[1]} m ${q[2]} ${q[3]} l ${q[6]} ${q[7]} l ${q[4]} ${q[5]} l h f ") }
+        g.g.blend = 1
+    } else if d.is(kind, "Underline") || d.is(kind, "StrikeOut") || d.is(kind, "Squiggly") {
+        if bare { return }
+        let wave = d.is(kind, "Squiggly")
+        let at = if d.is(kind, "StrikeOut") { 0.42 } else { 0.08 }
+        c.push("[] 0 d ")
+        for q in d.quads(a, r) {
+            // up the letters
+            let ux = q[4] - q[0]
+            let uy = q[5] - q[1]
+            let tall = std.f64.hypot(ux, uy)
+            let dx = q[2] - q[0]
+            let dy = q[3] - q[1]
+            let x = q[0] + ux * at
+            let y = q[1] + uy * at
+            c.push("${tall / 16.0} w $x $y m ")
+            if wave && tall > 0.0 {
+                let n = std.num.clamp<u64>((std.f64.hypot(dx, dy) / tall * 8.0).to_u64(), 1, 2000)
+                for i in 1..n + 1 {
+                    let t = i.to_f64() / n.to_f64()
+                    let up = if i & 1 == 1 { 0.08 } else { 0.0 }
+                    c.push("${x + dx * t + ux * up} ${y + dy * t + uy * up} l ")
+                }
+            } else { c.push("${x + dx} ${y + dy} l ") }
+            c.push("S ")
+        }
+    } else if d.is(kind, "FreeText") {
+        let cl = d.numbers(a, "CL")
+        let v = d.numbers(a, "RD")
+        let q = r
+        if v.len() == 4 {
+            let k = Box4 { x0: r.x0 + v[0], y0: r.y0 + v[1], x1: r.x1 - v[2], y1: r.y1 - v[3] }
+            if !k.empty() { q = k }
+        }
+        // the colour of the annotation is what is behind; the lines have the one of the text
+        let back = d.ink(a, "C", false) ?? ""
+        let da = d.look_up(a, "DA")
+        let st = Store {}
+        let (_f, _z) = g.styled(mut d, da, mut st)
+        g.g.sc = g.g.fc
+        g.run(mut d, std.bytes.of_str("q ${e.w} w ${e.dash}${back}${if back.len() > 0 { "${rounded(q, 0.0, 0.0)}f " } else { "" }}${if e.w > 0.0 { "${rounded(Box4 { x0: q.x0 + e.w / 2.0, y0: q.y0 + e.w / 2.0, x1: q.x1 - e.w / 2.0, y1: q.y1 - e.w / 2.0 }, 0.0, 0.0)}S ${chain(cl)}S " } else { "" }}Q"), Obj {})
+        let side = d.look_up(a, "Q").int()
+        let said = d.get(a, "Contents")
+        let text = d.words(said)
+        g.typed(mut d, text, da, inset(q, e.w), side, true, 0)
+        return
+    } else if d.is(kind, "Text") {
+        // answers to other notes are not on the page
+        if d.get(a, "IRT").k != NULL { return }
+        let x = r.x0
+        let y = r.y1 - 18.0
+        c = "${d.ink(a, "C", false) ?? "1 1 0 rg "}0 G 1 w $x $y 18 18 re B "
+        for i in 0..3 { c.push("${x + 4.0} ${y + 5.0 + i.to_f64() * 4.0} m ${x + 14.0} ${y + 5.0 + i.to_f64() * 4.0} l S ") }
+    } else if d.is(kind, "Stamp") {
+        let said = d.words(d.get(a, "Name"))
+        if said.len() == 0 { for x in std.bytes.of_str("Draft") { said.push(x.to_u32()) } }
+        let text: Vec<u32> = []
+        for i in 0..said.len() {
+            let u = said[i]
+            // NotApproved is written NOT APPROVED
+            if i > 0 && u >= 65 && u <= 90 && said[i - 1] >= 97 { text.push(32) }
+            text.push(if u >= 97 && u <= 122 { u - 32 } else { u })
+        }
+        let color = d.ink(a, "C", false) ?? ".7 0 0 rg "
+        let b = Box4 { x0: r.x0 + 1.0, y0: r.y0 + 1.0, x1: r.x1 - 1.0, y1: r.y1 - 1.0 }
+        let line = d.ink(a, "C", true) ?? ".7 0 0 RG "
+        g.run(mut d, std.bytes.of_str("q ${line}2 w ${rounded(b, 4.0, 4.0)}S Q"), Obj {})
+        let da = d.st.put(STR, std.bytes.of_str("/H 0 Tf $color"))
+        g.typed(mut d, text, da, inset(r, 4.0), 1, false, 0)
+        return
+    } else { return }
+    g.run(mut d, std.bytes.of_str(c), Obj {})
+}
+
+/// The border that an annotation asks for: width, dashes ready to be written, style, and radii of the corners.
+struct Edging { w: f64 = 1.0, dash: str = "", style: u8 = 'S', rx: f64 = 0.0, ry: f64 = 0.0 }
+
+fn Doc.edge(mut d: Doc, a: Obj, r: Box4) -> Edging {
+    let e = Edging {}
+    let bs = d.get(a, "BS")
+    let bo = d.get(a, "Border")
+    let dashes = Obj {}
+    if bs.k == DICT {
+        let w = d.get(bs, "W")
+        if w.is_num() { e.w = w.num() }
+        let s = d.get(bs, "S")
+        if s.k == NAME && s.a == 1 { e.style = d.st.bytes(s)[0] }
+        if e.style == 'D' {
+            dashes = d.get(bs, "D")
+            if dashes.k != ARR { e.dash = "[3] 0 d " }
+        }
+    } else if bo.k == ARR && bo.a >= 3 {
+        e.rx = d.at(bo, 0).num()
+        e.ry = d.at(bo, 1).num()
+        e.w = d.at(bo, 2).num()
+        dashes = d.at(bo, 3)
+    }
+    if dashes.k == ARR && dashes.a > 0 {
+        let v = d.nums(dashes)
+        e.dash = "["
+        for i in 0..std.num.min<u64>(v.len(), 16) { e.dash.push("${v[i]} ") }
+        e.dash.push("] 0 d ")
+    }
+    // one that does not fit in the annotation is a mistake
+    if !(e.w >= 0.0) { e.w = 0.0 }
+    if e.w * 2.0 > std.f64.min(r.x1 - r.x0, r.y1 - r.y0) { e.w = std.f64.min(e.w, 1.0) }
+    e
+}
+
+/// The operator that sets the colour under `key`: nothing if it is not there, empty if it says that there is none.
+fn Doc.ink(mut d: Doc, a: Obj, key: str, stroke: bool) -> Option<str> {
+    if d.get(a, key).k != ARR { return .None }
+    let v = d.numbers(a, key)
+    let out = ""
+    for x in v { out.push("$x ") }
+    out.push(if v.len() == 1 { if stroke { "G " } else { "g " } } else if v.len() == 3 { if stroke { "RG " } else { "rg " } } else if v.len() == 4 { if stroke { "K " } else { "k " } } else { return .Some("") })
+    .Some(out)
+}
+
+fn Doc.numbers(mut d: Doc, a: Obj, key: str) -> Vec<f64> {
+    let o = d.get(a, key)
+    let v = d.nums(o)
+    v.truncate(MAX_MARKS)
+    v
+}
+
+/// The pieces of text that are marked, each as bottom left, bottom right, top left and top right of its letters.
+fn Doc.quads(mut d: Doc, a: Obj, r: Box4) -> Vec<[f64; 8]> {
+    let v = d.numbers(a, "QuadPoints")
+    let out: Vec<[f64; 8]> = []
+    for i in 0..v.len() / 8 {
+        let p: [f64; 8] = [0.0; 8]
+        for k in 0..8 { p[k] = v[i * 8 + k] }
+        // the standard goes around; what everybody writes is one side and then the other
+        if (p[2] - p[0]) * (p[6] - p[4]) + (p[3] - p[1]) * (p[7] - p[5]) < 0.0 { p = [p[0], p[1], p[2], p[3], p[6], p[7], p[4], p[5]] }
+        if (p[2] - p[0]) * (p[5] - p[1]) - (p[3] - p[1]) * (p[4] - p[0]) < 0.0 { p = [p[4], p[5], p[6], p[7], p[0], p[1], p[2], p[3]] }
+        out.push(p)
+    }
+    if out.len() == 0 { out.push([r.x0, r.y0, r.x1, r.y0, r.x0, r.y1, r.x1, r.y1]) }
+    out
+}
+
+priv fn inset(b: Box4, by: f64) -> Box4 { Box4 { x0: b.x0 + by, y0: b.y0 + by, x1: b.x1 - by, y1: b.y1 - by } }
+
+/// Lines through some points.
+priv fn chain(v: Vec<f64>) -> str {
+    let c = ""
+    for i in 0..v.len() / 2 { c.push("${v[i * 2]} ${v[i * 2 + 1]} ${if i == 0 { "m " } else { "l " }}") }
+    c
+}
+
+/// A box with round corners, which can be so large that they make an ellipse.
+priv fn rounded(b: Box4, rx: f64, ry: f64) -> str {
+    let w = b.x1 - b.x0
+    let h = b.y1 - b.y0
+    if !(rx > 0.0 && ry > 0.0) { return "${b.x0} ${b.y0} $w $h re " }
+    let x = std.f64.min(rx, w / 2.0)
+    let y = std.f64.min(ry, h / 2.0)
+    // how far the handles of a quarter of a circle are from its ends
+    let p = x * 0.4477
+    let q = y * 0.4477
+    let c = "${b.x0 + x} ${b.y0} m ${b.x1 - x} ${b.y0} l ${b.x1 - p} ${b.y0} ${b.x1} ${b.y0 + q} ${b.x1} ${b.y0 + y} c "
+    c.push("${b.x1} ${b.y1 - y} l ${b.x1} ${b.y1 - q} ${b.x1 - p} ${b.y1} ${b.x1 - x} ${b.y1} c ")
+    c.push("${b.x0 + x} ${b.y1} l ${b.x0 + p} ${b.y1} ${b.x0} ${b.y1 - q} ${b.x0} ${b.y1 - y} c ")
+    c.push("${b.x0} ${b.y0 + y} l ${b.x0} ${b.y0 + q} ${b.x0 + p} ${b.y0} ${b.x0 + x} ${b.y0} c h ")
+    c
+}
+
+/// The end at (x, y) of a line that comes from (fx, fy).
+priv fn ending(name: [u8], x: f64, y: f64, fx: f64, fy: f64, w: f64, filled: bool) -> str {
+    let n = std.f64.hypot(x - fx, y - fy)
+    if !(n > 0.0) { return "" }
+    let s = std.f64.max(w, 1.0) * 3.0
+    let l = s * 2.0
+    let b = Box4 { x0: -s, y0: -s, x1: s, y1: s }
+    let shape = if name.eq("OpenArrow") || name.eq("ClosedArrow") { "-$l $s m 0 0 l -$l -$s l " } else if name.eq("ROpenArrow") || name.eq("RClosedArrow") { "$l $s m 0 0 l $l -$s l " } else if name.eq("Square") { rounded(b, 0.0, 0.0) } else if name.eq("Circle") { rounded(b, s, s) } else if name.eq("Diamond") { "-$s 0 m 0 $s l $s 0 l 0 -$s l h " } else if name.eq("Butt") { "0 -$s m 0 $s l " } else if name.eq("Slash") { "${-s / 2.0} ${-s * 0.87} m ${s / 2.0} ${s * 0.87} l " } else { return "" }
+    let open = name.eq("OpenArrow") || name.eq("ROpenArrow") || name.eq("Butt") || name.eq("Slash")
+    let u = (x - fx) / n
+    let v = (y - fy) / n
+    "q $u $v ${-v} $u $x $y cm $shape${if open { "S" } else if filled { "b" } else { "s" }} Q "
+}
+
+// ---------------------------------------------------------------- fields
+
+/// A value that a field may have from its parents, or from the form.
+fn Doc.look_up(mut d: Doc, a: Obj, key: str) -> Obj {
+    let o = a
+    for _i in 0..32 {
+        let v = d.get(o, key)
+        if v.k != NULL { return v }
+        o = d.get(o, "Parent")
+        if o.k != DICT { break }
+    }
+    let form = d.get(d.trail("Root"), "AcroForm")
+    if key.eq("DA") || key.eq("Q") { d.get(form, key) } else { Obj {} }
+}
+
+fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } {
+    let kind = d.look_up(a, "FT")
+    let flags = d.look_up(a, "Ff").int()
+    let mk = d.get(a, "MK")
+    let e = d.edge(a, r)
+    // from here on the field starts at 0 0 and is upright
+    let turn = ((d.get(mk, "R").int() / 90) % 4 + 4) % 4
+    let w = r.x1 - r.x0
+    let h = r.y1 - r.y0
+    g.g.m = (if turn == 0 { Mat { e: r.x0, f: r.y0 } } else if turn == 1 { Mat { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: r.x1, f: r.y0 } } else if turn == 2 { Mat { a: -1.0, d: -1.0, e: r.x1, f: r.y1 } } else { Mat { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: r.x0, f: r.y1 } }).then(g.g.m)
+    let b = if turn & 1 == 1 { Box4 { x0: 0.0, y0: 0.0, x1: h, y1: w } } else { Box4 { x0: 0.0, y0: 0.0, x1: w, y1: h } }
+    let button = d.is(kind, "Btn")
+    let push = button && flags & 0x10000 != 0
+    let radio = button && !push && flags & 0x8000 != 0
+    let back = d.ink(mk, "BG", false) ?? ""
+    let edge = d.ink(mk, "BC", true) ?? ""
+    let round = if radio { std.f64.min(b.x1, b.y1) / 2.0 } else { 0.0 }
+    let c = "q "
+    if back.len() > 0 { c.push("$back${rounded(b, round, round)}f ") }
+    let deep = e.style == 'B' || e.style == 'I'
+    if deep && !radio && std.f64.min(b.x1, b.y1) > e.w * 4.0 {
+        // light from above
+        let k = e.w
+        for i in 0..2 {
+            c.push(if e.style == 'B' { if i == 0 { "1 g " } else { ".5 g " } } else if i == 0 { ".5 g " } else { ".75 g " })
+            let (p, q) = if i == 0 { (Box4 { x0: k, y0: k, x1: b.x1 - k, y1: b.y1 - k }, 1.0f64) } else { (Box4 { x0: b.x1 - k, y0: b.y1 - k, x1: k, y1: k }, -1.0f64) }
+            c.push("${p.x0} ${p.y0} m ${p.x0} ${p.y1} l ${p.x1} ${p.y1} l ${p.x1 - k * q} ${p.y1 - k * q} l ${p.x0 + k * q} ${p.y1 - k * q} l ${p.x0 + k * q} ${p.y0 + k * q} l h f ")
+        }
+    }
+    let comb = if flags & 0x1000000 != 0 && flags & 0x203000 == 0 && d.is(kind, "Tx") { std.num.clamp<i64>(d.look_up(a, "MaxLen").int(), 0, 1000).to_u64() } else { 0 }
+    if edge.len() > 0 && e.w > 0.0 {
+        c.push("$edge${e.w} w ${e.dash}")
+        c.push(if e.style == 'U' { "0 ${e.w / 2.0} m ${b.x1} ${e.w / 2.0} l S " } else { "${rounded(inset(b, e.w / 2.0), round, round)}S " })
+        for i in 1..std.num.max<u64>(comb, 1) {
+            let x = b.x1 * i.to_f64() / comb.to_f64()
+            c.push("$x 0 m $x ${b.y1} l S ")
+        }
+    }
+    c.push("Q")
+    g.run(mut d, std.bytes.of_str(c), Obj {})
+    let da = d.look_up(a, "DA")
+    let q = d.look_up(a, "Q").int()
+    let wide = if deep { e.w * 2.0 } else { e.w }
+    let inner = inset(b, wide)
+    if push {
+        let said = d.get(mk, "CA")
+        let text = d.words(said)
+        g.typed(mut d, text, da, inner, 1, false, 0)
+    } else if button {
+        let st = d.get(a, "AS")
+        if st.k != NAME { st = d.look_up(a, "V") }
+        if st.k != NAME || d.is(st, "Off") { return }
+        let ca = d.get(mk, "CA")
+        let code: u8 = if ca.k == STR && ca.a > 0 { d.st.bytes(ca)[0] } else if radio { 'l' } else { '4' }
+        g.typed(mut d, [0xf0000 + code.to_u32()], da, inner, 1, false, 0)
+    } else if d.is(kind, "Tx") {
+        let text = d.words(d.look_up(a, "V"))
+        if flags & 0x2000 != 0 { for i in 0..text.len() { text[i] = 42 } }
+        g.typed(mut d, text, da, inner, q, flags & 0x1000 != 0, comb)
+    } else if d.is(kind, "Ch") {
+        let v = d.look_up(a, "V")
+        let opts = d.look_up(a, "Opt")
+        let n = if opts.k == ARR { std.num.min<u64>(opts.a.to_u64(), MAX_MARKS) } else { 0 }
+        let combo = flags & 0x20000 != 0
+        let row = std.f64.max(d.size_of(da), 0.0)
+        if row == 0.0 { row = 12.0 }
+        row *= LEAD
+        let top = std.num.max<i64>(d.look_up(a, "TI").int(), 0).to_u64()
+        let y = inner.y1
+        // several options may have the same value, and then /I says which one it is; if not, it is the first
+        let at = d.numbers(a, "I")
+        let used: Vec<u64> = []
+        for i in (if combo { 0 } else { top })..n {
+            if !g.tick(8) { return }
+            let o = d.at(opts, i)
+            // what is kept, and what is shown
+            let kept = if o.k == ARR { d.at(o, 0) } else { o }
+            let shown = if o.k == ARR { d.at(o, 1) } else { o }
+            let on = at.contains(i.to_f64())
+            let n = if at.len() > 0 { 0 } else if v.k == ARR { std.num.min<u64>(v.a.to_u64(), 100) } else { 1 }
+            for j in 0..n {
+                let x = if v.k == ARR { d.at(v, j) } else { v }
+                if !used.contains(j) && (d.same(kept, x) || d.same(shown, x)) {
+                    on = true
+                    used.push(j)
+                }
+            }
+            if combo {
+                if on { v = shown
+                    break }
+                continue
+            }
+            if y <= inner.y0 { break }
+            let line = Box4 { x0: inner.x0, y0: y - row, x1: inner.x1, y1: y }
+            y -= row
+            if on { g.run(mut d, std.bytes.of_str("q .6 .75 .85 rg ${rounded(line, 0.0, 0.0)}f Q"), Obj {}) }
+            let had = g.g.clip
+            g.clip_box_of(inner)
+            let text = d.words(shown)
+            g.typed(mut d, text, da, line, q, false, 0)
+            g.g.clip = had
+        }
+        if combo {
+            let text = d.words(v)
+            g.typed(mut d, text, da, inner, q, false, 0)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- text
+
+/// From a line to the next one, for letters of size 1.
+const LEAD: f64 = 1.16
+
+/// A text of the document as Unicode.
+fn Doc.words(mut d: Doc, o: Obj) -> Vec<u32> {
+    let raw: Vec<u8> = if o.k == STREAM { d.decode(o).data } else { d.st.bytes(o).to_vec() }
+    let n = std.num.min<u64>(raw.len(), MAX_MARKS * 2)
+    let out: Vec<u32> = []
+    if n >= 2 && (raw[0] == 0xfe && raw[1] == 0xff || raw[0] == 0xff && raw[1] == 0xfe) {
+        let hi: u64 = if raw[0] == 0xfe { 0 } else { 1 }
+        let i: u64 = 2
+        while i + 1 < n {
+            let v = (raw[i + hi].to_u32() << 8) | raw[i + 1 - hi].to_u32()
+            i += 2
+            if v >= 0xd800 && v < 0xdc00 && i + 1 < n {
+                v = 0x10000 + ((v - 0xd800) << 10) + ((((raw[i + hi].to_u32() << 8) | raw[i + 1 - hi].to_u32())) & 0x3ff)
+                i += 2
+            }
+            out.push(v)
+        }
+        return out
+    }
+    if n >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf {
+        let t = str.from_utf8(raw[3..n].to_vec()) ?? ""
+        for c in t.chars() {
+            let v: u32 = c
+            out.push(v)
+        }
+        return out
+    }
+    for i in 0..n {
+        let c = raw[i]
+        out.push(if c >= 0x18 && c < 0x20 { DOC_18[(c - 0x18).to_u64()] } else if c >= 0x80 && c <= 0xa0 { DOC_80[(c - 0x80).to_u64()] } else { c.to_u32() })
+    }
+    out
+}
+
+/// Size of the letters in a default appearance; 0 is as large as fits.
+fn Doc.size_of(mut d: Doc, da: Obj) -> f64 {
+    let st = Store {}
+    tf_of(d.st.bytes(da), mut st).1
+}
+
+/// The font and the size that a default appearance sets.
+priv fn tf_of(s: [u8], mut st: Store) -> (Obj, f64) {
+    let p: u64 = 0
+    let name = Obj {}
+    let last = Obj {}
+    let out = (Obj {}, 0.0)
+    while p < s.len() {
+        let at = p
+        let o = st.parse(s, mut p, true, 0, 0)
+        if p == at { p += 1 }
+        if o.k == UNSET { break }
+        if o.k == OP && o.b == op_code(b"Tf") { out = (name, std.f64.min(std.f64.abs(last.num()), 10000.0)) }
+        if o.k == NAME { name = o }
+        last = o
+    }
+    out
+}
+
+/// Runs a default appearance: the colour is set, and the number of its font and the size come back.
+fn Gen.styled(mut g: Gen, mut d: Doc, da: Obj, mut st: Store) -> (u32, f64) needs { std.tasks.Tasks } {
+    let s = d.st.bytes(da).to_vec()
+    let (name, size) = tf_of(s, mut st)
+    let form = d.get(d.trail("Root"), "AcroForm")
+    let dr = d.get(form, "DR")
+    g.run(mut d, s, dr)
+    let list = d.get(dr, "Font")
+    let f = d.find(list, st.bytes(name))
+    if d.typing.k == NULL {
+        let p: u64 = 0
+        let asian = "<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniJIS-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/CIDSystemInfo<</Ordering(Japan1)>>/DW -1>>]>>"
+        let ours = "/Encoding/WinAnsiEncoding>>"
+        d.typing = d.st.parse(std.bytes.of_str("<</H<</Subtype/Type1/BaseFont/Helvetica$ours/T<</Subtype/Type1/BaseFont/Times-Roman$ours/C<</Subtype/Type1/BaseFont/Courier$ours/Z<</Subtype/Type1/BaseFont/ZapfDingbats>>/W$asian>>"), mut p, false, 0, 0)
+    }
+    let id = if f.k == DICT { d.font(f, mut g.fonts) } else { NONE }
+    // only the fonts of one byte say which character each code is
+    if id == NONE || g.fonts.list[id.to_u64()].chars.len() < 256 || g.fonts.list[id.to_u64()].type3 {
+        let w = st.bytes(name)
+        let own = d.get(d.typing, if w.len() > 0 && w[0] == 'C' { "C" } else if w.len() > 0 && w[0] == 'T' { "T" } else { "H" })
+        id = d.font(own, mut g.fonts)
+    }
+    (id, size)
+}
+
+/// A letter to write: its bytes, its font and its width for a size of 1.
+@derive(Copy)
+struct Letter { u: u32, code: u32, font: u32, w: f64 }
+
+/// Finds how to write each character: in font `id`, in ours, or in those of the system.
+fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> needs { std.tasks.Tasks } {
+    let ours = d.font(d.get(d.typing, "H"), mut g.fonts)
+    let codes: Map<u64, Letter> = Map.new()
+    let out: Vec<Letter> = []
+    for u in text {
+        let v = if u == 9 || u == 0xa0 { 32u32 } else { u }
+        if codes.get_cloned(v.to_u64()) is .Some(l) { out.push(l)
+            continue }
+        let l = Letter { u: v, code: v, font: NONE, w: 0.0 }
+        if v >= 0xf0000 && v < 0xf0100 {
+            // a code of the font of signs
+            l.code = v - 0xf0000
+            l.font = d.font(d.get(d.typing, "Z"), mut g.fonts)
+        } else {
+            for k in [id, ours] {
+                if l.font != NONE { continue }
+                for c in 1..256 {
+                    let q = g.fonts.list[k.to_u64()]
+                    if q.chars[c] == v && (q.gid[c] != 0 || v == 32) {
+                        l.code = c.to_u32()
+                        l.font = k
+                        break
+                    }
+                }
+            }
+            if l.font == NONE {
+                if v < 32 || v > 0xffff { continue }
+                l.font = d.font(d.get(d.typing, "W"), mut g.fonts)
+                // ponytail: letters go one after another as they come; joining them and going to the left need tables
+                if v >= 0x590 && v < 0x900 || v >= 0xfb1d && v < 0xff00 { g.partial = true }
+            }
+        }
+        // written where nobody sees it, it says how far it goes
+        let save = g.g
+        g.clip_box(Box4 { x0: -9.0, y0: -9.0, x1: -9.0, y1: -9.0 })
+        g.g.size = 1.0
+        g.g.tz = 1.0
+        g.g.tc = 0.0
+        g.g.tw = 0.0
+        g.tm = Mat {}
+        g.write(mut d, l)
+        l.w = if g.tm.e > 0.0 || v == 32 { g.tm.e } else { 0.5 }
+        g.g = save
+        codes.insert(v.to_u64(), l)
+        out.push(l)
+    }
+    out
+}
+
+fn Gen.write(mut g: Gen, mut d: Doc, l: Letter) needs { std.tasks.Tasks } {
+    g.g.font = l.font + 1
+    if g.fonts.list[l.font.to_u64()].composite { g.show(mut d, [(l.code >> 8).to_u8(), (l.code & 255).to_u8()]) } else { g.show(mut d, [l.code.to_u8()]) }
+}
+
+/// Writes a text inside a box. `q` is 0 at the left, 1 in the middle and 2 at the right; `many`, that it may take several
+/// lines; `comb`, how many equal cells the letters go in, if they do.
+fn Gen.typed(mut g: Gen, mut d: Doc, text: Vec<u32>, da: Obj, b: Box4, q: i64, many: bool, comb: u64) needs { std.tasks.Tasks } {
+    if text.len() == 0 || b.empty() { return }
+    let save = g.g
+    let st = Store {}
+    let (id, size) = g.styled(mut d, da, mut st)
+    let plain: Vec<u32> = []
+    for i in 0..text.len() {
+        let u = text[i]
+        if u == 13 { u = 10 } else if u == 10 && i > 0 && text[i - 1] == 13 { continue }
+        plain.push(if u == 10 && !many { 32 } else { u })
+    }
+    let all: Vec<Letter> = []
+    // the ends of line are not letters
+    let from: u64 = 0
+    for i in 0..plain.len() + 1 {
+        if i < plain.len() && plain[i] != 10 { continue }
+        all.append_copy(g.letters(mut d, plain[from..i].to_vec(), id))
+        if i < plain.len() { all.push(Letter { u: 10, code: 0, font: 0, w: 0.0 }) }
+        from = i + 1
+    }
+    let pad = if comb > 0 || q == 1 { 0.0 } else { 2.0 }
+    let room = b.x1 - b.x0 - pad * 2.0
+    let tall = b.y1 - b.y0
+    let total: f64 = 0.0
+    for l in all { total += l.w }
+    let lines = Vec<(u64, u64)>.new()
+    if many {
+        let z = if size > 0.0 { size } else { 12.0 }
+        while true {
+            lines = broken(all, room / z)
+            // without a size, as large as all of it fits
+            if size > 0.0 || z <= 4.0 || lines.len().to_f64() * z * LEAD <= tall { break }
+            z -= 1.0
+        }
+        size = z
+    } else {
+        if size == 0.0 { size = std.f64.max(1.0, std.f64.min(tall / LEAD, if total > 0.0 && comb == 0 { room / total } else { 1000.0 })) }
+        lines.push((0, all.len()))
+    }
+    g.clip_box_of(b)
+    g.g.size = size
+    g.g.ts = 0.0
+    g.g.tr = 0
+    let y = if many { b.y1 - size * 0.95 } else { (b.y0 + b.y1) / 2.0 - size * 0.34 }
+    for t in lines {
+        if y + size < b.y0 || g.stop { break }
+        let w: f64 = 0.0
+        for i in t.0..t.1 { w += all[i].w * size }
+        let x = if q == 1 { (b.x0 + b.x1 - w) / 2.0 } else if q == 2 { b.x1 - pad - w } else { b.x0 + pad }
+        for i in t.0..t.1 {
+            if comb > 0 {
+                let cell = (b.x1 - b.x0) / comb.to_f64()
+                let skip = if q == 1 { (comb.saturating_sub(all.len())) / 2 } else if q == 2 { comb.saturating_sub(all.len()) } else { 0 }
+                x = b.x0 + ((i + skip).to_f64() + 0.5) * cell - all[i].w * size / 2.0
+            }
+            g.tm = Mat { e: x, f: y }
+            x += all[i].w * size
+            g.write(mut d, all[i])
+        }
+        y -= size * LEAD
+    }
+    g.g = save
+}
+
+/// Cuts a text in lines no wider than `room`, by its spaces if it has them.
+priv fn broken(all: Vec<Letter>, room: f64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let w: f64 = 0.0
+    let space: u64 = 0
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i].u == 10 {
+            out.push((from, i))
+            from = i + 1
+            w = 0.0
+        } else {
+            w += all[i].w
+            if all[i].u == 32 { space = i + 1 } else if w > room && i > from {
+                let cut = if space > from { space } else { i }
+                out.push((from, cut))
+                from = cut
+                w = 0.0
+                for j in cut..i + 1 { w += all[j].w }
+            }
+        }
+        i += 1
+    }
+    out.push((from, all.len()))
+    out
+}
+
+test "annotations without a drawing are drawn by what they say" {
+    let q = "/QuadPoints[10 90 90 90 10 70 90 70]/Rect[10 70 90 90]"
+    // what they say, a pixel that they paint, and its colour
+    let all = [
+        ("/Link/Border[0 0 4]/C[1 0 0]/Rect[10 10 90 90]", 50u64, 88u64, 0xff0000ffu32),
+        ("/Link/BS<</W 4/S/U>>/C[1 0 0]/Rect[10 10 90 90]", 50, 88, 0xff0000ff),
+        ("/Link/BS<</W 4/S/U>>/C[1 0 0]/Rect[10 10 90 90]", 50, 11, 0xffffffff),
+        ("/Link/Border[0 0 0]/Rect[10 10 90 90]", 50, 89, 0xffffffff),
+        ("/Link/C[1 0 0]/Rect[10 10 90 90]", 50, 89, 0xffffffff),
+        ("/Link/Border[0 0 9]/C[]/Rect[10 10 90 90]", 50, 88, 0xffffffff),
+        ("/Highlight/C[1 1 0]$q", 50, 20, 0xff00ffff),
+        ("/Highlight/C[1 1 0]/QuadPoints[10 70 90 70 90 90 10 90]/Rect[10 70 90 90]", 50, 20, 0xff00ffff),
+        ("/StrikeOut/C[0 0 1]$q", 50, 21, 0xffff0000),
+        ("/Square/IC[0 1 0]/C[1 0 0]/BS<</W 6>>/Rect[10 10 90 90]", 50, 50, 0xff00ff00),
+        ("/Circle/IC[0 1 0]/C[1 0 0]/BS<</W 6>>/Rect[10 10 90 90]", 12, 12, 0xffffffff),
+        ("/Circle/IC[0 1 0]/C[1 0 0]/BS<</W 6>>/Rect[10 10 90 90]", 50, 88, 0xff0000ff),
+        ("/Ink/C[1 0 0]/BS<</W 6>>/InkList[[10 50 90 50]]/Rect[10 10 90 90]", 50, 50, 0xff0000ff),
+        ("/Widget/FT/Btn/AS/On/MK<</BG[0 1 0]/CA(n)>>/DA(/Z 0 Tf 1 0 0 rg)/Rect[10 10 90 90]", 50, 50, 0xff0000ff),
+        ("/Widget/FT/Btn/AS/Off/MK<</BG[0 1 0]/CA(n)>>/DA(/Z 0 Tf 1 0 0 rg)/Rect[10 10 90 90]", 50, 50, 0xff00ff00),
+    ]
+    provide { std.tasks.PoolTasks } {
+        for t in all {
+            let px = drawn(">>/Annots[<</Subtype${t.0}>>]/X<<", "", "")
+            assert px[t.2 * 100 + t.1] == t.3
+        }
+    }
+}
+
+test "a field writes its value where it says, as large as it fits" {
+    provide { std.tasks.PoolTasks } {
+        for t in [("/V(III)/Q 0", 0u64), ("/V(III)/Q 1", 1), ("/Parent<</V<FEFF004900490049>/Q 2>>", 2), ("/V(I)/Ff 16777216/MaxLen 3", 0)] {
+            let px = drawn(">>/Annots[<</Subtype/Widget/FT/Tx/DA(/Helv 12 Tf 0 g)${t.0}/Rect[0 40 99 60]>>]/X<<", "", "")
+            let ink: [u64; 3] = [0; 3]
+            for y in 0u64..100 { for x in 0u64..99 { if px[y * 100 + x] & 255 < 128 {
+                assert y >= 40 && y < 60
+                ink[x / 33] += 1
+            } } }
+            for i in 0u64..3 { assert (ink[i] > 5) == (i == t.1) }
+        }
+        // it goes to the next line by the space, and gets smaller to fit
+        let two = drawn(">>/Annots[<</Subtype/Widget/FT/Tx/Ff 4096/V(HHH HHH)/DA(/Helv 20 Tf 0 g)/Rect[0 0 70 100]>>]/X<<", "", "")
+        let below = false
+        for y in 26u64..50 { for x in 0u64..70 { below = below || two[y * 100 + x] & 255 < 128 } }
+        assert below
+    }
+}

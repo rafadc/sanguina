@@ -14,6 +14,8 @@ pub struct Doc {
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
     password: Vec<u8> = []
+    /// Fonts for what annotations without a drawing say, once one has been needed.
+    typing: Obj = Obj {}
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
     pub batch: u64 = 4000000
     /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.

@@ -150,10 +150,14 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     if flags & 2 != 0 || flags & 32 != 0 || d.has(a, "Subtype", "Popup") { return }
     let oc = d.get(a, "OC")
     if oc.k == DICT && d.hidden(oc, 0) { return }
-    let n = d.appearance(a)
-    if n.k != STREAM { return }
     let ro = d.get(a, "Rect")
     let r = d.rect_of(ro) ?? return
+    if d.get(d.get(a, "AP"), "N").k == NULL {
+        g.invent(mut d, a, r)
+        return
+    }
+    let n = d.appearance(a)
+    if n.k != STREAM { return }
     let bo = d.get(n, "BBox")
     let b = d.rect_of(bo) ?? return
     let mo = d.get(n, "Matrix")
