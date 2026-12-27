@@ -135,6 +135,44 @@ priv fn plain_number(s: [u8], mut p: u64) -> Option<Obj> {
     .Some(real_obj(if neg { -f } else { f }))
 }
 
+/// How many digits begin the eight bytes of `v`, and their value.
+@inline(always)
+@overflow(wrap)
+priv fn eight(v: u64) -> (u64, u64) {
+    let t = v ^ 0x3030303030303030
+    let no = ((t + 0x7676767676767676) | t) & 0x8080808080808080
+    let n = if no == 0 { 8u64 } else { no.trailing_zeros() >> 3 }
+    if n == 0 { return (0, 0) }
+    // the digits at the end and zeros before them
+    let a = t << (64 - n * 8)
+    a = a * 10 + (a >> 8)
+    (n, (((a & 0x000000ff000000ff) * 0x000f424000000064 + ((a >> 16) & 0x000000ff000000ff) * 0x0000271000000001) >> 32) & 0xffffffff)
+}
+
+const TENS: [u64; 9] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000]
+
+/// The value that `plain_number` gives, for numbers of up to eight digits on each side of the dot and a space after them.
+/// There must be 20 bytes from `p` on.
+@inline(always)
+@overflow(wrap)
+fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
+    let i = p
+    let neg = s[i] == '-'
+    if neg { i += 1 }
+    let (n, m) = eight(std.bytes.load_u64_le(s, i))
+    i += n
+    let f = m.to_f64()
+    if s[i] == '.' {
+        let (k, q) = eight(std.bytes.load_u64_le(s, i + 1))
+        i += 1 + k
+        n += k
+        if k > 0 { f = (m * TENS[k] + q).to_f64() / POW10[k] }
+    }
+    if n == 0 || !is_space(s[i]) { return .None }
+    p = i
+    .Some(if neg { -f } else { f })
+}
+
 /// Reads a number at `p`; tolerant like the big readers (`--5`, `1.2.3`, `5-3`). Junk reads as 0.
 pub fn read_number(s: [u8], mut p: u64) -> Obj {
     if plain_number(s, mut p) is .Some(o) { return o }
