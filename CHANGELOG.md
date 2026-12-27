@@ -39,6 +39,11 @@ The reader is becoming one for every day.
 - A file that another program cuts short or writes again while it is open no longer ends the reader, up to 256 MB.
 - The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
   Blood's window library has one to talk to: macOS, not Linux.
+- A letter that comes again in the same size is moved, not made straight from its curves again, and showing a string no longer
+  moves its whole font in memory. Placing letters takes less than half (515 → 220 ms in 575 pages of the internet turned one
+  after another) and those pages 13% less in all. Up to 1 MB of sides is kept for each thread, plus one letter, and a page
+  where every letter has another size takes no longer than before. Two of every three pages change, in 0.015% of their
+  pixels: nearly all by one level of 255 and none by more than 17, where a curve is cut into one piece more or less.
 
 ## 0.1.7 (2026-12-27)
 
