@@ -1,0 +1,105 @@
+# Measuring
+
+The results are in [results.md](results.md).
+
+## Reproduce
+
+Nothing in the arena was changed: its scripts run as they are, from a checkout of
+[pdf-arena](https://github.com/devruso-php-caca/pdf-arena) at 3377830 (2e92a6a for the Linux results), inside a
+container with a hard limit of 12 GB (`docker run --memory 12g --memory-swap 12g --cpu-shares 128 --shm-size 1g`, Debian
+trixie with clang, cmake, Python 3 with numpy, Pillow and fontTools, Poppler and Node). Some scripts describe the
+machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.memsize` and `hw.ncpu`.
+
+    S=525608750
+    python3 generar.py todos --semilla $S
+    python3 conforme.py todos --semilla $S
+    python3 hostil.py todos --semilla $S
+    python3 corrientes.py --semilla $S
+    python3 medir/referencia.py                          # the exact answers of the monsters; hours of CPU
+    python3 medir/arena.py compilar                      # the judges, MuPDF, PDFium and Poppler
+    python3 medir/reales.py bajar && python3 medir/internet.py bajar
+    python3 medir/reales.py consenso && python3 medir/internet.py consenso
+
+    cp /path/to/sanguina lectores/bin/
+    echo '{"id": "sanguina", "orden": 99, "nota": "own engine, written in Blood", "autor": "rafadc",
+           "repo": "https://github.com/rafadc/sanguina", "comando": "estandar"}' > medir/contrincantes/sanguina.json
+    for suite in arena conformidad paginas_corrientes estabilidad reales internet interactividad; do
+        python3 medir/$suite.py medir --lectores sanguina
+    done
+
+On macOS there is no container. Put everything in one folder and make `out` and `lectores` links to folders whose names
+end in `.noindex`, or Spotlight will read thousands of broken PDFs while you measure. The system does not enforce a limit
+of memory: watch `ri_phys_footprint` from outside. The arena's adapter of Poppler needs its library installed.
+`medir/arena.py compilar` also builds the adapter of PDFKit there.
+
+The overall score is the one that the arena's own page computes (`datosPortada` in `docs/visor.js`):
+
+    for suite in conformidad estabilidad interactividad reales; do python3 medir/$suite.py web; done
+    python3 /path/to/this/test/arena/score.py $PWD
+    node /path/to/this/test/arena/score.js docs
+
+## Measure a round
+
+[test/arena/results.jsonl](../test/arena/results.jsonl) keeps what every engine got: a line for each seed, with the counts, the
+scores, the times, the memory and the conditions. So the engine of before is not measured again in each round. On macOS, with
+Blood in the PATH and the Python that runs the arena's scripts:
+
+    python3 test/arena/round.py HEAD --before v0.1.0 ARENA ARENA_B ARENA_C
+
+Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds to compare with: 525608750, 929882226 and
+840069937. They share `out/reales`, `out/internet` and `lectores` by links. The command builds both commits, measures what
+is not stored, adds it to the file and prints the table of before and after. With `--table` and without arenas it only
+prints it. Commit the new lines with the change that they measure.
+
+The engine of before is measured again, by itself, when:
+
+- the arena's scripts or lists change, but not when it only adds readers;
+- the machine, macOS, a judge or the pages that the judges agree on change;
+- the check of the clock fails: 120 pages of the internet, four times, against the stored times. More than 5% apart, or more
+  than the noise if that is higher, and the stored times are not used. It takes less than a minute. The monsters are not in
+  it: the arena times them only once, so take a small difference in their times as noise.
+
+If the passes of that check differ from each other by more than 10%, the machine is busy: the command stops without
+measuring.
+
+The judges draw again only if they or the lists change. The suites without a clock run at the same time; those with one run
+alone, and the command does not start if another measurement is running.
+
+The table also has an estimate of the score on the arena's own Mac, an M1 Pro: the times measured here, 1.45 times longer,
+with the arena's own sums and the times of the judges that it publishes. It takes for granted that every page slows down the
+same and that nothing else changes, so it is good to choose what to work on, not to announce. `--table` with the arenas
+gives it for older results too, while the checkouts keep them.
+
+A seed that was never run is for the last check before a release, because after that it is not new: other seeds need
+`--release`, and the table marks the first run of each one.
+
+## Where the time goes
+
+`--profile FILE`, before everything else, writes how often a page goes through each part of the engine and how long it
+stays there. The command and the reader take it alike:
+
+    ./sanguina --profile times.txt FILE.pdf 1000 out 1 2 3
+    ./sanguina-reader --profile times.txt FILE.pdf       # written when the window closes
+
+The file is plain text. First comes what was asked for and how long it took: opening and each page, or in the reader
+each scroll, zoom and jump. Then a table of the parts in the order of the work, and the same table as a summary, the
+slowest first. The last line says how much of the time the named parts cover.
+
+              own      %       total     slowest     threads      passes  part
+           14.316   46.2      14.316      14.316      14.316           1  JPEG
+           12.981   41.9      12.981      12.981      12.981           1  output
+            3.055    9.8      17.371      17.371      15.393           1  pictures: samples to pixels
+            0.277    0.8       0.277       0.074       1.866          32  * compose: pictures, shadings
+
+- `own` is the column to look at: milliseconds in that part and in none of those that it calls. `total` counts them too.
+- `slowest` is the longest single pass.
+- `own`, `total` and `slowest` are time on the clock. `threads` adds up what every thread worked, so where it is much more
+  than `own`, the work was shared out. Parts with `*` run in the threads that paint, and split the time that the painting
+  took by the work of each. JPEG and JPEG 2000 are timed from outside: their `threads` is only the clock.
+  In a huge picture `inflate` is only the wait for the thread that unpacks.
+- In the reader, pages are drawn while the window works, so the parts may cover more than the whole time.
+- `output` is writing the image file, which the arena does not count in the time of a page.
+
+It holds names of parts, page numbers and times: nothing from the document, not even its name. If it cannot be
+written, the program says so and draws the page all the same. It replaces an earlier profile, but never a file of
+another kind. On or off, it makes no difference that can be told from the noise (under 1% on the pages it was tried on).
