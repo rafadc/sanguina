@@ -1,0 +1,183 @@
+/// What a document says about itself.
+namespace sg
+
+/// Letters of each thing that it says, fonts and sizes of pages that are listed, and resources that are looked at.
+const MAX_WORDS: u64 = 500
+const MAX_LISTED: u64 = 200
+const MAX_SIZES: u64 = 10
+const MAX_DICTS: u64 = 100000
+
+/// How each thing is called, and its key.
+const SAID: [(str, str); 8] = [("Title", "Title"), ("Author", "Author"), ("Subject", "Subject"), ("Keywords", "Keywords"), ("Created", "CreationDate"), ("Changed", "ModDate"), ("Made with", "Creator"), ("PDF made by", "Producer")]
+
+pub struct FontUse {
+    pub name: str
+    /// As the document calls its kind: Type1, TrueType, Type0...
+    pub kind: str
+    /// Whether the document carries it.
+    pub inside: bool
+}
+
+pub struct About {
+    /// The title, the author and the rest, each with its name, if the document says it. ponytail: only from the dictionary
+    /// `Info`; a document that says it only in XMP says nothing here.
+    pub said: Vec<(str, str)> = []
+    pub version: str = ""
+    pub encrypted: bool = false
+    /// Sizes of the pages in points, without the turns that the reader gives them, and how many have each one.
+    pub sizes: Vec<(f64, f64, u64)> = []
+    pub fonts: Vec<FontUse> = []
+    /// There may be more fonts and sizes: there are too many, or there was no time.
+    pub less: bool = false
+}
+
+/// What the document says about itself, as text and nothing else. At `deadline`, or if its scope is cancelled, it gives what it has.
+pub fn Doc.about(mut d: Doc, deadline: u64) -> About {
+    let count = d.page_count()
+    d.start_watch(deadline)
+    let out = About { encrypted: d.st.crypt.on, version: d.version() }
+    let info = d.trail("Info")
+    for i in 0..SAID.len() {
+        let o = d.get(info, SAID[i].1)
+        if o.k != STR { continue }
+        let s = text_of(d.st.bytes(o), MAX_WORDS)
+        if SAID[i].1.ends_with("Date") { s = date_of(s) }
+        if s.len > 0 { out.said.push((SAID[i].0.clone(), s)) }
+    }
+    let seen: Map<u64, bool> = Map.new()
+    let fonts: Map<u64, bool> = Map.new()
+    for n in 0..count {
+        // the clock is looked at in every page
+        if !d.spend(1024) { break }
+        let p = d.page(n) ?? continue
+        let (b, turn, unit) = d.page_box(p)
+        let (w, h) = turned(b, turn + 4 - d.turn, unit)
+        out.add_size(w, h)
+        d.list_uses(p, mut out, mut seen, mut fonts)
+    }
+    out.less = out.less || d.watch.over
+    d.end_watch()
+    out
+}
+
+/// The one of the catalog, if it is later than the one at the beginning of the file.
+priv fn Doc.version(mut d: Doc) -> str {
+    let head = d.file[0..std.num.min<u64>(d.file.len(), 1024)]
+    let at = std.bytes.find(head, 0, head.len(), "%PDF-")
+    let a = version_in(if at < head.len() { head[at + 5..head.len()] } else { "" })
+    let o = d.get(d.trail("Root"), "Version")
+    let b = version_in(if o.k == NAME { d.st.bytes(o) } else { "" })
+    let v = if b.0 * 10 + b.1 > a.0 * 10 + a.1 { b } else { a }
+    if v.0 == 0 { "" } else { "${v.0}.${v.1}" }
+}
+
+/// A version: a digit, a dot and a digit, or zeros.
+priv fn version_in(b: [u8]) -> (u8, u8) {
+    if b.len() < 3 || b[0] < '0' || b[0] > '9' || b[1] != '.' || b[2] < '0' || b[2] > '9' { return (0, 0) }
+    (b[0] - '0', b[2] - '0')
+}
+
+priv fn About.add_size(mut a: About, w: f64, h: f64) {
+    for i in 0..a.sizes.len() {
+        if std.f64.abs(a.sizes[i].0 - w) < 0.5 && std.f64.abs(a.sizes[i].1 - h) < 0.5 {
+            a.sizes[i].2 += 1
+            return
+        }
+    }
+    if a.sizes.len() < MAX_SIZES { a.sizes.push((w, h, 1)) } else { a.less = true }
+}
+
+/// The fonts that a page has at hand, in its forms and patterns too, each one once.
+priv fn Doc.list_uses(mut d: Doc, p: Page, mut out: About, mut seen: Map<u64, bool>, mut fonts: Map<u64, bool>) {
+    let todo: Vec<Obj> = [p.res]
+    let i: u64 = 0
+    while i < todo.len() && !d.watch.over {
+        let r = todo[i]
+        i += 1
+        if seen.len() >= MAX_DICTS || out.fonts.len() >= MAX_LISTED {
+            out.less = true
+            return
+        }
+        if r.k != DICT || !fresh(mut seen, r) { continue }
+        let fs = d.get(r, "Font")
+        if fs.k == DICT {
+            for j in 0..fs.a.to_u64() {
+                if out.fonts.len() >= MAX_LISTED || !d.spend(1) {
+                    out.less = true
+                    break
+                }
+                let f = d.resolve(d.st.items[fs.b + j * 2 + 1])
+                if fresh(mut fonts, f) { d.add_font(f, mut out) }
+            }
+        }
+        for k in 0..2 {
+            let xs = d.get(r, if k == 0 { "XObject" } else { "Pattern" })
+            if xs.k != DICT { continue }
+            for j in 0..xs.a.to_u64() {
+                if j >= MAX_LOOKS || todo.len() >= MAX_LOOKS || !d.spend(1) {
+                    out.less = true
+                    break
+                }
+                let more = d.get(d.resolve(d.st.items[xs.b + j * 2 + 1]), "Resources")
+                if more.k == DICT { todo.push(more) }
+            }
+        }
+    }
+}
+
+priv fn Doc.add_font(mut d: Doc, f: Obj, mut out: About) {
+    let kind = text_of(d.st.bytes(d.get(f, "Subtype")), 20)
+    let own = f
+    if d.has(f, "Subtype", "Type0") { own = d.at(d.get(f, "DescendantFonts"), 0) }
+    let b = d.st.bytes(d.get(f, "BaseFont"))
+    let name = text_of(b[if b.len() > 7 && b[6] == '+' { 7 } else { 0 }..b.len()], 100)
+    let desc = d.get(own, "FontDescriptor")
+    let inside = kind == "Type3" || d.get(desc, "FontFile").k == STREAM || d.get(desc, "FontFile2").k == STREAM || d.get(desc, "FontFile3").k == STREAM
+    if d.watch.over { return }
+    // each part of a document may bring some of the letters of the same font
+    for u in out.fonts { if u.name == name && u.kind == kind && u.inside == inside { return } }
+    out.fonts.push(FontUse { name, kind, inside })
+}
+
+/// A date as PDF writes it, `D:20261227071500+01'00'`, in a way that can be read. One written otherwise is left as it is.
+priv fn date_of(s: str) -> str {
+    let t = if s.starts_with("D:") { s[2..].clone() } else { s.clone() }
+    let b: [u8] = t
+    let n: u64 = 0
+    while n < b.len() && n < 14 && b[n] >= '0' && b[n] <= '9' { n += 1 }
+    if n < 4 || n % 2 == 1 { return s.clone() }
+    let out = "${t[0..4]}"
+    if n >= 6 { out.push("-${t[4..6]}") }
+    if n >= 8 { out.push("-${t[6..8]}") }
+    if n >= 12 { out.push(" ${t[8..10]}:${t[10..12]}") }
+    if n < 12 || n >= b.len() { return out }
+    if b[n] == 'Z' { out.push(" UTC") } else if (b[n] == '+' || b[n] == '-') && b.len() >= n + 3 && b[n + 1] >= '0' && b[n + 1] <= '9' && b[n + 2] >= '0' && b[n + 2] <= '9' {
+        out.push(" ${t[n..n + 3]}:")
+        let m = n + if b.len() > n + 3 && b[n + 3] == '\'' { 4 } else { 3 }
+        out.push(if b.len() >= m + 2 && b[m] >= '0' && b[m] <= '9' && b[m + 1] >= '0' && b[m + 1] <= '9' { t[m..m + 2] } else { "00" })
+    }
+    out
+}
+
+test "what a document says about itself" {
+    let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Version/1.7/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 3/Kids[3 0 R 4 0 R 5 0 R]/MediaBox[0 0 100 200]/Resources 6 0 R>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/Rotate 90>>endobj\n5 0 obj<</Type/Page/Parent 2 0 R>>endobj\n"
+    file.push("6 0 obj<</Font<</A 7 0 R/B 8 0 R/C 9 0 R/D 7 0 R>>/XObject<</X 10 0 R>>>>endobj\n7 0 obj<</Subtype/Type1/BaseFont/Helvetica>>endobj\n8 0 obj<</Subtype/Type0/BaseFont/ABCDEF+Some#20Font/DescendantFonts[<</FontDescriptor<</FontFile2 11 0 R>>>>]>>endobj\n9 0 obj<</Subtype/Type0/BaseFont/BCDEFG+Some#20Font/DescendantFonts[<</FontDescriptor<</FontFile2 11 0 R>>>>]>>endobj\n10 0 obj<</Resources<</Font<</T<</Subtype/Type3>>>>/XObject<</X 10 0 R>>>>/Length 0>>stream\n\nendstream endobj\n11 0 obj<</Length 0>>stream\n\nendstream endobj\n")
+    file.push("12 0 obj<</Title(A\\nbook)/Author<FEFF00D1202E>/CreationDate(D:20261227071500+01'30')/ModDate(yesterday)/Producer 5/Subject()>>endobj\ntrailer<</Root 1 0 R/Info 12 0 R>>\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    d.turn = 1
+    let a = d.about(0)
+    assert a.said.len() == 4 && a.said[0].0 == "Title" && a.said[0].1 == "A book" && a.said[1].1 == "\u{d1}" && a.said[2].1 == "2026-12-27 07:15 +01:30" && a.said[3].1 == "yesterday"
+    assert a.version == "1.7" && !a.encrypted && !a.less
+    assert a.sizes.len() == 2 && a.sizes[0] == (100.0, 200.0, 2) && a.sizes[1] == (200.0, 100.0, 1)
+    assert a.fonts.len() == 3 && a.fonts[0].name == "Helvetica" && !a.fonts[0].inside && a.fonts[1].name == "Some Font" && a.fonts[1].inside && a.fonts[2].kind == "Type3" && a.fonts[2].inside
+    // more fonts than those that are listed
+    let many = ""
+    for i in 0..300 { many.push("/F$i<</Subtype/Type1/BaseFont/F$i>>") }
+    let e = Doc.open(page_of("/Font<<$many>>", "", ""))
+    let c = e.about(0)
+    assert c.fonts.len() == MAX_LISTED && c.less
+    // without time it says that there may be more
+    let b = d.about(1)
+    assert b.less && b.fonts.len() == 0 && !d.watch.on && d.until == 0
+    for t in [("D:2026", "2026"), ("D:202612", "2026-12"), ("20261227", "2026-12-27"), ("D:20261227071500Z", "2026-12-27 07:15 UTC"), ("D:20261227071500-08", "2026-12-27 07:15 -08:00"), ("D:2", "D:2"), ("", ""), ("D:20261227071500+", "2026-12-27 07:15"), ("D:20261227071500+01'", "2026-12-27 07:15 +01:00")] { assert date_of(t.0) == t.1 }
+}

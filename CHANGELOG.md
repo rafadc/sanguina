@@ -25,6 +25,14 @@ The reader is becoming one for every day.
   `https` and `mailto`. Links to programs, scripts and other files do nothing.
 - The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
   calls them (iv, A-3), and the page box takes those names too.
+- Small pictures of the pages open at the side too (F7, or Pages), and a click goes to one. Only those in sight are drawn, after
+  the page that is read and what is being searched, and few are kept.
+- When the file of a document changes on the disk, as when LaTeX or Typst write it again, the reader reads it again and stays
+  in the same page and place, with the same zoom. One that is half written is not shown until it is whole.
+- In a document with hundreds of thousands of pages in one list, going from a page to the next does not go through the whole list
+  again.
+- Ctrl+I (Cmd+I, or More and Properties) shows what a document says about itself: title, author, dates, version, sizes of its
+  pages, fonts and whether it has a password.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
   from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them: the password is
   overwritten as soon as it is used, and its field has only dots, also to copy from.
@@ -32,6 +40,8 @@ The reader is becoming one for every day.
   a document is open.
 - The bar of the reader has the name of the document, and its path when you click on it; its buttons go in groups, and what is
   on is marked. The outline is plain lines.
+- The boxes to write in have an edge, can be read in the dark window, and their cursor is where the text ends: letters were
+  counted as if all were as wide.
 - The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
   whole screen (Ctrl+Shift+F). F1 has the list of keys.
 - On macOS, `sh reader/build.sh app` makes an application with its icon, which opens PDFs with a double click or "Open with". On

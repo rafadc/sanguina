@@ -1,0 +1,193 @@
+/// Small pictures of the pages, in a panel at the side.
+namespace sanguina.reader
+
+/// Points that a small page may take, and those of its line, with the name under it.
+const SMALL_W: f64 = 116.0
+const SMALL_H: f64 = 140.0
+const LINE: f64 = 176.0
+/// Longest side of a small page in pixels, and how many are kept. The library has room for 256 pictures in all.
+const SMALL_SIDE: f64 = 512.0
+const MAX_SMALL: u64 = 120
+/// A small page may take this long: what there is by then is shown, and said to be a part.
+const SMALL_NS: u64 = 5000000000
+
+/// A small page that is drawn, or without a picture if it cannot be.
+struct Small { n: u64, side: u64, used: u64 = 0, partial: bool = false, image: ui.ImageId = ui.ImageId.none() }
+
+/// A line in sight: a page and its size in points. `at` is its picture, if there is one.
+struct Cell { n: u64, w: f64, h: f64, at: Option<u64> = .None }
+
+struct Strip {
+    /// How far down the window starts, in points, and the page that it followed last.
+    off: f64 = 0.0
+    page: Option<u64> = .None
+    cells: Vec<Cell> = []
+    kept: Vec<Small> = []
+    /// Drawn, and still to be given to the window; and pictures that the window has to forget.
+    came: Vec<Leaf> = []
+    gone: Vec<ui.ImageId> = []
+    /// Pages in sight that are not drawn, with their longer side.
+    wanted: Vec<(u64, u64)> = []
+    clock: u64 = 0
+    stale: bool = false
+}
+
+/// Forgets the pictures: they are of another document, or turned.
+fn Strip.clear(mut s: Strip) {
+    for k in s.kept { s.gone.push(k.image) }
+    s.kept.clear()
+    s.came.clear()
+    s.cells.clear()
+    s.wanted.clear()
+    s.page = .None
+    s.stale = true
+}
+
+/// Finds the pages in sight, and which of them have to be drawn.
+fn App.line_up(mut a: App, mut d: sg.Doc) {
+    a.strip.stale = false
+    a.strip.cells.clear()
+    a.strip.wanted.clear()
+    if !(a.side is .Pages) || a.count == 0 || a.scale <= 0.0 { return }
+    let tall = a.vh / a.scale
+    // it goes with the page that is read, when that changes
+    if a.strip.page != .Some(a.page) {
+        let top = a.page.to_f64() * LINE
+        if top < a.strip.off { a.strip.off = top } else if top + LINE > a.strip.off + tall { a.strip.off = top + LINE - tall }
+        a.strip.page = .Some(a.page)
+    }
+    a.strip.off = std.f64.clamp(a.strip.off, 0.0, std.f64.max(a.count.to_f64() * LINE - tall, 0.0))
+    a.strip.clock += 1
+    let n = (a.strip.off / LINE).to_u64()
+    while n < a.count && n.to_f64() * LINE < a.strip.off + tall && a.strip.cells.len() < MAX_SMALL {
+        let (pw, ph) = d.page_size(n)
+        let k = std.f64.min(SMALL_W / pw, SMALL_H / ph)
+        let side = std.f64.floor(std.f64.clamp(std.f64.max(pw, ph) * k * a.scale, 1.0, SMALL_SIDE) + 0.5).to_u64()
+        let c = Cell { n, w: std.f64.max(pw * k, 1.0), h: std.f64.max(ph * k, 1.0) }
+        let there = false
+        for i in 0..a.strip.kept.len() {
+            if a.strip.kept[i].n != n { continue }
+            c.at = .Some(i)
+            a.strip.kept[i].used = a.strip.clock
+            if a.strip.kept[i].side == side {
+                there = true
+                break
+            }
+        }
+        // it is here, and the window has not taken it yet
+        for p in a.strip.came { there = there || (p.n == n && p.side == side) }
+        if !there { a.strip.wanted.push((n, side)) }
+        a.strip.cells.push(c)
+        n += 1
+    }
+}
+
+/// Keeps a page that came, in the place of the one that there was with another size. If there are too many, the one seen
+/// longest ago goes.
+fn Strip.keep(mut s: Strip, move k: Small) {
+    let out: Option<u64> = .None
+    for i in 0..s.kept.len() {
+        if s.kept[i].n == k.n {
+            out = .Some(i)
+            break
+        }
+        if s.kept.len() >= MAX_SMALL && s.kept[i].used < s.kept[out ?? i].used + (if out is .None { 1 } else { 0 }) { out = .Some(i) }
+    }
+    k.used = s.clock
+    if out is .Some(i) {
+        s.gone.push(s.kept[i].image)
+        s.kept[i] = move k
+    } else { s.kept.push(move k) }
+}
+
+/// Gives the window the pictures that came, and takes back the ones that are not wanted.
+fn App.hang(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    for p in a.strip.came {
+        let k = Small { n: p.n, side: p.side, partial: p.partial }
+        if p.w > 0 && p.h > 0 && p.px.len() > 0 {
+            let all: Vec<u32> = []
+            for b in p.px { for c in b { all.push(c) } }
+            let bytes = bytes_of(all)
+            if bytes.len() >= p.w * p.h * 4 { k.image = sh.upload_image(bytes[0..p.w * p.h * 4], p.w, p.h) }
+        }
+        a.strip.keep(move k)
+        a.strip.stale = true
+    }
+    a.strip.came.clear()
+    for i in a.strip.gone { sh.release_image(i) }
+    a.strip.gone.clear()
+}
+
+fn strip(a: App, mut v: ui.View<Msg>) {
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.srgb(255, 255, 255, 1.0)) })
+    let here = v.style(ui.Style { radius: 4.0, bg: .Some(lit(a.dark)) })
+    let plain = v.style(look(a.dark, false))
+    let middle = v.style(ui.Style { text_align: .Some(ui.TextAlign.Center) })
+    let first = if a.strip.cells.len() > 0 { a.strip.cells[0].n } else { 0 }
+    let at = ui.ListAt { first, end: first + a.strip.cells.len(), anchor: first, top: (first.to_f64() * LINE - a.strip.off).to_f32(), count: a.count, sticky: .None }
+    v.list("strip", ui.Box { w: .Fixed { pt: 150.0 }, h: .Fill }, at) { v =>
+        for c in a.strip.cells {
+            let now = c.n >= a.page && c.n < a.page + a.per()
+            v.col_ix(c.n, ui.Box { style: if now { here } else { plain }, w: .Fill, h: .Fixed { pt: LINE.to_f32() }, align: .Center, gap: 4.0, pad: ui.Insets.all(6.0) }) { v =>
+                v.col("room", ui.Box { w: .Fill, h: .Fixed { pt: SMALL_H.to_f32() }, align: .Center }) { v =>
+                    v.rect("above", ui.Box { w: .Fill, h: .Fixed { pt: ((SMALL_H - c.h) * 0.5).to_f32() } })
+                    let size = ui.Size { w: c.w.to_f32(), h: c.h.to_f32() }
+                    let image = if c.at is .Some(i) { a.strip.kept[i].image } else { ui.ImageId.none() }
+                    if image.is_none() { v.rect("blank", ui.Box { style: paper, w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) } else { v.image("small", size, image) }
+                }
+                let part = if c.at is .Some(i) { a.strip.kept[i].partial } else { false }
+                v.text_box("name", "${sg.label_of(a.plan.labels, c.n)}${if part { " (a part)" } else { "" }}", .Fill, .Hug, middle)
+            }
+            v.on_click(.Small { n: c.n })
+        }
+    }
+    v.on_input(|move e| match e.kind {
+        .Wheel { dy, .. } => .Send(.Slide { dy: dy.to_f64() })
+        _ => .Pass
+    })
+}
+
+test "reader: only the small pages in sight are drawn, after the page that is read, and few are kept" {
+    let all: Vec<str> = []
+    for _i in 0..5000 { all.push("a") }
+    let file = written(all)
+    let d = sg.Doc.open(file)
+    let a = App { count: 5000, vw: 120.0, vh: 400.0, fit: false, side: .Pages }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        a.page = 3000
+        let _ = a.compose(mut d, asks, done)
+        // 400 points: the page at the end of them, and what fits before it
+        assert a.strip.cells.len() == 3 && a.strip.cells[2].n == 3000 && a.strip.wanted.len() == 3 && a.strip.wanted[2].1 == 140
+        assert asks.try_recv().ok() is .Some(x) && x.small.len() == 3 && x.draw.len() == 2
+        // first the pages of the window, then their text, then what is looked for, then these
+        let job = Job.Small { n: 3000, side: 140, what: "" }
+        assert !Ask { draw: [(1, 1)], small: [(3000, 140)] }.wants(job, 0) && !Ask { read: [1], small: [(3000, 140)] }.wants(job, 0)
+        assert Ask { small: [(3000, 140)] }.wants(job, 0) && !Ask { small: [(2999, 140)] }.wants(job, 0) && !Ask { small: [(3000, 140)] }.wants(job, 1)
+        let sought = Job.Small { n: 3000, side: 140, what: "a" }
+        let both = Ask { small: [(3000, 140)], find: "a" }
+        assert !both.wants(job, 0) && both.wants(sought, 0) && both.wants(.Seek { what: "a" }, 0) && Ask { small: [(3000, 140)] }.wants(sought, 0)
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            calm(mut a, mut d, asks, done)
+            assert a.strip.came.len() == 3 && a.strip.came[0].h == 140 && a.strip.came[0].w == 70
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+    // the wheel moves it alone, and the page takes it back
+    let _ = on(mut a, .Slide { dy: 1e12 }, ui.Cmds.new<Msg>())
+    a.line_up(mut d)
+    assert a.strip.cells[a.strip.cells.len() - 1].n == 4999 && a.page == 3000
+    a.page = 10
+    a.line_up(mut d)
+    assert a.strip.cells[0].n == 10
+    for n in 0u64..500 { a.strip.keep(Small { n, side: 140 }) }
+    a.strip.keep(Small { n: 499, side: 280 })
+    assert a.strip.kept.len() == MAX_SMALL && a.strip.gone.len() == 381
+    a.turn_by(1)
+    assert a.strip.kept.len() == 0 && a.strip.gone.len() == 381 + MAX_SMALL
+}

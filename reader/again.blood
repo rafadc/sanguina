@@ -1,0 +1,218 @@
+/// A document that changes on the disk while it is open: it is read again, and the window stays where it was.
+namespace sanguina.reader
+
+/// The file is looked at this often. Once it has been the same twice it is read, and if it is not whole after a time the window says so.
+const LOOK_NS: u64 = 400000000
+const HALF_NS: u64 = 3000000000
+
+/// How a file was: another one, or the same after somebody writes in it, is not equal.
+@derive(std.Eq, Copy)
+struct Mark { len: u64 = 0, time: i64 = 0, inode: u64 = 0, dev: u64 = 0 }
+
+fn mark_of(path: str) -> Option<Mark> needs { std.sys.Fs } {
+    let s = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()?
+    if !(s.kind is .File) { return .None }
+    .Some(Mark { len: s.len, time: s.modified.ns, inode: s.inode, dev: s.dev })
+}
+
+/// The document as it is now.
+struct Fresh { file: Vec<u8>, mark: Mark }
+
+/// What can be done with a file that has changed.
+enum State { Whole, Half, Locked }
+
+/// Whether a file is all there. One that somebody is still writing has no end, or its table of objects is not where it says. It
+/// is not repaired to find out: whoever closes the window waits for this.
+fn state_of(file: [u8]) -> State {
+    let from = file.len().saturating_sub(1024)
+    if std.bytes.find(file, from, file.len(), "%%EOF") >= file.len() { return .Half }
+    let d = sg.Doc.open_strict(file)
+    if d.repaired { return .Half }
+    if d.st.crypt.locked { return .Locked }
+    if d.page_count() == 0 || d.repaired { .Half } else { .Whole }
+}
+
+/// Looks at the file of the document until it changes and is whole, and gives it once; or until `quit` closes. It works in its
+/// own thread: a disk may take its time.
+fn watch(quit: std.sync.Channel<u8>, done: std.sync.Channel<Got>, path: str, file: [u8], move mark: Mark) needs { std.sys.Fs } {
+    let known = mark
+    let last = mark
+    let tried = mark
+    let since: u64 = 0
+    let told = false
+    loop {
+        if quit.recv_timeout(LOOK_NS) is .Err(.Closed) { return }
+        // it is not there while another one takes its place
+        let now = mark_of(path) ?? continue
+        if now == known {
+            // it is again as it was
+            if told { let _ = done.try_send(.Told { what: "" }) }
+            told = false
+            last = now
+            tried = now
+            continue
+        }
+        if now != last {
+            last = now
+            since = std.perf.now_ns()
+            continue
+        }
+        if now == tried {
+            if !told && std.perf.now_ns() - since > HALF_NS {
+                told = true
+                let _ = done.try_send(.Told { what: "The file has changed, but it is not whole: this is how it was. Open it again to see it as it is" })
+            }
+            continue
+        }
+        tried = now
+        if now.len > MAX_WHOLE {
+            told = true
+            let _ = done.try_send(.Told { what: "The file has changed. Open it again to see it" })
+            continue
+        }
+        let next = (try std.sys.Fs.read(path)).ok() ?? continue
+        // written while it was read
+        if mark_of(path) != .Some(now) { continue }
+        if next.view_of().eq(file) {
+            known = now
+            continue
+        }
+        match state_of(next) {
+            .Whole => {
+                let _ = done.try_send(.Changed(Fresh { file: move next, mark: now }))
+                return
+            }
+            // nobody keeps the password
+            .Locked => {
+                told = true
+                let _ = done.try_send(.Told { what: "The file has changed. Open it again to see it: it needs its password" })
+            }
+            .Half => {}
+        }
+    }
+}
+
+/// Gets ready to show the same document, that has changed. The place, the zoom and what was open stay, and what was drawn is
+/// seen until the new pages come.
+fn App.renew(mut a: App) {
+    a.place = .Some(a.here())
+    for i in 0..a.leaves.len() { a.leaves[i].side = 0 }
+    for i in 0..a.strip.kept.len() { a.strip.kept[i].side = 0 }
+    a.strip.came.clear()
+    a.strip.wanted.clear()
+    a.forget_text()
+    a.seen.clear()
+    a.press = .None
+    a.told = ""
+    a.old = true
+    let shown = a.finds.shown
+    a.look_for(a.finds.what.clone())
+    a.finds.shown = shown
+    // the window does not go to the first place found
+    a.finds.quiet = true
+}
+
+/// Opens the lines of a new outline that were open in the one before.
+fn Plan.like(mut p: Plan, old: Plan) {
+    for i in 0..std.num.min<u64>(p.chapters.len(), old.chapters.len()) {
+        if p.chapters[i].title == old.chapters[i].title && p.chapters[i].level == old.chapters[i].level { p.chapters[i].open = old.chapters[i].open }
+    }
+}
+
+/// A document of as many pages as texts, with its table of objects.
+fn sound(texts: [str]) -> Vec<u8> {
+    let f = written(texts)
+    f.truncate(std.bytes.find(f, 0, f.len(), "trailer"))
+    let at = f.len()
+    let count = texts.len() * 2 + 4
+    let rows = "xref\n0 $count\n0000000000 65535 f \n"
+    for i in 1..count {
+        let o = std.bytes.find(f, 0, f.len(), "\n$i 0 obj") + 1
+        let n = "$o"
+        rows.push("${"0".repeat(10 - n.len)}$n 00000 n \n")
+    }
+    f.push_bytes("${rows}trailer<</Size $count/Root 1 0 R>>\nstartxref\n$at\n%%EOF\n")
+    f
+}
+
+test "reader: a file that changes is read again when it is whole, and not before" {
+    let one = sound(["one", "two"])
+    let two = sound(["one", "two", "three"])
+    assert state_of(one) is .Whole && state_of(written(["one"])) is .Half && state_of("") is .Half
+    for n in [two.len() - 7, two.len() / 2, 20] { assert state_of(two[0..n]) is .Half }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let path = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/sanguina-again-${std.perf.now_ns()}.pdf"
+        std.sys.Fs.write(path, one.clone()) ?? ()
+        defer std.sys.Fs.remove(path) ?? ()
+        let quit = std.sync.Channel.unbounded<u8>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let mark = mark_of(path) ?? Mark {}
+            let task = fork { watch(quit, done, path, one, mark) }
+            // the same bytes again, a half and nothing at all: nothing comes
+            std.sys.Fs.write(path, one.clone()) ?? ()
+            assert done.recv_timeout(1500000000) is .Err(_)
+            std.sys.Fs.write(path, two[0..two.len() / 2].to_vec()) ?? ()
+            assert done.recv_timeout(1500000000) is .Err(_)
+            std.sys.Fs.remove(path) ?? ()
+            assert done.recv_timeout(1000000000) is .Err(_)
+            std.sys.Fs.write(path, two.clone()) ?? ()
+            let ok = false
+            if done.recv_timeout(20000000000).ok() is .Some(g) { if g is .Changed(x) { ok = x.file.view_of().eq(two) } }
+            assert ok
+            quit.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move quit)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: a document that is read again stays in its place, and is seen as it was until it is drawn" {
+    let d = sg.Doc.open(written(["one", "two", "three"]))
+    let next = written(["one", "two", "three two", "four"])
+    let e = sg.Doc.open(next)
+    let a = App { count: 3, vw: 120.0, vh: 100.0, fit: false, zoom: 2.0, side: .Pages }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        a.jump(2, 30.0)
+        a.look_for("two")
+        let _ = a.compose(mut d, asks, done)
+        a.leaves.push(Leaf { n: 2, side: 400, w: 1, h: 1, px: [[0xff0000ff]] })
+        a.strip.keep(Small { n: 2, side: 140 })
+        a.finds.now = .None
+        a.renew()
+        a.count = 4
+        let px = a.compose(mut e, asks, done)
+        assert a.page == 2 && a.off == 60.0 && a.zoom == 2.0 && a.back.len() == 1 && rgb(px, 60, 50) == [255, 0, 0]
+        // it is wanted again, big and small, and meanwhile there is the old one
+        assert a.waiting.len() == 1 && a.strip.wanted.len() > 0 && a.strip.cells[a.strip.cells.len() - 1].at is .Some(_)
+        while asks.try_recv().ok() is .Some(_) {}
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(next), "", []) }
+            calm(mut a, mut e, asks, done)
+            assert a.leaves.len() == 1 && a.leaves[0].side == 400 && a.page == 2 && a.off == 60.0
+            // what was looked for is found again, from this page on, and the window does not move
+            assert a.finds.len() == 2 && a.finds.at(a.finds.now ?? 9).0 == 2
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        // one that comes twice is kept once
+        for _i in 0..2 { let _ = done.try_send(.Leaf(Leaf { n: 2, side: 400, w: 1, h: 1, px: [[0xffffffff]] })) }
+        a.gather(done, 0)
+        assert a.leaves.len() == 1
+        // with fewer pages it is at the last one
+        a.renew()
+        a.count = 1
+        let f = sg.Doc.open(written(["one"]))
+        let _ = a.compose(mut f, asks, done)
+        assert a.page == 0
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+    let old = Plan { chapters: [sg.Chapter { title: "a", level: 0, has: true, open: true, to: .Nowhere }, sg.Chapter { title: "b", level: 0, has: true, open: true, to: .Nowhere }] }
+    let p = Plan { chapters: [sg.Chapter { title: "a", level: 0, has: true, to: .Nowhere }, sg.Chapter { title: "c", level: 0, has: true, to: .Nowhere }] }
+    p.like(old)
+    assert p.chapters[0].open && !p.chapters[1].open
+}

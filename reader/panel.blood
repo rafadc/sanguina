@@ -15,7 +15,6 @@ struct Plan {
     cut: bool = false
     /// There was no time to read it all.
     less: bool = false
-    shown: bool = false
 }
 
 fn Plan.fold(mut p: Plan) {
@@ -71,7 +70,7 @@ fn panel(a: App, mut v: ui.View<Msg>) {
     let flat = v.style(plain)
     plain.text_align = .Some(ui.TextAlign.Left)
     let line = v.style(plain)
-    let here = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.srgb(60, 130, 240, 0.3)) })
+    let here = v.style(ui.Style { radius: 4.0, bg: .Some(lit(a.dark)) })
     let now = a.plan.at(a.page) ?? 0xffffffffffffffff
     v.scroll("contents", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, pad: ui.Insets.all(6.0), gap: 0.0 }) { v =>
         for i in a.plan.rows {
@@ -80,7 +79,7 @@ fn panel(a: App, mut v: ui.View<Msg>) {
             pad.left = c.level.to_f32() * 14.0
             v.row_at("chapter", i, ui.Box { style: if i == now { here } else { ui.StyleId.none() }, h: .Hug, align: .Center, pad }) { v =>
                 if c.has {
-                    v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, flat, .Fold { i })
+                    v.button_box("fold", if c.open { "−" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, flat, .Fold { i })
                     v.describe(if c.open { ui.EXPANDED } else { 0 }, c.title)
                 } else { v.text_box("leaf", "", .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none()) }
                 v.button_box("go", if c.title.len > 0 { c.title } else { "(no title)" }, .Fill, .Hug, line, .Chapter { i })
