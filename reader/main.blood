@@ -148,9 +148,10 @@ struct Hunt {
 }
 
 /// Does what the last message that came asks for, first the pages to draw, until nobody can ask for more.
-fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fonts: [u8], timed: bool, password: [u8]) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
+fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fonts: [u8], folders: [str], timed: bool, password: [u8]) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
     let d = sg.Doc.open_with(file, timed, password)
     d.installed = fonts
+    d.folders = [f.clone() for f in folders]
     let ask = Ask {}
     let hunt = Hunt { count: d.page_count() }
     // the outline goes after the first pages
@@ -1064,8 +1065,9 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
 }
 
 /// Shows a file while another thread draws its pages: see `show`.
-fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host } {
+fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host, std.sys.Env } {
     let password = std.mem.take(mut a.password)
+    let folders = sg.own_folders()
     let d = sg.Doc.open_with(file, a.prof.on, std.bytes.of_str(password))
     a.locked = d.st.crypt.locked
     // nothing of a locked document can be drawn
@@ -1076,7 +1078,7 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     let timed = a.prof.on
     let again = false
     scope {
-        let task = fork { work(asks, done, file, fonts, timed, std.bytes.of_str(password)) }
+        let task = fork { work(asks, done, file, fonts, folders, timed, std.bytes.of_str(password)) }
         again = show(mut a, mut d, asks, done, mut sh, mut w)
         asks.close()
         a.prof.keep(std.tasks.Task.join_ok(move task))
@@ -1201,7 +1203,7 @@ test "reader: the window shows pages on the desk, blank or as they were until th
         assert px[(161 * 120 + 60) * 4] == 0 && px[(162 * 120 + 60) * 4] == 255 && px[(162 * 120 + 60) * 4 + 1] == 0
         a.off = 0.0
         scope {
-            let task = fork { work(asks, done, file, "", false, "") }
+            let task = fork { work(asks, done, file, "", [], false, "") }
             px = whole(mut a, mut d, asks, done)
             // desk, page, gap, second page
             assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
@@ -1240,7 +1242,7 @@ test "reader: a page that is no longer wanted stops, and the next ones are whole
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false, "") }
+            let task = fork { work(asks, done, file, "", [], false, "") }
             for wait in 0u64..12 {
                 let _ = asks.try_send(Ask { draw: [(0, 900)] })
                 std.tasks.sleep(std.time.millis(wait.to_i64() * 3)) ?? ()
@@ -1288,7 +1290,7 @@ test "reader: the search starts at the page that is seen, goes round and marks w
         let done = std.sync.Channel.unbounded<Got>()
         a.look_for("tree")
         scope {
-            let task = fork { work(asks, done, file, "", false, "") }
+            let task = fork { work(asks, done, file, "", [], false, "") }
             let _ = whole(mut a, mut d, asks, done)
             // it goes on by itself, without anybody asking again
             for _i in 0..2000 {
