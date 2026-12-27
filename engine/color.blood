@@ -154,6 +154,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let w = d.nums(wo)
         let g = d.nums(go)
         let m = d.nums(mo)
+        if m.len() == 0 { m = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] }
         if m.len() != 9 || w.len() != 3 || !(w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) { return .Some(1) }
         let s = Space { kind: CS_CAL, n: 3 }
         // the white goes to the one of the screen as an eye does it (Bradford)

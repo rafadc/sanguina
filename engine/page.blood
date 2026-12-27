@@ -740,3 +740,25 @@ test "tiles through a stencil, and a soft mask on both" {
         }
     }
 }
+
+test "a page and a font written as streams are there, and a picture has the rows that the page says" {
+    provide { std.tasks.PoolTasks } {
+        let text = str.from_utf8(page_of("/Font<</F 5 0 R>>", "BT /F 99 Tf 0 10 Td (M) Tj ET", "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Length 0>>stream\n\nendstream endobj\n")) ?? ""
+        let same = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>", "BT /F 99 Tf 0 10 Td (M) Tj ET", "")
+        assert same.contains(0xff000000)
+        assert pixels(std.bytes.of_str(text.replace("/Contents 4 0 R>>", "/Contents 4 0 R/Length 0>>stream\n\nendstream ")), 1000000000) == same
+        let jpg = sample_jpeg(32, 32, [(1, 1)], 0)
+        let two: Vec<Vec<u32>> = []
+        for _i in 0..2 {
+            let hex = ""
+            for c in jpg { for v in [c >> 4, c & 15] { hex.push(HEX[v.to_u64()..v.to_u64() + 1]) } }
+            two.push(drawn("/XObject<</I 5 0 R>>", "90 0 0 90 5 5 cm /I Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 32/Height 32/BitsPerComponent 8/ColorSpace/DeviceGray/Filter[/ASCIIHexDecode/DCTDecode]/Length ${hex.len + 1}>>stream\n$hex>\nendstream endobj\n"))
+            // the header says 65535 now
+            let at: u64 = 0
+            while jpg[at] != 255 || jpg[at + 1] != 0xc0 { at += 1 }
+            jpg[at + 5] = 255
+            jpg[at + 6] = 255
+        }
+        assert two[0] == two[1]
+    }
+}

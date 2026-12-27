@@ -139,7 +139,8 @@ priv fn latin(c: u64, mac: bool) -> u32 {
 }
 
 /// Loads a font once and returns its number.
-pub fn Doc.font(mut d: Doc, f: Obj, mut all: Fonts) -> u32 {
+pub fn Doc.font(mut d: Doc, o: Obj, mut all: Fonts) -> u32 {
+    let f = d.plain_dict(o)
     let key = if f.k == DICT { f.b } else { 0xffffffff }
     if all.ids.get_cloned(key) is .Some(i) { return i }
     let q = Font {}
