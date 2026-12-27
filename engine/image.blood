@@ -469,8 +469,9 @@ const SQUEEZED: u64 = 8000000
 /// A batch of a long stream: `have` bytes in `raw`, the first ones left from the batch before.
 struct Ahead { w: Wide, raw: Vec<u8> = [], have: u64 = 0, ok: bool = true }
 
-priv fn Ahead.next(mut b: Ahead, src: [u8]) needs { std.tasks.Tasks } {
-    b.ok = !b.w.poor && b.w.batch(src)
+/// `need` is how many bytes the rows that are missing take.
+priv fn Ahead.next(mut b: Ahead, src: [u8], need: u64) needs { std.tasks.Tasks } {
+    b.ok = !b.w.poor && b.w.batch(src, need.saturating_sub(b.have))
     if !b.ok { return }
     let n = b.have + b.w.sum
     if b.raw.len() < n { b.raw.resize_u8(n, 0) }
@@ -480,8 +481,8 @@ priv fn Ahead.next(mut b: Ahead, src: [u8]) needs { std.tasks.Tasks } {
 }
 
 /// The rows of a long stream, by many threads as far as they can: a batch is inflated while the rows of the one before go
-/// into the grid. Says where one thread has to go on.
-priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
+/// into the grid. Says where one thread has to go on: from the beginning if the picture is not `alone`.
+priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, alone: bool, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
     let old = Inflate.zlib(src)
     let above: Vec<u8> = Vec.filled(rows.row, 0)
     let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
@@ -489,13 +490,13 @@ priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: 
     let grows = pic.h * full / (src.len() + 1) + 1
     let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
     // long runs of the same are copies, that one thread does as fast
-    if grows > RUNS { return Flow { z: old.pause(), above } }
+    if grows > RUNS || !alone { return Flow { z: old.pause(), above } }
     let b = Ahead { w: Wide.open(src, FEW, each, FULL) ?? return Flow { z: old.pause(), above } }
     let raw: Vec<u8> = []
     let px: Vec<u8> = []
     let y: u64 = 0
     prof.enter(P_FLATE)
-    b.next(src)
+    b.next(src, pic.h * full)
     prof.leave()
     while b.ok {
         std.mem.swap(mut raw, mut b.raw)
@@ -506,9 +507,10 @@ priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: 
         b.raw.copy_from_slice(0, raw, n * full, left)
         b.have = left
         let more = y + n < pic.h && !b.w.done
+        let need = (pic.h - y - n) * full
         let next = std.sync.Mutex.new(b)
         scope {
-            let task = fork { if more { next.with() { mut p => p.next(src) } } }
+            let task = fork { if more { next.with() { mut p => p.next(src, need) } } }
             rows_in(raw.view_of()[0..n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
@@ -763,7 +765,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let q = r.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let src = d.raw_stream(o)
-        let rest = wide_rows(src, mut prof, s, rows, pic, r, mut k)
+        let rest = wide_rows(src, mut prof, s, rows, pic, r, d.alone, mut k)
         each_row(src, mut prof, move rest, rows, pic.h) { y, src =>
             q.row(s, pic, src, mut line)
             k.add(y, line)
@@ -1029,7 +1031,7 @@ priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, many: bool) -> (Vec<f32>,
     let pic = Pic { w, h }
     let r = Reader {}
     let k = Shrink.new(w, h, 1, 50, 40, 0.0, 0.0, w.to_f64() / 50.0, h.to_f64() / 40.0)
-    let from = if many { wide_rows(src, mut prof, s, rows, pic, r, mut k) } else {
+    let from = if many { wide_rows(src, mut prof, s, rows, pic, r, true, mut k) } else {
         let z = Inflate.zlib(src)
         Flow { z: z.pause(), above: Vec.filled(w, 0) }
     }

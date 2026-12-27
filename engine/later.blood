@@ -127,7 +127,7 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unp
         let clock = d.prof.clock()
         let hands: Vec<Reading> = []
         for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), end - from) { hands.push(Reading { prof: d.prof.twin() }) }
-        read_some(d, all, groups[from..end], mut hands)
+        read_some(d, all, groups[from..end], deadline, mut hands)
         let sum = d.prof.twin()
         for i in 0..hands.len() {
             d.inflated += hands[i].inflated
@@ -142,8 +142,10 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unp
 
 priv fn Later.work(l: Later) -> u64 { l.bytes + l.area / 4 }
 
-/// Each group by the first thread that is free.
-priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
+priv fn late(deadline: u64) -> bool { std.tasks.scope_cancelled() || (deadline != 0 && std.perf.now_ns() > deadline) }
+
+/// Each group by the first thread that is free, up to the deadline: a picture may be drawn thousands of times.
+priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
         let mine = Doc { file: d.file, installed: d.installed, repaired: d.repaired, scanned: d.scanned, until: d.until, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
@@ -157,7 +159,9 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Re
         mine.prof.enter(P_PICTURE)
         while true {
             let i = turn.fetch_add(1, .Relaxed)
-            if i >= groups.len() || std.tasks.scope_cancelled() { break }
+            if i >= groups.len() || late(deadline) { break }
+            // the longest one
+            mine.alone = i == 0
             // a file may say that a picture is small when it is not: then it is left for later, on its own
             mine.room = all[groups[i][0]].area * 4 + SPARE
             let budget = std.num.max<u64>(d.inflated, MAX_INFLATED - mine.room * 2)
@@ -168,6 +172,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Re
             std.mem.swap(mut u.s.space_ids, mut own.space_ids)
             mine.short = false
             for k in groups[i] {
+                if late(deadline) { break }
                 let l = all[k]
                 let id = mine.picture(mut u.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) ?? break
                 // what did not fit here is read again by the one that has it all, and that one tells
@@ -353,5 +358,37 @@ test "what pictures that wait need has a limit, and the page says so" {
         assert !small
         let (_py, partial) = waits_the_same(std.bytes.of_str(large), page, 0)
         assert partial
+    }
+}
+
+test "a picture drawn many times stops at the deadline" {
+    let kind = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 1000/Height 1000/Length 1000000"
+    let page = "q 9 0 0 9 9 9 cm /A Do Q ".repeat(300)
+    let file = page_of("/XObject<</A 5 0 R>>", page, "5 0 obj<<$kind>>stream\n${"x".repeat(1000000)}\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        for waits in [false, true] {
+            let d = Doc.open(file.clone())
+            let p = d.page(0) ?? return
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.waits = waits
+            // it ends when the content begins to be read
+            if !waits { g.deadline = 1 }
+            g.run(mut d, std.bytes.of_str(page), p.res)
+            if !waits {
+                assert g.partial && g.stop && g.s.images.len() == 0
+                continue
+            }
+            // or when the thread that has them all is at the first ones
+            let hands: Vec<Reading> = [Reading { prof: Prof {} }]
+            let all: Vec<u64> = []
+            for i in 0..g.later.len() { all.push(i) }
+            assert all.len() == 300
+            read_some(d, g.later, [all], std.perf.now_ns() + 1000000, mut hands)
+            for u in hands[0].made { assert u.ids.len() < 300 }
+            g.deadline = 1
+            g.fetch(mut d)
+            assert g.partial && g.stop && g.s.images.len() == 0
+        }
     }
 }

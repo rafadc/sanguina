@@ -1203,7 +1203,8 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if stencil && g.g.fz { return }
     d.prof.enter(P_PICTURE)
     let made: Option<u32> = if g.waits && own is .None && under == 0 { g.put_off(mut d, x, res, m, r, g.g.fc) } else { .None }
-    if made is .None { made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) }
+    // reading one takes long: the clock is looked at each time
+    if made is .None && g.tick(2048) { made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) }
     d.prof.leave()
     if g.s.crowded() { g.give_up() }
     let .Some(p) = made else {
