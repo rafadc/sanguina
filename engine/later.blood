@@ -1,0 +1,228 @@
+/// The pictures of a page wait until its content is read, and then many threads unpack them at the same time. The page ends
+/// up as if each had been read in its turn: what cannot be done so is read that way.
+namespace sg
+
+/// A picture that waits, and the paint kept for it.
+struct Later { o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, slot: u32, area: u64, bytes: u64 }
+
+/// How many may wait, and how many samples of them are read together: some four bytes each while it lasts.
+const WAITING: u64 = 4096
+const PICTURES_ROOM: u64 = 24000000
+/// Bytes and quarters of samples, besides those of the largest picture, from which the threads are worth it.
+const WORTH: u64 = 100000
+
+/// The samples of a picture and of its mask, and their bytes in the file. Nothing if there is no telling how much memory
+/// they take, or if it is too much to have several at once.
+priv fn Doc.extent(mut d: Doc, o: Obj, mask: bool) -> Option<(u64, u64)> {
+    if o.k != STREAM { return .None }
+    let w = d.get(o, "Width").int()
+    let h = d.get(o, "Height").int()
+    if w <= 0 || h <= 0 || w > MAX_SIDE || h > MAX_SIDE { return .None }
+    let area = (w * h).to_u64()
+    let f = d.get(o, "Filter")
+    if f.k == ARR && f.a > 0 { f = d.at(f, (f.a - 1).to_u64()) }
+    let tag = if f.k == NAME { d.filter_tag(f) } else { 0 }
+    if tag == F_CCITT || tag == F_JBIG2 { return .None }
+    // JPEG 2000 has several numbers for each sample
+    if tag == F_JPX { area *= 6 }
+    let bytes = d.st.streams[o.b].len
+    if !mask {
+        for i in 0..2 {
+            let s = if i == 0 { d.get(o, "SMask") } else { d.get(o, "Mask") }
+            if s.k != STREAM { continue }
+            let more = d.extent(s, true) ?? (0, 0)
+            if more.0 == 0 { return .None }
+            area += more.0
+            bytes += more.1
+        }
+    }
+    if area > PICTURES_ROOM / 2 { .None } else { .Some((area, bytes)) }
+}
+
+/// Keeps a paint for a picture that can wait.
+fn Gen.put_off(mut g: Gen, mut d: Doc, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> needs { std.tasks.Tasks } {
+    // one that is turned is painted in another way, and one that is there already costs nothing
+    let square = place(m, 1, 1, vis) is .Some(p) && p.grid
+    if !square || g.s.whole.contains(o.b) { return .None }
+    let (area, bytes) = d.extent(o, false) ?? return .None
+    if g.later.len() >= WAITING { g.fetch(mut d) }
+    let slot = g.s.paints.len().to_u32()
+    g.s.paints.push(Paint { kind: PT_GRID })
+    g.later.push(Later { o, res, m, vis, tint, slot, area, bytes })
+    .Some(slot)
+}
+
+/// Pictures of the same stream, by their number in the list that waits, and what a thread made of them: a paint for each one
+/// that it could read, in order.
+struct Unpacked { which: Vec<u64> = [], s: Scene = Scene.new(1, 1), ids: Vec<u32> = [] }
+
+/// What a thread brings from its turns.
+struct Reading { made: Vec<Unpacked> = [], inflated: u64 = 0, prof: Prof }
+
+/// Reads the pictures that wait.
+fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    let all = std.mem.take(mut g.later)
+    if all.len() == 0 { return }
+    d.prof.enter(P_PICTURE)
+    let done = Vec.filled(all.len(), false)
+    let read = d.read_together(all, g.deadline)
+    for u in mut read {
+        let base = g.s.images.len().to_u32()
+        g.s.held += u.s.held
+        for i in 0..u.ids.len() {
+            let l = all[u.which[i]]
+            let p = std.mem.replace(mut u.s.paints[u.ids[i].to_u64()], Paint { kind: PT_GRID })
+            p.image += base
+            g.s.paints[l.slot.to_u64()] = p
+            done[u.which[i]] = true
+            if u.s.whole.get_cloned(l.o.b) is .Some(k) { g.s.whole.insert(l.o.b, Whole { image: k.image + base, res: k.res, tint: k.tint, stencil: k.stencil }) }
+        }
+        for i in 0..u.s.images.len() { g.s.images.push(std.mem.replace(mut u.s.images[i], Image {})) }
+    }
+    let lost: Map<u32, bool> = Map.new()
+    for i in 0..all.len() {
+        if done[i] { continue }
+        let l = all[i]
+        if g.s.crowded() || (g.deadline != 0 && (std.perf.now_ns() > g.deadline || std.tasks.scope_cancelled())) { g.give_up() }
+        if !g.stop && d.picture(mut g.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) is .Some(k) {
+            g.s.paints[l.slot.to_u64()] = std.mem.replace(mut g.s.paints[k.to_u64()], Paint { kind: PT_GRID })
+        } else {
+            g.partial = true
+            lost.insert(l.slot + 1, true)
+        }
+    }
+    if g.s.crowded() { g.give_up() }
+    if lost.len() > 0 { for i in 0..g.s.ops.len() { if lost.contains(g.s.ops[i].paint) { g.s.ops[i].r = Rect {} } } }
+    d.prof.leave()
+}
+
+/// The pictures that several threads read at the same time, if it is worth it. What is missing has to be read one by one.
+priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unpacked> needs { std.tasks.Tasks } {
+    let out: Vec<Unpacked> = []
+    let groups: Vec<Vec<u64>> = []
+    let where: Map<u64, u64> = Map.new()
+    let work: u64 = 0
+    let most: u64 = 0
+    for i in 0..all.len() {
+        if where.get_cloned(all[i].o.b) is .Some(k) { groups[k].push(i)
+            continue }
+        where.insert(all[i].o.b, groups.len())
+        groups.push([i])
+        work += all[i].work()
+        most = std.num.max<u64>(most, all[i].work())
+    }
+    // each thread copies what the document has read so far
+    let copied = d.xref.len() + d.cache.len() + d.st.items.len() + d.st.pool.len() / 16
+    if std.tasks.Tasks.width() < 2 || copied > MAX_COPY || work - most < WORTH + copied { return out }
+    // the long ones first, so that none is left alone at the end
+    groups.sort_by() { a, b => all[b[0]].work().cmp(all[a[0]].work()) }
+    let from: u64 = 0
+    while from < groups.len() && (deadline == 0 || std.perf.now_ns() < deadline) {
+        let area: u64 = 0
+        let end = from
+        while end < groups.len() && (end == from || area + all[groups[end][0]].area <= PICTURES_ROOM) {
+            area += all[groups[end][0]].area
+            end += 1
+        }
+        let clock = d.prof.clock()
+        let hands: Vec<Reading> = []
+        for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), end - from) { hands.push(Reading { prof: d.prof.twin() }) }
+        read_some(d, all, groups[from..end], mut hands)
+        let sum = d.prof.twin()
+        for i in 0..hands.len() {
+            d.inflated += hands[i].inflated
+            if d.prof.on { sum.add(hands[i].prof) }
+            while hands[i].made.try_pop() is .Some(u) { out.push(u) }
+        }
+        d.prof.join(sum, clock)
+        from = end
+    }
+    out
+}
+
+priv fn Later.work(l: Later) -> u64 { l.bytes + l.area / 4 }
+
+/// Each group by the first thread that is free.
+priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
+    let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
+        let mine = Doc { file: d.file, installed: d.installed, repaired: d.repaired, scanned: d.scanned, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer }
+        mine.prof = std.mem.take(mut out[0].prof)
+        mine.prof.enter(P_PICTURE)
+        while true {
+            let i = turn.fetch_add(1, .Relaxed)
+            if i >= groups.len() || std.tasks.scope_cancelled() { break }
+            // a file may say that a picture is small when it is not: then it is left for later, on its own
+            mine.room = all[groups[i][0]].area * 4 + SPARE
+            let budget = std.num.max<u64>(d.inflated, MAX_INFLATED - mine.room * 2)
+            mine.inflated = budget
+            let u = Unpacked { which: groups[i].clone() }
+            base_spaces(mut u.s.spaces)
+            for k in groups[i] {
+                let l = all[k]
+                let id = mine.picture(mut u.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) ?? break
+                if mine.inflated >= MAX_INFLATED { break }
+                u.ids.push(id)
+            }
+            // what is read again counts once
+            if u.ids.len() == groups[i].len() { out[0].inflated += mine.inflated - budget }
+            out[0].made.push(u)
+        }
+        mine.prof.leave()
+        out[0].prof = std.mem.take(mut mine.prof)
+    }
+}
+
+/// Samples that a picture may have over those that it says, as they come in squares, and bytes for its tables.
+const SPARE: u64 = 1000000
+
+test "pictures read together are as if each had been read in its turn" {
+    let kind = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray"
+    let more = ""
+    for k in 0u64..4 {
+        let hex: Vec<u8> = []
+        for i in 0u64..50000 {
+            let v = i * (k + 3) / 7 % 256
+            hex.push_byte(b"0123456789abcdef"[v / 16])
+            hex.push_byte(b"0123456789abcdef"[v % 16])
+        }
+        let text = str.from_utf8(hex) ?? ""
+        more.push("${5 + k} 0 obj<<$kind/Width 250/Height 200/Filter/ASCIIHexDecode${if k == 1 { "/SMask 5 0 R" } else { "" }}/Length ${text.len}>>stream\n$text\nendstream endobj\n")
+    }
+    // one that unpacks to three million bytes and says that it is of ten thousand, and one that is of no known kind
+    let runs = ""
+    for _i in 0..24000 { runs.push("8140") }
+    more.push("9 0 obj<<$kind/Width 100/Height 100/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${runs.len}>>stream\n$runs\nendstream endobj\n")
+    more.push("10 0 obj<<$kind/Width 100/Height 100/Filter/None/Length 4>>stream\nabcd\nendstream endobj\n")
+    let page = "0 1 0 rg 0 0 100 100 re f q 60 0 0 50 5 5 cm /A Do Q /G gs q 50 0 0 50 30 30 cm /B Do Q q 300 0 0 260 -40 -9 cm /A Do Q q 40 0 0 40 50 10 cm /C Do Q q 9 0 0 9 80 80 cm /E Do Q q 20 9 -9 20 40 40 cm /D Do Q q 70 0 0 20 20 70 cm /D Do Q q 20 0 0 20 45 35 cm /F Do Q"
+    let file = page_of("/ExtGState<</G<</ca .7>>>>/XObject<</A 5 0 R/B 6 0 R/C 7 0 R/D 8 0 R/E 9 0 R/F 10 0 R>>", page, more)
+    provide { std.tasks.PoolTasks } {
+        let seen: Vec<Vec<u32>> = []
+        for waits in [false, true] {
+            let d = Doc.open(file.clone())
+            let p = d.page(0) ?? return
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.waits = waits
+            g.run(mut d, std.bytes.of_str(page), p.res)
+            // all but the one that is turned
+            assert g.later.len() == if waits { 7 } else { 0 }
+            if waits {
+                let read: u64 = 0
+                for u in d.read_together(g.later, 0) { read += u.ids.len() }
+                assert read == 5 || std.tasks.Tasks.width() < 2
+            }
+            g.fetch(mut d)
+            assert g.partial && !g.stop
+            // the one that cannot be read leaves nothing to paint
+            let void: u64 = 0
+            for o in g.s.ops { if o.r.empty() { void += 1 } }
+            assert void == if waits { 1 } else { 0 }
+            let prof = Prof {}
+            let px: Vec<u32> = []
+            for strip in g.s.paint(true, mut prof) { px.append_copy(strip) }
+            seen.push(px)
+        }
+        assert seen[0] == seen[1]
+    }
+}

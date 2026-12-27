@@ -74,7 +74,9 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
-    if !g.run_pieces(mut d, data, p.res) { g.run(mut d, data, p.res) }
+    let cut = g.run_pieces(mut d, data, p.res)
+    g.waits = true
+    if !cut { g.run(mut d, data, p.res) }
     g.stop = false
     let an = d.get(p.dict, "Annots")
     if an.k == ARR {
@@ -87,6 +89,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
             if g.stop { break }
         }
     }
+    g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
     .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late })

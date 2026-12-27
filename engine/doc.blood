@@ -27,6 +27,8 @@ pub struct Doc {
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
+    /// Samples that a picture may have, all its colours counted.
+    room: u64 = 1099511627776
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
