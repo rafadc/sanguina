@@ -18,20 +18,23 @@ struct Plan {
 }
 
 fn Plan.fold(mut p: Plan) {
-    p.rows.clear()
-    p.cut = false
+    let (rows, cut) = unfolded([(c.level, c.open) for c in p.chapters])
+    p.rows = rows
+    p.cut = cut
+}
+
+/// The lines inside no closed one, each given by its level and whether it is open. And whether there are too many to show.
+fn unfolded(all: [(u64, bool)]) -> (Vec<u64>, bool) {
+    let rows: Vec<u64> = []
     let i: u64 = 0
-    while i < p.chapters.len() {
-        if p.rows.len() >= MAX_ROWS {
-            p.cut = true
-            break
-        }
-        p.rows.push(i)
-        let level = p.chapters[i].level
-        let shut = !p.chapters[i].open
+    while i < all.len() {
+        if rows.len() >= MAX_ROWS { return (rows, true) }
+        rows.push(i)
+        let (level, open) = all[i]
         i += 1
-        if shut { while i < p.chapters.len() && p.chapters[i].level > level { i += 1 } }
+        if !open { while i < all.len() && all[i].0 > level { i += 1 } }
     }
+    (rows, false)
 }
 
 /// The line of the outline where page `n` is: the last one in sight that goes to it or before it.

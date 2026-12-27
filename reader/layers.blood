@@ -40,23 +40,14 @@ fn Sheets.flip(mut s: Sheets, id: u64) -> bool {
     true
 }
 
-/// The lines in sight. ponytail: no more than those of the outline, for the same reason.
 fn Sheets.fold(mut s: Sheets) {
-    s.rows.clear()
-    s.cut = false
-    let i: u64 = 0
-    while i < s.list.len() {
-        if s.rows.len() >= MAX_ROWS {
-            s.cut = true
-            break
-        }
-        s.rows.push(i)
-        let level = s.list[i].level
-        let shut = !s.open[i]
-        i += 1
-        if shut { while i < s.list.len() && s.list[i].level > level { i += 1 } }
-    }
+    let (rows, cut) = unfolded([(s.list[i].level, s.open[i]) for i in 0..s.list.len()])
+    s.rows = rows
+    s.cut = cut
 }
+
+/// Whether there is something to show: also that there was no time to read them.
+fn Sheets.some(s: Sheets) -> bool { s.was.len() > 0 || s.less }
 
 /// Names of the lines, each with how many like it go before: the numbers of a document that is written again may be others.
 fn named(all: [sg.LayerLine]) -> Vec<str> {
@@ -88,9 +79,14 @@ fn Sheets.take(mut s: Sheets, move l: sg.Layers) -> bool {
     s.open.clear()
     for e in s.list { if e.id != 0 { s.was.insert(e.id, (e.on, e.locked)) } }
     names = named(s.list)
+    let done: Map<u64, bool> = Map.new()
     for i in 0..s.list.len() {
         s.open.push(open.get_cloned(names[i]) ?? true)
-        if s.list[i].id != 0 { if kept.get_cloned(names[i]) is .Some(on) { s.set(s.list[i].id, on) } }
+        let id = s.list[i].id
+        if id == 0 || done.contains(id) { continue }
+        done.insert(id, true)
+        // as if it was clicked, so that the ones that it excludes go off, new ones too
+        if kept.get_cloned(names[i]) is .Some(on) { if s.on(id) != on { let _ = s.flip(id) } }
     }
     s.fold()
     if before.len() != s.shown.len() { return true }
@@ -154,7 +150,7 @@ fn layers(a: App, mut v: ui.View<Msg>) {
                 }
             }
             if a.sheets.cut { v.text("cut", "There are more: close some of these", ui.StyleId.none()) }
-            if a.sheets.less { v.text("less", "There are more than can be read", ui.StyleId.none()) }
+            if a.sheets.less { v.text("less", if a.sheets.list.len() > 0 { "There are more than can be read" } else { "It took too long to read them" }, ui.StyleId.none()) }
         }
         // it stays in its place however long the list is
         if a.sheets.shown.len() > 0 { v.row("back", ui.Box { h: .Hug, pad: ui.Insets.all(6.0) }) { v => group(a, mut v, "as") { v => v.button_styled("was", "As the document has them", flat, .AsItWas) } } }
@@ -178,9 +174,15 @@ test "reader: layers go on and off, the exclusive ones by turns and the locked o
     // written again, with other numbers and one more: each one by its name
     assert s.take(sg.Layers { all: [sheet(4, "new", 0, false, true, false), sheet(0, "Group", 0, true, true, false), sheet(15, "a", 1, false, true, false), sheet(16, "b", 1, false, false, false), sheet(18, "a", 0, false, false, false)], less: true })
     assert s.shown.len() == 2 && !s.on(15) && s.on(18) && s.on(4) && !s.open[1] && s.less
+    // one that was turned on, and a new one that it excludes and that the document has on
+    let t = Sheets {}
+    let _ = t.take(sg.Layers { all: [sheet(5, "a", 0, false, true, false), sheet(6, "b", 0, false, false, false)], apart: [[5, 6]] })
+    assert t.flip(6)
+    let _ = t.take(sg.Layers { all: [sheet(5, "a", 0, false, false, false), sheet(6, "b", 0, false, false, false), sheet(7, "c", 0, false, true, false)], apart: [[5, 6, 7]] })
+    assert !t.on(5) && t.on(6) && !t.on(7)
     // the same again: nothing to draw
     assert !s.take(sg.Layers { all: s.list.clone(), apart: [] })
-    assert s.take(sg.Layers {}) && s.shown.len() == 0 && s.rows.len() == 0
+    assert s.some() && s.take(sg.Layers {}) && !s.some() && s.shown.len() == 0 && s.rows.len() == 0
 }
 
 /// A page with a word in each of two layers, the second one off.
@@ -223,6 +225,32 @@ test "reader: a change of layers draws the page again in its place, and the text
         let _ = done.try_send(.Leaf(Leaf { n: 0, side: 400, version: 0, w: 1, h: 1, px: [[0xff0000ff]] }))
         a.gather(done, 0)
         assert a.leaves[0].w > 1
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: layers that come while the window waits for a page are asked for at once" {
+    let d = sg.Doc.open(two_layers())
+    let a = App { count: 1, vw: 120.0, vh: 100.0, fit: false }
+    let _ = a.sheets.take(sg.Layers { all: [sheet(5, "A", 0, false, true, false), sheet(6, "B", 0, false, false, false)] })
+    let _ = a.sheets.flip(6)
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            // the file is another one, with other numbers: they come once the page has been asked for
+            let task = fork {
+                let _ = asks.recv() ?? Ask {}
+                let _ = done.try_send(.Layers(sg.Layers { all: [sheet(5, "B", 0, false, false, false), sheet(6, "A", 0, false, true, false)] }))
+            }
+            let _ = a.compose(mut d, asks, done)
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        a.gather(done, 0)
+        assert a.stale && a.version == 1 && a.sheets.on(5)
+        let _ = a.compose(mut d, asks, done)
+        assert !a.stale && asks.try_recv().ok() is .Some(x) && x.version == 1 && x.shown.len() == 1 && x.draw.len() == 1
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move done)
     }

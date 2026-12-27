@@ -96,6 +96,8 @@ fn watch(quit: std.sync.Channel<u8>, done: std.sync.Channel<Got>, path: str, fil
 /// seen until the new pages come.
 fn App.renew(mut a: App) {
     a.place = .Some(a.here())
+    // ponytail: until the new list comes, the layers that were changed are the ones with the same numbers. Usually they are the
+    // same ones, and with none the page would be seen for a moment as the document has it
     a.again()
     a.seen.clear()
     a.press = .None

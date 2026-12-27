@@ -31,6 +31,8 @@ The reader is becoming one for every day.
   in the order and the groups that the document gives them, one at a time where it says so, and not the ones it locks. The page
   stays in its place, and the search, the text and the links are of what is seen. A button puts them back as the document has
   them. Nothing of this is written in the file or kept.
+- A group of thousands of layers that has itself inside kept a page busy for seconds, past any limit of time. Now it ends at once,
+  and the page says that it is partial.
 - When the file of a document changes on the disk, as when LaTeX or Typst write it again, the reader reads it again and stays
   in the same page and place, with the same zoom. One that is half written is not shown until it is whole.
 - In a document with hundreds of thousands of pages in one list, going from a page to the next does not go through the whole list

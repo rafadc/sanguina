@@ -1328,6 +1328,8 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     if o.k != DICT { return false }
     if depth > 8 || left == 0 || !d.spare_time() {
         d.short = true
+        // too deep counts too, or there would be no end of them
+        left = left.saturating_sub(1)
         return false
     }
     left -= 1
@@ -1344,6 +1346,12 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
         for i in 0..std.num.min<u64>(n, 10000) {
             let q = if list.k == ARR { d.st.raw_at(list, i) } else { d.st.raw(o, "OCGs") }
             if d.resolve(q).k != DICT { continue }
+            // nothing more may be looked at: the rest counts as seen
+            if left == 0 {
+                d.short = true
+                on += 1
+                break
+            }
             if d.veiled(q, depth + 1, mut left) { off += 1 } else { on += 1 }
         }
         if on + off == 0 { return false }

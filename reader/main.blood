@@ -145,6 +145,7 @@ enum Job {
     About
     Seek { what: str }
     Outline
+    Layers
 }
 
 /// What it gives back.
@@ -156,7 +157,9 @@ enum Got {
     About(sg.About)
     Told { what: str }
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
-    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, layers: sg.Layers, less: bool, turn: u32 }
+    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
+    /// Its layers, once.
+    Layers(sg.Layers)
     Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, version: u64 }
     /// The places of a page where the words are, or none, with the boxes that cover each one.
     Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>>, partial: bool, version: u64 }
@@ -189,7 +192,7 @@ fn Ask.wants(a: Ask, j: Job, version: u64) -> bool {
         .Small { n, side, what } => !a.first() && !a.about && (a.find.len == 0 || a.find == what) && has(a.small, n, side)
         .About => !a.first() && a.about
         .Seek { what } => !a.first() && !a.about && a.find == what
-        .Outline => !a.first() && !a.about
+        .Outline | .Layers => !a.first() && !a.about
     }
 }
 
@@ -220,12 +223,13 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
     let hunt = Hunt { count: d.page_count() }
     // the outline goes after the first pages
     let planned = false
+    let layered = false
     let ready = false
     let version: u64 = 0
     loop {
         // what is left of a search is of no use when the document closes
         if asks.is_closed() { break }
-        if !ask.first() && !ask.about && ask.small.len() == 0 && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
+        if !ask.first() && !ask.about && ask.small.len() == 0 && (planned && layered || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
             ask = asks.recv() ?? break
             ready = true
         }
@@ -274,11 +278,16 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
                 ask.about = false
                 let _ = done.try_send(.About(t.0))
             }
+        } else if !layered {
+            let t = layers_of(mut d, asks, last, version)
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            layered = t.1
+            if layered { let _ = done.try_send(.Layers(t.0)) }
         } else if !planned {
             let t = plan_of(mut d, asks, last, version)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
             planned = t.1
-            if planned { let _ = done.try_send(.Plan { chapters: t.0.0, labels: t.0.1, less: t.0.2, layers: t.0.3, turn: d.turn }) }
+            if planned { let _ = done.try_send(.Plan { chapters: t.0.0, labels: t.0.1, less: t.0.2, turn: d.turn }) }
         } else if ask.find.len > 0 && hunt.done < hunt.count {
             let n = (hunt.from + hunt.done) % hunt.count
             let whole = hunt.look(mut d, asks, last, n, done)
@@ -337,15 +346,19 @@ fn links_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Opt
     listening(asks, last, .Read { n }, version) { => d.links(n, std.perf.now_ns() + LINKS_NS) }
 }
 
-/// The outline, the names of the pages, whether there may be more of them, and the layers. And false if something else has to be done before.
-fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, version: u64) -> ((Vec<sg.Chapter>, Vec<sg.Label>, bool, sg.Layers), bool) needs { std.tasks.Tasks } {
+/// The outline, the names of the pages, and whether there may be more of them. And false if something else has to be done before.
+fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, version: u64) -> ((Vec<sg.Chapter>, Vec<sg.Label>, bool), bool) needs { std.tasks.Tasks } {
     listening(asks, last, .Outline, version) { =>
         let chapters = d.chapters(std.perf.now_ns() + LINKS_NS)
         let less = d.hurried()
         let labels = d.labels(std.perf.now_ns() + LINKS_NS)
-        less = less || d.hurried()
-        (chapters, labels, less, d.layers(std.perf.now_ns() + LINKS_NS))
+        (chapters, labels, less || d.hurried())
     }
+}
+
+/// The layers, and false if something else has to be done before.
+fn layers_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, version: u64) -> (sg.Layers, bool) needs { std.tasks.Tasks } {
+    listening(asks, last, .Layers, version) { => d.layers(std.perf.now_ns() + LINKS_NS) }
 }
 
 /// What the document says about itself, and false if something else has to be done before.
@@ -603,7 +616,7 @@ fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Strip => {
             a.side = if a.side is .Pages { .Nothing } else { .Pages }
         }
-        .Layers => { if a.sheets.was.len() > 0 { a.side = if a.side is .Layers { .Nothing } else { .Layers } } }
+        .Layers => { if a.sheets.some() { a.side = if a.side is .Layers { .Nothing } else { .Layers } } }
         .FoldLayer { i } => {
             if i < a.sheets.open.len() { a.sheets.open[i] = !a.sheets.open[i] }
             a.sheets.fold()
@@ -880,12 +893,15 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.told = what
                 a.stale = true
             }
-            .Plan { chapters, labels, layers, less, turn } => {
+            .Plan { chapters, labels, less, turn } => {
                 if turn != a.turn { continue }
                 let old = std.mem.replace(mut a.plan, Plan { chapters, labels, less })
                 a.plan.like(old)
                 a.plan.fold()
-                if a.sheets.take(layers) { a.again() }
+                a.stale = true
+            }
+            .Layers(l) => {
+                if a.sheets.take(l) { a.again() }
                 a.stale = true
             }
             .Text { n, text, links, version } => {
@@ -1004,8 +1020,11 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     }
     a.line_up(mut d)
     a.request(asks)
+    let asked = a.version
     // with another size of it to show, waiting only gives the drawing time to take all the cores
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
+    // what came now is shown now, but what it makes the window want has to be asked for
+    a.stale = a.version != asked || a.target is .Some(_) || (a.due == 0 && a.lacks().len() > 0)
     let since = a.clock
     let partial = false
     let out: Vec<u32> = std.Vec.filled(vw * vh, if a.dark { DESK_DARK } else { DESK })
@@ -1250,7 +1269,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                     }
                     v.button_styled("strip", "Pages", if a.side is .Pages { on } else { flat }, .Strip)
                     v.describe(if a.side is .Pages { ui.EXPANDED } else { 0 }, "Small pictures of the pages")
-                    if a.sheets.was.len() > 0 {
+                    if a.sheets.some() {
                         v.button_styled("layers", "Layers", if a.side is .Layers { on } else { flat }, .Layers)
                         v.describe(if a.side is .Layers { ui.EXPANDED } else { 0 }, "")
                     }
@@ -1346,7 +1365,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 match a.side {
                     .Contents => { if a.plan.chapters.len() > 0 { panel(a, mut v) } }
                     .Pages => { strip(a, mut v) }
-                    .Layers => { if a.sheets.was.len() > 0 { layers(a, mut v) } }
+                    .Layers => { if a.sheets.some() { layers(a, mut v) } }
                     .Facts => { facts(a, mut v) }
                     .Nothing => {}
                 }
@@ -1406,7 +1425,6 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
                 let px = a.compose(mut d, asks, done)
                 a.took += a.prof.clock() - from
                 a.image = sh.replace_image(a.image, px.view_of(), a.vw.to_u64(), a.vh.to_u64())
-                a.stale = false
                 w.invalidate()
                 d.prof.leave()
             }

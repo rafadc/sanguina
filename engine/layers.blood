@@ -232,6 +232,12 @@ test "too many layers, or an order without end, do not keep the document busy" {
     assert std.perf.now_ns() - t < 20000000000
 }
 
+test "a group of many layers that has itself inside ends soon" {
+    let d = Doc.open(page_of("", "", "5 0 obj<</Type/OCMD/OCGs[${"5 0 R ".repeat(10000)}]>>endobj\n"))
+    let t = std.perf.now_ns()
+    assert !d.hidden(Obj { k: REF, a: 5 }) && d.short && std.perf.now_ns() - t < 1000000000
+}
+
 test "a page is drawn, read and followed with the layers that somebody turns on and off" {
     // four quarters: a layer, a form of another one, one that is seen if both are, and one that is seen if the first is not
     let objects = "7 0 obj<</Type/OCMD/OCGs[5 0 R 6 0 R]/P/AllOn>>endobj\n8 0 obj<</Type/OCMD/VE[/Not 5 0 R]>>endobj\n"
