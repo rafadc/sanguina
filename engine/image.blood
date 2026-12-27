@@ -1104,46 +1104,49 @@ priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u
     (k.out, y)
 }
 
-test "a long picture read by many threads is the same" {
+/// Reads a long picture with one thread and with many. `kind` is how its rows are predicted: not at all, every way, all from the
+/// row above, and that but for a few.
+priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
     let (w, h) = (3001u64, 2200u64)
-    provide { std.tasks.PoolTasks } {
-        let wide = std.tasks.Tasks.width() >= 3
-        // how rows are predicted: not at all, every way, all from the row above, and that but for a few
-        for kind in 0u64..4 {
-            let plain: Vec<u8> = []
-            let v: u32 = 1
-            for y in 0..h {
-                v = v.wrapping_mul(1103515245).wrapping_add(12345)
-                let tag = (v >> 16) % 5
-                if kind > 0 { plain.push(if kind == 1 || (kind == 3 && y % 50 == 7) { tag.to_u8() } else { 4 }) }
-                for x in 0..w {
-                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
-                    // noise that is stored as it is, in the middle
-                    plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
-                }
-            }
-            let packed = std.compress.gzip.compress(plain)
-            let src = packed[10..packed.len()].to_vec()
-            assert src.len() > WIDE
-            let pred = if kind == 0 { 1i64 } else { 15 }
-            let (one, _a) = squeezed(src, w, h, pred, 0)
-            let (many, n) = squeezed(src, w, h, pred, 1)
-            assert one == many && one == squeezed(src, w, h, pred, 2).0
-            assert !wide || n > 0
-            // cut, spoilt, and with rows missing
-            let bad = src.clone()
-            for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
-            for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
-                let (a, _b) = squeezed(t, w, h, pred, 0)
-                let (b, _c) = squeezed(t, w, h, pred, 1)
-                assert a == b && a == squeezed(t, w, h, pred, 2).0
-            }
-            let (a, _d) = squeezed(src, w, h + 300, pred, 0)
-            let (b, _e) = squeezed(src, w, h + 300, pred, 1)
-            assert a == b && a == squeezed(src, w, h + 300, pred, 2).0
+    let wide = std.tasks.Tasks.width() >= 3
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for y in 0..h {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        let tag = (v >> 16) % 5
+        if kind > 0 { plain.push(if kind == 1 || (kind == 3 && y % 50 == 7) { tag.to_u8() } else { 4 }) }
+        for x in 0..w {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            // noise that is stored as it is, in the middle
+            plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
         }
     }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()].to_vec()
+    assert src.len() > WIDE
+    let pred = if kind == 0 { 1i64 } else { 15 }
+    let (one, _a) = squeezed(src, w, h, pred, 0)
+    let (many, n) = squeezed(src, w, h, pred, 1)
+    assert one == many && one == squeezed(src, w, h, pred, 2).0
+    assert !wide || n > 0
+    // cut, spoilt, and with rows missing
+    let bad = src.clone()
+    for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
+    for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
+        let (a, _b) = squeezed(t, w, h, pred, 0)
+        let (b, _c) = squeezed(t, w, h, pred, 1)
+        assert a == b && a == squeezed(t, w, h, pred, 2).0
+    }
+    let (a, _d) = squeezed(src, w, h + 300, pred, 0)
+    let (b, _e) = squeezed(src, w, h + 300, pred, 1)
+    assert a == b && a == squeezed(src, w, h + 300, pred, 2).0
 }
+
+// apart, because each takes some seconds, and a test has 30
+test "a long picture read by many threads is the same, its rows not predicted" { provide { std.tasks.PoolTasks } { same_by_many(0) } }
+test "a long picture read by many threads is the same, its rows predicted every way" { provide { std.tasks.PoolTasks } { same_by_many(1) } }
+test "a long picture read by many threads is the same, its rows predicted from the one above" { provide { std.tasks.PoolTasks } { same_by_many(2) } }
+test "a long picture read by many threads is the same, its rows predicted from the one above but for a few" { provide { std.tasks.PoolTasks } { same_by_many(3) } }
 
 test "a long picture stops when the time is over, and says so" {
     let raw: Vec<u8> = Vec.filled(9000000, 0)
