@@ -42,29 +42,6 @@ fn App.facts(a: App) -> Vec<(str, str)> {
     out
 }
 
-/// Height of a text in a column of `room` points. The library counts lines a little lower than those of some fonts, and does
-/// not paint the last one then.
-fn tall(s: str, room: f64) -> f32 {
-    let lines: u64 = 1
-    // what there is in the line, and in its last word
-    let x: f64 = 0.0
-    let word: f64 = 0.0
-    for ch in s.chars() {
-        let c = ch.to_u64()
-        // those of the widest font that the window may have
-        let w: f64 = if c >= 0x1100 { 14.0 } else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 13.0 } else if c >= 'A' && c <= 'Z' { 10.5 } else if c == ' ' || c == '.' || c == ',' || c == ':' || c == 'i' || c == 'l' { 4.5 } else { 8.5 }
-        x += w
-        word = if c == ' ' { 0.0 } else { word + w }
-        if x > room && c != ' ' {
-            lines += 1
-            // the word goes down, or it is cut if it is longer than a line
-            if word > room { word = w }
-            x = word
-        }
-    }
-    lines.to_f32() * 19.0
-}
-
 fn facts(a: App, mut v: ui.View<Msg>) {
     v.scroll("facts", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { v =>
         v.text("title", "Properties", ui.StyleId.none())
@@ -74,7 +51,7 @@ fn facts(a: App, mut v: ui.View<Msg>) {
             v.row_at("fact", i, ui.Box { h: .Hug, gap: 8.0 }) { v =>
                 // several of the same go under one name
                 v.text_box("what", if i > 0 && all[i - 1].0 == all[i].0 { "" } else { all[i].0 }, .Fixed { pt: 96.0 }, .Hug, ui.StyleId.none())
-                v.text_box("is", all[i].1, .Fixed { pt: 206.0 }, .Fixed { pt: tall(all[i].1, 206.0) }, ui.StyleId.none())
+                v.text_box("is", all[i].1, .Fixed { pt: 206.0 }, .Hug, ui.StyleId.none())
             }
         }
         if a.about is .None { v.text("soon", "Looking at the pages...", ui.StyleId.none()) }
@@ -84,7 +61,6 @@ fn facts(a: App, mut v: ui.View<Msg>) {
 test "reader: the properties are said in words, and asked for once" {
     assert size_in_words(595.28, 841.89) == "210 x 297 mm (A4)" && size_in_words(792.0, 612.0) == "279.4 x 215.9 mm (Letter, on its side)" && size_in_words(72.0, 72.0) == "25.4 x 25.4 mm"
     assert bytes_in_words(999) == "999 bytes" && bytes_in_words(1500) == "1.5 kB" && bytes_in_words(2000000) == "2 MB"
-    assert tall("", 100.0) == 19.0 && tall("aaaa bbbb", 100.0) == 19.0 && tall("aaaa bbbb cccc", 100.0) == 38.0 && tall("wwww bbbb", 80.0) == 38.0 && tall("a".repeat(100), 100.0) == 190.0
     let file = written(["one", "two"])
     let d = sg.Doc.open(file)
     let a = App { count: 2, vw: 120.0, vh: 100.0, fit: false, opened: "/a/b.pdf", mark: .Some(Mark { len: 1500 }) }

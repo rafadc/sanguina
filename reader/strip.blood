@@ -120,7 +120,7 @@ fn App.hang(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
 
 fn strip(a: App, mut v: ui.View<Msg>) {
     let paper = v.style(ui.Style { bg: .Some(ui.Color.srgb(255, 255, 255, 1.0)) })
-    let here = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.srgb(60, 130, 240, 0.3)) })
+    let here = v.style(ui.Style { radius: 4.0, bg: .Some(lit(a.dark)) })
     let plain = v.style(look(a.dark, false))
     let middle = v.style(ui.Style { text_align: .Some(ui.TextAlign.Center) })
     let first = if a.strip.cells.len() > 0 { a.strip.cells[0].n } else { 0 }

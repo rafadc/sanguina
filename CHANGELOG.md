@@ -40,6 +40,8 @@ The reader is becoming one for every day.
   a document is open.
 - The bar of the reader has the name of the document, and its path when you click on it; its buttons go in groups, and what is
   on is marked. The outline is plain lines.
+- The boxes to write in have an edge, can be read in the dark window, and their cursor is where the text ends: letters were
+  counted as if all were as wide.
 - The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
   whole screen (Ctrl+Shift+F). F1 has the list of keys.
 - On macOS, `sh reader/build.sh app` makes an application with its icon, which opens PDFs with a double click or "Open with". On

@@ -1113,12 +1113,26 @@ fn App.found(a: App) -> str {
 }
 
 /// A button without a box of its own: it shows under the mouse, with the keyboard on it, and when what it does is `on`.
+/// The ground of what is on, or where the reader is: the same over the bar and over the panels.
+fn lit(dark: bool) -> ui.Color { if dark { ui.Color.srgb(58, 82, 130, 1.0) } else { ui.Color.srgb(204, 218, 248, 1.0) } }
+
+/// A box to write in.
+fn boxed(dark: bool) -> ui.Style {
+    ui.Style {
+        radius: 4.0,
+        bg: .Some(if dark { ui.Color.srgb(52, 54, 60, 1.0) } else { ui.Color.srgb(255, 255, 255, 1.0) }),
+        border_w: 1.0,
+        border: .Some(if dark { ui.Color.srgb(120, 122, 130, 1.0) } else { ui.Color.srgb(160, 162, 168, 1.0) }),
+        pressed_border: .Some(ui.Color.srgb(60, 130, 240, 1.0)),
+    }
+}
+
 fn look(dark: bool, on: bool) -> ui.Style {
     let ink: u8 = if dark { 255 } else { 0 }
     ui.Style {
         radius: 4.0,
         text_align: .Some(ui.TextAlign.Center),
-        bg: .Some(if on { ui.Color.srgb(60, 130, 240, 0.3) } else { ui.Color.clear() }),
+        bg: .Some(if on { lit(dark) } else { ui.Color.clear() }),
         hover_bg: .Some(ui.Color.srgb(ink, ink, ink, 0.1)),
         pressed_bg: .Some(ui.Color.srgb(60, 130, 240, 0.45)),
     }
@@ -1182,11 +1196,12 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         let left = look(a.dark, false)
         left.text_align = .Some(ui.TextAlign.Left)
         let line = v.style(left)
+        let edge = v.style(boxed(a.dark))
         let middle = v.style(ui.Style { text_align: .Some(ui.TextAlign.Center) })
         if !a.full {
             v.row("bar", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad }) { v =>
                 if a.count == 0 || a.naming {
-                    v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+                    v.field("path", "PDF file", a.path, ui.FieldSpec { style: edge }, |move s| Msg.Path { text: s })
                     v.on_key(.Enter, none, .Open)
                     group(a, mut v, "file") { v =>
                         v.button_styled("open", "Open", flat, .Open)
@@ -1210,7 +1225,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                     if a.forth.len() > 0 { v.button_styled("forward", "Forward", flat, .Forward) }
                 }
                 group(a, mut v, "size") { v =>
-                    v.button_styled("less", "-", flat, .Zoom { by: 0.8 })
+                    v.button_styled("less", "−", flat, .Zoom { by: 0.8 })
                     v.describe(0, "Smaller")
                     v.text_box("zoom", "${(a.unit() / a.scale * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 48.0 }, .Hug, middle)
                     v.button_styled("more", "+", flat, .Zoom { by: 1.25 })
@@ -1222,7 +1237,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                     v.describe(if a.more { ui.EXPANDED } else { 0 }, "")
                 }
                 v.row("pages", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { v =>
-                    v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 56.0 } }, |move s| Msg.Page { text: s })
+                    v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 56.0 }, style: edge }, |move s| Msg.Page { text: s })
                     v.text("count", a.counted(), ui.StyleId.none())
                 }
             }
@@ -1254,8 +1269,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         }
         if a.locked {
             v.row("lock", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
-                v.text("ask", "Password", ui.StyleId.none())
-                v.text_field("password", "Password", a.secret.dots, ui.FieldSpec { w: .Fixed { pt: 320.0 } }, |move c| Msg.Password { change: c })
+                v.text_field("password", "Password", a.secret.dots, ui.FieldSpec { w: .Fixed { pt: 320.0 }, style: edge }, |move c| Msg.Password { change: c })
                 v.on_key(.Enter, none, .Unlock)
                 // not even the dots go to the clipboard, over what there is
                 v.on_key(.Char { ch: 99 }, cmd, .Nothing)
@@ -1280,7 +1294,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         }
         if a.finds.shown {
             v.row("find", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
-                v.field("query", "Find in the document", a.finds.what, ui.FieldSpec { w: .Fixed { pt: 320.0 } }, |move s| Msg.Query { text: s })
+                v.field("query", "Find in the document", a.finds.what, ui.FieldSpec { w: .Fixed { pt: 320.0 }, style: edge }, |move s| Msg.Query { text: s })
                 v.on_key(.Enter, none, .Next)
                 v.on_key(.Enter, ui.Mods { shift: true }, .Before)
                 group(a, mut v, "steps") { v =>
@@ -1292,7 +1306,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         if a.note.len > 0 {
-            v.row("tell", ui.Box { h: .Hug, pad: ui.Insets.all(8.0) }) { v => v.text("note", a.note, ui.StyleId.none()) }
+            v.row("tell", ui.Box { h: .Hug, pad: ui.Insets.all(6.0) }) { v => v.text("note", a.note, ui.StyleId.none()) }
         }
         v.row("body", ui.Box { w: .Fill, h: .Fill }) { v =>
             if a.count > 0 {
@@ -1424,7 +1438,7 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             w.invalidate()
         }
         d.prof.enter(sg.P_SHOW)
-        let kind = w.step_with(a, mut sh, text, draw)
+        let kind = w.step_host_with(a, mut sh, draw)
         // the system may not take a frame: then it goes again
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
         d.prof.leave()
