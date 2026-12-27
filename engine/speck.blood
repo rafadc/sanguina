@@ -17,6 +17,12 @@ struct Share {
     /// The eighths that are taken, eight by eight.
     taken: u64 = 0
     dust: f32 = 0.0
+    /// How many specks have something in it.
+    n: u32 = 0
+    /// How much of each sixteenth is covered, from 0 to 15, four by four: only those of a run, which may go on a finer grid.
+    parts: u64 = 0
+    /// Something is seen through some of them.
+    sheer: bool = false
 }
 
 @inline
@@ -30,6 +36,8 @@ struct Specks {
     n: u64 = 0
     /// Those that lay on others.
     over: u64 = 0
+    /// What pixels had when something lay on it, in a run that has no page below: see `Gen.hold`.
+    under: Vec<(u32, Share)> = []
 }
 
 /// Whether an element is only a speck of plain colour.
@@ -59,12 +67,46 @@ fn Specks.begin(mut q: Specks, n: u64) {
     if q.cells.len() < n { q.cells = Vec.filled(n, Share {}) }
 }
 
-fn Band.settle_all(mut b: Band) {
+/// What has been added in a pixel becomes its colour, and more may come over it.
+@inline
+priv fn Band.settle_one(mut b: Band, at: u64, c: Share) {
+    if b.layers.len() == 0 {
+        b.specks.under.push((at.to_u32(), c))
+        return
+    }
+    if !(c.all() > 0.0) { return }
     let top = b.layers.len() - 1
+    if b.k == 1 {
+        b.layers[top].px[at] = settle(c, b.layers[top].px[at])
+        return
+    }
+    // each point of the grid has its part of it; if they are all too small to be noted, it is the same for all
+    let k = b.k.to_u64()
+    let w = b.w / k
+    let first = at / w * k * b.w + at % w * k
+    let all: u64 = 0
+    for i in 0u64..16 { all += (c.parts >> (i * 4)) & 15 }
+    let a = min32(c.all(), 255.0)
+    // the colour as if it covered everything
+    let v = std.simd.f32x4.to_array(c.sum * std.simd.f32x4.splat(255.0 / c.all()))
+    let full: u32 = 0
+    for i in 0u32..4 { full |= min32(v[i.to_u64()] + 0.5, 255.0).to_u32() << (i * 8) }
+    let each = if all == 0 { a } else { a * (k * k).to_f32() / all.to_f32() }
+    let n = 4 / k
+    for y in 0..k { for x in 0..k {
+        let sum: u64 = if all == 0 { 1 } else { 0 }
+        for i in y * n..(y + 1) * n { for j in x * n..(x + 1) * n { sum += (c.parts >> ((i * 4 + j) * 4)) & 15 } }
+        if sum == 0 { continue }
+        let q = first + y * b.w + x
+        b.layers[top].px[q] = over(mul8(full, min32(sum.to_f32() * each + 0.5, 255.0).to_u32()), b.layers[top].px[q])
+    } }
+}
+
+fn Band.settle_all(mut b: Band) {
     for t in b.specks.touched {
         let i = t.to_u64()
         let c = b.specks.cells[i]
-        if c.all() > 0.0 { b.layers[top].px[i] = settle(c, b.layers[top].px[i]) }
+        b.settle_one(i, c)
         b.specks.cells[i] = Share {}
     }
     b.specks.touched.clear()
@@ -95,6 +137,14 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
         area = std.f32.abs(area)
     } else { area = (x1 - x0) * (y1 - y0) }
     b.specks.n += 1
+    let parts: [u64; 4] = [0; 4]
+    let rough = false
+    // a run does not know yet on which grid it goes. Of a letter that small only its box is taken: what it covers is known
+    if b.layers.len() == 0 {
+        let whole = o.kind == O_RECT || area > (x1 - x0) * (y1 - y0) * 0.97
+        rough = !whole && edges.len() > SMALL_SHAPE.to_u64()
+        parts = if whole || rough { parts_of(x0, y0, x1, y1, r) } else { b.parts_in(edges, o.eo, r) }
+    }
     let one = r.x1 - r.x0 == 1 && r.y1 - r.y0 == 1 && x0 >= r.x0.to_f32() && x1 <= r.x1.to_f32() && y0 >= r.y0.to_f32() && y1 <= r.y1.to_f32()
     if !one && o.kind == O_FILL {
         b.acc.begin(r)
@@ -116,20 +166,26 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
             let x = r.x0 + i.to_i32()
             let at = (y - b.y0).to_u64() * b.w + x.to_u64()
             let a = part[i]
-            if mask is .Some(m) { a *= b.masks[m].m[at].to_f32() / 255.0 }
+            let sheer = rough || c < 0xff000000
+            if mask is .Some(m) {
+                sheer = sheer || b.masks[m].m[at] < 255
+                a *= b.masks[m].m[at].to_f32() / 255.0
+            }
             if !(a > 0.0) { continue }
             let cell = b.specks.cells[at]
-            if cell.all() == 0.0 { b.specks.touched.push(at.to_u32()) }
+            if cell.n == 0 { b.specks.touched.push(at.to_u32()) }
             let mine = if small { 0 } else { square(eighths(x0, x1, x), rows) }
             if cell.taken & mine != 0 || (small && cell.dust + a > DUSTY) {
                 if !small { lain = true }
-                let top = b.layers.len() - 1
-                b.layers[top].px[at] = settle(cell, b.layers[top].px[at])
+                b.settle_one(at, cell)
                 cell = Share {}
             }
             if small { cell.dust += a }
             cell.taken |= mine
             cell.sum += color * std.simd.f32x4.splat(a)
+            cell.n += 1
+            cell.sheer = cell.sheer || sheer
+            cell.parts = join_parts(cell.parts, parts[((y - r.y0) * 2 + x - r.x0).to_u64()])
             b.specks.cells[at] = cell
         }
     }
@@ -153,6 +209,58 @@ priv fn square(cols: u64, rows: u64) -> u64 {
     // in each byte its bit of `rows`, and then whether there is one
     let bit = (rows * 0x0101010101010101) & 0x8040201008040201
     (((bit + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101) * cols
+}
+
+/// The parts of up to four pixels that a rectangle covers.
+priv fn parts_of(x0: f32, y0: f32, x1: f32, y1: f32, r: Rect) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    let ox = r.x0.to_f32()
+    let oy = r.y0.to_f32()
+    let (l, t, e, b) = ((x0 - ox) * 4.0, (y0 - oy) * 4.0, (x1 - ox) * 4.0, (y1 - oy) * 4.0)
+    // the sixteenths that it touches
+    let from = std.f32.clamp(l, 0.0, 8.0).to_u64()
+    let to = std.num.min<u64>(std.f32.clamp(e, 0.0, 8.0).to_u64() + 1, 8)
+    let cols: [f32; 8] = [0.0; 8]
+    for x in from..to { cols[x] = overlap(l, e, x.to_f32()) * 15.0 }
+    for y in std.f32.clamp(t, 0.0, 8.0).to_u64()..std.num.min<u64>(std.f32.clamp(b, 0.0, 8.0).to_u64() + 1, 8) {
+        let row = overlap(t, b, y.to_f32())
+        for x in from..to { out[y / 4 * 2 + x / 4] |= (row * cols[x] + 0.5).to_u64() << ((y % 4 * 4 + x % 4) * 4) }
+    }
+    out
+}
+
+/// The same for any other shape.
+priv fn Band.parts_in(mut b: Band, edges: [Edge], eo: bool, r: Rect) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    let f = r.times(4)
+    b.acc.begin(f)
+    b.acc.add(edges, 4.0)
+    for y in 0..(f.y1 - f.y0).to_u64() {
+        let (lo, hi) = b.acc.row(y, eo, mut b.cov)
+        for x in lo..hi { out[y / 4 * 2 + x / 4] |= (b.cov[x].to_u64() * 15 + 127) / 255 << ((y % 4 * 4 + x % 4) * 4) }
+    }
+    out
+}
+
+/// Whether nothing of `d` is seen below it.
+priv fn Share.hides(c: Share, d: Share) -> bool {
+    if c.sheer || d.taken & c.taken != d.taken || d.dust > 0.0 { return false }
+    for i in 0u64..16 { if (c.parts >> (i * 4)) & 15 < (d.parts >> (i * 4)) & 15 { return false } }
+    true
+}
+
+/// Those of two that lie side by side.
+@inline
+@overflow(wrap)
+priv fn join_parts(a: u64, b: u64) -> u64 {
+    if a == 0 { return b }
+    // all at once, if none goes past 15
+    let top: u64 = 0x8888888888888888
+    let sum = ((a & ~top) + (b & ~top)) ^ ((a ^ b) & top)
+    if ((a & b) | ((a | b) & ~sum)) & top == 0 { return sum }
+    let out: u64 = 0
+    for i in 0u64..16 { out |= std.num.min<u64>(((a >> (i * 4)) & 15) + ((b >> (i * 4)) & 15), 15) << (i * 4) }
+    out
 }
 
 /// Squares of a quarter of a pixel all over a page of 40 x 40, coloured by their place in the pixel and by when they come.
@@ -202,15 +310,18 @@ const THIN: f64 = 0.05
 /// Pixels of the largest page where that is done: each thread has one as large.
 const MAX_DOTTED: u64 = 2000000
 
-/// What a run of specks leaves in the pixels that it touches, over nothing.
+/// What a run of specks leaves in the pixels that it touches. It is not a colour yet: another run may have more for the same
+/// pixel, beside it.
 pub struct Dots {
-    /// Band `i` has those of `from[i]..from[i + 1]`: a pixel of the page and its colour, premultiplied.
+    /// Band `i` has those of `from[i]..from[i + 1]`: a pixel of the page and what it has. If it comes again, that goes over.
     from: Vec<u32> = []
     at: Vec<u32> = []
-    px: Vec<u32> = []
+    cells: Vec<Share> = []
+    /// The sides in each band, as `Scene.detail` counts them.
+    sides: Vec<u32> = []
 }
 
-/// Takes an element in place of the list, if it is one more of a long run of specks: then it is drawn at once.
+/// Takes an element in place of the list, if it is one more of a long run of specks: then it is added up at once.
 fn Gen.hold(mut g: Gen, o: Op) -> bool {
     let mask = g.s.clips[o.clip.to_u64()].mask
     let yes = g.s.speck(o)
@@ -220,9 +331,7 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
         if !yes { return false }
     }
     if g.live {
-        let edges = g.s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
-        if g.pad.speck(g.s, edges, 0, o, o.r) { g.redo = true
-            g.stop = true }
+        g.add_speck(o)
         if o.kind == O_FILL { g.s.edges.truncate(o.a.to_u64()) }
         return true
     }
@@ -231,39 +340,40 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
     // those that are in the list since the run began, and this one
     let from = g.s.ops.len() + 1 - RUN
     let first = g.s.edges.len()
-    let ok = true
     g.s.ops.push(o)
     for i in from..g.s.ops.len() {
         let x = g.s.ops[i]
-        if x.kind == O_FILL && x.a.to_u64() < first { first = x.a.to_u64() }
-        if ok && g.pad.speck(g.s, g.s.edges.view_of()[x.a.to_u64()..x.b.to_u64()], 0, x, x.r) { ok = false }
+        if x.kind == O_FILL { first = std.num.min<u64>(first, x.a.to_u64()) }
+        g.add_speck(x)
     }
-    if !ok {
-        // they want a finer grid: the list has them all
-        g.may = false
-        let _d = g.harvest()
-        return true
-    }
+    // but the sides of a clip that was made between them stay
+    for i in g.old_clips..g.s.clips.len() { first = std.num.max<u64>(first, g.s.clips[i].b.to_u64()) }
     g.s.ops.truncate(from)
     g.s.edges.truncate(first)
     g.live = true
     true
 }
 
-/// Where the specks are drawn, ready for a run. False if this page or this clip cannot have one.
+priv fn Gen.add_speck(mut g: Gen, o: Op) {
+    // whether they want a finer grid is seen in the bands
+    let _lain = g.pad.speck(g.s, g.s.edges.view_of()[o.a.to_u64()..o.b.to_u64()], 0, o, o.r)
+    for y in o.r.y0..o.r.y1 { g.crowd[y.to_u64() / BAND] += (o.r.x1 - o.r.x0).to_u32() }
+}
+
+/// Where the specks are added up, ready for a run. False if this clip cannot have one.
 priv fn Gen.begin_run(mut g: Gen) -> bool {
     let w = g.s.w.to_u64()
-    let size = w * g.s.h.to_u64()
-    g.may = size <= MAX_DOTTED && g.old_edges.len() <= MAX_COPY && g.run_mask.to_u64() < g.old_clips
-    if !g.may { return false }
+    if g.old_edges.len() > MAX_COPY || g.run_mask.to_u64() >= g.old_clips { return false }
     if g.pad.w != w {
         g.pad.w = w
         g.pad.y1 = g.s.h
         g.pad.cov = Vec.filled(w + 64, 0)
-        g.pad.layers.push(Layer { px: Vec.filled(size, 0), r: Rect {}, op: NONE })
+        g.crowd = Vec.filled((g.s.h.to_u64() - 1) / BAND + 1, 0)
     }
-    g.pad.specks.begin(size)
+    g.pad.specks.begin(w * g.s.h.to_u64())
     if g.run_mask != 0 {
+        // only that of the last run is kept: each one is as large as the page
+        if g.pad.masks.len() > 0 && g.pad.masks[g.pad.masks.len() - 1].node != g.run_mask { while g.pad.masks.try_pop() is .Some(m) { g.pad.spare.push(m.m) } }
         // the sides of a clip of before the piece are not in its list
         std.mem.swap(mut g.s.edges, mut g.old_edges)
         let _m = g.pad.clip_mask(g.s, g.run_mask, 0)
@@ -272,112 +382,74 @@ priv fn Gen.begin_run(mut g: Gen) -> bool {
     true
 }
 
-/// One element for all that has been drawn since the run began.
+/// One element for all that has been added up since the run began.
 fn Gen.end_run(mut g: Gen) {
     g.row = 0
     if !g.live { return }
     g.live = false
-    let (d, r) = g.harvest()
-    g.s.ops.push(Op { kind: O_DOTS, a: g.s.dots.len().to_u32(), r, level: g.level })
-    g.s.dots.push(d)
-}
-
-/// Takes the pixels from where they were drawn, which is empty again.
-priv fn Gen.harvest(mut g: Gen) -> (Dots, Rect) {
-    let q = std.mem.take(mut g.pad)
-    let w = q.w
-    q.seen.clear()
-    q.seen.append_copy(q.specks.touched)
-    q.settle_all()
-    let d = Dots { from: Vec.filled((g.s.h.to_u64() - 1) / BAND + 2, 0) }
-    // by bands; a pixel may be more than once in the list, and is only taken the first time
-    let last = d.from.len() - 1
-    for t in q.seen { if q.layers[0].px[t.to_u64()] != 0 { d.from[t.to_u64() / w / BAND + 1] += 1 } }
-    for i in 1..last + 1 { d.from[i] += d.from[i - 1] }
+    let w = g.s.w.to_u64()
+    let size = w * BAND
+    let under = std.mem.take(mut g.pad.specks.under)
+    let d = Dots { from: Vec.filled(g.crowd.len() + 1, 0), sides: g.crowd.clone() }
+    for i in 0..g.crowd.len() { g.crowd[i] = 0 }
+    // by bands, and in each one what is below goes first; a pixel may be touched more than once, but is empty after the first
+    for (t, _c) in under { d.from[t.to_u64() / size + 1] += 1 }
+    for i in 0..g.pad.specks.touched.len() {
+        let t = g.pad.specks.touched[i]
+        if g.pad.specks.cells[t.to_u64()].n == 0 { continue }
+        under.push((t, g.pad.specks.cells[t.to_u64()]))
+        g.pad.specks.cells[t.to_u64()] = Share {}
+        d.from[t.to_u64() / size + 1] += 1
+    }
+    g.pad.specks.touched.clear()
+    for i in 1..d.from.len() { d.from[i] += d.from[i - 1] }
     let next = d.from.clone()
-    d.at = Vec.filled(d.from[last].to_u64(), NONE)
-    d.px = Vec.filled(d.from[last].to_u64(), 0)
+    d.at = Vec.filled(under.len(), 0)
+    d.cells = Vec.filled(under.len(), Share {})
     let r = Rect { x0: g.s.w, y0: g.s.h, x1: 0, y1: 0 }
-    for t in q.seen {
-        let c = q.layers[0].px[t.to_u64()]
-        if c == 0 { continue }
-        q.layers[0].px[t.to_u64()] = 0
+    for (t, c) in under {
         let y = t.to_u64() / w
         let x = (t.to_u64() - y * w).to_i32()
         let k = next[y / BAND].to_u64()
         next[y / BAND] += 1
         d.at[k] = t
-        d.px[k] = c
+        d.cells[k] = c
         r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
     }
-    g.pad = q
-    (d, r)
+    g.s.ops.push(Op { kind: O_DOTS, a: g.s.dots.len().to_u32(), r, level: g.level })
+    g.s.dots.push(d)
 }
 
-/// Fills the path as one more speck of the run that is being drawn. False if it is something else, and nothing is done.
-fn Gen.fill_live(mut g: Gen) -> bool {
-    let n = g.path.verbs.len()
-    if !g.live || n < 3 || n > 24 || g.pend != 0 || g.hide > 0 || g.g.soft != 0 || g.g.blend != 0 || g.g.fz || g.g.fp.k != NULL || g.knock { return false }
-    let edges: [Edge; 32] = [Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }; 32]
-    let k: u64 = 0
-    let b = Bounds {}
-    let m = g.g.m
-    let i: u64 = 2
-    let x = m.x(g.path.pts[0], g.path.pts[1]).to_f32()
-    let y = m.y(g.path.pts[0], g.path.pts[1]).to_f32()
-    // also not a number
-    if !(std.f32.abs(x) < 100000.0 && std.f32.abs(y) < 100000.0) { return false }
-    b.add(x, y)
-    let (sx, sy) = (x, y)
-    for vi in 1..n {
-        let v = g.path.verbs[vi]
-        if v == P_CLOSE && vi + 1 == n { break }
-        if v == P_CURVE {
-            // only those that are a straight line
-            let (ax, ay, bx, by) = (g.path.pts[i - 2], g.path.pts[i - 1], g.path.pts[i + 4], g.path.pts[i + 5])
-            for j in 0..2 {
-                let (cx, cy) = (g.path.pts[i + j * 2], g.path.pts[i + j * 2 + 1])
-                if !(cx == ax && cy == ay || cx == bx && cy == by) { return false }
-            }
-            i += 4
-        } else if v != P_LINE { return false }
-        let px = m.x(g.path.pts[i], g.path.pts[i + 1]).to_f32()
-        let py = m.y(g.path.pts[i], g.path.pts[i + 1]).to_f32()
-        i += 2
-        edges[k] = Edge { x0: x, y0: y, x1: px, y1: py }
-        k += 1
-        b.add(px, py)
-        x = px
-        y = py
-    }
-    if !(b.x1 - b.x0 < SPECK.to_f32() && b.y1 - b.y0 < SPECK.to_f32()) { return false }
-    edges[k] = Edge { x0: x, y0: y, x1: sx, y1: sy }
-    k += 1
-    let c = g.s.clips[g.g.clip.to_u64()]
-    let r = b.rect().meet(c.r)
-    if !r.empty() {
-        let o = Op { r, clip: g.g.clip, b: k.to_u32(), color: g.g.fc, alpha: g.g.fa }
-        if c.mask != g.run_mask || !g.s.speck(o) { return false }
-        if g.pad.speck(g.s, edges[0..k], 0, o, r) { g.redo = true
-            g.stop = true }
-    }
-    g.path.clear()
-    true
-}
-
-/// Puts them over what the band has.
-fn Band.dots(mut b: Band, d: Dots) {
+/// Adds a run to what the band has pending, as `Band.speck` does with one. `true` if too many lie on others.
+fn Band.dots(mut b: Band, d: Dots) -> bool {
     let k = b.k.to_u64()
-    let i = (b.y0 / b.k).to_u64() / BAND
+    let i = b.y0.to_u64() / k / BAND
     let w = b.w / k
-    let top = b.layers.len() - 1
+    let top = b.y0.to_u64() / k * w
+    if b.specks.cells.len() < w * BAND { b.specks.cells = Vec.filled(w * BAND, Share {}) }
     for j in d.from[i].to_u64()..d.from[i + 1].to_u64() {
-        if d.at[j] == NONE { continue }
-        let at = d.at[j].to_u64()
-        let y = (at / w - (b.y0 / b.k).to_u64()) * k
-        let x = at % w * k
-        for v in y..y + k { for u in x..x + k { b.layers[top].px[v * b.w + u] = over(d.px[j], b.layers[top].px[v * b.w + u]) } }
+        let at = d.at[j].to_u64() - top
+        let c = d.cells[j]
+        let had = b.specks.cells[at]
+        b.specks.n += c.n.to_u64()
+        if had.n == 0 { b.specks.touched.push(at.to_u32()) } else {
+            let lain = had.taken & c.taken != 0
+            if lain || (c.dust > 0.0 && had.dust + c.dust > DUSTY) {
+                // nobody knows how many of them do, only that some does
+                if lain { b.specks.over += c.n.to_u64() }
+                if !lain || !c.hides(had) { b.settle_one(at, had) }
+            } else {
+                c.sum += had.sum
+                c.taken |= had.taken
+                c.dust += had.dust
+                c.n += had.n
+                c.sheer = c.sheer || had.sheer
+                c.parts = join_parts(c.parts, had.parts)
+            }
+        }
+        b.specks.cells[at] = c
     }
+    b.specks.over > 64 && b.specks.over * 16 > b.specks.n
 }
 
 /// The signed areas that a piece of a stroke leaves in the pixels, as `Acc` has them.
@@ -400,7 +472,7 @@ fn Gen.add_up(mut g: Gen, a: u64) {
         // long lines take less room as they are
         if u.at.len() <= (g.s.edges.len() - a) * 2 {
             g.s.edges.truncate(a)
-            g.s.sums.push(u)
+            g.fresh.push(u)
         }
     }
     g.pad.acc = q
@@ -425,13 +497,38 @@ priv fn Acc.taken(mut q: Acc) -> Sums {
     u
 }
 
-/// The sums from `a` on become one element.
-fn Gen.fill_sums(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
+/// The sums of a piece go with those of the stroke that is open.
+fn Gen.join_sums(mut g: Gen, sums: Vec<Sums>) {
+    for u in sums {
+        if !g.summed {
+            g.summed = true
+            g.open.begin(Rect { x1: g.s.w, y1: g.s.h })
+        }
+        for i in 0..u.at.len() { g.open.cells[u.at[i].to_u64()] += u.v[i] }
+        for y in 0..g.open.lo.len() { if u.from[y / BAND] < u.from[y / BAND + 1] {
+            g.open.lo[y] = 0
+            g.open.hi[y] = g.open.stride - 1
+        } }
+    }
+}
+
+/// The stroke that is open ends, and its sums become one element. They may be too many when they are all together: then the
+/// page has to be drawn from the list.
+fn Gen.fill_sums(mut g: Gen, mut d: Doc, b: Bounds) needs { std.tasks.Tasks } {
+    if !g.summed { return }
+    g.summed = false
+    if !g.open.faint() {
+        g.s.again = true
+        g.give_up()
+        return
+    }
+    let u = g.open.taken()
     let clip = g.clip_now()
     let r = b.rect().meet(g.s.clips[clip.to_u64()].r)
-    if r.empty() || g.hide > 0 { g.s.sums.truncate(a)
-        return }
-    g.colored(mut d, Op { kind: O_SUMS, stroke: true, a: a.to_u32(), b: g.s.sums.len().to_u32(), r, clip }, true)
+    if r.empty() || g.hide > 0 { return }
+    g.s.room += u.at.len() / 2
+    g.s.sums.push(u)
+    g.colored(mut d, Op { kind: O_SUMS, stroke: true, a: (g.s.sums.len() - 1).to_u32(), r, clip }, true)
 }
 
 /// Paints them. On a finer grid all the points of a pixel are covered alike.
@@ -440,21 +537,14 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
     let k = b.k
     let page = Rect { x0: 0, y0: b.y0 / k, x1: b.w.to_i32() / k, y1: b.y1 / k }
     b.acc.begin(page)
-    let stride = b.acc.stride.to_u64()
-    let top = page.y0.to_u64() * stride
+    let top = page.y0.to_u64() * b.acc.stride.to_u64()
     let i = page.y0.to_u64() / BAND
-    for u in o.a.to_u64()..o.b.to_u64() {
-        for j in s.sums[u].from[i].to_u64()..s.sums[u].from[i + 1].to_u64() {
-            let at = s.sums[u].at[j].to_u64() - top
-            b.acc.cells[at] += s.sums[u].v[j]
-        }
-    }
+    let u = o.a.to_u64()
+    for j in s.sums[u].from[i].to_u64()..s.sums[u].from[i + 1].to_u64() { b.acc.cells[s.sums[u].at[j].to_u64() - top] = s.sums[u].v[j] }
     for y in 0..b.acc.lo.len() {
         b.acc.lo[y] = 0
         b.acc.hi[y] = b.acc.stride - 1
     }
-    if o.b - o.a > 1 && !b.acc.faint() { b.again = true
-        return }
     let m = b.clip_mask(s, o.clip, id)
     let a = Rgb.byte(o.alpha)
     let n = k.to_u64()
@@ -546,14 +636,17 @@ fn Gen.add_thin(mut g: Gen, from: u64) -> Option<Bounds> {
     let q = std.mem.replace(mut g.pad.acc, Acc {})
     q.begin(Rect { x1: g.s.w, y1: g.s.h })
     let b = Bounds {}
+    let n = g.path.verbs.len()
     let ink = pen.width * k * k
+    // the length of all, in pixels: long lines take less room in the list
+    let long: f64 = 0.0
+    let far = (n - from).to_f64() * 16.0
     // where the points of this line begin, and those of the one before
     let start: u64 = 0
     let before: (u64, u64) = (0, 0)
     let i: u64 = 0
     let vi: u64 = 0
-    let n = g.path.verbs.len()
-    while vi < n {
+    while vi < n && long < far {
         // a line and whether it is closed
         start = i
         let first = vi
@@ -582,6 +675,7 @@ fn Gen.add_thin(mut g: Gen, from: u64) -> Option<Bounds> {
             let nx = if j < i { m.x(vx, vy) } else { gx }
             let ny = if j < i { m.y(vx, vy) } else { gy }
             let len = ((vx - ux) * (vx - ux) + (vy - uy) * (vy - uy)).sqrt()
+            long += len * k
             q.lay(near(x), near(y), near(nx), near(ny), (len * ink).to_f32())
             b.add(near(nx), near(ny))
             ux = vx
@@ -601,9 +695,8 @@ fn Gen.add_thin(mut g: Gen, from: u64) -> Option<Bounds> {
     let ok = q.faint()
     if ok {
         let u = q.taken()
-        // long lines take less room in the list
-        ok = u.at.len() <= (n - from) * 8
-        if ok { g.s.sums.push(u) }
+        ok = long < far && u.at.len() <= (n - from) * 8
+        if ok { g.fresh.push(u) }
     }
     g.pad.acc = q
     if ok { .Some(Bounds { x0: b.x0 - 1.0, y0: b.y0 - 1.0, x1: b.x1 + 1.0, y1: b.y1 + 1.0 }) } else { .None }
@@ -651,9 +744,9 @@ test "specks and thin strokes drawn as they are read look like those of a list" 
     }
 }
 
-test "what cannot be drawn as it is read is drawn from the list" {
-    // specks one on another, after many that are not and where nothing hides them later, and a line that is faint in each
-    // piece and not in all of them
+test "specks one on another, and lines that are faint only in each piece" {
+    // specks one on another, after many that are not and where nothing hides them later, which want a finer grid; and a
+    // line that is faint in each piece and not in all of them, which has to come from the list
     let specks = ""
     let line = "0 0 1 RG .005 w\n"
     for i in 0u64..12000 {
@@ -665,10 +758,96 @@ test "what cannot be drawn as it is read is drawn from the list" {
         for k in 0..3 {
             // the second time each one comes as an element of its own
             let file = page_of("", if k == 0 { specks } else if k == 1 { specks.replace(" f\n", " f*\n") } else { "${line}S\n" }, "")
+            if k < 2 {
+                let (ours, list) = errors(file, 4000000, 90000)
+                assert ours < list + 0.2
+                continue
+            }
             let one = in_pieces(file, 4000000, 1 << 40).0
-            let (px, did) = in_pieces(file, 4000000, if k < 2 { 90000 } else { 40000 })
+            let (px, did) = in_pieces(file, 4000000, 40000)
             assert px == one
             assert did || std.tasks.Tasks.width() < 2
+        }
+    }
+}
+
+/// How far the page drawn in pieces is, on average, from the one drawn 8 times larger, and the same for the one from a list.
+priv fn errors(file: [u8], batch: u64, size: u64) -> (f64, f64) needs { std.tasks.Tasks } {
+    let (px, did) = in_pieces(file, batch, size)
+    assert did || std.tasks.Tasks.width() < 2
+    let d = Doc.open(file)
+    d.piece = 1 << 40
+    let large: Vec<u32> = []
+    if d.draw(0, 800, 0) is .Some(p) { for strip in p.px { large.append_copy(strip) } }
+    let best = coarser(coarser(large, 800, 4), 200, 2)
+    (apart(px, best).0, apart(in_pieces(file, batch, 1 << 40).0, best).0)
+}
+
+test "specks of many pieces lie on each other as in a list" {
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length 28>>stream\n0 1 1 rg 0 0 100 100 re f    \nendstream endobj\n"
+    let pages: Vec<str> = []
+    // red all over, by squares of a quarter and of half a pixel, each pass in other places of the pixels
+    for n in [4u64, 2] {
+        let page = "1 0 0 rg\n"
+        for pass in 0..n * n { for i in 0u64..10000 {
+            page.push("${(i % 100).to_f64() + (pass % n).to_f64() / n.to_f64()} ${(i / 100).to_f64() + (pass / n).to_f64() / n.to_f64()} ${1.0 / n.to_f64()} ${1.0 / n.to_f64()} re f\n")
+        } }
+        pages.push(page.clone())
+        // and with something in between
+        pages.push(page.replace("99.5 99.5", "50 50 9 9 re f\n99.5 99.5"))
+    }
+    // the same ones again and again
+    let some = ""
+    for i in 0u64..1500 { some.push("0.${i % 9} .5 .2 rg ${i % 50 * 2}.2 ${i / 50 * 3}.2 .5 .5 re f\n") }
+    pages.push(some.repeat(80))
+    provide { std.tasks.PoolTasks } {
+        for page in pages {
+            let file = page_of("", page, more)
+            for size in [150000u64, 45000] {
+                let (ours, list) = errors(file, 4000000, size)
+                assert ours < list + 0.2
+            }
+        }
+    }
+}
+
+/// That many specks apart from each other.
+priv fn scattered(n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push("0.${i % 9} .5 .2 rg ${i % 90 + 5}.2 ${i / 90 % 90 + 5}.2 .5 .5 re f\n") }
+    out
+}
+
+test "runs of specks with soft masks, clips and groups between them" {
+    let group = "/H gs\n${scattered(700)}"
+    let whole = "/H gs\n${scattered(3600)}"
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length 28>>stream\n0 1 1 rg 30 0 20 20 re f     \nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/Group<</S/Transparency>>/BBox[0 0 100 100]/Length ${group.len}>>stream\n$group\nendstream endobj\n7 0 obj<</Type/XObject/Subtype/Form/Group<</S/Transparency>>/BBox[0 0 100 100]/Length ${whole.len}>>stream\n$whole\nendstream endobj\n8 0 obj<</Length 30>>stream\n100 0 d0 /G gs /V Do          \nendstream endobj\n9 0 obj<</Length 30>>stream\n100 0 d0 /G gs /W Do          \nendstream endobj\n"
+    let res = "/ExtGState<</G<</ca .5>>/H<</ca 1>>/Z<</ca 0>>/M<</SMask<</S/Alpha/G 5 0 R>>>>/N<</SMask<</S/Alpha/G 6 0 R>>>>>>/XObject<</V 6 0 R/W 7 0 R>>/Font<</F<</Type/Font/Subtype/Type3/FontBBox[0 0 100 100]/FontMatrix[.01 0 0 .01 0 0]/FirstChar 65/LastChar 66/Widths[100 100]/Encoding<</Differences[65/A/B]>>/CharProcs<</A 8 0 R/B 9 0 R>>/Resources<</ExtGState<</G<</ca .5>>/H<</ca 1>>>>/XObject<</V 6 0 R/W 7 0 R>>>>>>>>"
+    let clip = "q 0 0 m 90 0 l 0 90 l h W n Q\n"
+    let corners = ""
+    for i in 0..700 { corners.push("${i % 90 + 5} ${i / 90 + 50} m ${i % 90 + 5}.5 ${i / 90 + 50} l ${i % 90 + 5} ${i / 90 + 50}.5 l h f\n") }
+    let tail = scattered(12000)
+    let pages: Vec<str> = [
+        // a soft mask, and then specks that lie on each other
+        "q /M gs 0 0 50 50 re f Q\n${scattered(1500)}${scattered(60).repeat(40)}$tail",
+        // a clip made among the first of a run
+        "$corners$clip${scattered(2400)}${"1 1 3 3 re f\n".repeat(30000)}",
+        // letters that are a group of specks, fewer and more than those of a run
+        "BT /F 100 Tf (A) Tj ET\n$tail",
+        "BT /F 100 Tf (B) Tj ET\n$tail",
+        // specks through a mask, and a mask of specks
+        "q /M gs ${scattered(700)} Q\n${scattered(700)}$tail",
+        // some that are not seen, one on another
+        "q /Z gs ${scattered(1500).repeat(4)}Q\n$tail$tail",
+        "q /N gs 0 0 50 50 re f Q\n${scattered(700)}$tail",
+    ]
+    provide { std.tasks.PoolTasks } {
+        for page in pages {
+            let file = page_of(res, page, more)
+            for batch in [4000000u64, 300] {
+                let (ours, list) = errors(file, batch, 100000)
+                assert ours < list + 0.2
+            }
         }
     }
 }

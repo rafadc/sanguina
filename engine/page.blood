@@ -99,7 +99,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     g.annotations(mut d, p, m)
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
-    let px = g.s.paint(true, mut d.prof)
+    let px = if g.s.again { [] } else { g.s.paint(true, mut d.prof) }
     .Some((Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short }, g.s.again))
 }
 

@@ -560,32 +560,18 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     }
     if r.lead && (if r.head == J_ON { r.ends } else { r.head }) == J_STROKE { g.add_up(0) }
     m.head = std.mem.take(mut g.s.edges)
-    m.head_sums = std.mem.take(mut g.s.sums)
+    m.head_sums = std.mem.take(mut g.fresh)
     let on = r.lead && r.head == J_ON
     if !on {
         g.steps(mut d, s[from..if r.tail && r.ends != J_NONE { r.tail_from } else { r.to }], res, 0)
         g.end_run()
-        if g.redo {
-            // it is another thing without that: from the beginning
-            g.redo = false
-            g.partial = false
-            g.stop = false
-            g.s.clips.truncate(base)
-            g.s.ops.clear()
-            g.s.edges.clear()
-            g.s.dots.clear()
-            g.s.softs.clear()
-            g.s.paints.clear()
-            g.s.images.clear()
-            return g.make(mut d, s, res, asked, line, r, at, next, false)
-        }
         m.dots = std.mem.take(mut g.s.dots)
         m.edges = std.mem.take(mut g.s.edges)
         m.same = g.same_clips(base, next)
         if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
         if r.tail && r.ends == J_STROKE { g.add_up(0) }
         m.tail = std.mem.take(mut g.s.edges)
-        m.tail_sums = std.mem.take(mut g.s.sums)
+        m.tail_sums = std.mem.take(mut g.fresh)
     }
     m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
     m.partial = g.partial
@@ -614,7 +600,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
 
 /// Paints and forgets, as the main loop does, if the list is long enough.
 priv fn Gen.long_enough(g: Gen, d: Doc, ops: u64, edges: u64) -> bool {
-    g.s.softs.len() == 0 && (g.s.ops.len() + ops >= d.batch || g.s.edges.len() + edges >= d.batch * 8 + g.extra)
+    g.s.softs.len() == 0 && (g.s.ops.len() + ops >= d.batch || g.s.edges.len() + g.s.room + edges >= d.batch * 8 + g.extra)
 }
 
 /// Adds the list of a piece, but for the paths that are cut. `base` is where its own clips begin.
@@ -643,6 +629,8 @@ priv fn Gen.add_made(mut g: Gen, mut m: Made, base: u32) {
         g.s.ops.push(o)
     }
     g.s.edges.append_copy(m.edges)
+    // more than they take, so that they are painted sooner: that is quick, and the threads need room for theirs
+    for x in m.dots { g.s.room += x.at.len() * 8 }
     g.s.dots.append_move(std.mem.take(mut m.dots))
 }
 
@@ -715,15 +703,16 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     g.s.edges.reserve(std.num.min<u64>(d.batch * 8 + g.extra + 1000000, s.len() / 8))
     let hands: Vec<Hand> = []
     for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
+    let size = g.s.w.to_u64() * g.s.h.to_u64()
+    let dotted = size <= MAX_DOTTED && size * many * d.dotted <= s.len()
     // the path that is open: where its edges begin and what they cover
     let open: u64 = 0
-    let open_sums: u64 = 0
     let cover = Bounds {}
     let from: u64 = 0
     while from < all.len() && !g.stop {
         let end = std.num.min<u64>(from + AT_ONCE, all.len())
         let clock = d.prof.clock()
-        g.make_all(mut hands, d, s, res, all, snaps, base, from, end)
+        g.make_all(mut hands, d, s, res, all, snaps, base, from, end, dotted)
         if d.prof.on {
             let sum = d.prof.twin()
             for i in 0..hands.len() {
@@ -743,12 +732,12 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
             if r.lead {
                 let how = if r.head == J_ON { r.ends } else { r.head }
                 g.s.edges.append_copy(m.head)
-                g.s.sums.append_move(std.mem.take(mut m.head_sums))
+                g.join_sums(m.head_sums)
                 cover.meet_all(m.head_box)
-                if g.s.edges.len() > MAX_EDGES || m.stop { g.give_up() }
+                if g.s.edges.len() + g.s.room > MAX_EDGES || m.stop { g.give_up() }
                 if r.head == J_ON { continue }
                 g.back_to(snaps[i])
-                if g.s.sums.len() > open_sums { g.fill_sums(mut d, open_sums, cover) }
+                g.fill_sums(mut d, cover)
                 if how != J_NONE && g.s.edges.len() > open { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
                 if g.long_enough(d, 0, 0) { g.s.batch(mut d.prof) }
                 begin = r.head_to
@@ -767,20 +756,19 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
                     }
                 }
                 open = g.s.edges.len()
-                open_sums = g.s.sums.len()
                 if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
                 if r.tail && r.ends == J_STROKE { g.add_up(open) }
+                g.join_sums(std.mem.take(mut g.fresh))
             } else {
                 g.add_made(mut m, base.to_u32())
                 open = g.s.edges.len()
-                open_sums = g.s.sums.len()
                 g.s.edges.append_copy(m.tail)
-                g.s.sums.append_move(std.mem.take(mut m.tail_sums))
+                g.join_sums(m.tail_sums)
                 cover = m.tail_box
                 g.partial = g.partial || m.partial
                 if m.stop { g.give_up() }
             }
-            if g.s.edges.len() > MAX_EDGES || g.s.ops.len() > MAX_OPS { g.give_up() }
+            if g.s.edges.len() + g.s.room > MAX_EDGES || g.s.ops.len() > MAX_OPS { g.give_up() }
         }
         from = end
     }
@@ -798,7 +786,7 @@ priv fn Bounds.meet_all(mut b: Bounds, c: Bounds) {
 }
 
 /// The pieces from `from` to `end`, each one by the first thread that is free.
-priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, base: u64, from: u64, end: u64) needs { std.tasks.Tasks } {
+priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, base: u64, from: u64, end: u64, dotted: bool) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(from)
     // each one keeps its own copies, so it may keep less
     let samples = std.num.max<u64>(d.samples, MAX_SAMPLES - MAX_SAMPLES / 4 / hands.len())
@@ -837,7 +825,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             if i >= end { break }
             let r = all[i].r
             let g0 = snaps[i].g
-            let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1], !g.exact) }
+            let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1], dotted) }
             m.n = i
             // what did not fit here is done again by the one that has it all
             if mine.short { m.odd = true }
@@ -919,6 +907,7 @@ fn in_pieces(file: [u8], batch: u64, size: u64) -> (Vec<u32>, bool) needs { std.
     let d = Doc.open(file)
     d.batch = batch
     d.piece = size
+    d.dotted = 0
     let out: Vec<u32> = []
     if d.draw(0, 100, std.perf.now_ns() + 60000000000) is .Some(p) { for strip in p.px { for c in strip { out.push(c) } } }
     assert out.len() == 10000

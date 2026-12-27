@@ -66,13 +66,17 @@ pub struct Gen {
     /// The last elements that are specks, one after another, and their mask.
     row: u64 = 0
     run_mask: u32 = 0
-    /// They lay on each other: the piece has to be run again without that.
-    redo: bool = false
+    /// The sides that it has in each band.
+    crowd: Vec<u32> = []
     /// The sides of the clips of before the piece, and how many clips those are.
     old_edges: Vec<Edge> = []
     old_clips: u64 = 0
     /// Strokes are not added up by pieces: see `Scene.again`.
     exact: bool = false
+    /// The sums of the last path, and in the main thread those of the stroke that is open, if there are.
+    fresh: Vec<Sums> = []
+    open: Acc = Acc {}
+    summed: bool = false
     pub fonts: Fonts = Fonts {}
     /// The last one chosen: its name, the resources where it is and its number.
     last_font: Vec<u8> = []
@@ -500,6 +504,7 @@ fn Gen.begin(mut g: Gen, alpha: f32, blend: u8, isolated: bool, clip: u32, r: Re
 }
 
 fn Gen.end(mut g: Gen, at: u64) {
+    g.end_run()
     let n = g.s.ops.len()
     let all = Bounds {}
     let mixes = false
@@ -609,7 +614,7 @@ priv fn Gen.quick(mut g: Gen, mut d: Doc, s: [u8], mut p: u64, res: Obj) -> u64 
     let done: u64 = 0
     let i = p
     let end = s.len()
-    while done < 1024 && !g.stop && g.s.ops.len() < d.batch && g.s.edges.len() < d.batch * 8 + g.extra {
+    while done < 1024 && !g.stop && g.s.ops.len() < d.batch && g.s.edges.len() + g.s.room < d.batch * 8 + g.extra {
         while i < end && s[i] <= 32 && is_space(s[i]) { i += 1 }
         if i + 2 >= end { break }
         let c = s[i]
@@ -651,7 +656,7 @@ priv fn Gen.quick(mut g: Gen, mut d: Doc, s: [u8], mut p: u64, res: Obj) -> u64 
         let c1 = s[i + 1]
         if is_space(c1) {
             if kind != 0 { break }
-            if c == 'l' && n == 2 { g.path.line_to(v[0], v[1]) } else if c == 'm' && n == 2 { g.path.move_to(v[0], v[1]) } else if c == 'h' && n == 0 { g.path.close() } else if c == 'c' && n == 6 { g.path.curve_to(v[0], v[1], v[2], v[3], v[4], v[5]) } else if c == 'v' && n == 4 { g.path.curve_to(g.path.cx, g.path.cy, v[0], v[1], v[2], v[3]) } else if c == 'y' && n == 4 { g.path.curve_to(v[0], v[1], v[2], v[3], v[2], v[3]) } else if c == 'f' && n == 0 { if !g.fill_live() { g.paint(mut d, 1, false) } } else { break }
+            if c == 'l' && n == 2 { g.path.line_to(v[0], v[1]) } else if c == 'm' && n == 2 { g.path.move_to(v[0], v[1]) } else if c == 'h' && n == 0 { g.path.close() } else if c == 'c' && n == 6 { g.path.curve_to(v[0], v[1], v[2], v[3], v[4], v[5]) } else if c == 'v' && n == 4 { g.path.curve_to(g.path.cx, g.path.cy, v[0], v[1], v[2], v[3]) } else if c == 'y' && n == 4 { g.path.curve_to(v[0], v[1], v[2], v[3], v[2], v[3]) } else if c == 'f' && n == 0 { g.paint(mut d, 1, false) } else { break }
             i += 1
         } else if is_space(s[i + 2]) {
             if c == 'T' {
@@ -717,7 +722,7 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
 /// Looks at the clock after `n` operators, and at whether the list is long enough to be painted and forgotten.
 priv fn Gen.after(mut g: Gen, mut d: Doc, n: u64) -> bool needs { std.tasks.Tasks } {
     if !g.tick(n) { return false }
-    if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() >= d.batch * 8 + g.extra) {
+    if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) {
         g.fetch(mut d)
         g.s.batch(mut d.prof)
     }
@@ -1182,6 +1187,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.hide = 0
     g.g = Gs { m: save.m }
     g.form(mut d, form, res, true)
+    g.end_run()
     g.level -= 1
     g.g = save
     g.knock = knock
@@ -1362,6 +1368,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
             g.g.blend = 0
             g.level += 1
             g.image(mut d, x, res, own)
+            g.end_run()
             g.level -= 1
             g.s.softs.push(Soft { luminosity: false, a, b: g.s.ops.len().to_u32(), level: g.level + 1, r: Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h } })
             g.g = save

@@ -22,6 +22,9 @@ pub struct Doc {
     pub batch: u64 = 4000000
     /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.
     piece: u64 = 1000000
+    /// Bytes of content that there have to be for each pixel of the page and thread to draw runs of specks as they are read: what
+    /// each thread needs for that must not be more than the list takes.
+    dotted: u64 = 16
     /// Whether the last page was.
     cut: bool = false
     pub st: Store = Store {}
