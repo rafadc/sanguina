@@ -19,8 +19,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - Text in fonts of two bytes that the file does not carry uses the fonts of the engine for the letters that they have. It was
   left out where the system had no other font.
 - Annotations that do not bring their own drawing are drawn: borders of links, highlights, underlines, lines, shapes, ink, free
-  text, notes and stamps. Form fields too: texts, lists, check boxes and buttons, with their borders and colours. Arabic and
-  Hebrew in them are written letter by letter, and the page is partial.
+  text, notes and stamps. Form fields too: texts, lists, check boxes and buttons, with their borders and colours.
 - Colours with the profile of a printing press (ICC, CMYK) are those of the profile, not those of general inks. Also RGB with
   a table.
 - In vertical writing with a font that the document does not carry, brackets, commas and long vowels are those of vertical
@@ -40,6 +39,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - JPEG with arithmetic coding, sequential and progressive, is read.
 - Colours with a profile whose table is of version 4 (`mAB`), greys with a profile, and `CalGray` and `CalRGB` with their gamma and
   their white, are the ones they say.
+- Arabic and Hebrew in fields and notes that bring no drawing are joined and go from right to left, also with numbers and
+  Latin letters in between.
 
 ## 0.1.6 (2026-12-27)
 
