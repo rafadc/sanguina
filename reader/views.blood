@@ -113,7 +113,7 @@ test "reader: pages turn, fit whole and go in pairs" {
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false, "") }
+            let task = fork { work(asks, done, file, "", [], false, "") }
             // pages of 100 by 200: three times as big, or as they are
             calm(mut a, mut d, asks, done)
             assert a.zoom == 3.0
