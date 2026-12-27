@@ -660,6 +660,10 @@ fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
     }
 }
 
+/// The `bitmask` of 32 that are all true. `all()` says the same, but the compiler may leave it as a call, and in the rows of
+/// a page that is a fifth more time.
+const ONES: u32 = 0xffffffff
+
 /// Multiplies a row of coverages by another.
 @overflow(wrap)
 priv fn mul_row(mut a: [u8], b: [u8]) {
@@ -671,11 +675,11 @@ priv fn mul_row(mut a: [u8], b: [u8]) {
         // by one, or one by something: most of a big shape
         if to == i + 32 {
             let v = std.simd.u8x32.load_slice(b, i)
-            if (v == all).all() {
+            if (v == all).bitmask() == ONES {
                 i = to
                 continue
             }
-            if (std.simd.u8x32.load_slice(a, i) == all).all() || (v == std.simd.u8x32.splat(0)).all() {
+            if (std.simd.u8x32.load_slice(a, i) == all).bitmask() == ONES || (v == std.simd.u8x32.splat(0)).bitmask() == ONES {
                 std.simd.u8x32.store_slice(v, mut a, i)
                 i = to
                 continue
@@ -931,11 +935,11 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
         // most of a big shape is all inside or all outside
         if to == i + 32 {
             let v = std.simd.u8x32.load_slice(cov, i)
-            if (v == none).all() {
+            if (v == none).bitmask() == ONES {
                 i = to
                 continue
             }
-            if c >> 24 == 255 && (v == all).all() {
+            if c >> 24 == 255 && (v == all).bitmask() == ONES {
                 for k in 0..4 { std.simd.u32x8.store_slice(std.simd.u32x8.splat(c), mut dst, i + k * 8) }
                 i = to
                 continue

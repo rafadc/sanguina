@@ -258,11 +258,11 @@ priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool) {
     let x: u64 = 0
     while x < n {
         // most rows are long runs without a side
-        if x + 16 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).all() {
+        if x + 16 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).bitmask() == 255 {
             let v = shade_of(sum, eo)
             std.simd.u8x16.store(std.simd.u8x16.splat(v), mut dst, x)
             x += 16
-            while x + 32 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 16) == std.simd.f32x8.splat(0.0)).all() && (std.simd.f32x8.load_slice(line, x + 24) == std.simd.f32x8.splat(0.0)).all() {
+            while x + 32 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 16) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 24) == std.simd.f32x8.splat(0.0)).bitmask() == 255 {
                 std.simd.u8x32.store(std.simd.u8x32.splat(v), mut dst, x)
                 x += 32
             }
