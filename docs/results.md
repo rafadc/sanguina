@@ -11,28 +11,31 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
-| Suite | 525608750 | 929882226 | 840069937 | 301844034 |
-|---|---|---|---|---|
-| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 | 320 / 320 |
-| Conformance | 99 / 99 | 99 / 99 | 99 / 99 | 99 / 99 |
-| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 | 16 / 16 |
-| Stability, hostile files | 142 / 142 | 142 / 142 | 142 / 142 | 142 / 142 |
-| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
-| Real pages, pdf.js | 791 / 792 | the same | the same | the same |
-| Real pages, internet | 2433 / 2433 | the same | the same | the same |
-| Fidelity | 0.974 | 0.972 | 0.972 | 0.975 |
-| Interactivity | 0.983 | 0.983 | 0.982 | 0.984 |
-| **Overall, as the arena computes it** | **0.991** | **0.991** | **0.991** | **0.992** |
-| The same, before the work on huge and crowded pages (v0.1.6) | 0.990 | 0.988 | 0.989 | 0.990 |
-| The same, before the work on pictures and scans (v0.1.5) | 0.986 | 0.986 | 0.986 | not measured |
-| The same, before the work on shared sides (v0.1.3) | 0.984 | 0.982 | 0.982 | not measured |
-| The same, before the work on interactivity (v0.1.2) | 0.979 | 0.977 | 0.978 | not measured |
-| The same, before the work on fidelity (v0.1.1) | 0.972 | 0.972 | 0.972 | not measured |
-| The same, before the work on text (dd64f1f) | 0.966 | 0.966 | 0.966 | not measured |
+| Suite | 525608750 | 759649128 | 929882226 | 840069937 | 301844034 |
+|---|---|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 |  |  |  |
+| Conformance | 99 / 99 | 99 / 99 |  |  |  |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 |  |  |  |
+| Stability, hostile files | 142 / 142 | 142 / 142 |  |  |  |
+| Stability, mutations | 150 / 150 | 150 / 150 |  |  |  |
+| Real pages, pdf.js | 791 / 792 | the same |  |  |  |
+| Real pages, internet | 2433 / 2433 | the same |  |  |  |
+| Fidelity | 0.974 | 0.975 |  |  |  |
+| Interactivity | 0.985 | 0.983 |  |  |  |
+| **Overall, as the arena computes it** | **0.992** | **0.991** | not measured | not measured | not measured |
+| The same, before the work on letters and photographs (v0.1.7) | 0.991 | 0.990 | 0.991 | 0.991 | 0.992 |
+| The same, before the work on huge and crowded pages (v0.1.6) | 0.990 | not measured | 0.988 | 0.989 | 0.990 |
+| The same, before the work on pictures and scans (v0.1.5) | 0.986 | not measured | 0.986 | 0.986 | not measured |
+| The same, before the work on shared sides (v0.1.3) | 0.984 | not measured | 0.982 | 0.982 | not measured |
+| The same, before the work on interactivity (v0.1.2) | 0.979 | not measured | 0.977 | 0.978 | not measured |
+| The same, before the work on fidelity (v0.1.1) | 0.972 | not measured | 0.972 | 0.972 | not measured |
+| The same, before the work on text (dd64f1f) | 0.966 | not measured | 0.966 | 0.966 | not measured |
 
-The first seed is the published one. The next two were drawn at random to measure v0.1.1, and nothing was adjusted to
-them. The last one was drawn when this engine was finished, and run once with it and once with v0.1.6: a new one is drawn
-for each release. This engine (v0.1.7), v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before.
+The first seed is the published one. The second was drawn when this engine (v0.1.8) was finished, and run once with it and once
+with v0.1.7: a new one is drawn for each release. The next two were drawn at random to measure v0.1.1, and nothing was adjusted
+to them, and the last one was the new one of v0.1.7, that had the same suites full. This engine, v0.1.7, v0.1.6 and v0.1.5 were
+measured on 27 December 2026, and the others the day before. v0.1.7 opened pages slower in its run with the second seed than in
+the others, and part of that difference is noise.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No
@@ -51,9 +54,9 @@ A better score is not always a better drawing. All or nothing for every shape on
 and took pages of the internet up to 1 level of 255 away from the same pages drawn eight times larger and averaged, by
 PDFium, by MuPDF and by this engine. It is only done where the sides are shared.
 
-Memory: the arena notes up to 2.6 GB in the monsters and 3.5 GB in the hostile files. It counts
+Memory: the arena notes up to 2.5 GB in the monsters and 3.5 GB in the hostile files. It counts
 resident memory, and macOS compresses part of it when it is short. The slowest monster is firmamento, about 7 s;
-gigapixel and cebolla take 4 to 6 and the others about 3 or less.
+gigapixel and cebolla take 4 to 7 and the others about 3 or less.
 
 What these numbers do not say:
 

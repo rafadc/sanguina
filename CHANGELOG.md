@@ -7,7 +7,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## 0.1.8 (2026-12-27)
 
-The reader is becoming one for every day.
+The reader becomes one for every day, there are files to download, and pages with much text or large photographs are drawn sooner.
 
 - Each version has files to download, for macOS on Apple processors and for Linux (x86-64 and ARM), and for Windows
   as an experiment: the reader and the command, with their sums. [docs/downloads.md](docs/downloads.md) says how to begin, and what macOS answers to what is not
@@ -75,6 +75,26 @@ The reader is becoming one for every day.
 - Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
 - Text in the cells of a pattern no longer moves the text that it fills, nor loses what comes after.
 - A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
+
+What gets worse: the memory of some pages with large photographs, as said above.
+
+Against 0.1.7. Measured at b6847b5; only texts and results changed after it.
+
+<!-- figures b6847b5 47e085b 2026-12-27 -->
+| Suite | 525608750 |
+|---|---|
+| Real pages, pdf.js | 791 / 792 |
+| Fidelity | 0.974 |
+| Interactivity | 0.983 → 0.985 |
+| **Overall, as the arena computes it** | 0.991 → 0.992 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9659 → 0.9755 |
+| Overall, estimate for the arena's M1 Pro | 0.9879 → 0.9898 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 759649128, run once with each: the same suites full, 791 / 792 of pdf.js, fidelity
+0.975, interactivity 0.977 → 0.983, overall 0.990 → 0.991. Part of that is noise: 0.1.7 opened pages slower in that run (3.9 ms)
+than in the one that is stored (3.1).
 
 ## 0.1.7 (2026-12-27)
 
