@@ -8,7 +8,8 @@ arena's files in another way. The README says what these numbers do not prove.
 ## Unreleased
 
 - A huge picture packed with Flate is unpacked, freed of its predictor and reduced by many threads, a piece at a time. The
-  page of gigapixel takes 2.8 s, and took 10 to 13; its drawing is the same to the last bit. It needs about 450 MB, and
+  page of gigapixel takes 2.8 s on its own, and took 10 to 13 (in the arena, 4 and 13 to 16); its drawing is the same to the
+  last bit. It needs about 450 MB, and
   needed 36 (without counting the file). A picture that shrank to less than an eighth is read by one thread, as before.
 - Shapes smaller than a pixel that lie side by side share the pixel out by their areas, instead of being painted on a grid
   four times finer. The page of abismo takes a third less, 1.1 → 0.73 s. A quarter of its pixels change, nearly all by one
@@ -46,7 +47,7 @@ painted grey over good rows, and now more of the picture is kept.
 
 Against 0.1.5. Measured at bde63a8; only texts and results changed after it.
 
-<!-- figures bde63a8 c98790b 2026-12-27 -->
+<!-- figures bde63a8 c98790b 2026-12-27T03 -->
 | Suite | 525608750 | 929882226 | 840069937 |
 |---|---|---|---|
 | Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |

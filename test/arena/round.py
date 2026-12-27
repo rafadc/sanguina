@@ -440,11 +440,12 @@ def pairs(all_lines, after_id, before_id=None):
 
 
 def check(changelog, all_lines):
-    """After each `<!-- figures AFTER [BEFORE] DAY -->` comes the table of those two commits, with what was stored that day."""
-    marks = list(re.finditer(r'<!-- figures (\w+) (?:(\w+) )?(\d{4}-\d\d-\d\d) -->\n', changelog))
+    """After each `<!-- figures AFTER [BEFORE] DAY -->` comes the table of those two commits, with what was stored
+    until then. DAY may have an hour, for an engine that was measured again later on the same day."""
+    marks = list(re.finditer(r'<!-- figures (\w+) (?:(\w+) )?(\d{4}-\d\d-\d\d(?:T\d\d)?) -->\n', changelog))
     bad = [] if marks else ['CHANGELOG.md has no figures']
     for m in marks:
-        known = [l for l in all_lines if l['date'][:10] <= m[3] and l['commit'] in (m[1], m[2])]
+        known = [l for l in all_lines if l['date'][:len(m[3])] <= m[3] and l['commit'] in (m[1], m[2])]
         ids = {l['commit']: l['engine'] for l in known}
         after, before = pairs(known, ids.get(m[1]), ids.get(m[2])) if m[1] in ids and (not m[2] or m[2] in ids) else ([], None)
         if not after:

@@ -32,4 +32,10 @@ assert T.slowed(reg, 1.5) == {'lector': 'x', 'scroll_ms': 3, 'zoom_ms': None, 'g
                               'ms': {'abrir': {'p|1': 6}}, 'lado': 1000} and reg['scroll_ms'] == 2
 for l in T.lines():
     assert abs(T.overall(l['scores']) - l['overall']) < 0.0001, l['commit']
+
+# An engine measured again on the same day does not change the figures of a version, if they say the hour.
+one = dict(T.lines()[-1], commit='aaaaaaa', engine='x', date='2026-01-01T02:59:59')
+again = dict(one, date='2026-01-01T03:00:00', overall=0.5)
+log = lambda when: '<!-- figures aaaaaaa %s -->\n%s\n' % (when, T.table([one], short=True))
+assert T.check(log('2026-01-01T02'), [one, again]) == [] and T.check(log('2026-01-01'), [one, again]) != []
 print('round.py decides well')
