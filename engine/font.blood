@@ -1243,7 +1243,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         // down a column the width says nothing
         if q.stand_in && w > 0.0 && gid != 0 && !vertical {
             let real = g.own_width(mut d, mut q, gid)
-            if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
+            // but one of almost nothing is no width: the letter would not be seen
+            if real > w + 1.0 && real < w * 10.0 { place = Mat { a: w / real }.then(place) }
         }
         if tiny {
             let k = d.outline(mut q, gid)
