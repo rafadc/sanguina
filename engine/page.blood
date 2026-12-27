@@ -667,7 +667,7 @@ test "a picture drawn again is as if it were another one" {
         base_spaces(mut g.s.spaces)
         g.run(mut d, "q 20 0 0 20 5 5 cm /I Do Q q 30 0 0 30 40 40 cm /I Do Q 50 0 0 50 1 1 cm /J Do", p.res)
         assert g.s.images.len() == 2 && g.s.paints.len() == 3 && !g.partial
-        g.s.held = MAX_HELD
+        g.s.held = MAX_HELD + 1
         g.run(mut d, "50 0 0 50 1 1 cm /I Do", p.res)
         assert g.partial && g.stop
     }

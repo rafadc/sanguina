@@ -95,7 +95,6 @@ fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
             lost.insert(l.slot + 1, true)
         }
     }
-    if g.s.crowded() { g.give_up() }
     if lost.len() > 0 { for i in 0..g.s.ops.len() { if lost.contains(g.s.ops[i].paint) { g.s.ops[i].r = Rect {} } } }
     d.prof.leave()
 }
@@ -425,19 +424,32 @@ test "the pixels of the pictures of a page have a limit, and the page says so" {
     }
 }
 
-test "the pixels of shadings count too" {
-    let mesh = "5 0 obj<</ShadingType 4/ColorSpace/DeviceGray/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 100 0 100 0 1]/Filter/ASCIIHexDecode/Length 25>>stream\n00000000 00ff0000 0000ff00>\nendstream endobj\n"
+test "the pixels of shadings count too, but only where they are" {
+    // a triangle of 10 by 10, or of the whole page; and a function of 10 by 10
+    let mesh = "/ShadingType 4/ColorSpace/DeviceGray/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Filter/ASCIIHexDecode/Length 27>>stream\n00000000 00ff0000 0000ff00>\nendstream endobj\n"
+    let more = "5 0 obj<</Decode[40 50 20 30 0 1]${mesh}6 0 obj<</Decode[0 100 0 100 0 1]${mesh}7 0 obj<</ShadingType 1/ColorSpace/DeviceGray/Domain[40 50 20 30]/Function 8 0 R>>endobj\n8 0 obj<</FunctionType 4/Domain[0 100 0 100]/Range[0 1]/Length 10>>stream\n{pop pop 0}\nendstream endobj\n"
     provide { std.tasks.PoolTasks } {
-        for page in ["/S sh", "/Pattern cs /P scn 0 0 100 100 re f"] {
-            for full in [false, true] {
-                let d = Doc.open(page_of("/Shading<</S 5 0 R>>/Pattern<</P<</PatternType 2/Shading 5 0 R>>>>", page, mesh))
-                let p = d.page(0) ?? return
-                let g = Gen.new(100, 100, 0)
-                base_spaces(mut g.s.spaces)
-                if full { g.s.stored = MAX_STORED }
-                g.run(mut d, std.bytes.of_str(page), p.res)
-                assert g.s.images.len() == 1 && g.partial == full && g.stop == full
+        for (n, most) in [(5u64, 200u64), (6, 10000), (7, 200)] {
+            for page in ["/S sh /T sh", "/Pattern cs /P scn 0 0 100 100 re f /Q scn 0 0 100 100 re f"] {
+                for full in [false, true] {
+                    let d = Doc.open(page_of("/Shading<</S $n 0 R/T $n 0 R>>/Pattern<</P<</PatternType 2/Shading $n 0 R>>/Q<</PatternType 2/Shading $n 0 R>>>>", page, more))
+                    let p = d.page(0) ?? return
+                    let g = Gen.new(100, 100, 0)
+                    base_spaces(mut g.s.spaces)
+                    if full { g.s.stored = MAX_STORED }
+                    g.run(mut d, std.bytes.of_str(page), p.res)
+                    assert g.partial == full && g.stop == full && g.s.stored > 0 && g.s.stored - (if full { MAX_STORED } else { 0 }) <= most * 2
+                    assert full || n == 7 || g.s.images.len() == 2
+                }
             }
+        }
+        // outside, a pattern has its background, and what is painted by itself nothing
+        for n in [5u64, 7] {
+            let back = more.replace("/ShadingType", "/Background[.5]/ShadingType")
+            let px = drawn("/Pattern<</P<</PatternType 2/Shading $n 0 R>>>>", "/Pattern cs /P scn 0 0 100 100 re f", back)
+            assert px[0] == 0xff808080 && px[9999] == 0xff808080 && px[7741] != 0xff808080
+            let bare = drawn("/Shading<</S $n 0 R>>", "/S sh", back)
+            assert bare[0] == 0xffffffff && bare[9999] == 0xffffffff && bare[7741] != 0xffffffff
         }
     }
 }

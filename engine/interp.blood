@@ -223,6 +223,14 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     }
 }
 
+/// Whether a shading is of those that are kept as a picture, and no more of them fit.
+fn Gen.too_much(mut g: Gen, mut d: Doc, sh: Obj) -> bool {
+    let kind = d.get(sh, "ShadingType").int()
+    if !g.s.crowded() || kind == 2 || kind == 3 { return false }
+    g.give_up()
+    true
+}
+
 fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.tasks.Tasks } {
     let key = g.base.key(pat.b)
     if g.paint_ids.get_cloned(key) is .Some(v) { return if v == 0 { .None } else { .Some(v) } }
@@ -230,9 +238,9 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
     let sh = d.get(pat, "Shading")
     let v: u32 = 0
+    if g.too_much(mut d, sh) { return .None }
     d.prof.enter(P_SHADING)
     if d.shading(mut g.s, sh, Obj {}, m, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }, true) is .Some(k) { v = k + 1 } else if m.inverse() is .Some(_i) { g.lost() }
-    if g.s.crowded() { g.give_up() }
     d.prof.leave()
     g.paint_ids.insert(key, v)
     if v == 0 { .None } else { .Some(v) }
@@ -913,12 +921,11 @@ fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks 
     if b.len() >= 4 { g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }) }
     let clip = g.clip_now()
     let r = g.s.clips[clip.to_u64()].r
-    if !r.empty() {
+    if !r.empty() && !g.too_much(mut d, sh) {
         d.prof.enter(P_SHADING)
         let made = d.shading(mut g.s, sh, res, g.g.m, r, false)
         d.prof.leave()
         if made is .Some(p) { g.push(Op { kind: O_ALL, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend }) } else if g.g.m.inverse() is .Some(_i) { g.lost() }
-        if g.s.crowded() { g.give_up() }
     }
     g.g.clip = save
 }
@@ -1220,12 +1227,15 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         }
     }
     if stencil && g.g.fz { return }
+    if g.s.crowded() {
+        g.give_up()
+        return
+    }
     d.prof.enter(P_PICTURE)
     let made: Option<u32> = if g.waits && own is .None && under == 0 { g.put_off(mut d, x, res, m, r, g.g.fc) } else { .None }
     // reading one takes long: the clock is looked at each time
     if made is .None && g.tick(2048) { made = d.picture(mut g.s, x, res, m, r, g.g.fc, under, own) }
     d.prof.leave()
-    if g.s.crowded() { g.give_up() }
     let .Some(p) = made else {
         // a picture that cannot be read
         g.partial = true
