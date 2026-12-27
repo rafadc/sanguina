@@ -609,7 +609,7 @@ priv fn Gen.quick(mut g: Gen, mut d: Doc, s: [u8], mut p: u64, res: Obj) -> u64 
     let done: u64 = 0
     let i = p
     let end = s.len()
-    while done < 1024 && !g.stop {
+    while done < 1024 && !g.stop && g.s.ops.len() < d.batch && g.s.edges.len() < d.batch * 8 + g.extra {
         while i < end && s[i] <= 32 && is_space(s[i]) { i += 1 }
         if i + 2 >= end { break }
         let c = s[i]

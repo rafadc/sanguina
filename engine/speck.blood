@@ -200,7 +200,7 @@ const RUN: u64 = 1024
 /// Width in pixels up to which only the area of a line counts, and not on which pixels its two sides fall.
 const THIN: f64 = 0.05
 /// Pixels of the largest page where that is done: each thread has one as large.
-const MAX_DOTTED: u64 = 4000000
+const MAX_DOTTED: u64 = 2000000
 
 /// What a run of specks leaves in the pixels that it touches, over nothing.
 pub struct Dots {
@@ -396,9 +396,12 @@ fn Gen.add_up(mut g: Gen, a: u64) {
     q.begin(Rect { x1: g.s.w, y1: g.s.h })
     q.add(g.s.edges.view_of()[a..g.s.edges.len()], 1.0)
     if q.faint() {
-        g.s.edges.truncate(a)
         let u = q.taken()
-        g.s.sums.push(u)
+        // long lines take less room as they are
+        if u.at.len() <= (g.s.edges.len() - a) * 2 {
+            g.s.edges.truncate(a)
+            g.s.sums.push(u)
+        }
     }
     g.pad.acc = q
 }
@@ -598,8 +601,74 @@ fn Gen.add_thin(mut g: Gen, from: u64) -> Option<Bounds> {
     let ok = q.faint()
     if ok {
         let u = q.taken()
-        g.s.sums.push(u)
+        // long lines take less room in the list
+        ok = u.at.len() <= (n - from) * 8
+        if ok { g.s.sums.push(u) }
     }
     g.pad.acc = q
     if ok { .Some(Bounds { x0: b.x0 - 1.0, y0: b.y0 - 1.0, x1: b.x1 + 1.0, y1: b.y1 + 1.0 }) } else { .None }
+}
+
+/// How far two pages are from each other: on average, and at most.
+priv fn apart(a: Vec<u32>, b: Vec<u32>) -> (f64, u32) {
+    let sum: u64 = 0
+    let most: u32 = 0
+    for i in 0..a.len() {
+        for k in 0u32..3 {
+            let x = (a[i] >> (k * 8)) & 255
+            let y = (b[i] >> (k * 8)) & 255
+            let v = if x > y { x - y } else { y - x }
+            sum += v.to_u64()
+            most = std.num.max<u32>(most, v)
+        }
+    }
+    (sum.to_f64() / (a.len() * 3).to_f64(), most)
+}
+
+test "specks and thin strokes drawn as they are read look like those of a list" {
+    let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
+    let blocks = "1 j .004 w .2 .3 .4 RG\n"
+    let homes = "0 0 m 150 0 l 0 150 l h W n\n"
+    let labels = "0 g\n"
+    for i in 0u64..12000 {
+        let x = (i % 120).to_f64() * 0.8 + 1.0
+        let y = (i / 120).to_f64() * 0.8 + 1.0
+        blocks.push(if i % 2 == 0 { "$x $y .7 .7 re\n" } else { "$x $y m ${x + 0.7} $y l ${x + 0.7} ${y + 0.7} l $x ${y + 0.7} l h\n" })
+        homes.push("0.${i % 7 + 2} 0.5 0.${i % 5 + 3} rg ${x + 0.1} $y m ${x + 0.5} ${y + 0.1} l ${x + 0.4} ${y + 0.5} l h f\n")
+        labels.push("BT /F .05 Tf $x $y Td (Z$i) Tj ET\n")
+    }
+    let turned = "q .98 .17 -.17 .98 9 -7 cm\n"
+    provide { std.tasks.PoolTasks } {
+        // the clip of the second is only on a corner
+        for page in ["$turned${blocks}S\n${homes.replace("W n", "n")}${labels}Q\n", "$turned${homes}Q\n${blocks}S\n"] {
+            let file = page_of(font, page, "")
+            let one = in_pieces(file, 4000000, 1 << 40).0
+            let (px, did) = in_pieces(file, 4000000, 120000)
+            let (mean, most) = apart(px, one)
+            assert mean < 1.5 && most < 40
+            assert did || std.tasks.Tasks.width() < 2
+        }
+    }
+}
+
+test "what cannot be drawn as it is read is drawn from the list" {
+    // specks one on another, after many that are not and where nothing hides them later, and a line that is faint in each
+    // piece and not in all of them
+    let specks = ""
+    let line = "0 0 1 RG .005 w\n"
+    for i in 0u64..12000 {
+        let k = if i < 1500 { i } else if i < 2400 { 1000 + i % 60 } else { 1090 + i % 1000 }
+        specks.push("0.${i % 9} 0.5 0.${i % 4} rg ${(k % 90) + 5}.${i % 5} ${k / 90 + 5}.2 .5 .5 re f\n")
+        line.push("${i % 30 * 3} ${10 + i % 7 * 10} m ${i % 30 * 3 + 3} ${10 + i % 7 * 10} l h\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        for k in 0..3 {
+            // the second time each one comes as an element of its own
+            let file = page_of("", if k == 0 { specks } else if k == 1 { specks.replace(" f\n", " f*\n") } else { "${line}S\n" }, "")
+            let one = in_pieces(file, 4000000, 1 << 40).0
+            let (px, did) = in_pieces(file, 4000000, if k < 2 { 90000 } else { 40000 })
+            assert px == one
+            assert did || std.tasks.Tasks.width() < 2
+        }
+    }
 }

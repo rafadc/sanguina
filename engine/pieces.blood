@@ -496,25 +496,22 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
     if how == J_NONE { return b }
     g.path.clear()
     if how == J_STROKE {
-        if line < from { g.steps(mut d, s[line..from], res, 0) }
-        let before = g.path.verbs.len()
-        g.steps(mut d, s[from..to], res, 0)
-        if g.add_thin(before) is .Some(c) {
-            g.path.clear()
-            return c
-        }
-        g.path.clear()
         let a = g.s.edges.len()
         let clip = g.s.clips[g.g.clip.to_u64()].r
         let skip: u64 = 0
-        // a line equal to the one before is not painted: that one goes first, and its edges are taken away
+        // a line equal to the one before is not painted: that one goes first, and what it leaves is taken away
         if line < from {
             g.steps(mut d, s[line..from], res, 0)
             let _b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
             skip = g.s.edges.len() - a
             g.s.edges.truncate(a)
         }
+        let before = g.path.verbs.len()
         g.steps(mut d, s[from..to], res, 0)
+        if g.add_thin(before) is .Some(c) {
+            g.path.clear()
+            return c
+        }
         let (c, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
         b = c
         g.worked(work)
