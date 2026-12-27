@@ -1305,6 +1305,26 @@ pub fn Doc.hidden(mut d: Doc, o: Obj, depth: u32) -> bool {
     if d.lists(off, o) { state = true }
     let on = d.get(conf, "ON")
     if d.lists(on, o) { state = false }
+    // what the layer says of itself, if the document wants it to count when it is seen
+    let auto = d.get(conf, "AS")
+    if auto.k != ARR { return state }
+    let use = d.get(o, "Usage")
+    let said = false
+    for i in 0..std.num.min<u64>(auto.a.to_u64(), 20) {
+        let e = d.at(auto, i)
+        let who = d.get(e, "OCGs")
+        if !d.has(e, "Event", "View") || !d.lists(who, o) { continue }
+        let cats = d.get(e, "Category")
+        for j in 0..(if cats.k == ARR { std.num.min<u64>(cats.a.to_u64(), 10) } else { 0 }) {
+            let c = d.at(cats, j)
+            let key = if d.is(c, "View") { "ViewState" } else if d.is(c, "Print") { "PrintState" } else if d.is(c, "Export") { "ExportState" } else { continue }
+            let v = d.get(d.resolve(d.st.raw_name(use, c)), key)
+            if v.k != NAME { continue }
+            // one that says no is enough
+            state = (said && state) || d.is(v, "OFF")
+            said = true
+        }
+    }
     state
 }
 
@@ -1333,4 +1353,14 @@ fn Doc.visible(mut d: Doc, e: Obj, depth: u32, mut left: u32) -> bool {
         if d.visible(x, depth + 1, mut left) != all { return !all }
     }
     all
+}
+
+test "a layer that says how it is seen is so when the document lets it" {
+    provide { std.tasks.PoolTasks } {
+        for t in [("/Event/View/Category[/View]/OCGs[5 0 R]", "OFF", true), ("/Event/View/Category[/View]/OCGs[5 0 R]", "ON", false), ("/Event/Print/Category[/View]/OCGs[5 0 R]", "OFF", false), ("/Event/View/Category[/View]/OCGs[]", "OFF", false)] {
+            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Usage<</View<</ViewState/${t.1}>>>>>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</AS[<<${t.0}>>]>>>>>>endobj\n")
+            let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
+            assert (pixels(std.bytes.of_str(text), 4000000)[5050] == 0xffffffff) == t.2
+        }
+    }
 }
