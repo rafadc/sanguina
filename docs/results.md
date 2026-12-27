@@ -37,6 +37,9 @@ to them, and the last one was the new one of v0.1.7, that had the same suites fu
 measured on 27 December 2026, and the others the day before. v0.1.7 opened pages slower in its run with the second seed than in
 the others, and part of that difference is noise.
 
+With the giant page drawn as it is read (93069c2, after v0.1.8), one run with the first seed gives an interactivity of 0.993 and
+0.993 overall. v0.1.8, measured again just before it, had 0.984 and 0.992. The other suites are the same.
+
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No
 page that was accepted before is refused now. The arena's published lists have other totals: they come from other versions
