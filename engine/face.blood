@@ -1128,8 +1128,12 @@ fn Face.t1_private(mut f: Face, s: [u8]) {
         let a = after_token(s, q)
         if len > n || a + len > n || f.t1chars.len() > 65535 { p = e
             continue }
-        f.names.insert(name_key(s[p + 1..e]), f.t1chars.len().to_u32())
-        f.t1chars.push(if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) })
+        let code: Vec<u8> = if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) }
+        // it is the first one, as a rule, and those that ask for glyphs by number count from it
+        if f.t1chars.len() == 1 && f.t1chars[0].len() == 0 && s[p + 1..e].eq(".notdef") { f.t1chars[0] = code } else {
+            f.names.insert(name_key(s[p + 1..e]), f.t1chars.len().to_u32())
+            f.t1chars.push(code)
+        }
         p = a + len
     }
 }
@@ -1319,4 +1323,12 @@ test "absurd numbers in the dictionaries and letters of a CFF font are no place 
     let path = Path {}
     f.type2(run, 0, run.len(), Index {}, mut pen, mut path, 0, 0)
     assert pen.n == 0
+}
+
+test "the glyphs of a Type 1 font are numbered from its .notdef" {
+    for t in [("/.notdef 1 RD a ND /A 1 RD b ND", 2u64, 1u32), ("/A 1 RD b ND /B 1 RD c ND", 3, 1)] {
+        let f = Face {}
+        f.type1(std.bytes.of_str("/lenIV -1 def /CharStrings 2 dict begin ${t.0} end"))
+        assert f.t1chars.len() == t.1 && f.names.get_cloned(name_key(b"A")) == .Some(t.2)
+    }
 }

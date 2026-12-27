@@ -30,6 +30,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - `DeviceN` whose inks are all `/None` paints nothing.
 - Plain greys, colours and inks are the ones that the page says (`DefaultGray`, `DefaultRGB`, `DefaultCMYK`).
 - In an encrypted document, a stream that says how it is ciphered itself (`/Crypt`) is read that way.
+- Type 1 fonts whose letters are asked for by number no longer show the letter next to it.
 
 ## 0.1.6 (2026-12-27)
 
