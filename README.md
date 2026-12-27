@@ -30,15 +30,21 @@ F1 shows all the keys, and [the guide](docs/reader.md) explains them.
 
 ## How to get it
 
-There are no downloads yet: you have to build it. On a Mac with an Apple processor, with Blood 0.0.23 and clang 16 or newer:
+**Download it**, on a Mac with an Apple processor and macOS 15 or newer. From version 0.1.8 on, the
+[Releases page](https://github.com/rafadc/sanguina/releases) has `sanguina-reader-VERSION-macos-arm64.zip`: open it and move the
+app to Applications.
+
+It is not signed with an Apple account, so the first time macOS does not open it, and says that Apple "could not verify" that
+it is free of malware. If you trust this page, press Done, go to System Settings, Privacy & Security, and press Open Anyway.
+
+**Or build it**, with Blood 0.0.23 and clang 16 or newer:
 
     git clone https://github.com/rafadc/sanguina
     cd sanguina
     sh reader/build.sh app
 
-That leaves `sanguina-reader.app` in the folder, to open with a double click. Nothing is installed.
-[How to build it](docs/build.md) has the rest: Linux, which needs a few more things, and the command that turns pages into
-pictures.
+That leaves `sanguina-reader.app` in the folder, to open with a double click. On Linux it has to be built, and needs a few more
+things: [how to build it](docs/build.md) says which, and has the command that turns pages into pictures.
 
 ## What it does not do yet
 
