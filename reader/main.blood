@@ -15,6 +15,7 @@ const WAIT_NS: u64 = 16000000
 const READ_NS: u64 = 10000000000
 const MACOS: u8 = 1
 const DESK: u32 = 0xff5c5652
+const DESK_DARK: u32 = 0xff221f1e
 
 pub enum Msg {
     Scroll { dx: f64, dy: f64 }
@@ -30,6 +31,7 @@ pub enum Msg {
     Pair
     FullScreen
     Help
+    Dark
     /// More buttons, or fewer.
     More
     First
@@ -334,6 +336,12 @@ pub struct App {
     full: bool = false
     help: bool = false
     more: bool = false
+    /// Light letters over a dark window. The pages stay as they are. ponytail: Blood 0.0.23 does not say what the system has.
+    dark: bool = false
+    was_dark: bool = false
+    /// What a screen reader is told, and what it was told last.
+    said: str = ""
+    page_said: str = ""
     grab: Option<(f64, f64)> = .None
     /// The picture no longer shows what the rest says.
     stale: bool = true
@@ -416,6 +424,7 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             cmds.fullscreen()
         }
         .Help => { a.help = !a.help }
+        .Dark => { a.dark = !a.dark }
         .More => { a.more = !a.more }
         .Fit => {
             a.fit = true
@@ -729,7 +738,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
     let partial = false
-    let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
+    let out: Vec<u32> = std.Vec.filled(vw * vh, if a.dark { DESK_DARK } else { DESK })
     for i in 0..a.seen.len() {
         let s = a.seen[i]
         if a.leaf(s.n, s.side) is .Some(at) {
@@ -742,6 +751,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     }
     a.trim(since)
     a.page_text = sg.label_of(a.plan.labels, a.page)
+    a.page_said = a.read_out()
     if a.count > 0 { a.note = if partial { "Not wholly drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
     let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
@@ -846,7 +856,6 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Left, none, .Scroll { dx: -60.0, dy: 0.0 })
         v.key(.Home, none, .First)
         v.key(.End, none, .Last)
-        v.key(.Enter, none, .Open)
         v.key(.Char { ch: 43 }, cmd, .Zoom { by: 1.25 })
         v.key(.Char { ch: 43 }, ui.Mods { cmd: true, shift: true }, .Zoom { by: 1.25 })
         v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25 })
@@ -869,6 +878,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         // on Linux the library keeps F11 for itself: it makes the window big, and nobody is told
         v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .FullScreen)
         v.key(.F { n: 1 }, none, .Help)
+        v.key(.F { n: 8 }, none, .Dark)
         v.key(.Escape, none, .Escape)
         v.key(.F { n: 9 }, none, .Contents)
         v.key(.Left, ui.Mods { opt: true }, .Back)
@@ -888,8 +898,10 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 if a.back.len() > 0 { v.button("back", "Back", .Back) }
                 if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
                 v.button("less", "-", .Zoom { by: 0.8 })
+                v.describe(0, "Smaller")
                 v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
                 v.button("more", "+", .Zoom { by: 1.25 })
+                v.describe(0, "Bigger")
                 v.button("fit", "Fit width", .Fit)
                 v.button("others", if a.more { "Less" } else { "More" }, .More)
                 v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
@@ -904,6 +916,8 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                     v.button("right", "Turn right", .Rotate { by: 1 })
                     v.button("full", "Full screen", .FullScreen)
                     v.button("find", "Find", .Find)
+                    v.button("dark", "Dark", .Dark)
+                    v.describe_switch(a.dark)
                     v.button("help", "Keys", .Help)
                 }
             }
@@ -948,6 +962,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
                 if !a.image.is_none() {
                     v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+                    v.describe(ui.READ_ONLY, a.page_said)
                 }
             }
             v.on_input(|move e| match e.kind {
@@ -1017,6 +1032,16 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
         }
         if a.copied() is .Some(text) { let _ = sh.clipboard_write(text) }
         let _ = sh.set_cursor(a.cursor)
+        if a.dark != a.was_dark {
+            let _ = sh.set_theme(if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+            a.was_dark = a.dark
+            w.invalidate()
+        }
+        let said = a.news()
+        if said != a.said {
+            let _ = sh.a11y_announce(said, true)
+            a.said = said
+        }
         d.prof.enter(sg.P_SHOW)
         let kind = w.step_with(a, mut sh, text, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }

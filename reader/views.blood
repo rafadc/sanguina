@@ -47,8 +47,24 @@ fn App.fitting(a: App, mut d: sg.Doc) -> f64 {
     std.f64.clamp(z, 0.05, 40.0)
 }
 
+/// Letters of a page that a screen reader is given.
+const MAX_SAID: u64 = 4000
+
+/// The page at the top, for who cannot see it: its name and its text.
+fn App.read_out(a: App) -> str {
+    let text = if a.texts.get_view(a.page) is .Some(t) { t.string(0, MAX_SAID) } else { "" }
+    "Page ${sg.label_of(a.plan.labels, a.page)} of ${a.count}. $text"
+}
+
+/// What a screen reader has to say by itself when it changes.
+fn App.news(a: App) -> str {
+    if a.note.len > 0 { return a.note.clone() }
+    let page = "Page ${sg.label_of(a.plan.labels, a.page)}"
+    if a.finds.what.len > 0 && !a.busy() { "${a.found()}. $page" } else { page }
+}
+
 /// What the keys do. `Ctrl` is said as `Cmd` on macOS.
-const KEYS: [(str, str); 23] = [
+const KEYS: [(str, str); 24] = [
     ("Ctrl+O", "Choose another file, or write its path"),
     ("Page Down, Page Up", "A screen down or up"),
     ("Arrows", "Move a little"),
@@ -64,6 +80,7 @@ const KEYS: [(str, str); 23] = [
     ("Ctrl+R", "Turn to the right; with Shift, to the left"),
     ("Ctrl+Shift+F", "Full screen, with the pages alone"),
     ("F9", "Outline of the document"),
+    ("F8", "Dark or light window"),
     ("Drag on the text", "Select; two clicks take a word, three a line"),
     ("Shift+click", "Make the selection longer"),
     ("Drag out of the text", "Move the pages"),
@@ -118,6 +135,10 @@ test "reader: pages turn, fit whole and go in pairs" {
             a.turn_by(3)
             calm(mut a, mut d, asks, done)
             assert a.turn == 0 && a.zoom == 1.0
+            assert a.read_out() == "Page 1 of 3. one\n" && a.news() == "Page 1"
+            a.look_for("two")
+            calm(mut a, mut d, asks, done)
+            assert a.news() == "1 of 1. Page 1" || a.news() == "1 of 1. Page 2"
             asks.close()
             let _ = std.tasks.Task.join_ok(move task)
         }

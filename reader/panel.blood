@@ -73,7 +73,10 @@ fn panel(a: App, mut v: ui.View<Msg>) {
             let pad = ui.Insets.all(0.0)
             pad.left = c.level.to_f32() * 14.0
             v.row_at("chapter", i, ui.Box { h: .Hug, gap: 2.0, align: .Center, pad }) { v =>
-                if c.has { v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none(), .Fold { i }) } else { v.text_box("leaf", "", .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none()) }
+                if c.has {
+                    v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none(), .Fold { i })
+                    v.describe(if c.open { ui.EXPANDED } else { 0 }, c.title)
+                } else { v.text_box("leaf", "", .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none()) }
                 v.button_box("go", if c.title.len > 0 { c.title } else { "(no title)" }, .Fill, .Hug, if i == now { here } else { row }, .Chapter { i })
             }
         }
