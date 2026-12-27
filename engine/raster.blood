@@ -22,9 +22,9 @@ pub fn Mat.then(m: Mat, n: Mat) -> Mat {
         f: m.e * n.b + m.f * n.d + n.f
     }
 }
-@inline
+@inline(always)
 pub fn Mat.x(m: Mat, x: f64, y: f64) -> f64 { m.a * x + m.c * y + m.e }
-@inline
+@inline(always)
 pub fn Mat.y(m: Mat, x: f64, y: f64) -> f64 { m.b * x + m.d * y + m.f }
 /// A number for the pair of a matrix and `seed`, to find again what was made with them.
 @overflow(wrap)
