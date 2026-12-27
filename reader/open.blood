@@ -100,6 +100,16 @@ fn byte_of(b: [u8], n: u64) -> u64 {
     b.len()
 }
 
+test "reader: the bar has the name, then the path, and Escape forgets what was written" {
+    let a = App { count: 3, path: "/some/folder/a book.pdf", opened: "/some/folder/a book.pdf" }
+    assert !a.naming && name_of(a.opened) == "a book.pdf"
+    let _ = on(mut a, .Rename, ui.Cmds.new<Msg>())
+    let _ = on(mut a, .Path { text: "/other" }, ui.Cmds.new<Msg>())
+    assert a.naming && a.path == "/other"
+    let _ = on(mut a, .Escape, ui.Cmds.new<Msg>())
+    assert !a.naming && a.path == a.opened
+}
+
 test "reader: the field of a password has only dots, and the password follows what is done in it" {
     let s = Secret {}
     let does = [(ui.FieldOperation.Type, 0u64, 0u64, "a"), (.Type, 1, 1, "\u{f1}o"), (.Paste, 1, 1, "bc"), (.Backspace, 5, 5, ""), (.ForwardDelete, 0, 0, ""), (.Type, 1, 2, "X\u{20ac}"), (.Undo, 0, 0, ""), (.Cut, 0, 2, ""), (.Select, 0, 2, "")]

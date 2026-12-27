@@ -48,7 +48,8 @@ check who made it, and it has to be allowed there in System Settings, Privacy & 
 For the menu of a Linux desktop, put `sanguina-reader` in a folder of the `PATH`, `reader/sanguina-reader.desktop` in
 `~/.local/share/applications`, and `reader/icon.svg`, called `sanguina-reader.svg`, in `~/.local/share/icons/hicolor/scalable/apps`.
 
-The path of a file goes in the box of the bar; on macOS there is also a dialog to choose it. With Ctrl, or Cmd on macOS:
+The bar has the name of the document. A click on it shows its path, to write another one; on macOS there is also a dialog
+to choose it. With Ctrl, or Cmd on macOS:
 
 - `F` finds words, whatever their case and accents. Enter goes to the next place and Shift+Enter to the one before.
 - The mouse selects text, across pages too, and `C` copies it. Two clicks take a word, three a line, and `A` the page.

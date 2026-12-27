@@ -67,20 +67,24 @@ fn App.counted(a: App) -> str {
 }
 
 fn panel(a: App, mut v: ui.View<Msg>) {
-    let row = v.style(ui.Style { text_align: .Some(ui.TextAlign.Left) })
-    let here = v.style(ui.Style { text_align: .Some(ui.TextAlign.Left), bg: .Some(ui.Color.srgb(60, 130, 240, 0.25)) })
+    let plain = look(a.dark, false)
+    let flat = v.style(plain)
+    plain.text_align = .Some(ui.TextAlign.Left)
+    let line = v.style(plain)
+    let here = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.srgb(60, 130, 240, 0.3)) })
     let now = a.plan.at(a.page) ?? 0xffffffffffffffff
-    v.scroll("contents", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, pad: ui.Insets.all(6.0), gap: 2.0 }) { v =>
+    v.scroll("contents", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, pad: ui.Insets.all(6.0), gap: 0.0 }) { v =>
         for i in a.plan.rows {
             let c = a.plan.chapters[i].clone()
             let pad = ui.Insets.all(0.0)
             pad.left = c.level.to_f32() * 14.0
-            v.row_at("chapter", i, ui.Box { h: .Hug, gap: 2.0, align: .Center, pad }) { v =>
+            v.row_at("chapter", i, ui.Box { style: if i == now { here } else { ui.StyleId.none() }, h: .Hug, align: .Center, pad }) { v =>
                 if c.has {
-                    v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none(), .Fold { i })
+                    v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, flat, .Fold { i })
                     v.describe(if c.open { ui.EXPANDED } else { 0 }, c.title)
                 } else { v.text_box("leaf", "", .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none()) }
-                v.button_box("go", if c.title.len > 0 { c.title } else { "(no title)" }, .Fill, .Hug, if i == now { here } else { row }, .Chapter { i })
+                v.button_box("go", if c.title.len > 0 { c.title } else { "(no title)" }, .Fill, .Hug, line, .Chapter { i })
+                if i == now { v.describe(ui.SELECTED, "") }
             }
         }
         if a.plan.cut { v.text("cut", "There is more: close some of these", ui.StyleId.none()) }

@@ -47,6 +47,7 @@ pub enum Msg {
     Last
     Page { text: str }
     Path { text: str }
+    Rename
     Open
     /// Choose a file, or write its path where there is nothing to choose with.
     Choose
@@ -357,6 +358,8 @@ pub struct App {
     // how many times all is drawn again when the window opens, and when is the next
     redraws: u64 = 0
     redraw_at: u64 = 0
+    /// The bar has the path of the file, to write another one, in the place of the name.
+    naming: bool = false
     path: str = ""
     page_text: str = ""
     note: str = ""
@@ -515,11 +518,18 @@ fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.page_text = text.clone()
         }
         .Path { text } => { a.path = text.clone() }
+        .Rename => {
+            a.naming = true
+            cmds.focus(ui.key("root").child("bar").child("path"))
+            return cmds
+        }
         .Open => {
             a.secret.forget()
             a.open = true
         }
-        .Choose => { if std.os.target_os() == MACOS { a.choose = true } else { cmds.focus(ui.key("root").child("bar").child("path")) } }
+        .Choose => { if std.os.target_os() == MACOS { a.choose = true } else {
+            a.naming = true
+            cmds.focus(ui.key("root").child("bar").child("path")) } }
         .Password { change } => { a.secret.edit(move change) }
         .Unlock => {
             a.path = a.opened.clone()
@@ -545,6 +555,8 @@ fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.help = false
             a.web = ""
             a.finds = Finds {}
+            if a.naming && a.count > 0 { a.path = a.opened.clone() }
+            a.naming = false
             cmds.focus(ui.Id.none())
         }
         .Press { x, y, clicks, shift } => {
@@ -979,6 +991,25 @@ fn App.found(a: App) -> str {
     "${(a.finds.now ?? 0) + 1} of $f$more$but"
 }
 
+/// A button without a box of its own: it shows under the mouse, with the keyboard on it, and when what it does is `on`.
+fn look(dark: bool, on: bool) -> ui.Style {
+    let ink: u8 = if dark { 255 } else { 0 }
+    ui.Style {
+        radius: 4.0,
+        text_align: .Some(ui.TextAlign.Center),
+        bg: .Some(if on { ui.Color.srgb(60, 130, 240, 0.3) } else { ui.Color.clear() }),
+        hover_bg: .Some(ui.Color.srgb(ink, ink, ink, 0.1)),
+        pressed_bg: .Some(ui.Color.srgb(60, 130, 240, 0.45)),
+    }
+}
+
+/// Buttons that go together, on one ground.
+@inline
+fn group(a: App, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let ground = v.style(ui.Style { radius: 5.0, bg: .Some(if a.dark { ui.Color.srgb(255, 255, 255, 0.05) } else { ui.Color.srgb(255, 255, 255, 1.0) }) })
+    v.row(key, ui.Box { style: ground, w: .Hug, h: .Hug, gap: 1.0, align: .Center, pad: ui.Insets.all(2.0) }) { v => body(mut v) }
+}
+
 fn draw(a: App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     let none = ui.Mods {}
@@ -1023,40 +1054,76 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         // on macOS the page area reaches under the title bar, which keeps its clicks for itself
         let pad = ui.Insets.all(6.0)
         if std.os.target_os() == MACOS { pad.top += 28.0 }
+        let flat = v.style(look(a.dark, false))
+        let on = v.style(look(a.dark, true))
+        let left = look(a.dark, false)
+        left.text_align = .Some(ui.TextAlign.Left)
+        let line = v.style(left)
+        let middle = v.style(ui.Style { text_align: .Some(ui.TextAlign.Center) })
         if !a.full {
-            v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
-                v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
-                v.on_key(.Enter, none, .Open)
-                v.button("open", "Open", .Open)
-                if std.os.target_os() == MACOS { v.button("choose", "Choose...", .Choose) }
+            v.row("bar", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad }) { v =>
+                if a.count == 0 || a.naming {
+                    v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+                    v.on_key(.Enter, none, .Open)
+                    group(a, mut v, "file") { v =>
+                        v.button_styled("open", "Open", flat, .Open)
+                        if std.os.target_os() == MACOS { v.button_styled("choose", "Choose...", flat, .Choose) }
+                    }
+                } else {
+                    v.button_box("name", name_of(a.opened), .Fill, .Hug, line, .Rename)
+                    v.describe(0, a.opened)
+                    group(a, mut v, "file") { v => v.button_styled("open", "Open...", flat, .Choose) }
+                }
                 // with nothing open there is nothing else to do
                 if a.count == 0 { return }
-                if a.plan.chapters.len() > 0 { v.button("plan", "Contents", .Contents) }
-                if a.back.len() > 0 { v.button("back", "Back", .Back) }
-                if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
-                v.button("find", "Find", .Find)
-                v.button("less", "-", .Zoom { by: 0.8 })
-                v.describe(0, "Smaller")
-                v.text_box("zoom", "${(a.unit() / a.scale * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
-                v.button("more", "+", .Zoom { by: 1.25 })
-                v.describe(0, "Bigger")
-                v.button("others", if a.more { "Less" } else { "More" }, .More)
-                v.text("ask", "Page", ui.StyleId.none())
-                v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
-                v.text("count", a.counted(), ui.StyleId.none())
+                if a.plan.chapters.len() > 0 || a.back.len() > 0 || a.forth.len() > 0 {
+                    group(a, mut v, "ways") { v =>
+                        if a.plan.chapters.len() > 0 {
+                            v.button_styled("plan", "Contents", if a.plan.shown { on } else { flat }, .Contents)
+                            v.describe(if a.plan.shown { ui.EXPANDED } else { 0 }, "")
+                        }
+                        if a.back.len() > 0 { v.button_styled("back", "Back", flat, .Back) }
+                        if a.forth.len() > 0 { v.button_styled("forward", "Forward", flat, .Forward) }
+                    }
+                }
+                group(a, mut v, "size") { v =>
+                    v.button_styled("less", "-", flat, .Zoom { by: 0.8 })
+                    v.describe(0, "Smaller")
+                    v.text_box("zoom", "${(a.unit() / a.scale * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 48.0 }, .Hug, middle)
+                    v.button_styled("more", "+", flat, .Zoom { by: 1.25 })
+                    v.describe(0, "Bigger")
+                }
+                group(a, mut v, "tools") { v =>
+                    v.button_styled("find", "Find", if a.finds.shown { on } else { flat }, .Find)
+                    v.button_styled("others", "More", if a.more { on } else { flat }, .More)
+                    v.describe(if a.more { ui.EXPANDED } else { 0 }, "")
+                }
+                v.row("pages", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { v =>
+                    v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 56.0 } }, |move s| Msg.Page { text: s })
+                    v.text("count", a.counted(), ui.StyleId.none())
+                }
             }
             if a.more && a.count > 0 {
-                v.row("more", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
-                    v.button("fit", "Fit width", .Fit)
-                    v.button("page", "Fit page", .FitPage)
-                    v.button("real", "Real size", .Whole)
-                    v.button("pair", if a.pair { "One page" } else { "Two pages" }, .Pair)
-                    v.button("left", "Turn left", .Rotate { by: 3 })
-                    v.button("right", "Turn right", .Rotate { by: 1 })
-                    v.button("full", "Full screen", .FullScreen)
-                    v.button("dark", "Dark", .Dark)
-                    v.describe_switch(a.dark)
-                    v.button("help", "Keys", .Help)
+                v.row("more", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                    group(a, mut v, "fits") { v =>
+                        v.button_styled("fit", "Fit width", if a.fit && !a.whole { on } else { flat }, .Fit)
+                        v.describe(if a.fit && !a.whole { ui.SELECTED } else { 0 }, "")
+                        v.button_styled("page", "Fit page", if a.fit && a.whole { on } else { flat }, .FitPage)
+                        v.describe(if a.fit && a.whole { ui.SELECTED } else { 0 }, "")
+                        v.button_styled("real", "Real size", flat, .Whole)
+                    }
+                    group(a, mut v, "turns") { v =>
+                        v.button_styled("pair", "Two pages", if a.pair { on } else { flat }, .Pair)
+                        v.describe_switch(a.pair)
+                        v.button_styled("left", "Turn left", flat, .Rotate { by: 3 })
+                        v.button_styled("right", "Turn right", flat, .Rotate { by: 1 })
+                    }
+                    group(a, mut v, "window") { v =>
+                        v.button_styled("full", "Full screen", flat, .FullScreen)
+                        v.button_styled("dark", "Dark", if a.dark { on } else { flat }, .Dark)
+                        v.describe_switch(a.dark)
+                        v.button_styled("help", "Keys", flat, .Help)
+                    }
                 }
             }
         }
@@ -1068,7 +1135,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 // not even the dots go to the clipboard, over what there is
                 v.on_key(.Char { ch: 99 }, cmd, .Nothing)
                 v.on_key(.Char { ch: 120 }, cmd, .Nothing)
-                v.button("unlock", "Unlock", .Unlock)
+                group(a, mut v, "try") { v => v.button_styled("unlock", "Unlock", flat, .Unlock) }
             }
         }
         if a.web.len > 0 {
@@ -1078,9 +1145,11 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 v.text_box("host", clipped(sg.web_host(a.web), room, true), .Fill, .Hug, ui.StyleId.none())
             }
             v.row("web", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
-                v.button("browse", "Open in the browser", .Browse)
-                v.button("copy", "Copy", .CopyAddress)
-                v.button("cancel", "Cancel", .Escape)
+                group(a, mut v, "do") { v =>
+                    v.button_styled("browse", "Open in the browser", flat, .Browse)
+                    v.button_styled("copy", "Copy", flat, .CopyAddress)
+                    v.button_styled("cancel", "Cancel", flat, .Escape)
+                }
                 v.text_box("address", clipped(a.web, room - 300.0, false), .Fill, .Hug, ui.StyleId.none())
             }
         }
@@ -1089,9 +1158,11 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 v.field("query", "Find in the document", a.finds.what, ui.FieldSpec { w: .Fixed { pt: 320.0 } }, |move s| Msg.Query { text: s })
                 v.on_key(.Enter, none, .Next)
                 v.on_key(.Enter, ui.Mods { shift: true }, .Before)
-                v.button("before", "Previous", .Before)
-                v.button("next", "Next", .Next)
-                v.button("close", "Close", .Escape)
+                group(a, mut v, "steps") { v =>
+                    v.button_styled("before", "Previous", flat, .Before)
+                    v.button_styled("next", "Next", flat, .Next)
+                }
+                group(a, mut v, "end") { v => v.button_styled("close", "Close", flat, .Escape) }
                 v.text("found", a.found(), ui.StyleId.none())
             }
         }
@@ -1304,6 +1375,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         a.fit = true
         a.locked = false
         a.opened = a.path.clone()
+        a.naming = false
         let _ = sh.set_title(if a.path.len > 0 { "${name_of(a.path)} - sanguina" } else { "sanguina" })
         more = try {
             let path = full_path(a.path)
