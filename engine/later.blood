@@ -59,16 +59,20 @@ struct Unpacked { which: Vec<u64> = [], s: Scene = Scene.new(1, 1), ids: Vec<u32
 /// What a thread brings from its turns.
 struct Reading { made: Vec<Unpacked> = [], inflated: u64 = 0, prof: Prof }
 
+/// Words of pixels in a list, and how many there may be.
+struct Shelf { used: u64, most: u64 }
+
 /// Reads the pictures that wait.
 fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
     let all = std.mem.take(mut g.later)
     if all.len() == 0 { return }
     d.prof.enter(P_PICTURE)
     let done = Vec.filled(all.len(), false)
-    let read = d.read_together(all, g.deadline)
+    let read = d.read_together(all, g.deadline, Shelf { used: g.s.stored, most: g.s.most_stored() })
     for u in mut read {
         let base = g.s.images.len().to_u32()
         g.s.held += u.s.held
+        g.s.stored += u.s.stored
         for i in 0..u.ids.len() {
             let l = all[u.which[i]]
             let p = std.mem.replace(mut u.s.paints[u.ids[i].to_u64()], Paint { kind: PT_GRID })
@@ -97,8 +101,9 @@ fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
 }
 
 /// The pictures that several threads read at the same time, if it is worth it. What is missing has to be read one by one.
-priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unpacked> needs { std.tasks.Tasks } {
+priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64, shelf: Shelf) -> Vec<Unpacked> needs { std.tasks.Tasks } {
     let out: Vec<Unpacked> = []
+    let used = shelf.used
     let groups: Vec<Vec<u64>> = []
     let where: Map<u64, u64> = Map.new()
     let work: u64 = 0
@@ -117,7 +122,7 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unp
     // the long ones first, so that none is left alone at the end
     groups.sort_by() { a, b => all[b[0]].work().cmp(all[a[0]].work()) }
     let from: u64 = 0
-    while from < groups.len() && (deadline == 0 || std.perf.now_ns() < deadline) {
+    while from < groups.len() && used <= shelf.most && (deadline == 0 || std.perf.now_ns() < deadline) {
         let area: u64 = 0
         let end = from
         while end < groups.len() && (end == from || area + all[groups[end][0]].area <= PICTURES_ROOM) {
@@ -127,12 +132,15 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64) -> Vec<Unp
         let clock = d.prof.clock()
         let hands: Vec<Reading> = []
         for _i in 0..std.num.min<u64>(std.tasks.Tasks.width(), end - from) { hands.push(Reading { prof: d.prof.twin() }) }
-        read_some(d, all, groups[from..end], deadline, mut hands)
+        read_some(d, all, groups[from..end], deadline, Shelf { used, most: shelf.most }, mut hands)
         let sum = d.prof.twin()
         for i in 0..hands.len() {
             d.inflated += hands[i].inflated
             if d.prof.on { sum.add(hands[i].prof) }
-            while hands[i].made.try_pop() is .Some(u) { out.push(u) }
+            while hands[i].made.try_pop() is .Some(u) {
+                used += u.s.stored
+                out.push(u)
+            }
         }
         d.prof.join(sum, clock)
         from = end
@@ -145,8 +153,9 @@ priv fn Later.work(l: Later) -> u64 { l.bytes + l.area / 4 }
 fn late(deadline: u64) -> bool { std.tasks.scope_cancelled() || (deadline != 0 && std.perf.now_ns() > deadline) }
 
 /// Each group by the first thread that is free, up to the deadline: a picture may be drawn thousands of times.
-priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
+priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, shelf: Shelf, mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let used: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(shelf.used)
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
         let mine = Doc { file: d.file, installed: d.installed, repaired: d.repaired, scanned: d.scanned, until: d.until, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
         // each one keeps its own copies of functions and profiles, so it may keep less
@@ -172,11 +181,13 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, mu
             std.mem.swap(mut u.s.space_ids, mut own.space_ids)
             mine.short = false
             for k in groups[i] {
-                if late(deadline) { break }
+                if late(deadline) || used.load(.Relaxed) > shelf.most { break }
                 let l = all[k]
+                let before = u.s.stored
                 let id = mine.picture(mut u.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) ?? break
                 // what did not fit here is read again by the one that has it all, and that one tells
                 if mine.short || mine.inflated >= MAX_INFLATED { break }
+                used.fetch_add(u.s.stored - before, .Relaxed)
                 u.ids.push(id)
             }
             // what is read again counts once
@@ -229,7 +240,7 @@ test "pictures read together are as if each had been read in its turn" {
             assert g.later.len() == if waits { 7 } else { 0 }
             if waits {
                 let read: u64 = 0
-                for u in d.read_together(g.later, 0) { read += u.ids.len() }
+                for u in d.read_together(g.later, 0, Shelf { used: 0, most: MAX_STORED }) { read += u.ids.len() }
                 assert read == 5 || std.tasks.Tasks.width() < 2
             }
             g.fetch(mut d)
@@ -275,7 +286,7 @@ priv fn waits_the_same(file: [u8], page: str, least: u64) -> (Vec<u32>, bool) ne
         if waits {
             assert g.later.len() >= least
             let read: u64 = 0
-            for u in d.read_together(g.later, 0) { read += u.ids.len() }
+            for u in d.read_together(g.later, 0, Shelf { used: 0, most: MAX_STORED }) { read += u.ids.len() }
             assert read >= least || std.tasks.Tasks.width() < 2
             assert !d.short
         }
@@ -384,11 +395,32 @@ test "a picture drawn many times stops at the deadline" {
             let all: Vec<u64> = []
             for i in 0..g.later.len() { all.push(i) }
             assert all.len() == 300
-            read_some(d, g.later, [all], std.perf.now_ns() + 1000000, mut hands)
+            read_some(d, g.later, [all], std.perf.now_ns() + 1000000, Shelf { used: 0, most: MAX_STORED }, mut hands)
             for u in hands[0].made { assert u.ids.len() < 300 }
             g.deadline = 1
             g.fetch(mut d)
             assert g.partial && g.stop && g.s.images.len() == 0
+        }
+    }
+}
+
+test "the pixels of the pictures of a page have a limit, and the page says so" {
+    let kind = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width 2/Height 2/Length 12"
+    let page = "q 100 0 0 100 0 0 cm /A Do /B Do Q "
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R>>", page, "5 0 obj<<$kind>>stream\nabcdefghijkl\nendstream endobj\n6 0 obj<<$kind>>stream\nabcdefghijkm\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        for waits in [false, true] {
+            for full in [false, true] {
+                let d = Doc.open(file.clone())
+                let p = d.page(0) ?? return
+                let g = Gen.new(100, 100, 0)
+                base_spaces(mut g.s.spaces)
+                g.waits = waits
+                if full { g.s.stored = MAX_STORED }
+                g.run(mut d, std.bytes.of_str(page), p.res)
+                g.fetch(mut d)
+                assert g.partial == full && g.s.images.len() == (if full { 1 } else { 2 }) && g.s.stored > 0
+            }
         }
     }
 }

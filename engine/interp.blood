@@ -409,8 +409,7 @@ fn Gen.clip_box_of(mut g: Gen, b: Box4) {
 fn Gen.pic(mut g: Gen, id: u32) -> u32 {
     if g.used_pics.get_cloned(id.to_u64()) is .Some(k) { return k }
     let p = g.pics[id.to_u64()]
-    g.s.images.push(Image { w: p.w, h: p.h, px: p.px.clone() })
-    let k = (g.s.images.len() - 1).to_u32()
+    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone() })
     g.used_pics.insert(id.to_u64(), k)
     k
 }

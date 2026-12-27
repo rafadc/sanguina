@@ -455,8 +455,8 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
             if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
                 let px = s.func_tiles(p, b, r, mut d.prof)
                 if s.deadline != 0 && std.perf.now_ns() > s.deadline { s.late = true }
-                s.images.push(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px })
-                s.paints.push(Paint { kind: PT_GRID, image: (s.images.len() - 1).to_u32() })
+                let image = s.store(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px })
+                s.paints.push(Paint { kind: PT_GRID, image })
                 return .Some((s.paints.len() - 1).to_u32())
             }
         }
@@ -736,8 +736,8 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
             q.patch(g, c)
         }
     }
-    s.images.push(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px: q.px })
-    s.paints.push(Paint { kind: PT_GRID, image: (s.images.len() - 1).to_u32() })
+    let image = s.store(Image { w: r.x1 - r.x0, h: r.y1 - r.y0, x: r.x0, y: r.y0, px: q.px })
+    s.paints.push(Paint { kind: PT_GRID, image })
     .Some((s.paints.len() - 1).to_u32())
 }
 

@@ -77,6 +77,8 @@ pub struct Scene {
     whole: Map<u64, Whole> = Map.new()
     /// What `MAX_HELD` limits.
     held: u64 = 0
+    /// Pixels of `images`, in words. `MAX_STORED` limits them.
+    stored: u64 = 0
     pub spaces: Vec<Space> = []
     /// Where the ones made from an array are, by its place and that of the spaces it was read with: see `Doc.space_in`.
     space_ids: Map<(u64, u64), u32> = Map.new()
