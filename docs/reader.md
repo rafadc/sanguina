@@ -61,7 +61,8 @@ On macOS, Cmd takes the place of Ctrl.
 
 It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
 no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and
-does not talk to screen readers. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
+does not talk to screen readers. On Windows the reader does not use the dialog for files either, and cannot open links to the
+web, only copy their address; the library talks to screen readers there, but nobody has tried it with the reader. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
 a simple version of the algorithm of Unicode: writing of several directions, one inside another, may come out in another order.
 
 ## While a page is drawn

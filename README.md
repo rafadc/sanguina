@@ -53,8 +53,8 @@ things: [how to build it](docs/build.md) says which, and has the command that tu
 
 ## What it does not do yet
 
-It does not print, fill in forms, edit, or sign or check signatures. On Linux it has no dialog to choose files, and does not
-talk to screen readers. [The guide](docs/reader.md#what-it-does-not-do) has the other limits.
+It does not print, fill in forms, edit, or sign or check signatures. On Linux and Windows it has no dialog to choose files.
+It does not talk to screen readers on Linux, and nobody has tried them on Windows. [The guide](docs/reader.md#what-it-does-not-do) has the other limits.
 
 Blood 0.0.23 is pre-alpha, a very early stage, and so is this. Expect faults, and keep another reader at hand.
 
