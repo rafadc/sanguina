@@ -1,0 +1,48 @@
+---
+type: Engine note
+title: Colour
+description: Why CMYK has a formula of its own, what is done with ICC profiles, and that all blending is in RGB.
+---
+
+# Colour
+
+Every colour becomes RGB of the screen as soon as it is read, and all blending is in RGB, whatever the group says. Blending in
+inks was written and left out ([ideas left out](left-out.md)).
+
+## CMYK without a profile
+
+There is no right answer: the PDF does not say which inks they are. The arena leaves eight pages of the internet out for that
+reason ("each engine converts it in its own way", `EXCLUIDAS` in its `internet.py`).
+
+So `cmyk` (`color.blood`) is **fitted to what common readers show**, not taken from a norm (879caef). It mixes the colours of
+the 16 ways to print four inks one over another (`INKS`), with a correction for how each ink spreads (`SPREAD`). Two things
+look like errors and are not:
+
+- Values under 0 or over 255 in `INKS`: colours that a screen cannot show. Cut them only at the end, or the mixes near them
+  change.
+- The simple formula, 1 - min(1, C + K), is in the standard, but gives brighter colours: pure cyan is (0, 255, 255) there, and
+  (0, 171, 233) in `INKS`.
+
+## ICC profiles
+
+`Doc.profile` (`color.blood`) and `profile.blood`:
+
+- A profile of RGB that is nearly sRGB is taken as the RGB of the screen. It is measured on 125 colours, not known by its
+  name.
+- One with curves and a matrix, or a grey one, is computed. One with a table is turned once into a table of RGB, and then each
+  colour is a mean of its neighbours.
+- **Black.** The darkest that a press does becomes the black of the screen (`table_profile`). That is not all the inks at
+  once: no paper takes so much. The inks for black come from the opposite table of the profile, `B2A0` (`press_black`).
+  Without it, all the inks.
+- Values that the screen cannot show stay in the table, for the means near them to be right.
+- A profile that cannot be read gives way to the device space with as many components.
+- A document may repeat one profile in many streams. It is recognised by its content too, and the nodes of all have a limit
+  for the page.
+
+## What it costs
+
+A CMYK photograph of 12 megapixels with a profile went from 31 to 37 ms at 1000 pixels when its profile began to count
+([CHANGELOG](../../CHANGELOG.md), 0.1.7).
+
+**Change this card when** the formula, the test for sRGB or the black of profiles changes, or blending stops being only in
+RGB.

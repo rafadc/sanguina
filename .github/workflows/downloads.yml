@@ -146,7 +146,7 @@ jobs:
       # no other check runs on Windows, so the unit tests run here
       - name: Unit tests
         run: |
-          blood test
+          blood test --release --timeout 90
           sh reader/build.sh test
       # both programs need it, and a new Windows may not have it. Microsoft lets programs carry it beside them; it is the one of
       # this machine's Visual Studio, so what is checked is not a sum but Microsoft's signature

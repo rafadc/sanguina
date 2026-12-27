@@ -1,0 +1,46 @@
+---
+type: Engine note
+title: Threads
+description: What each thread copies, what is shared, and what is forgotten when a field is added to Doc.
+---
+
+# Threads
+
+## Where they are
+
+- Painting: `Scene.render` gives out bands of 32 rows. The scene is only read, and each worker has its own buffers.
+- Reading a huge content: `Gen.run_pieces`. The header of `pieces.blood` tells the three steps.
+- Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
+  the tiles of JPEG 2000 (`jpx.blood`).
+
+## Doc is copied by hand, in two places
+
+`read_some` (`later.blood`) and `make_all` (`pieces.blood`) write `Doc { file: d.file, ... }` field by field. **A new field of
+`Doc` that matters has to be added in both.** If not, it silently has its default value there and nothing fails to compile. It
+happened with the clock and with `short`: [PR 14](https://github.com/rafadc/sanguina/pull/14) warned of it, a6f4e6b corrected
+it.
+
+What each thread has:
+
+- Copied: the objects read so far, the table of references and the cache. In `pieces.blood` also the fonts of the system.
+- That copy costs. From `MAX_COPY` objects, or if the work saved is less than the copy (`WORTH`), there are no threads. So a
+  document with a million objects can be slower in a page that looks simple.
+- Shared: the bytes of the file.
+- Smaller budgets: `samples` and `nodes` begin high, so that all the threads together do not keep many times the limit.
+- What does not fit in that budget is read again by the main thread. The result must be the same as with one thread, and tests
+  compare reading in turn with reading together (`waits_the_same` in `later.blood`).
+
+## Rules that are not written elsewhere
+
+- Threads inside threads: only the first picture, the longest one, may use many threads for itself (`Doc.alone`).
+- No atomic inside `Doc`, nor in what it holds: it made everything a tenth slower. The reason is in the comment of `Busy`,
+  `prof.blood`.
+- `Prof` cannot be shared. Each thread takes a `twin` and they are joined at the end.
+- A font is out of the list while its letters are shown, because it is too large to move. A glyph that uses its own font finds
+  it away: ask `Fonts.has` first.
+- With a single thread the reader cannot leave a drawing halfway ([PR 6](https://github.com/rafadc/sanguina/pull/6)).
+- A page drawn at once after one with several pictures takes up to 1.5 times longer, and the engine does nothing more. What
+  fits is that the processor lowers its speed with many cores at work; the speed was not measured (36ce727,
+  [PR 16](https://github.com/rafadc/sanguina/pull/16)). Leave a pause between pages before looking for a regression there.
+
+**Change this card when** a new part uses threads, or `Doc` is copied in another place or in another way.

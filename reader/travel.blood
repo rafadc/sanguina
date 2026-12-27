@@ -40,7 +40,10 @@ fn App.link_at(a: App, x: f64, y: f64) -> Option<sg.Goal> {
 fn App.follow(mut a: App, to: sg.Goal) {
     match to {
         .Place { n, y, .. } => { a.jump(n, y) }
-        .Web { to } => { a.web = to.clone() }
+        .Web { to } => {
+            a.web = to.clone()
+            a.deaf = false
+        }
         .Nowhere => {}
     }
 }
@@ -69,10 +72,33 @@ fn clipped(s: str, room: f64, end: bool) -> str {
     std.text.from_utf8(out) ?? ""
 }
 
+priv fn hex(c: u8) -> bool { (c >= '0' && c <= '9') || (c | 32 >= 'a' && c | 32 <= 'f') }
+
+/// An address in which Windows finds no variables. Where one says `%NAME%`, it puts the value of that variable, and then it takes
+/// what comes out for the name of a file. A `%` that begins no `%XX` goes as `%25`, which means the same. If there is still the
+/// name of a variable, nothing.
+fn unexpanded(to: str) -> Option<str> needs { std.sys.Env } {
+    let b: [u8] = to
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        out.push_byte(b[i])
+        if b[i] == '%' && !(i + 2 < b.len() && hex(b[i + 1]) && hex(b[i + 2])) { out.push_bytes("25") }
+    }
+    let from = out.len()
+    for i in 0..out.len() {
+        if out[i] != '%' { continue }
+        if from < i { if std.sys.Env.var(std.text.from_utf8(out[from..i].to_vec()) ?? "") is .Some(_) { return .None } }
+        from = i + 1
+    }
+    .Some(std.text.from_utf8(out) ?? return .None)
+}
+
 /// Gives an address to the browser of the system.
-fn browse(to: str) -> bool needs { std.sys.Process } {
+fn browse(to: str) -> bool needs { std.sys.Process, std.sys.Env, ui.desktop.Host } {
     // it comes from the file: looked at again just before leaving the program
     let safe = sg.web_address(to) ?? return false
+    // there is no shell there: Windows itself gives the address to the browser, with nothing in it that could end an argument
+    if std.os.target() is .Windows { return (try ui.desktop.open_url(unexpanded(safe) ?? return false)) is .Ok(_) }
     // the shell only leaves the browser behind, and never reads the address: it is an argument
     let opener = if std.os.target_os() == MACOS { "open" } else { "xdg-open" }
     let out = try { std.sys.Process.run_status(std.sys.argv_command(["/bin/sh", "-c", "command -v \"$$0\" >/dev/null || exit 1; \"$$0\" \"$$1\" >/dev/null 2>&1 &", opener, safe]))? } catch { std.sys.IoError { .. } => { return false } }
@@ -107,7 +133,6 @@ test "reader: links go to their place and back, and one to the web only asks" {
             assert a.page == 2 && a.off == 200.0 && a.forth.len() == 0 && a.back.len() == 1
             a.follow(.Web { to: "http://a.b" })
             assert a.web == "http://a.b" && a.place is .None
-            assert !browse("file:///etc/passwd")
             // where the pages are as big as they can be, the place is still the same
             a.zoom = 40.0
             a.travel(true)
@@ -131,6 +156,28 @@ test "reader: an address that does not fit says so, and of a host the end is see
     // the widest letters take no more room than there is, and push nothing out of sight
     let host = clipped("accounts.mybank.com.${"m".repeat(60)}.${"w".repeat(50)}.evil.example", 600.0, true)
     assert host.ends_with("w.evil.example") && host.len < 50 && !host.contains("mybank")
+}
+
+test "reader: an address with the name of a variable of Windows does not leave" {
+    let some = (try std.sys.EnvMap.from_in(.Exact, [("HOME", "x"), ("ADMIN", "x")])).ok() ?? std.sys.EnvMap.empty_in(.Exact)
+    provide { std.sys.Env.Fixed(move some) } {
+        for t in [("http://a.b/%20x%41", "http://a.b/%20x%41"), ("http://a.b/?q=100%", "http://a.b/?q=100%25"), ("%HOME%", "%25HOME%25"), ("%=C:%", "%25=C:%25"), ("%4", "%254"), ("%ADMIN", "%ADMIN"), ("%ADM%49N%", "%ADM%49N%25")] { assert (unexpanded(t.0) ?? "") == t.1 }
+        for s in ["%ADMIN%", "http://a.b/%20%ADMIN%41", "%x%ADMIN%"] { assert unexpanded(s) is .None }
+    }
+}
+
+test "reader: only addresses of the web leave the program, and on Windows as one argument" {
+    provide { std.sys.Host, ui.desktop.Host.Memory } {
+        for s in ["file:///etc/passwd", "C:\\Windows\\System32\\calc.exe", "calc.exe", "ms-settings:", "javascript:alert(1)", "search-ms:query=x", "\\\\a.b\\c", "", "http://a.b\n"] { assert !browse(s) }
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls().len() == 0
+        // elsewhere this would open the browser of whoever runs the tests
+        if std.os.target() is .Windows {
+            for s in ["https://a.b/c d?e=\"f\"&calc.exe#g", "http://a.b/%25PATH%25?q='|^", "mailto:a@b.c?subject=x&attach=C:/x"] { assert browse(s) }
+            assert ui.desktop.MemoryDesktopCtrl.opened_urls() == ["https://a.b/c%20d?e=%22f%22&calc.exe#g", "http://a.b/%25PATH%25?q=%27|^", "mailto:a@b.c?subject=x"]
+            ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(ui.desktop.Error.Failed { message: "no browser" }))
+            assert !browse("http://a.b")
+        }
+    }
 }
 
 /// Waits until the other thread has nothing to do.

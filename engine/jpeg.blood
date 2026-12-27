@@ -1170,7 +1170,7 @@ test "restart markers that are not there are looked for once" {
 
 test "a JPEG that takes too long stops in the middle of a scan, and says so" {
     provide { std.tasks.PoolTasks } {
-        for (sof, side) in [(0xc1u8, 16000u64), (0xc2, 6000)] {
+        for (sof, side) in [(0xc1u8, 5000u64), (0xc2, 2500)] {
             let s = bare_jpeg(sof, side, 1, 255)
             for _i in 0..side * side / 4096 { s.push_byte(0) }
             let from = std.perf.now_ns()

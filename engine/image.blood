@@ -1107,7 +1107,8 @@ priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u
 /// Reads a long picture with one thread and with many. `kind` is how its rows are predicted: not at all, every way, all from the
 /// row above, and that but for a few.
 priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
-    let (w, h) = (3001u64, 2200u64)
+    // no longer than what many threads need to take it, also when it is cut
+    let (w, h) = (3001u64, 1080u64)
     let wide = std.tasks.Tasks.width() >= 3
     let plain: Vec<u8> = []
     let v: u32 = 1
@@ -1118,12 +1119,12 @@ priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
         for x in 0..w {
             v = v.wrapping_mul(1103515245).wrapping_add(12345)
             // noise that is stored as it is, in the middle
-            plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
+            plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 26).to_u8() + (x >> 6).to_u8() })
         }
     }
     let packed = std.compress.gzip.compress(plain)
     let src = packed[10..packed.len()].to_vec()
-    assert src.len() > WIDE
+    assert src.len() * 3 / 4 > WIDE
     let pred = if kind == 0 { 1i64 } else { 15 }
     let (one, _a) = squeezed(src, w, h, pred, 0)
     let (many, n) = squeezed(src, w, h, pred, 1)

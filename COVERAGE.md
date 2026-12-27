@@ -42,7 +42,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Shadings of types 1 to 7 | yes | `/AntiAlias` is not used: edges are always soft |
 | Pictures, stencils, masks by shape and by colour, inline images | yes | `/Interpolate`, `/Alternates` and `/OPI` are not used |
 | Forms and groups | yes | A form that stands for a page of another file draws its own content |
-| Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState` and `/AS` for the screen. Only the default configuration; there is no way to turn them on and off |
+| Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState` and `/AS` for the screen. In the reader they are turned on and off, with `/Order`, `/Locked` and `/RBGroups`. Only the default configuration (`/D`), not the ones in `/Configs` |
 
 ## Text (clause 9)
 

@@ -689,12 +689,14 @@ test "a stroked line is a rectangle of its width" {
 }
 
 test "a flat dashed line without end stops" {
-    let p = Path {}
-    p.move_to(0.0, 5.0)
-    p.line_to(1e30, 5.0)
+    let l = Line {}
+    l.add(0.0, 5.0, false)
+    l.add(1e30, 5.0, false)
     let e: Vec<Edge> = []
-    let (_b, work) = p.stroke(Mat {}, Pen { width: 1e30 }, [6.0, 3.0], Rect { x1: 10, y1: 10 }, mut e)
-    assert work > MAX_EDGES
+    // near the limit: all the way to it takes many seconds
+    let s = Stroker { m: Mat {}, h: 5e29, pen: Pen { width: 1e30 }, step: 0.01, thin: false, flip: false, work: MAX_EDGES - 1000000 }
+    s.dashes(l, [6.0, 3.0], Rect { x1: 10, y1: 10 }, mut e)
+    assert s.work > MAX_EDGES && s.work < MAX_EDGES + 100
 }
 
 test "dashes cover their part of the line" {

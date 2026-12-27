@@ -824,7 +824,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].g.depth = 1
             out[0].samples = samples
         }
-        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short, words: d.words.clone() }
+        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short, words: d.words.clone(), shown: d.shown.clone() }
         mine.st = std.mem.take(mut out[0].st)
         mine.xref = std.mem.take(mut out[0].xref)
         mine.cache = std.mem.take(mut out[0].cache)

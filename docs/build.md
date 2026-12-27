@@ -8,13 +8,15 @@ as [its own page](https://github.com/anomalyco/blood) says, and the version has 
 You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
 
     blood build sanguina.main -o sanguina
-    blood test
+    blood test --release --timeout 90
     python3 test/smoke.py ./sanguina
 
     ./sanguina FILE.pdf 1000 out 1 2 3     # pages 1, 2 and 3 to out_p1.ppm...
 
 The command follows the arena's adapter protocol. `"parcial":true` in its output means that something was
-left undrawn, because of a limit or because no font had the letters.
+left undrawn or had to be guessed: a limit was reached, no font had the letters, something that the page asks for is missing
+or cannot be read, or the document is still locked. What does not count is at the end of
+[COVERAGE.md](../COVERAGE.md#what-is-left-out-without-saying-so).
 
 A document that needs a password takes it from the variable `SANGUINA_PASSWORD`, or before its name, `--password TEXT
 FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see
@@ -25,8 +27,7 @@ What happens with fonts that a file does not carry is in [reader.md](reader.md#f
 
 [COVERAGE.md](../COVERAGE.md) says what the engine does of the PDF 2.0 standard, and what not.
 
-`python3 test/extremes.py` puts hostile numbers in real PDFs, and `python3 test/mix.py ./sanguina 1000 1 FOLDER...` mixes the
-objects of several, and both look for crashes, hangs and too much memory. They need a folder of PDFs.
+The other checks are in [testing.md](testing.md).
 
 ## The reader
 

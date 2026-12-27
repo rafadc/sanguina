@@ -12,7 +12,7 @@ to choose it. With Ctrl, or Cmd on macOS:
   say so: `http`, `https` and `mailto`. Programs, scripts and other files are never opened.
 - `I` shows the properties of the document: title, author, dates, version, number and size of the pages, fonts, and whether it
   has a password.
-- F7 shows small pictures of the pages, and F9 the outline of the document. The page box takes the names that the document gives its pages.
+- F7 shows small pictures of the pages, F9 the outline of the document, and F6 its layers. The page box takes the names that the document gives its pages.
 - `+`, `-` and the wheel change the zoom; `0` fits the width, `1` is the real size and `2` fits the page. `3` shows two
   pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
 
@@ -22,6 +22,16 @@ where it says. One that needs a password, or a repair, has to be opened again: n
 keeps the password, and a repair may take long. Nothing is remembered about the
 documents. A file of more than 256 MB is not kept in memory nor read again: if another program cuts it short while it is open,
 the reader ends.
+
+## Layers
+
+Some documents, as plans and maps, have layers. F6, or the button Layers, which is only there when there are some, shows them in the
+order and the groups of the document, and a click on one turns it on or off. The locked ones do not change, and of the ones that
+the document wants one at a time, one goes off when another goes on. The page stays in its place, and what is searched, copied or
+followed is what is seen. "As the document has them" goes back to that.
+
+What was changed stays when the file is read again, and is forgotten when another document is opened: nothing is written in the
+file. The panel shows 1000 lines at a time, and only the default configuration of a document with several.
 
 ## All the keys
 
@@ -45,6 +55,7 @@ On macOS, Cmd takes the place of Ctrl.
 | Ctrl+Shift+F | Full screen, with the pages alone |
 | F9 | Outline of the document |
 | F7 | Small pictures of the pages |
+| F6 | Layers of the document, to see them or not |
 | Ctrl+I | Properties of the document |
 | F8 | Dark or light window |
 | Drag on the text | Select; two clicks take a word, three a line |
@@ -61,8 +72,8 @@ On macOS, Cmd takes the place of Ctrl.
 
 It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
 no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and
-does not talk to screen readers. On Windows the reader does not use the dialog for files either, and cannot open links to the
-web, only copy their address; the library talks to screen readers there, but nobody has tried it with the reader. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
+does not talk to screen readers. On Windows the reader does not use the dialog for files either; the library talks to screen
+readers there, but nobody has tried it with the reader. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
 a simple version of the algorithm of Unicode: writing of several directions, one inside another, may come out in another order.
 
 ## While a page is drawn

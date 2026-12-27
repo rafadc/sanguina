@@ -261,6 +261,9 @@ pub fn Store.raw(st: Store, d: Obj, key: str) -> Obj {
     Obj {}
 }
 
+/// What is at a place of an array, not followed either.
+pub fn Store.raw_at(st: Store, a: Obj, i: u64) -> Obj { if a.k == ARR && i < a.a.to_u64() { st.items[a.b + i] } else { Obj {} } }
+
 /// Same with a key taken from the pool (a resource name).
 pub fn Store.raw_name(st: Store, d: Obj, name: Obj) -> Obj {
     let o = if d.k == STREAM { st.streams[d.b].dict } else { d }
