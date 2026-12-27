@@ -8,10 +8,14 @@ machine free to build them. A file that is not there could not be built, or did 
 |---|---|---|
 | `sanguina-reader-VERSION-macos-arm64.zip` | The reader | macOS 15 or newer, on Apple processors (M1 and later) |
 | `sanguina-VERSION-macos-arm64.tar.gz` | The command | The same |
+| `sanguina-reader-VERSION-linux-x86_64.tar.gz` | The reader | Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9), on processors with AVX2, from about 2013 on |
+| `sanguina-VERSION-linux-x86_64.tar.gz` | The command | The same |
+| `sanguina-reader-VERSION-linux-arm64.tar.gz`, `sanguina-VERSION-linux-arm64.tar.gz` | The reader and the command | Linux with glibc 2.34 or newer, on ARM of 64 bits |
 
 `SHA256SUMS-SYSTEM.txt` has the sums of the files of a system. To check them, with the files in the same folder:
 
-    shasum -a 256 --ignore-missing -c SHA256SUMS-macos-arm64.txt
+    shasum -a 256 --ignore-missing -c SHA256SUMS-macos-arm64.txt        # macOS
+    sha256sum --ignore-missing -c SHA256SUMS-linux-x86_64.txt           # Linux
 
 Every file has a folder `licences` with those of all that goes inside.
 
@@ -27,16 +31,36 @@ To allow it, if you trust this page:
 
 1. Open the zip and move `sanguina-reader` to Applications.
 2. Open it, and in that message press Done. Do not press Move to Trash.
-3. Open System Settings, Privacy & Security, and go down to Security. There it says: "sanguina-reader" was
-   blocked to protect your Mac. Press Open Anyway beside it. The button is there for about an hour after step 2.
+3. Open System Settings, Privacy & Security, and go down to Security. There it says that "sanguina-reader" was blocked. Press
+   Open Anyway. The button is there for about an hour after step 2.
 4. macOS asks once more: press Open Anyway, and give your password.
 
 It does not ask again until you download another version. If it says instead that the app "is damaged", the file did not
 arrive whole: check its sum and download it again.
 
-The command may give the same message if a browser downloaded it. It is allowed in the same way, or by taking away the mark
-that the browser left:
+The command gives the same message if a browser downloaded it. It is allowed in the same way, or by taking away the mark that
+the browser left:
 
     xattr -d com.apple.quarantine sanguina
 
 What `curl` downloads has no mark, and runs at once.
+
+## Linux
+
+The reader needs a driver of Vulkan, which desktops usually have (`mesa-vulkan-drivers` in Debian, Ubuntu and Fedora), and works
+on Wayland and on X11. The library that draws its window, wgpu-native, comes in the folder `lib`: leave it beside the program.
+
+    tar xzf sanguina-reader-*-linux-*.tar.gz
+    sanguina-reader-*/sanguina-reader FILE.pdf
+
+To have it in the menu and in "Open with", for your user only:
+
+    mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
+    mv sanguina-reader-*/ ~/.local/sanguina-reader
+    ln -s ~/.local/sanguina-reader/sanguina-reader ~/.local/bin/
+    cp ~/.local/sanguina-reader/sanguina-reader.desktop ~/.local/share/applications/
+    cp ~/.local/sanguina-reader/sanguina-reader.svg ~/.local/share/icons/hicolor/scalable/apps/
+
+`~/.local/bin` has to be in the `PATH`; in many systems it is, after the next login. To take it away, delete those files.
+
+On Wayland, a desktop that leaves the title bar to the programs shows the window without one: Ctrl+Q closes it.
