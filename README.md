@@ -142,7 +142,7 @@ Poppler 26.12.0 and PDFKit.
 
 The first seed is the published one. The next two were drawn at random to measure v0.1.1, and nothing was adjusted to
 them. The last one was drawn when this engine was finished, and run once with it and once with v0.1.6: a new one is drawn
-for each release. This engine, v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before.
+for each release. This engine (v0.1.7), v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before.
 
 The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
 Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No

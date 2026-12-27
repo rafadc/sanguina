@@ -48,6 +48,11 @@ The reader is becoming one for every day.
 - The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
   Blood's window library has one to talk to: macOS, not Linux.
 
+## 0.1.7 (2026-12-27)
+
+Huge and crowded pages, and pages with several pictures, are drawn sooner. Documents with a password open, and more of what
+a page can have is drawn: annotations, form fields, and colours with the profile of a printing press.
+
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.
 - Colour spaces that share a large table of a function keep one copy of it, not one each: 1500 of them took more than 5 GB. What
