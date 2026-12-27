@@ -1,6 +1,7 @@
 # sanguina
 
-A small, free PDF reader for macOS and Linux. It draws the pages with its own engine, written from nothing in
+A small, free PDF reader for macOS and Linux, and for Windows as an experiment. It draws the pages with its own engine, written
+from nothing in
 [Blood](https://github.com/anomalyco/blood), a new programming language.
 
 <p>
@@ -38,6 +39,8 @@ Download it from the [last version](https://github.com/rafadc/sanguina/releases/
   [how to allow it](docs/downloads.md#macos-the-first-time), step by step.
 - **Linux**, x86-64 or arm64, from Ubuntu 22.04 on: `sanguina-reader-…-linux-….tar.gz`. Take it out and run `sanguina-reader`:
   [how to put it in the menu](docs/downloads.md#linux).
+- **Windows** 10 or 11, as an experiment: `sanguina-reader-…-windows-x86_64.zip`. Take out the whole folder and open
+  `sanguina-reader.exe`: [what Windows may say](docs/downloads.md#windows).
 
 Or build it, with Blood 0.0.23 and clang 16 or newer:
 
