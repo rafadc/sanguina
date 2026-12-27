@@ -106,10 +106,32 @@ The reader is becoming one for every day.
 - `CalRGB` without a matrix is no longer taken for the colours of the screen.
 - An inline image with both the short key and the long one for something follows the short one.
 - Pages and fonts that a file writes as streams are read.
+- Brackets in fields and notes that go from right to left stay with what they have inside, and the spaces at the end of a line do not go
+  to its beginning.
+- Annotations with up to 100,000 numbers and texts of up to 200,000 bytes are drawn whole; past that, the page says that it is partial.
 
 What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
-at 1000 pixels wide, 31 → 37 ms). A page that comes after one with several pictures may take about 10% longer. The page of
-marcas_abiertas goes from 0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
+at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several pictures takes up to
+1.5 times longer, 1 ms more in the pages looked at: with many cores at work the processor lowers its speed, and takes a
+moment to raise it again. With a pause between both pages it takes the same as before. The page of marcas_abiertas goes from
+0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
+
+Against 0.1.6. Measured at 47e085b; only texts and results changed after it.
+
+<!-- figures 47e085b bde63a8 2026-12-27T07 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.974 | 0.972 | 0.972 |
+| Interactivity | 0.974 → 0.983 | 0.971 → 0.983 | 0.974 → 0.982 |
+| **Overall, as the arena computes it** | 0.990 → 0.991 | 0.988 → 0.991 | 0.989 → 0.991 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9568 → 0.9659 | 0.9533 → 0.9653 | 0.9568 → 0.9647 |
+| Overall, estimate for the arena's M1 Pro | 0.9861 → 0.9879 | 0.9849 → 0.9873 | 0.9856 → 0.9872 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 301844034, run once: the same suites full, 791 / 792 of pdf.js, fidelity 0.975,
+interactivity 0.973 → 0.984, overall 0.990 → 0.992.
 
 ## 0.1.6 (2026-12-27)
 
