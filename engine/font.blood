@@ -1340,9 +1340,12 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.g.pen = Pen {}
     g.g.dash1 = g.g.dash0
     g.busy.push(p.b)
-    let res = if q.res.k == DICT { q.res } else { g.page_res }
+    let spare = g.spare
+    let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
+    g.spare = if q.res.k == DICT { Obj {} } else { g.page_res }
     // the current font may be used inside: put it back for a moment
     g.stream(mut d, p, res)
+    g.spare = spare
     let _p = g.busy.try_pop()
     g.path = path
     g.fixed = fixed
@@ -1359,6 +1362,16 @@ fn Gen.end_text(mut g: Gen) {
     let b = g.tbox
     g.tbox = Bounds {}
     g.clip_edges(a, b, false)
+}
+
+test "letters of a Type 3 font without resources take those of the form, and then those of the page" {
+    let square = "/Subtype/Form/BBox[0 0 1 1]/Length 26>>stream\n"
+    let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Resources<</Font<</F 6 0 R>>/XObject<<HERE>>>>/Length 34>>stream\nBT /F 80 Tf 10 10 Td (a) Tj ET    \nendstream endobj\n6 0 obj<</Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 7 0 R>>>>endobj\n7 0 obj<</Length 12>>stream\n1 0 d0 /G Do\nendstream endobj\n8 0 obj<<${square}1 0 0 rg 0 0 1 1 re f     \nendstream endobj\n9 0 obj<<${square}0 0 1 rg 0 0 1 1 re f     \nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/G 8 0 R", "", 0xff0000ffu32), ("", "/G 9 0 R", 0xffff0000), ("/G 8 0 R", "/G 9 0 R", 0xff0000ff)] {
+            assert drawn("/XObject<</X 5 0 R${t.1}>>", "/X Do", more.replace("HERE", t.0))[5050] == t.2
+        }
+    }
 }
 
 test "brackets, commas and long vowels stand up in vertical writing" {

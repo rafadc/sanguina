@@ -68,6 +68,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Pages and fonts that a file writes as streams are read.
 - JPEG without loss, of 2 to 16 bits per sample.
 - Brotli with large windows.
+- Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
+- The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
 
 ## 0.1.6 (2026-12-27)
 
