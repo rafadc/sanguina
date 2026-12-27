@@ -37,7 +37,8 @@ Needs clang 16 or newer.
 - A page that is not wholly drawn must say so (`partial`).
 - Never recognise a file, a name, a seed or a generator. A fast path checks its own conditions and
   falls back to the slow one.
-- Never copy or translate code from another reader (MuPDF is AGPL). Read them for ideas only.
+- Never copy or translate code from another reader, and do not look at their source code, not even for ideas. Their
+  published times and results may be looked at, and they may be run as judges.
 - Third-party data needs a compatible licence and its notice in `THIRD-PARTY-NOTICES.md`.
 - Simple code, few files, one check for each piece that is not trivial.
 - Everything in English. No PDFs in the repo.
