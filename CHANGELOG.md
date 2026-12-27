@@ -26,6 +26,35 @@ arena's files in another way. The README says what these numbers do not prove.
 - Calculator functions whose steps multiply, add and take a remainder, with whole numbers below 2^24, do it four steps at a
   time and with numbers of 32 bits, where it is exact. The page of enigma takes 2.4 s, and took 9.3; its drawing is the same.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
+- A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
+  `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
+- Streams compressed with Brotli (`BrotliDecode`) are read.
+- A content that cannot be decompressed leaves the page partial.
+- A stencil filled with a tiling pattern keeps the soft mask that was set.
+- On macOS, the fonts of the system are also used in annotations, in patterns and in forms inside other forms.
+- On Linux, letters that neither the document nor the fonts of the engine have come from the fonts of the system, if any of
+  them has them. A page that needs them is drawn twice the first time. The families that macOS brings (Arial, Times New
+  Roman...) are also used if they are installed.
+- Text in fonts of two bytes that the file does not carry uses the fonts of the engine for the letters that they have. It was
+  left out where the system had no other font.
+- Annotations that do not bring their own drawing are drawn: borders of links, highlights, underlines, lines, shapes, ink, free
+  text, notes and stamps. Form fields too: texts, lists, check boxes and buttons, with their borders and colours. Arabic and
+  Hebrew in them are written letter by letter, and the page is partial.
+- Colours with the profile of a printing press (ICC, CMYK) are those of the profile, not those of general inks. Also RGB with
+  a table.
+- In vertical writing with a font that the document does not carry, brackets, commas and long vowels are those of vertical
+  text.
+- A layer that says it is not for the screen is hidden, if the document wants that to count (`AS`).
+- Objects that a file marks as free for old readers and lists in a stream for the others are found.
+- `DeviceN` whose inks are all `/None` paints nothing.
+- Plain greys, colours and inks are the ones that the page says (`DefaultGray`, `DefaultRGB`, `DefaultCMYK`).
+- In an encrypted document, a stream that says how it is ciphered itself (`/Crypt`) is read that way.
+- Type 1 fonts whose letters are asked for by number no longer show the letter next to it.
+- Text of fonts that the document does not carry, written with the numbers of their glyphs, is shown as in the usual fonts. It is
+  a guess, and the page is partial.
+- A group that takes the place of others (`/K`) and blends is blended with what is below them, and leaves alone what it does not paint.
+- Notes and other annotations that ask not to be turned with the page stay upright on turned pages.
+- Letters of a font that the document does not carry are seen even if it says that they are almost of no width.
 
 ## 0.1.6 (2026-12-27)
 

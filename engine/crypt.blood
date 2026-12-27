@@ -1,4 +1,4 @@
-/// The standard security handler, opened with an empty password, the user's or the owner's: RC4, AES-128 and AES-256.
+/// The standard security handler, opened with a password, the user's or the owner's, or none: RC4, AES-128 and AES-256.
 namespace sg
 
 pub struct Crypt {
@@ -8,7 +8,7 @@ pub struct Crypt {
     pub streams: u8 = 0
     pub v: i64 = 0
     pub meta: bool = true
-    /// It needs a password: whatever is encrypted reads as nothing.
+    /// It needs a password, and what it got is not it: whatever is encrypted reads as nothing.
     pub locked: bool = false
 }
 
@@ -129,7 +129,11 @@ fn Aes.encrypt_block(a: Aes, mut b: [u8; 16]) {
         if r < a.rounds {
             for c in 0..4 {
                 let x = [b[c * 4], b[c * 4 + 1], b[c * 4 + 2], b[c * 4 + 3]]
-                for w in 0..4 { b[c * 4 + w] = gmul(x[w], 2) ^ gmul(x[(w + 1) & 3], 3) ^ x[(w + 2) & 3] ^ x[(w + 3) & 3] }
+                let all = x[0] ^ x[1] ^ x[2] ^ x[3]
+                for w in 0..4 {
+                    let y = (x[w] ^ x[(w + 1) & 3]).to_u32() << 1
+                    b[c * 4 + w] = x[w] ^ all ^ (if y > 255 { y ^ 0x11b } else { y }).to_u8()
+                }
             }
         }
         a.add(mut b, r)
@@ -187,16 +191,18 @@ priv fn aes_cbc_encrypt(key: [u8], iv: [u8], data: [u8]) -> Vec<u8> {
 }
 
 /// ISO 32000-2, algorithm 2.B.
-/// The hash of the empty password; `user` is the entry U when it is the owner's.
-priv fn hash_r6(salt: [u8], user: [u8], r: i64) -> Vec<u8> {
-    let first: Vec<u8> = salt.to_vec()
+/// The hash of a password; `user` is the entry U when it is the owner's.
+priv fn hash_r6(pass: [u8], salt: [u8], user: [u8], r: i64) -> Vec<u8> {
+    let first: Vec<u8> = pass.to_vec()
+    first.push_bytes(salt)
     first.push_bytes(user)
     let k: Vec<u8> = []
     k.push_bytes(std.crypto.sha256(first))
     if r < 6 { return k }
     let i: u64 = 0
     while true {
-        let one: Vec<u8> = k.clone()
+        let one: Vec<u8> = pass.to_vec()
+        one.push_bytes(k)
         one.push_bytes(user)
         let k1: Vec<u8> = []
         for _n in 0..64 { k1.push_bytes(one) }
@@ -222,8 +228,57 @@ priv fn rounds(key: [u8], r: i64, back: bool, mut w: Vec<u8>) {
     }
 }
 
-fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
-    let f = d.get(enc, which)
+/// Code points of PDFDocEncoding from 0x18 and from 0x80, where it is not Latin 1.
+const DOC_18: [u32; 8] = [0x2d8, 0x2c7, 0x2c6, 0x2d9, 0x2dd, 0x2db, 0x2da, 0x2dc]
+const DOC_80: [u32; 33] = [0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x192, 0x2044, 0x2039, 0x203a, 0x2212, 0x2030, 0x201e, 0x201c, 0x201d, 0x2018, 0x2019, 0x201a, 0x2122, 0xfb01, 0xfb02, 0x141, 0x152, 0x160, 0x178, 0x17d, 0x131, 0x142, 0x153, 0x161, 0x17e, 0, 0x20ac]
+
+/// UTF-8 text in PDFDocEncoding, or nothing if it has letters that are not there.
+priv fn doc_encoding(text: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    for c in text.chars() {
+        let v: u32 = c
+        if c >= 0x80 {
+            if c < 0xa1 || c > 0xff || c == 0xad { v = 0 }
+            for i in 0..8 { if DOC_18[i] == c { v = 0x18 + i.to_u32() } }
+            for i in 0..33 { if DOC_80[i] == c { v = 0x80 + i.to_u32() } }
+            if v == 0 { return .None }
+        }
+        out.push_byte(v.to_u8())
+    }
+    .Some(out)
+}
+
+/// The parts of SASLprep (RFC 4013) that a password that was typed can need: spaces, letters that are not seen, and wide forms.
+/// ponytail: no composition of letters and marks, which keyboards already give in one piece; it needs the tables of Unicode.
+priv fn saslprep(text: str) -> Vec<u8> {
+    let out: str = ""
+    for c in text.chars() {
+        if c == 0xad || c == 0x34f || c == 0x1806 || (c >= 0x180b && c <= 0x180d) || (c >= 0x200b && c <= 0x200d) || c == 0x2060 || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff { continue }
+        let v: u32 = c
+        if c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x3000 { v = 32 } else if c >= 0xff01 && c <= 0xff5e { v = c - 0xfee0 } else if c == 0xaa { v = 97 } else if c == 0xba { v = 111 }
+        std.text.push_scalar(mut out, v)
+    }
+    std.bytes.of_str(out)
+}
+
+/// What a password may be in the file, in the order to try: as the standard asks, as it was typed, and none.
+priv fn passwords(typed: [u8], r: i64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let most: u64 = if r >= 5 { 127 } else { 32 }
+    if typed.len() > 0 && typed.len() <= 4096 {
+        let t = std.text.from_utf8_slice(typed) catch { std.Malformed { .. } => "" }
+        if t.len() > 0 {
+            if r >= 5 { out.push(saslprep(t)) } else if doc_encoding(t) is .Some(v) { out.push(v) }
+        }
+        if out.len() == 0 || !out[0].view_of().eq(typed) { out.push(typed.to_vec()) }
+    }
+    out.push([])
+    for p in mut out { p.truncate(std.num.min<u64>(most, p.len())) }
+    out
+}
+
+/// How a crypt filter (`f`, its name) of the document ciphers.
+fn Doc.method(mut d: Doc, enc: Obj, f: Obj) -> u8 {
     if f.k != NAME || d.st.is(f, "Identity") { return C_NONE }
     let cfs = d.get(enc, "CF")
     let cf = d.resolve(d.st.raw_name(cfs, f))
@@ -247,21 +302,24 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
     let c = Crypt { on: true, v }
     c.meta = !(meta.k == BOOL && meta.a == 0)
     if v >= 4 {
-        c.strings = d.method(enc, "StrF")
-        c.streams = d.method(enc, "StmF")
+        c.strings = d.method(enc, d.get(enc, "StrF"))
+        c.streams = d.method(enc, d.get(enc, "StmF"))
     } else {
         c.strings = C_RC4
         c.streams = C_RC4
     }
-    if c.strings == C_NONE && c.streams == C_NONE { return true }
     if r >= 5 {
         let ue: Vec<u8> = d.st.bytes(d.get(enc, "UE")).to_vec()
         if u.len() < 48 || ue.len() < 32 { return d.lock(move c) }
-        if hash_r6(u[32..40], b"", r).view_of().eq(u[0..32]) { c.key = aes_cbc_decrypt(hash_r6(u[40..48], b"", r), ue[0..32], true) } else {
-            let oe: Vec<u8> = d.st.bytes(d.get(enc, "OE")).to_vec()
-            if o.len() < 48 || oe.len() < 32 || !hash_r6(o[32..40], u[0..48], r).view_of().eq(o[0..32]) { return d.lock(move c) }
-            c.key = aes_cbc_decrypt(hash_r6(o[40..48], u[0..48], r), oe[0..32], true)
+        let oe: Vec<u8> = d.st.bytes(d.get(enc, "OE")).to_vec()
+        let owned = o.len() >= 48 && oe.len() >= 32
+        let ok = false
+        for p in passwords(d.password, r) {
+            if hash_r6(p, u[32..40], b"", r).view_of().eq(u[0..32]) { c.key = aes_cbc_decrypt(hash_r6(p, u[40..48], b"", r), ue[0..32], true) } else if owned && hash_r6(p, o[32..40], u[0..48], r).view_of().eq(o[0..32]) { c.key = aes_cbc_decrypt(hash_r6(p, o[40..48], u[0..48], r), oe[0..32], true) } else { continue }
+            ok = true
+            break
         }
+        if !ok { return d.lock(move c) }
         d.st.crypt = c
         d.forget()
         return true
@@ -272,12 +330,26 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
     let id = d.trail("ID")
     let first: Vec<u8> = if id.k == ARR { d.st.bytes(d.at(id, 0)).to_vec() } else { [] }
     o.truncate(32)
-    // the empty password of the user, padded; and if it is not that, the user's as the empty one of the owner gives it
-    let pass: Vec<u8> = PAD.to_vec()
     let ok = false
+    for p in passwords(d.password, r) {
+        if old_key(mut c, p, o, u, r, perm, first, n) { ok = true
+            break }
+    }
+    if !ok { return d.lock(move c) }
+    d.st.crypt = c
+    d.forget()
+    true
+}
+
+/// Finds the key of a document of before AES-256 with a password: that of the user, or the owner's, which gives the user's.
+priv fn old_key(mut c: Crypt, given: [u8], o: Vec<u8>, u: Vec<u8>, r: i64, perm: u32, first: Vec<u8>, n: u64) -> bool {
+    let full: Vec<u8> = given.to_vec()
+    full.push_bytes(PAD)
+    full.truncate(32)
+    let pass: Vec<u8> = full.clone()
     for turn in 0..2 {
         if turn == 1 {
-            let k: [u8; 16] = std.crypto.md5(PAD)
+            let k: [u8; 16] = std.crypto.md5(full)
             if r >= 3 { for _i in 0..50 { k = std.crypto.md5(k) } }
             pass = o.clone()
             rounds(k[0..n], r, true, mut pass)
@@ -297,16 +369,14 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
             t = std.crypto.md5(t).to_vec()
         }
         rounds(c.key, r, false, mut t)
-        ok = u.len() >= t.len() && t.view_of().eq(u[0..t.len()])
-        if ok { break }
+        if u.len() >= t.len() && t.view_of().eq(u[0..t.len()]) { return true }
     }
-    if !ok { return d.lock(move c) }
-    d.st.crypt = c
-    d.forget()
-    true
+    false
 }
 
 priv fn Doc.lock(mut d: Doc, move c: Crypt) -> bool {
+    // only the streams that say so are encrypted, if any
+    if c.strings == C_NONE && c.streams == C_NONE { return true }
     c.locked = true
     d.st.crypt = c
     d.forget()
@@ -343,6 +413,36 @@ test "an empty password opens as the user's or as the owner's" {
         let key = if t.0.eq("2") { "/V 1" } else { "/V 2/Length 128" }
         let d = Doc.open("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/ID[<30313233343536373839616263646566>]/Encrypt<</Filter/Standard$key/R ${t.0}/P -4/O<${t.1}>/U<${t.2}>>>>>\n")
         assert d.st.crypt.on && d.st.crypt.locked != t.3
+    }
+}
+
+test "the password of the user or of the owner opens, and no other does" {
+    // the user's is "pässwörd €1", which each version writes in another way, and the owner's "dueño"
+    let cf = "/CF<</StdCF<</CFM/AESV3>>>>/StmF/StdCF/StrF/StdCF"
+    for t in [("/V 1/R 2/P -4/O<c4b168311dea8008644a0234e9ac6eaaa5a02df86ac11aa03c11604656304ca2>/U<8187cdb191283c79af254825068a48e5b563b422ec12ea7fedb32a720bcb8495>", "1fa998d63f343e4f290435d41faa91ae"), ("/V 2/R 3/Length 128/P -4/O<bbf2d5a10c2578c221554c8b124ea343d48106d6ce3ab82d2b75edb22bb07060>/U<62646490870405310a01677e385a41020122456a91bae5134273a6db134c87c4>", "0092edbabec45723932b6b5c82b213bc"), ("/V 5/R 5/P -4/O<5cb1a75ba5bbaff8bcb2adea8c4ead37b562737f83e8e2cafd4407853ef23c86bb0426b6181681404a27cc85f87d08ee>/U<74f578e02129019ff19053ccc4053158806ec21b8ac201c1dc6a31ef05cc2eeec974e192159edbc8b372db7d47bf1e0e>/OE<e6b744386e3ee88c60ced361e3d9d7125988ff677bbac2fcae11830334573248>/UE<59c2f52c272a98df3d26f086f658fcfb58a3f2434d549760d1ca0f47ea7dcec0>", "ff9c71c53af9bf0c2200827a5cd282e5"), ("/V 5/R 6/P -4/O<0998524452eeaded44d6ee12b92187ab99304da60f460abdf795f68e59a2974b125c2e453a0ccd29d71bf8ba9c0f13d0>/U<40a610c531c2921dbc4561b46a9cf7bad16223bc07851ebd6e2f9cc43c29a2a753d81f45e560a751c30e12c45ee5ed5c>/OE<d4bccedaded001028f9430c9abca09267e6e9a37cadd63483dcaa143aac5968c>/UE<4463221eb5e4de5cd15e285b63c32c8024407fade6a6bf033a24f57d97915db9>", "ba62fbc0ec4f1635482ec9d6f4e0da96")] {
+        let file = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/ID[<${t.1}>]/Encrypt<</Filter/Standard${t.0}$cf>>>>\n"
+        for p in [("pässwörd €1", false), ("dueño", false), ("", true), ("passwörd €1", true), ("pässwörd", true)] {
+            // the last revision is slow on purpose, and what is wrong goes the same way in the one before
+            if p.1 && t.0.contains("/R 6") { continue }
+            let d = Doc.open_with(file, false, std.bytes.of_str(p.0))
+            assert d.st.crypt.on && d.st.crypt.locked == p.1
+        }
+    }
+    // a space that does not break and an invisible letter are the same password in AES-256
+    assert saslprep("a\u{a0}b\u{ad}\u{ff11}").view_of().eq(b"a b1")
+}
+
+test "a stream is deciphered with the crypt filter that it names" {
+    // only object 2 is encrypted, with RC4
+    let raw: [u8; 6] = [0x5f, 0x17, 0x02, 0xce, 0x8f, 0x51]
+    let file: Vec<u8> = []
+    file.push_str("%PDF-1.5\n1 0 obj<</Type/Catalog>>endobj\n2 0 obj<</Length 6/Filter[/Crypt]/DecodeParms[<</Name/Old>>]>>stream\n")
+    file.push_bytes(raw)
+    file.push_str("\nendstream endobj\n3 0 obj<</Length 6/Filter/Crypt>>stream\npublic\nendstream endobj\n4 0 obj<</Length 6>>stream\npublic\nendstream endobj\ntrailer<</Root 1 0 R/ID[<30313233343536373839616263646566>]/Encrypt<</Filter/Standard/V 4/R 4/Length 128/P -4/O<1111111111111111111111111111111111111111111111111111111111111111>/U<0d5e67ba5e09860e2f3750dc052f5dfd00000000000000000000000000000000>/CF<</Old<</CFM/V2>>>>>>>>\n")
+    let d = Doc.open(file)
+    for t in [(2u32, "secret"), (3, "public"), (4, "public")] {
+        let s = d.load(t.0)
+        assert d.decode(s).data.view_of().eq(std.bytes.of_str(t.1))
     }
 }
 

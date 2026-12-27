@@ -19,9 +19,14 @@ You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
 The command follows the arena's adapter protocol. `"parcial":true` in its output means that something was
 left undrawn, because of a limit or because no font had the letters.
 
+A document that needs a password takes it from the variable `SANGUINA_PASSWORD`, or before its name, `--password TEXT
+FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see
+the arguments of a program while it runs.
+
 Text in a font that the file does not carry uses the free fonts inside the engine. They only have the letters of
 western Europe. On macOS, Arial, Times New Roman, Impact and a few more that a document names come from the system, and
-so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. Where there is no font with a letter, the
+so do Chinese, Japanese, Korean, Cyrillic and others, from its Arial Unicode. On Linux the engine looks for them in the
+fonts installed in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`. Where there is no font with a letter, the
 page says that it is partial. The encodings of Asian fonts that PDF only names are inside the engine too.
 
 ## The reader
@@ -122,9 +127,6 @@ reader draws them away from its window, which stops for up to 0.1 s in guiones a
 A better score is not always a better drawing. All or nothing for every shape on the finer grid gave the same fidelity here,
 and took pages of the internet up to 1 level of 255 away from the same pages drawn eight times larger and averaged, by
 PDFium, by MuPDF and by this engine. It is only done where the sides are shared.
-
-What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
-partial.
 
 Memory: the arena notes up to 2.5 GB in the monsters and 3.5 GB in the hostile files. It counts
 resident memory, and macOS compresses part of it when it is short. The slowest monster is firmamento, about 7 s;

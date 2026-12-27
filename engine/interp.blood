@@ -64,7 +64,6 @@ pub struct Gen {
     extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
-    space_ids: Map<u64, u32> = Map.new()
     paint_ids: Map<u64, u32> = Map.new()
     soft_ids: Map<u64, u32> = Map.new()
     /// Pictures of cells and of groups that repeat, shared by all the lists, and where each one is in this list.
@@ -77,6 +76,9 @@ pub struct Gen {
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
     page_res: Obj = Obj {}
+    /// The spaces that stand for the three device ones, and one more than the resources that say so.
+    device_ids: [u32; 3] = [0, 1, 2]
+    device_res: u64 = 0
     /// Matrix that patterns hang from: the one of the page, or of the form.
     base: Mat = Mat {}
     ticks: u64 = 0
@@ -415,7 +417,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.fonts = std.mem.take(mut g.fonts)
     c.streams = std.mem.replace(mut g.streams, Map.new())
     c.decoded = std.mem.take(mut g.decoded)
-    c.space_ids = std.mem.replace(mut g.space_ids, Map.new())
+    c.s.space_ids = std.mem.replace(mut g.s.space_ids, Map.new())
     c.pics = std.mem.take(mut g.pics)
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
@@ -430,7 +432,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.fonts = std.mem.take(mut c.fonts)
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
-    g.space_ids = std.mem.replace(mut c.space_ids, Map.new())
+    g.s.space_ids = std.mem.replace(mut c.s.space_ids, Map.new())
     g.pics = std.mem.take(mut c.pics)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
@@ -492,6 +494,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
         let got = d.decode(s)
+        if got.bad { g.partial = true }
         at = g.decoded.len()
         g.decoded.push(got.data)
         g.streams.insert(s.b, at)
@@ -581,10 +584,10 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             'j' => { g.g.pen.join = g.n(a, 1).to_i64() }
             'M' => { g.g.pen.miter = g.n(a, 1) }
             'd' => { if n >= 2 { g.dash(t, a[n - 2], g.n(a, 1)) } }
-            'g' => { g.device(0, 1, a, t, false) }
-            'G' => { g.device(0, 1, a, t, true) }
-            'k' => { g.device(2, 4, a, t, false) }
-            'K' => { g.device(2, 4, a, t, true) }
+            'g' => { g.device(mut d, 0, 1, a, res, false) }
+            'G' => { g.device(mut d, 0, 1, a, res, true) }
+            'k' => { g.device(mut d, 2, 4, a, res, false) }
+            'K' => { g.device(mut d, 2, 4, a, res, true) }
             '\'' => {
                 g.next_line(0.0, -g.g.tl)
                 if n >= 1 { g.show(mut d, t.bytes(a[n - 1])) }
@@ -639,7 +642,10 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                     if n >= 2 {
                         let list = d.get(res, "Font")
                         let f = d.find(list, t.bytes(a[n - 2]))
+                        let had = g.fonts.list.len()
                         g.g.font = d.font(f, mut g.fonts) + 1
+                        // reading one can take long: then the clock is looked at
+                        if g.fonts.list.len() > had { let _t = g.tick(2048) }
                         g.g.size = g.n(a, 1)
                     }
                 }
@@ -657,7 +663,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             if n >= 6 { g.g.m = Mat { a: g.n(a, 6), b: g.n(a, 5), c: g.n(a, 4), d: g.n(a, 3), e: g.n(a, 2), f: g.n(a, 1) }.then(g.g.m) }
             return
         }
-        if c0 == 'r' && c1 == 'g' { g.device(1, 3, a, t, false) } else if c0 == 'R' && c1 == 'G' { g.device(1, 3, a, t, true) } else if c0 == 'c' && c1 == 's' || c0 == 'C' && c1 == 'S' {
+        if c0 == 'r' && c1 == 'g' { g.device(mut d, 1, 3, a, res, false) } else if c0 == 'R' && c1 == 'G' { g.device(mut d, 1, 3, a, res, true) } else if c0 == 'c' && c1 == 's' || c0 == 'C' && c1 == 'S' {
             if n >= 1 { g.set_space(mut d, t, a[n - 1], res, c0 == 'C') }
         } else if c0 == 's' && c1 == 'c' { g.set_color(mut d, a, t, res, false) } else if c0 == 'S' && c1 == 'C' { g.set_color(mut d, a, t, res, true) } else if c0 == 's' && c1 == 'h' {
             if n >= 1 {
@@ -808,10 +814,16 @@ fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
     }
 }
 
-fn Gen.device(mut g: Gen, id: u32, n: u64, a: Vec<Obj>, t: Store, stroke: bool) {
-    let _t = t.items.len()
+fn Gen.device(mut g: Gen, mut d: Doc, id: u32, n: u64, a: Vec<Obj>, res: Obj, stroke: bool) {
     if g.fixed || a.len() < n { return }
     if g.s.spaces.len() == 0 { base_spaces(mut g.s.spaces) }
+    // what the resources say that these are, if they do
+    if g.device_res != res.b + 1 {
+        g.device_res = res.b + 1
+        g.device_ids = [0, 1, 2]
+        for i in 0u32..3 { g.device_ids[i.to_u64()] = d.device_in(i, res, mut g.s) }
+    }
+    let id = g.device_ids[id.to_u64()]
     let c: [f64; 32] = [0.0; 32]
     for i in 0..n { c[i] = a[a.len() - n + i].num() }
     if stroke { g.g.scs = id } else { g.g.fcs = id }
@@ -829,13 +841,7 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     let name = d.st.put(NAME, t.bytes(o))
     let list = d.get(res, "ColorSpace")
     let v = d.resolve(d.st.raw_name(list, name))
-    let id = NONE
-    if v.k == ARR {
-        if g.space_ids.get_cloned(v.b) is .Some(k) { id = k } else {
-            id = d.space(v, res, mut g.s.spaces, mut g.s.fns, 0) ?? NONE
-            g.space_ids.insert(v.b, id)
-        }
-    } else { id = d.space(name, res, mut g.s.spaces, mut g.s.fns, 0) ?? NONE }
+    let id = d.space_in(if v.k == ARR { v } else { name }, res, mut g.s)
     if id == NONE { return }
     if stroke { g.g.scs = id } else { g.g.fcs = id }
     let sp = id.to_u64()
@@ -970,7 +976,8 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     if bc.k == ARR {
         let grp = d.get(form, "Group")
         let cs = d.get(grp, "CS")
-        let sp = d.space(cs, res, mut g.s.spaces, mut g.s.fns, 0) ?? (if bc.a == 1 { 0u32 } else if bc.a == 4 { 2u32 } else { 1u32 })
+        let sp = d.space_in(cs, res, mut g.s)
+        if sp == NONE { sp = if bc.a == 1 { 0u32 } else if bc.a == 4 { 2u32 } else { 1u32 } }
         let c: [f64; 32] = [0.0; 32]
         let v = d.nums(bc)
         for i in 0..std.num.min<u64>(32, v.len()) { c[i] = v[i] }
@@ -1169,8 +1176,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     if stencil && g.g.fp.k != NULL {
         if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp) ?? return } else {
-            // tiles seen through the stencil: it becomes a soft mask
-            // ponytail: a soft mask that was already set is lost here; nest a group if a file needs both
+            // tiles seen through the stencil: it becomes a soft mask, on top of the one there may be already
             let save = g.g
             let a = g.s.ops.len().to_u32()
             g.g.fp = Obj {}
@@ -1185,7 +1191,9 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
             g.s.softs.push(Soft { luminosity: false, a, b: g.s.ops.len().to_u32(), level: g.level + 1, r: Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h } })
             g.g = save
             g.g.soft = g.s.softs.len().to_u32()
-            let masked = g.clip_now()
+            let c = g.s.clips[clip.to_u64()]
+            let masked = g.s.clips.len().to_u32()
+            g.s.clips.push(Clip { parent: clip, mask: masked, soft: g.g.soft, box: c.box, r: c.r })
             g.colored(mut d, Op { kind: O_RECT, r, clip: masked, blend: save.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }, false)
             g.g = save
             return
@@ -1320,6 +1328,26 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
     if d.lists(off, o) { state = true }
     let on = d.get(conf, "ON")
     if d.lists(on, o) { state = false }
+    // what the layer says of itself, if the document wants it to count when it is seen
+    let auto = d.get(conf, "AS")
+    if auto.k != ARR { return state }
+    let use = d.get(o, "Usage")
+    let said = false
+    for i in 0..std.num.min<u64>(auto.a.to_u64(), 20) {
+        let e = d.at(auto, i)
+        let who = d.get(e, "OCGs")
+        if !d.has(e, "Event", "View") || !d.lists(who, o) { continue }
+        let cats = d.get(e, "Category")
+        for j in 0..(if cats.k == ARR { std.num.min<u64>(cats.a.to_u64(), 10) } else { 0 }) {
+            let c = d.at(cats, j)
+            let key = if d.is(c, "View") { "ViewState" } else if d.is(c, "Print") { "PrintState" } else if d.is(c, "Export") { "ExportState" } else { continue }
+            let v = d.get(d.resolve(d.st.raw_name(use, c)), key)
+            if v.k != NAME { continue }
+            // one that says no is enough
+            state = (said && state) || d.is(v, "OFF")
+            said = true
+        }
+    }
     state
 }
 
@@ -1352,4 +1380,28 @@ fn Doc.visible(mut d: Doc, e: Obj, depth: u32, nest: u32, mut left: u32) -> bool
         if d.visible(x, depth, nest + 1, mut left) != all { return !all }
     }
     all
+}
+
+test "a layer that says how it is seen is so when the document lets it" {
+    provide { std.tasks.PoolTasks } {
+        for t in [("/Event/View/Category[/View]/OCGs[5 0 R]", "OFF", true), ("/Event/View/Category[/View]/OCGs[5 0 R]", "ON", false), ("/Event/Print/Category[/View]/OCGs[5 0 R]", "OFF", false), ("/Event/View/Category[/View]/OCGs[]", "OFF", false)] {
+            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Usage<</View<</ViewState/${t.1}>>>>>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</AS[<<${t.0}>>]>>>>>>endobj\n")
+            let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
+            assert (pixels(std.bytes.of_str(text), 4000000)[5050] == 0xffffffff) == t.2
+        }
+    }
+}
+
+test "the page says what its plain greys and colours are" {
+    // light instead of what the screen takes: half of it is a lighter grey
+    let cal = "[/CalRGB<</WhitePoint[.9505 1 1.089]/Matrix[.4124 .2126 .0193 .3576 .7152 .1192 .1805 .0722 .9505]>>]"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/DefaultRGB$cal", 188u32), ("/DefaultGray$cal", 128), ("/DefaultRGB[/Indexed/DeviceRGB 0<00>]", 128), ("/DefaultRGB[/What]", 128), ("", 128)] {
+            for c in [".5 .5 .5 rg", "/DeviceRGB cs .5 .5 .5 scn"] {
+                let px = drawn("/ColorSpace<<${t.0}>>", "$c 0 0 100 100 re f", "")
+                let v = px[5050] & 255
+                assert v + 1 >= t.1 && v <= t.1 + 1
+            }
+        }
+    }
 }

@@ -108,6 +108,7 @@ struct Hand {
     shelf: Map<u64, Vec<u8>> = Map.new()
     samples: u64 = 0
     short: bool = false
+    nodes: u64 = 0
     g: Gen
     made: Vec<Made> = []
     prof: Prof = Prof {}
@@ -676,6 +677,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
         }
         from = end
     }
+    for h in hands { for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) } }
     g.stack.clear()
     g.marks.clear()
     g.hide = 0
@@ -703,14 +705,15 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].g.s.spaces = g.s.spaces.clone()
             out[0].g.s.fns = g.s.fns.clone()
             out[0].g.dashes = g.dashes.clone()
-            out[0].g.space_ids = g.space_ids.clone()
+            out[0].g.s.space_ids = g.s.space_ids.clone()
+            out[0].nodes = d.nodes
             out[0].g.base = g.base
             out[0].g.page_res = g.page_res
             out[0].g.depth = 1
             // each one keeps its own copies, so it may keep less
             out[0].samples = std.num.max<u64>(d.samples, MAX_SAMPLES / 4 * 3)
         }
-        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, samples: out[0].samples, short: out[0].short }
+        let mine = Doc { file: d.file, installed: d.installed, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short }
         mine.st = std.mem.take(mut out[0].st)
         mine.xref = std.mem.take(mut out[0].xref)
         mine.cache = std.mem.take(mut out[0].cache)
@@ -736,6 +739,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
         out[0].shelf = std.mem.take(mut mine.shelf)
         out[0].samples = mine.samples
         out[0].short = mine.short
+        out[0].nodes = mine.nodes
         out[0].prof = std.mem.take(mut mine.prof)
     }
 }

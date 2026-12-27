@@ -82,8 +82,7 @@ fn page(mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, last: std.sync.M
             // the engine looks at its scope as often as at the clock
             here.cancel()
         }
-        d.bring_fonts(n)
-        let p = d.draw(n, side, std.perf.now_ns() + LIMIT_NS)
+        let p = d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS)
         // nothing more to listen for
         here.cancel()
         std.tasks.Task.join_ok(move ear)

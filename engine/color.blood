@@ -9,6 +9,8 @@ pub const CS_INDEXED: u8 = 4
 pub const CS_TINT: u8 = 5
 pub const CS_PATTERN: u8 = 6
 pub const CS_CAL: u8 = 7
+/// A profile with a table.
+pub const CS_TABLE: u8 = 8
 
 pub const NONE: u32 = 0xffffffff
 
@@ -28,6 +30,9 @@ pub struct Space {
     /// Curves of a profile instead of the gammas, 256 values each, and the stream it came from.
     curves: Vec<f32> = []
     icc: u64 = 0
+    /// Table of a profile: points per axis, and red, green and blue of each.
+    grid: u64 = 0
+    nodes: Vec<f32> = []
     /// Tint of a Separation /None: paints nothing.
     pub nothing: bool = false
 }
@@ -46,11 +51,21 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         all.push(Space { kind: CS_RGB, n: 3 })
         all.push(Space { kind: CS_CMYK, n: 4 })
     }
-    if depth > 8 || all.len() > 100000 { return .None }
+    if depth > 8 { return .None }
+    if all.len() > 100000 { d.short = true
+        return .None }
     if o.k == NAME {
-        if d.is(o, "DeviceGray") || d.is(o, "G") || d.is(o, "CalGray") { return .Some(0) }
-        if d.is(o, "DeviceRGB") || d.is(o, "RGB") || d.is(o, "CalRGB") { return .Some(1) }
-        if d.is(o, "DeviceCMYK") || d.is(o, "CMYK") { return .Some(2) }
+        // the page may say what its plain greys, colours of the screen and inks are
+        for i in 0u32..3 {
+            if d.device_name(o) != i { continue }
+            let own = d.default_space(i, res)
+            if own.k != ARR { continue }
+            let k = d.space(own, Obj {}, mut all, mut fns, depth + 1) ?? continue
+            if all[k.to_u64()].stands_for(i) { return .Some(k) }
+        }
+        if d.device_name(o) != NONE { return .Some(d.device_name(o)) }
+        if d.is(o, "CalGray") { return .Some(0) }
+        if d.is(o, "CalRGB") { return .Some(1) }
         if d.is(o, "Pattern") {
             all.push(Space { kind: CS_PATTERN, n: 0 })
             return .Some((all.len() - 1).to_u32())
@@ -68,8 +83,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let alt = d.get(s, "Alternate")
         if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
         if n == 1 { return .Some(0) }
-        if n == 3 { return .Some(d.profile(s, mut all)) }
-        if n == 4 { return .Some(2) }
+        if n == 3 || n == 4 { return .Some(d.profile(s, n.to_u64(), mut all)) }
         return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
     }
     if d.is(name, "Indexed") || d.is(name, "I") {
@@ -106,7 +120,15 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let base = d.space(bo, res, mut all, mut fns, depth + 1) ?? NONE
         if base == NONE { return .None }
         let fo = d.at(o, 3)
-        let s = Space { kind: CS_TINT, n, base, nothing: d.is(names, "None") }
+        let none = d.is(names, "None")
+        if names.k == ARR {
+            none = true
+            for i in 0..n {
+                let ink = d.at(names, i)
+                if !d.is(ink, "None") { none = false }
+            }
+        }
+        let s = Space { kind: CS_TINT, n, base, nothing: none }
         if fo.k == ARR {
             for i in 0..std.num.min<u64>(32, fo.a.to_u64()) {
                 let g = d.at(fo, i)
@@ -153,11 +175,68 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
     d.space(name, res, mut all, mut fns, depth + 1)
 }
 
-/// A profile made of curves and a matrix. Most are sRGB in disguise and end as the device space.
-priv fn Doc.profile(mut d: Doc, o: Obj, mut all: Vec<Space>) -> u32 {
-    if o.k != STREAM { return 1 }
-    for i in 0..all.len() { if all[i].icc == o.b + 1 { return if all[i].kind == CS_CAL { i.to_u32() } else { 1 } } }
+/// The number of the device space of that name, or NONE.
+fn Doc.device_name(d: Doc, o: Obj) -> u32 {
+    if d.is(o, "DeviceGray") || d.is(o, "G") { 0 } else if d.is(o, "DeviceRGB") || d.is(o, "RGB") { 1 } else if d.is(o, "DeviceCMYK") || d.is(o, "CMYK") { 2 } else { NONE }
+}
+
+/// `space` for one that may come again and again: what an array says is made only once. NONE if there is none.
+fn Doc.space_in(mut d: Doc, o: Obj, res: Obj, mut s: Scene) -> u32 {
+    if s.spaces.len() == 0 { base_spaces(mut s.spaces) }
+    let v = o
+    // names that lead to others
+    for _i in 0..8 {
+        if v.k != NAME { break }
+        let i = d.device_name(v)
+        if i != NONE { return d.device_in(i, res, mut s) }
+        let list = d.get(res, "ColorSpace")
+        let next = d.resolve(d.st.raw_name(list, v))
+        if next.k == NULL { break }
+        v = next
+    }
+    // and /Pattern alone, which has no array
+    let key = if v.k == ARR { v.b } else if d.is(v, "Pattern") { 0xffffffffffffffff } else { return d.space(v, res, mut s.spaces, mut s.fns, 0) ?? NONE }
+    if s.space_ids.get_cloned(key) is .Some(k) { return k }
+    let k = d.space(v, res, mut s.spaces, mut s.fns, 0) ?? return NONE
+    s.space_ids.insert(key, k)
+    k
+}
+
+/// What the resources say that a device space is, or itself.
+fn Doc.device_in(mut d: Doc, i: u32, res: Obj, mut s: Scene) -> u32 {
+    let own = d.default_space(i, res)
+    if own.k != ARR { return i }
+    let k = d.space_in(own, Obj {}, mut s)
+    if k != NONE && s.spaces[k.to_u64()].stands_for(i) { k } else { i }
+}
+
+/// The space that these resources put in the place of a device one, or null: grey, screen and inks, by number.
+fn Doc.default_space(mut d: Doc, i: u32, res: Obj) -> Obj { d.get(d.get(res, "ColorSpace"), if i == 0 { "DefaultGray" } else if i == 1 { "DefaultRGB" } else { "DefaultCMYK" }) }
+
+/// Whether it takes the same numbers as that device space.
+fn Space.stands_for(s: Space, i: u32) -> bool { s.kind != CS_INDEXED && s.kind != CS_PATTERN && s.n == (if i == 0 { 1 } else if i == 1 { 3 } else { 4 }) }
+
+/// A profile made of a table, or of curves and a matrix. Most of these are sRGB in disguise and end as the device space.
+priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
+    let plain: u32 = if n == 4 { 2 } else { 1 }
+    if o.k != STREAM { return plain }
+    for i in 0..all.len() { if all[i].icc == o.b + 1 && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
+    // each one takes a while to read: many of them would be all the time and memory that there is
+    if d.nodes > MAX_NODES * 3 || !d.spare_time() {
+        d.short = true
+        return plain
+    }
     let p = d.decode(o).data
+    // even if it has no table
+    d.nodes += 1000
+    let made = table_profile(p, n) ?? Space { kind: plain.to_u8(), n }
+    if made.kind == CS_TABLE || n == 4 {
+        made.icc = o.b + 1
+        let tabled = made.kind == CS_TABLE
+        d.nodes += made.nodes.len() / 3
+        all.push(made)
+        return if tabled { (all.len() - 1).to_u32() } else { plain }
+    }
     let s = Space { kind: CS_CAL, n: 3, icc: o.b + 1 }
     let tags: [u64; 6] = [0x7258595a, 0x6758595a, 0x6258595a, 0x72545243, 0x67545243, 0x62545243]
     let good = be(p, 16, 4) == 0x52474220
@@ -230,7 +309,7 @@ pub fn Space.from_byte(s: Space, i: u64, v: f64) -> f64 {
 
 /// The colour a space starts with.
 pub fn Space.initial(s: Space, i: u64) -> f64 {
-    if s.kind == CS_TINT { 1.0 } else if s.kind == CS_CMYK && i == 3 { 1.0 } else if s.kind == CS_LAB && i > 0 {
+    if s.kind == CS_TINT { 1.0 } else if (s.kind == CS_CMYK || s.kind == CS_TABLE) && i == 3 { 1.0 } else if s.kind == CS_LAB && i > 0 {
         std.f64.clamp(0.0, s.lab[i * 2 + 1], std.f64.max(s.lab[i * 2 + 1], s.lab[i * 2 + 2]))
     } else { 0.0 }
 }
@@ -286,6 +365,7 @@ pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
         }
         if sp.kind == CS_LAB { return sp.from_lab(v) }
         if sp.kind == CS_CAL { return sp.from_cal(v) }
+        if sp.kind == CS_TABLE { return sp.from_table(v) }
         hops += 1
         if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
         let out: [f64; 32] = [0.0; 32]
@@ -344,5 +424,15 @@ priv fn from_xyz(x: f64, y: f64, z: f64) -> Rgb {
         r: srgb(unit(3.2406 * x - 1.5372 * y - 0.4986 * z)).to_f32()
         g: srgb(unit(-0.9689 * x + 1.8758 * y + 0.0415 * z)).to_f32()
         b: srgb(unit(0.0557 * x - 0.2040 * y + 1.0570 * z)).to_f32()
+    }
+}
+
+test "inks that are all /None paint nothing, whatever else is said of them" {
+    let zero = "<</FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1]/Length 13>>stream\n{pop pop 0 0 0}\nendstream"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/None/None", 0xffffffffu32), ("/None/Spot", 0xff000000)] {
+            let px = drawn("/ColorSpace<</A[/DeviceN[${t.0}]/DeviceRGB 5 0 R]>>", "/A cs 1 1 scn 0 0 100 100 re f", "5 0 obj$zero endobj\n")
+            assert px[5050] == t.1
+        }
     }
 }

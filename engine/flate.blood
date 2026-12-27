@@ -26,6 +26,8 @@ pub struct Inflate {
     pub n: u64 = 0
     pub done: bool = false
     pub bad: bool = false
+    /// Nothing more came after a whole block: some writers never say which one is the last.
+    open: bool = false
     last: bool = false
     /// 0: between blocks, 1: stored, 2: Huffman.
     mode: u8 = 0
@@ -151,7 +153,8 @@ priv fn Inflate.fail(mut z: Inflate) {
 fn Inflate.block(mut z: Inflate) {
     if z.last { z.done = true
         return }
-    if !z.need(3) { z.fail()
+    if !z.need(3) { z.open = z.n > 0 || z.src.len() == 0
+        z.fail()
         return }
     z.last = z.take(1) == 1
     let kind = z.take(2)
@@ -394,9 +397,16 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
 
 /// The whole stream, up to `limit` bytes.
 pub fn inflate_all(src: [u8], limit: u64) -> Vec<u8> {
+    let bad = false
+    inflate_told(src, limit, mut bad)
+}
+
+/// The same, and `bad` is set if it is damaged.
+fn inflate_told(src: [u8], limit: u64, mut bad: bool) -> Vec<u8> {
     let z = Inflate.zlib(src)
     z.buf.resize_u8(std.num.min<u64>(src.len() * 4, limit) + 65536 + SLACK, 0)
     z.fill(limit)
+    if z.bad && !z.open { bad = true }
     let n = std.num.min<u64>(z.n, limit)
     let out = z.buf
     out.truncate(n)

@@ -234,7 +234,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     pic.bits = if mask { 1 } else if bo.is_num() { std.num.clamp<i64>(bo.int(), 1, 16).to_u64() } else { 8 }
     let cs = d.get2(o, "ColorSpace", "CS")
     pic.space = NONE
-    if !mask && cs.k != NULL { pic.space = d.space(cs, res, mut s.spaces, mut s.fns, 0) ?? NONE }
+    if !mask && cs.k != NULL { pic.space = d.space_in(cs, res, mut s) }
     if pic.space != NONE {
         pic.n = s.spaces[pic.space.to_u64()].n
         if s.spaces[pic.space.to_u64()].kind == CS_PATTERN { return false }

@@ -13,6 +13,11 @@ pub struct Doc {
     pub file: [u8]
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
+    password: Vec<u8> = []
+    /// While the stream of a hybrid section is read, one more than where its table is, which its free entries have too.
+    hides: u64 = 0
+    /// Fonts for what annotations without a drawing say, once one has been needed.
+    typing: Obj = Obj {}
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
     pub batch: u64 = 4000000
     /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.
@@ -27,17 +32,27 @@ pub struct Doc {
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
-    /// When the page has to be given up, or 0, and samples of functions kept for it.
+    /// When the page has to be given up, or 0. And what is kept for it: samples of functions, and points of tables of profiles.
     until: u64 = 0
     samples: u64 = 0
+    nodes: u64 = 0
     /// Something of the page could not be had as the document says.
     short: bool = false
+    /// The words that Brotli knows, once a stream has needed them.
+    words: Vec<u8> = []
     /// Samples that a picture may have, all its colours counted.
     room: u64 = 1099511627776
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
     shelf: Map<u64, Vec<u8>> = Map.new()
+    /// More folders of fonts to look in, besides those of the system: see `own_folders`.
+    pub folders: Vec<str> = []
+    /// Files of fonts there, once they have been listed, and what `bring_letters` has looked for and brought.
+    files: Vec<str> = []
+    listed: bool = false
+    sought: Map<u64, bool> = Map.new()
+    brought_letters: u64 = 0
     /// Tables of character codes of the Asian collections, unpacked when they are needed.
     tables: Vec<Vec<u8>> = []
     end_from: u64 = 0
@@ -103,13 +118,18 @@ pub fn Doc.forget(mut d: Doc) {
 fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
     if num >= MAX_OBJECTS { return }
     while d.xref.len() <= num { d.xref.push(Xref {}) }
-    if d.xref[num].kind == 255 { d.xref[num] = x }
+    let had = d.xref[num]
+    // free in a table, but in the stream that goes with it: hidden from the readers that know no streams
+    if had.kind == 255 || (d.hides != 0 && had.kind == 0 && had.off == d.hides && x.kind != 0) { d.xref[num] = x }
 }
 
 pub fn Doc.open(file: [u8]) -> Doc { Doc.open_timed(file, false) }
 
-pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc {
-    let d = Doc { file, installed: file[0..0] }
+pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc { Doc.open_with(file, timed, b"") }
+
+/// `password` is the text as it was typed, in UTF-8; empty is none. If the document needs one and this is not it, `st.crypt.locked` says so.
+pub fn Doc.open_with(file: [u8], timed: bool, password: [u8]) -> Doc {
+    let d = Doc { file, installed: file[0..0], password: password.to_vec() }
     if timed { d.prof = Prof.start() }
     d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
@@ -137,8 +157,12 @@ fn Doc.read_xref_chain(mut d: Doc) -> bool {
     } else { return false }
     let seen: Vec<u64> = []
     let todo: Vec<u64> = [at]
+    // for the next one that comes out, whatever it is
+    let owner: u64 = 0
     while todo.len() > 0 {
         let x = todo.pop() ?? 0
+        d.hides = owner
+        owner = 0
         if x >= d.file.len() || seen.contains(x) || seen.len() > 4096 {
             if seen.len() == 0 { return false }
             continue
@@ -151,8 +175,12 @@ fn Doc.read_xref_chain(mut d: Doc) -> bool {
         let prev = d.st.raw(t, "Prev")
         if prev.is_num() { todo.push(prev.int().to_u64()) }
         let hybrid = d.st.raw(t, "XRefStm")
-        if hybrid.is_num() { todo.push(hybrid.int().to_u64()) }
+        if hybrid.is_num() {
+            todo.push(hybrid.int().to_u64())
+            owner = x + 1
+        }
     }
+    d.hides = 0
     d.fit_cache()
     true
 }
@@ -180,7 +208,7 @@ fn Doc.read_xref(mut d: Doc, at: u64) -> Obj {
             if p >= d.file.len() { break }
             // tables that say they start at 1 but begin with the free entry of object 0
             if i == 0 && first == 1 && off == 0 && d.file[p] == 'f' { first = 0 }
-            if d.file[p] == 'n' { d.set_xref(first + i, Xref { kind: 1, off }) } else if d.file[p] == 'f' { d.set_xref(first + i, Xref { kind: 0 }) } else { return Obj {} }
+            if d.file[p] == 'n' { d.set_xref(first + i, Xref { kind: 1, off }) } else if d.file[p] == 'f' { d.set_xref(first + i, Xref { kind: 0, off: at + 1 }) } else { return Obj {} }
             p += 1
             i += 1
         }
@@ -492,24 +520,31 @@ fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
     if w.eq(b"CCITTFaxDecode") || w.eq(b"CCF") { return F_CCITT }
     if w.eq(b"JBIG2Decode") { return F_JBIG2 }
     if w.eq(b"Crypt") { return 15 }
+    if w.eq(b"BrotliDecode") || w.eq(b"Br") { return 16 }
     255
 }
 
 pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
     if s.k != STREAM { return Decoded { data: [] } }
     let e = d.st.streams[s.b]
-    let c = d.st.crypt.streams
-    let plain = !d.st.crypt.on || c == 0 || d.has(e.dict, "Type", "XRef") || d.has_crypt_filter(e.dict) || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
+    let c = if d.st.crypt.on { d.stream_method(e.dict) } else { 0 }
+    let plain = c == 0 || d.has(e.dict, "Type", "XRef") || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
     if !plain { d.prof.enter(P_CRYPT) }
     let raw = if plain { d.raw_stream(s).to_vec() } else { d.st.crypt.apply(c, d.raw_stream(s), e.num, e.gen) }
     if !plain { d.prof.leave() }
     d.unfilter(e.dict, move raw)
 }
 
-fn Doc.has_crypt_filter(mut d: Doc, dict: Obj) -> bool {
+/// How a stream is ciphered: as all of them, unless it names a crypt filter of its own (none is Identity).
+fn Doc.stream_method(mut d: Doc, dict: Obj) -> u8 {
     let f = d.get(dict, "Filter")
     let g = d.at(f, 0)
-    d.is(f, "Crypt") || d.is(g, "Crypt")
+    if !d.is(f, "Crypt") && !d.is(g, "Crypt") { return d.st.crypt.streams }
+    let p = d.get2(dict, "DecodeParms", "DP")
+    if p.k == ARR { p = d.at(p, 0) }
+    let name = d.get(p, "Name")
+    let enc = d.trail("Encrypt")
+    d.method(enc, name)
 }
 
 /// Whether the only filter is Flate and nothing is encrypted: then it can be read little by little.
@@ -536,12 +571,14 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         }
         if tag == 255 { return Decoded { data: [], bad: true } }
         if tag == 15 { continue }
+        // ponytail: no dictionaries of the file's own (/D), which no known writer uses yet
+        if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
         let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
-        let out: Vec<u8> = if tag == 10 { inflate_all(cur, limit) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else { run_length(cur, limit) }
+        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, mut d.words, mut bad) } else { run_length(cur, limit) }
         d.prof.leave()
         d.inflated += out.len()
-        if tag <= 11 && pm.k == DICT {
+        if (tag <= 11 || tag == 16) && pm.k == DICT {
             let pr = d.get(pm, "Predictor").int()
             if pr > 1 {
                 let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
@@ -997,4 +1034,33 @@ test "PNG rows undone together are the same as one by one" {
             }
         }
     }
+}
+
+test "an object that an update frees is gone, though the stream of the update is not there" {
+    let file = "%PDF-1.5\n1 0 obj<</Type/Catalog/A 2 0 R/Pages<</Type/Pages/Count 1/Kids[<</Type/Page>>]>>>>endobj\n"
+    let kept = file.len()
+    file.push("2 0 obj 77 endobj\n")
+    let table = file.len()
+    file.push("xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n${"${kept + 10000000000}".replace("1000", "000")} 00000 n \n")
+    file.push("trailer<</Size 3/Root 1 0 R>>\n")
+    let next = file.len()
+    file.push("xref\n2 1\n0000000000 00001 f \ntrailer<</Size 3/Root 1 0 R/Prev $table/XRefStm 99999999>>\nstartxref\n$next\n%%EOF\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    let root = d.trail("Root")
+    assert !d.repaired && d.get(root, "A").k == NULL
+}
+
+test "an object that a hybrid table hides from old readers is there" {
+    // object 2 is free in the table; the stream says that it is the first one of object stream 3
+    let file = "%PDF-1.5\n1 0 obj<</Type/Catalog/A 2 0 R/Pages<</Type/Pages/Count 1/Kids[<</Type/Page>>]>>>>endobj\n"
+    let kept = file.len()
+    file.push("3 0 obj<</Type/ObjStm/N 1/First 4/Length 6>>stream\n2 0 77\nendstream endobj\n")
+    let list = file.len()
+    file.push("4 0 obj<</Type/XRef/Size 5/W[1 1 1]/Index[2 1]/Filter/ASCIIHexDecode/Length 6>>stream\n020300\nendstream endobj\n")
+    let table = file.len()
+    file.push("xref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000000 00000 f \n${"${kept + 10000000000}".replace("1000", "000")} 00000 n \n${"${list + 10000000000}".replace("1000", "000")} 00000 n \n")
+    file.push("trailer<</Size 5/Root 1 0 R/XRefStm $list>>\nstartxref\n$table\n%%EOF\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    let root = d.trail("Root")
+    assert !d.repaired && d.get(root, "A").int() == 77
 }
