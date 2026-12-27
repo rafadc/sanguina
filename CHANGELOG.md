@@ -3,12 +3,25 @@
 What changes for whoever uses sanguina. Each version has its figures in the [arena](https://pdf-arena.com), on a MacBook
 with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.jsonl), which also has the times and the
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
-arena's files in another way. The README says what these numbers do not prove.
+arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
 ## Unreleased
 
-The reader is becoming one for every day.
+- The layers of a document, as those of a plan or a map, are seen or not as you like (F6, or Layers, only there when it has some):
+  in the order and the groups that the document gives them, one at a time where it says so, and not the ones it locks. The page
+  stays in its place, and the search, the text and the links are of what is seen. A button puts them back as the document has
+  them. Nothing of this is written in the file or kept.
+- A group of thousands of layers that has itself inside kept a page busy for seconds, past any limit of time. Now it ends at once,
+  and the page says that it is partial.
 
+## 0.1.8 (2026-12-27)
+
+The reader becomes one for every day, there are files to download, and pages with much text or large photographs are drawn sooner.
+
+- Each version has files to download, for macOS on Apple processors and for Linux (x86-64 and ARM), and for Windows
+  as an experiment: the reader and the command, with their sums. [docs/downloads.md](docs/downloads.md) says how to begin, and what macOS answers to what is not
+  signed with an Apple account.
+- On Windows, letters that a document lacks come from the fonts of the system.
 - The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
   reader: drawing is the same and takes the same.
 - Arabic and Hebrew are read from right to left, with the numbers and the Latin words in them as they go, their columns too,
@@ -27,12 +40,6 @@ The reader is becoming one for every day.
   calls them (iv, A-3), and the page box takes those names too.
 - Small pictures of the pages open at the side too (F7, or Pages), and a click goes to one. Only those in sight are drawn, after
   the page that is read and what is being searched, and few are kept.
-- The layers of a document, as those of a plan or a map, are seen or not as you like (F6, or Layers, only there when it has some):
-  in the order and the groups that the document gives them, one at a time where it says so, and not the ones it locks. The page
-  stays in its place, and the search, the text and the links are of what is seen. A button puts them back as the document has
-  them. Nothing of this is written in the file or kept.
-- A group of thousands of layers that has itself inside kept a page busy for seconds, past any limit of time. Now it ends at once,
-  and the page says that it is partial.
 - When the file of a document changes on the disk, as when LaTeX or Typst write it again, the reader reads it again and stays
   in the same page and place, with the same zoom. One that is half written is not shown until it is whole.
 - In a document with hundreds of thousands of pages in one list, going from a page to the next does not go through the whole list
@@ -55,6 +62,48 @@ The reader is becoming one for every day.
 - A file that another program cuts short or writes again while it is open no longer ends the reader, up to 256 MB.
 - The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
   Blood's window library has one to talk to: macOS, not Linux.
+- A letter that comes again in the same size is moved, not made straight from its curves again, and showing a string no longer
+  moves its whole font in memory. Placing letters takes less than half (515 → 220 ms in 575 pages of the internet turned one
+  after another) and those pages 13% less in all. Up to 1 MB of sides is kept for each thread, plus one letter, and a page
+  where every letter has another size takes no longer than before. Two of every three pages change, in 0.015% of their
+  pixels: nearly all by one level of 255 and none by more than 17, where a curve is cut into one piece more or less.
+- Pages with large photographs are drawn sooner. A JPEG without restart markers is read by many threads too, each from a place in
+  the middle; one with them is read by many threads however large it is; and a Flate picture that unpacks to more than eight
+  times its size is reduced by many. On pages of the internet, from the engine with the change above to this one: 32.7 → 11.5 ms
+  with a photograph of 10 megapixels, 8.0 → 5.6 ms with one of 5, and 11.1 → 7.7 ms with a Flate picture of 9. The pixels
+  are the same. It costs memory in some: those pages take 35 → 34, 21 → 28 and 29 → 60 MB.
+- A page with a huge picture packed with Flate stops when its time is over, and says that it is partial.
+- JPEG without loss, of 2 to 16 bits per sample.
+- Brotli with large windows. Reading any Brotli looks at the clock.
+- Pages with hundreds of transparent groups as large as the page, or with thousands of patterns that are a shading, no longer go
+  on for many seconds after their time is over.
+- The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
+- The pixels of all the pictures and shadings of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops
+  below 1 GB and says that it is partial.
+- A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
+- Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
+- Text in the cells of a pattern no longer moves the text that it fills, nor loses what comes after.
+- A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
+
+What gets worse: the memory of some pages with large photographs, as said above.
+
+Against 0.1.7. Measured at b6847b5; only texts and results changed after it.
+
+<!-- figures b6847b5 47e085b 2026-12-27 -->
+| Suite | 525608750 |
+|---|---|
+| Real pages, pdf.js | 791 / 792 |
+| Fidelity | 0.974 |
+| Interactivity | 0.983 → 0.985 |
+| **Overall, as the arena computes it** | 0.991 → 0.992 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9659 → 0.9755 |
+| Overall, estimate for the arena's M1 Pro | 0.9879 → 0.9898 |
+
+Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 759649128, run once with each: the same suites full, 791 / 792 of pdf.js, fidelity
+0.975, interactivity 0.977 → 0.983, overall 0.990 → 0.991. Part of that is noise: 0.1.7 opened pages slower in that run (3.9 ms)
+than in the one that is stored (3.1).
 
 ## 0.1.7 (2026-12-27)
 
@@ -307,7 +356,8 @@ Pages closer to the exact drawing, where many sides meet in a pixel.
   seldom need it, and take the same time.
 - A page that is not a whole number of pixels is cut at its edge, not stretched to fill the last one.
 - Patterns and groups drawn as shrunk pictures are read between their points, not at the nearest one.
-- The measurements are kept in the repository, and one command compares two versions (README, "Measure a round").
+- The measurements are kept in the repository, and one command compares two versions
+  ([docs/measuring.md](docs/measuring.md#measure-a-round)).
 
 Known cost: crowded pages take longer, also when zooming in the reader. The worst of the arena's, cebolla, takes about 1 s
 more.

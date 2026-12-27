@@ -7,11 +7,23 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     blood test                                 # unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
     python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
+    python3 test/mix.py ./sanguina 1000 1 FOLDER...          # the objects of several PDFs of a folder, mixed
     python3 test/arena/round.py --check        # the figures of CHANGELOG.md against the stored results
-    test/arena/                                # overall score of a pdf-arena checkout (README, "Reproduce")
-    sh reader/build.sh [test]                  # the reader (see the README for Linux)
+    test/arena/                                # overall score of a pdf-arena checkout (docs/measuring.md, "Reproduce")
+    sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
 
 Needs clang 16 or newer.
+
+## Documents
+
+The README is for who would use sanguina: keep it short, and put the rest in `docs/`.
+
+- [docs/build.md](docs/build.md): before building the command or the reader, above all on Linux, or changing how they are used.
+- [docs/downloads.md](docs/downloads.md): before changing what a version brings to download, or what macOS says of it.
+- [docs/reader.md](docs/reader.md): before changing what the reader does, its keys or its limits, and to write the change there.
+- [docs/results.md](docs/results.md): before saying anything about the score, and after running a whole suite.
+- [COVERAGE.md](COVERAGE.md): what is done of PDF 2.0, clause by clause. Change it with what the engine draws.
+- [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
 
 ## Layout
 
@@ -26,6 +38,7 @@ Needs clang 16 or newer.
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them).
+- `leap` reads a JPEG scan without restart markers in many threads, each from a place in the middle, and joins them where they meet.
 - `later` keeps the pictures of a page waiting until its content is read, and then many threads unpack them at once.
 - `speck` has the shapes smaller than a pixel: where a band is crowded with them they share out each pixel, with no finer grid.
 - `text` reads a page: `Gen` runs with `reads` on, does nothing but the text, and the letters are put in reading order.
@@ -37,6 +50,8 @@ Needs clang 16 or newer.
 - In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history,
   `panel` the outline, `layers` the layers (`App.again` draws and reads all again without moving), `strip` the small pages, `facts` the properties, `again` a file that changes (a thread looks at it), `open`
   choosing a file (`asked.m`: the one that macOS asks for), `views` turns, fits, pairs and the list of keys.
+- `.github/workflows/downloads.yml` builds what people download when a tag is pushed, `tools/pack.sh` puts it in files, and
+  `test/window.py` looks for a page in a picture of the screen. If a job finds no machine: `gh run rerun ID --failed`.
 - `prof` times the parts for `--profile`. A new slow part goes between `enter` and `leave`; look first at where time goes.
 - `font_data.blood` is generated data (stand-in fonts, glyph names), and so is `cmap_data.blood` (encodings of Asian
   fonts, by `tools/cmaps.py`). Don't edit them by hand.
@@ -63,8 +78,9 @@ Needs clang 16 or newer.
 
 ## Measuring
 
-See "Reproduce" in the README. Update its table whenever you run a whole suite.
+See "Reproduce" in `docs/measuring.md`. Update the table of `docs/results.md`, and the score in the README, whenever you run a
+whole suite.
 
-To compare with an earlier version: `test/arena/round.py` (README, "Measure a round"). It decides whether the old engine must
-be measured again; don't do it by hand, nor edit `test/arena/results.jsonl`. No new seeds except before a release. A change
+To compare with an earlier version: `test/arena/round.py` (`docs/measuring.md`, "Measure a round"). It decides whether
+the old engine must be measured again; don't do it by hand, nor edit `test/arena/results.jsonl`. No new seeds except before a release. A change
 that is seen from outside goes in `CHANGELOG.md`, under Unreleased.

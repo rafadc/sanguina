@@ -1,0 +1,96 @@
+# Results
+
+[PDF Arena](https://pdf-arena.com) is a set of tests that compares PDF readers: whether they draw the right thing, how
+long they take, and what they do with broken or hostile files. These are the results of sanguina, measured here with its
+scripts, not by the arena. How to repeat them is in [measuring.md](measuring.md).
+
+## macOS
+
+Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 (4 fast cores and 6 efficient ones) and
+16 GB, macOS 27.2.1, on mains power and in use by its owner. The arena measures on an M1 Pro with 32 GB. No process
+could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
+Poppler 26.12.0 and PDFKit.
+
+| Suite | 525608750 | 759649128 | 929882226 | 840069937 | 301844034 |
+|---|---|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 |  |  |  |
+| Conformance | 99 / 99 | 99 / 99 |  |  |  |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 |  |  |  |
+| Stability, hostile files | 142 / 142 | 142 / 142 |  |  |  |
+| Stability, mutations | 150 / 150 | 150 / 150 |  |  |  |
+| Real pages, pdf.js | 791 / 792 | the same |  |  |  |
+| Real pages, internet | 2433 / 2433 | the same |  |  |  |
+| Fidelity | 0.974 | 0.975 |  |  |  |
+| Interactivity | 0.985 | 0.983 |  |  |  |
+| **Overall, as the arena computes it** | **0.992** | **0.991** | not measured | not measured | not measured |
+| The same, before the work on letters and photographs (v0.1.7) | 0.991 | 0.990 | 0.991 | 0.991 | 0.992 |
+| The same, before the work on huge and crowded pages (v0.1.6) | 0.990 | not measured | 0.988 | 0.989 | 0.990 |
+| The same, before the work on pictures and scans (v0.1.5) | 0.986 | not measured | 0.986 | 0.986 | not measured |
+| The same, before the work on shared sides (v0.1.3) | 0.984 | not measured | 0.982 | 0.982 | not measured |
+| The same, before the work on interactivity (v0.1.2) | 0.979 | not measured | 0.977 | 0.978 | not measured |
+| The same, before the work on fidelity (v0.1.1) | 0.972 | not measured | 0.972 | 0.972 | not measured |
+| The same, before the work on text (dd64f1f) | 0.966 | not measured | 0.966 | 0.966 | not measured |
+
+The first seed is the published one. The second was drawn when this engine (v0.1.8) was finished, and run once with it and once
+with v0.1.7: a new one is drawn for each release. The next two were drawn at random to measure v0.1.1, and nothing was adjusted
+to them, and the last one was the new one of v0.1.7, that had the same suites full. This engine, v0.1.7, v0.1.6 and v0.1.5 were
+measured on 27 December 2026, and the others the day before. v0.1.7 opened pages slower in its run with the second seed than in
+the others, and part of that difference is noise.
+
+The real pages do not depend on the seed, and those that count are the ones on which three of the four judges agree here.
+Before v0.1.1 they were 779 and 2431, and most of what failed was blank: text in fonts that the file does not carry. No
+page that was accepted before is refused now. The arena's published lists have other totals: they come from other versions
+of PDFKit and Poppler, and cannot be used without the drawings of its judges, which are not published.
+
+The one that fails, `bug1050040`, is a line of text that reads well. It asks for Times New Roman with a broken copy; the
+engine draws it with its own free font, as MuPDF does (its page is the same as ours), and three judges show another of a
+slightly different shape.
+
+Fidelity costs some time in the monsters: about 1 s in cebolla and in ovillo, 0.4 to 1.4 s in the enlarged page of babel,
+0.3 s in fractal and 0.1 s in infinito. Ordinary pages take the same, and guiones, the page of tiny dashes, a tenth. The
+reader draws them away from its window, which stops for up to 0.1 s in guiones and babel; with v0.1.2 it was up to 1.7 s.
+
+A better score is not always a better drawing. All or nothing for every shape on the finer grid gave the same fidelity here,
+and took pages of the internet up to 1 level of 255 away from the same pages drawn eight times larger and averaged, by
+PDFium, by MuPDF and by this engine. It is only done where the sides are shared.
+
+Memory: the arena notes up to 2.5 GB in the monsters and 3.5 GB in the hostile files. It counts
+resident memory, and macOS compresses part of it when it is short. The slowest monster is firmamento, about 7 s;
+gigapixel and cebolla take 4 to 7 and the others about 3 or less.
+
+What these numbers do not say:
+
+- Three quarters of interactivity compare with the judges on pages of the internet, and here the judges were timed on this
+  same MacBook. The Linux numbers below compare with the arena's published times. The other quarter uses fixed times.
+- An M4 is faster than the arena's M1 Pro: these times cannot be put next to the published ones.
+- Its owner was using the computer.
+
+## Linux
+
+Measured before the last changes to fonts and shadings, with the arena's own scripts on a shared Linux x86-64 server (8
+threads, container capped at 12 GB). The first seed is the published one; the other two were drawn at random and never
+used while developing the engine, except to find the errors that were then fixed.
+
+| Suite | Seed 525608750 | Seed 317411074 | Seed 488967245 |
+|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 |
+| Conformance | 99 / 99 | 99 / 99 | 99 / 99 |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 |
+| Stability, hostile files | 127 / 127 | 127 / 127 | 127 / 127 |
+| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
+| Fidelity | 0.937 | 0.944 | 0.940 |
+| Interactivity | 0.594 | 0.602 | 0.597 |
+| **Overall, as the arena computes it** | **0.906** | **0.909** | **0.907** |
+
+The real pages do not depend on the seed: 725 / 725 of pdf.js and 2321 / 2321 of the internet.
+
+What these numbers do not say:
+
+- PDFKit, one of the arena's four judges, only exists on macOS. On Linux a real page counts when MuPDF, PDFium and
+  Poppler agree on it, so 88 of the 813 pages of pdf.js and 111 of the 2432 of the internet are not judged.
+- Memory is not measured either: the arena reads it from macOS. The most that one process used here, as `time` sees it,
+  is 3.9 GB, in the monster called helipuerto.
+- Interactivity compares times with those of other readers on the arena's machine, an Apple M1 Pro. Here they depend on
+  what else the server is doing: between 0.54 and 0.60 in the last runs. No page was wrong.
+- The monsters have 90 seconds each. On this server, when idle, the slowest takes 47; with other jobs running, one
+  drawing reached the engine's own limit of time (it says so, `"parcial":true`) and had to be measured again.

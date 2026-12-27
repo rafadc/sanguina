@@ -5,8 +5,8 @@
     python3 test/arena/round.py [COMMIT] --before COMMIT --table [ARENA...]    # only the table, from what is stored
     python3 test/arena/round.py --check                                # do the figures of CHANGELOG.md agree with the file?
 
-ARENA is a checkout of pdf-arena prepared with one seed (README, "Reproduce"). To compare two engines, only the seeds in
-SEEDS. A seed that was never run is for the last check before a release: that needs --release.
+ARENA is a checkout of pdf-arena prepared with one seed (docs/measuring.md, "Reproduce"). To compare two engines,
+only the seeds in SEEDS. A seed that was never run is for the last check before a release: that needs --release.
 
 results.jsonl has one line for each engine and seed. A line is used again if everything that affects it is the same (KEYS)
 and the engine still takes the same time today; otherwise that engine is measured again, and the new line is added.

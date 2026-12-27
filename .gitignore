@@ -5,3 +5,10 @@
 *.pdf
 __pycache__/
 /sanguina-reader.app
+/dist/
+/libwgpu_native.so
+/wgpu-papers/
+/blood-papers/
+/screen-*.png
+/*.exe
+/vcruntime140.dll

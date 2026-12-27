@@ -1,0 +1,267 @@
+# What people download. It runs when the tag of a version is pushed, and adds its files to the release, which is published by
+# hand as always and waits for nothing. By hand, `gh workflow run downloads.yml --ref v0.1.8` does it again and replaces them;
+# with a branch it only leaves them as artifacts. Each system goes by itself: if one fails, the others come out.
+name: downloads
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: downloads-${{ github.ref }}
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Blood toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -sfLO "https://github.com/anomalyco/blood/releases/download/v0.0.23/$TAR"
+          echo "$SHA  $TAR" | shasum -a 256 -c
+          tar xzf "$TAR"
+          home=$(dirname "$(find "$PWD" -name blood -type f | head -1)")
+          echo "$home" >> "$GITHUB_PATH"
+          echo "BLOOD_HOME=$home" >> "$GITHUB_ENV"
+        env:
+          TAR: blood-0.0.23-macos-arm64.tar.gz
+          SHA: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+      - name: Build
+        run: |
+          blood build sanguina.main -o sanguina
+          sh reader/build.sh app
+          sh tools/pack.sh macos-arm64 "$BLOOD_HOME"
+      # from here on, only what is in the files, with the mark that a browser puts on them
+      - name: Try them as downloaded
+        run: |
+          mkdir "$RUNNER_TEMP/got" && cd "$RUNNER_TEMP/got"
+          cp "$GITHUB_WORKSPACE"/dist/* .
+          shasum -a 256 -c SHA256SUMS-macos-arm64.txt
+          for f in *.zip *.tar.gz; do xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$f"; done
+          ditto -x -k *.zip . && tar xzf *.tar.gz
+          python3 "$GITHUB_WORKSPACE/test/smoke.py" sanguina-*-macos-arm64/sanguina
+          app=$(echo "$PWD"/sanguina-reader-*/sanguina-reader.app)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # allowed, as its owner would do in System Settings
+          xattr -dr com.apple.quarantine "$app"
+          python3 "$GITHUB_WORKSPACE/test/window.py" make page.pdf
+          open -a "$app" page.pdf
+          sleep 10
+          screencapture -x screen.png
+          sips -s format bmp screen.png --out screen.bmp > /dev/null
+          python3 "$GITHUB_WORKSPACE/test/window.py" look screen.bmp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-macos-arm64
+          path: ${{ runner.temp }}/got/screen.png
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-macos-arm64
+          path: dist
+          retention-days: 7
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SYSTEM: linux-${{ matrix.arch }}
+      # the oldest one with clang 19: what is built there runs on whatever is newer
+      DEBIAN_12: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+      UBUNTU_22: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+      UBUNTU_26: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w "$DEBIAN_12" bash tools/linux.sh build
+          bash tools/wgpu-papers.sh "$(uname -m)-unknown-linux-gnu"
+          sh tools/pack.sh "$SYSTEM" blood-papers
+      # clean containers with only what is in the files: the oldest distribution that is promised, and a new one
+      - name: Try them on Ubuntu 22.04
+        run: docker run --rm -v "$PWD:/w" -w /w "$UBUNTU_22" bash tools/linux.sh try dist
+      - name: Try them on Ubuntu 26.04
+        run: docker run --rm -v "$PWD:/w" -w /w "$UBUNTU_26" bash tools/linux.sh try dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-${{ env.SYSTEM }}
+          path: screen-*.png
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ env.SYSTEM }}
+          path: dist
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the sources with the ends of line that they have
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Blood toolchain
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sfLO "https://github.com/anomalyco/blood/releases/download/v0.0.23/$ZIP"
+          echo "$SHA  $ZIP" | sha256sum -c
+          7z x -bso0 -oblood "$ZIP"
+          cygpath -w "$PWD/blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_HOME=$PWD/blood" >> "$GITHUB_ENV"
+          # v0.0.23, by its commit
+          git init -q blood-src
+          git -C blood-src fetch -q --depth 1 https://github.com/anomalyco/blood f3fc22cb0beab5bef698feaf274a7d472deb61af
+          git -C blood-src checkout -q FETCH_HEAD
+          echo "BLOOD_SRC=$PWD/blood-src" >> "$GITHUB_ENV"
+        env:
+          ZIP: blood-0.0.23-windows-x86_64.zip
+          SHA: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+      # no other check runs on Windows, so the unit tests run here
+      - name: Unit tests
+        run: |
+          blood test
+          sh reader/build.sh test
+      # both programs need it, and a new Windows may not have it. Microsoft lets programs carry it beside them; it is the one of
+      # this machine's Visual Studio, so what is checked is not a sum but Microsoft's signature
+      - name: Library of Visual C++
+        shell: pwsh
+        run: |
+          $dll = Get-Item "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\14*\x64\Microsoft.VC*.CRT\vcruntime140.dll" | Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
+          $by = Get-AuthenticodeSignature $dll
+          if ($by.Status -ne 'Valid' -or $by.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "not signed by Microsoft: $dll" }
+          Copy-Item $dll .
+          "$dll $($dll.VersionInfo.FileVersionRaw) $((Get-FileHash $dll).Hash)"
+      - name: Build
+        run: |
+          blood build sanguina.main -o sanguina.exe
+          sh reader/build.sh "$PWD/sanguina-reader.exe"
+          sh tools/pack.sh windows-x86_64 "$BLOOD_HOME"
+      - name: Try them as downloaded
+        run: |
+          mkdir got && cd got
+          for f in ../dist/*.zip; do 7z x -bso0 "$f"; done
+          python ../test/smoke.py sanguina-[0-9]*/sanguina.exe
+          python ../test/window.py make page.pdf
+      - name: Look at the window
+        shell: pwsh
+        run: |
+          cd got
+          Start-Process (Get-Item sanguina-reader-*\sanguina-reader.exe) -ArgumentList page.pdf
+          Start-Sleep 10
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
+          $all = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($all).CopyFromScreen(0, 0, 0, 0, $size)
+          $all.Save("$PWD\screen.png")
+          $all.Save("$PWD\screen.bmp", [System.Drawing.Imaging.ImageFormat]::Bmp)
+          python ..\test\window.py look screen.bmp
+          if ($LASTEXITCODE) { exit 1 }
+          # with the library that comes beside it, and not with one of this machine
+          $used = (Get-Process sanguina-reader).Modules | Where-Object ModuleName -eq vcruntime140.dll
+          $used.FileName
+          if ($used.FileName -notlike "$PWD\*") { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-windows-x86_64
+          path: got/screen.png
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-windows-x86_64
+          path: dist
+          retention-days: 7
+
+  # the only jobs that can write, and they build nothing
+  publish-macos:
+    needs: macos
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-macos-arm64
+          path: dist
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the tag may come before its release
+          for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber
+
+  publish-linux:
+    needs: linux
+    # one of the two may have failed: the other comes out
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-linux-${{ matrix.arch }}
+          path: dist
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber
+
+  publish-windows:
+    needs: windows
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-windows-x86_64
+          path: dist
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber

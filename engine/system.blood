@@ -19,8 +19,13 @@ const MAX_BROUGHT: u64 = 12
 /// The key in `Doc.shelf` of font `i` of those that `bring_letters` found.
 fn letters_key(i: u64) -> u64 { name_key("letters $i") }
 
-/// The folders of fonts of a user, for `Doc.folders`.
+/// The folders of fonts of a user, for `Doc.folders`. On Windows, those of the system too.
 pub fn own_folders() -> Vec<str> needs { std.sys.Env } {
+    let windows = std.sys.Env.var("WINDIR") ?? ""
+    if windows.len() > 0 {
+        let own = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        return if own.len() == 0 { ["$windows/Fonts"] } else { ["$windows/Fonts", "$own/Microsoft/Windows/Fonts"] }
+    }
     let home = std.sys.Env.var("HOME") ?? ""
     if home.len() == 0 { [] } else { ["$home/.local/share/fonts", "$home/.fonts"] }
 }

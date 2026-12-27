@@ -451,6 +451,8 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
 
 /// Bytes unpacked at a time.
 const PIECE: u64 = 1048576
+/// And when many threads wait for them.
+const BATCH: u64 = 4194304
 
 /// Rows without their predictor, from `y` on. Before them goes the row above the first.
 struct Plain { y: u64 = 0, n: u64 = 0, px: Vec<u8> = [] }
@@ -485,7 +487,7 @@ priv fn Ahead.next(mut b: Ahead, src: [u8], need: u64) needs { std.tasks.Tasks }
 
 /// The rows of a long stream, by many threads as far as they can: a batch is inflated while the rows of the one before go
 /// into the grid. Says where one thread has to go on: from the beginning if the picture is not `alone`.
-priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, alone: bool, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
+priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, alone: bool, until: u64, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
     let old = Inflate.zlib(src)
     let above: Vec<u8> = Vec.filled(rows.row, 0)
     let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
@@ -501,7 +503,7 @@ priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: 
     prof.enter(P_FLATE)
     b.next(src, pic.h * full)
     prof.leave()
-    while b.ok {
+    while b.ok && !late(until) {
         std.mem.swap(mut raw, mut b.raw)
         let n = std.num.min<u64>(b.have / full, pic.h - y)
         // what is not a row yet goes before the next batch
@@ -550,6 +552,43 @@ priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Re
             squeeze_rows(px, s, rows, pic, r, y + i, m, mut k)
         } else { squeeze_rows(from, s, rows, pic, r, y + i, m, mut k) }
         i += m
+    }
+}
+
+/// The rows of a stream that one thread unpacks, a batch while the others put the one before into the grid.
+priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, until: u64, mut k: Shrink) needs { std.tasks.Tasks } {
+    let z = g.z.go_on(src)
+    let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
+    let batch = std.num.max<u64>(full, BATCH)
+    let above = std.mem.take(mut g.above)
+    let ready: Vec<u8> = []
+    let px: Vec<u8> = []
+    let at = g.at
+    let y = g.y
+    prof.enter(P_FLATE)
+    z.fill(at + batch)
+    prof.leave()
+    while y < pic.h && z.n >= at + full && !late(until) {
+        let from = at
+        let n = std.num.min<u64>((z.n - at) / full, pic.h - y)
+        at = z.hand_over(at + n * full, mut ready)
+        let want = at + batch
+        let more = y + n < pic.h
+        let next = std.sync.Mutex.new(z.pause())
+        scope {
+            let task = fork { if more { next.with() { mut p =>
+                let q = p.go_on(src)
+                q.fill(want)
+                p = q.pause()
+            } } }
+            rows_in(ready[from..from + n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
+            prof.enter(P_FLATE)
+            std.tasks.Task.join_ok(move task)
+            prof.leave()
+        }
+        let p = std.sync.Mutex.into_inner(move next)
+        z = p.go_on(src)
+        y += n
     }
 }
 
@@ -625,7 +664,7 @@ priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64
 
 /// Goes through every row of samples as they come out of the stream. Another thread unpacks the next ones meanwhile, and
 /// if there is a predictor one more undoes it for those in between.
-fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, f: |u64, [u8]| -> ()) needs { std.tasks.Tasks } {
+fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, until: u64, f: |u64, [u8]| -> ()) needs { std.tasks.Tasks } {
     let z = g.z.go_on(src)
     let pred = rows.pred >= 10
     let full = rows.row + if pred { 1 } else { 0 }
@@ -638,7 +677,7 @@ fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, f: |u64
     prof.enter(P_FLATE)
     z.fill(at + std.num.max<u64>(full, PIECE))
     prof.leave()
-    while seen.n > 0 || (y < h && z.n >= at + full) {
+    while (seen.n > 0 || (y < h && z.n >= at + full)) && !late(until) {
         let from = at
         let n = if z.n > at { std.num.min<u64>((z.n - at) / full, h - y) } else { 0 }
         if n > 0 { at = z.hand_over(at + n * full, mut ready) }
@@ -740,6 +779,10 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
 priv fn Reader.at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut line: [u8]) -> bool {
     if rows.planes.n > 0 {
         let t = std.mem.take(mut r.joined)
+        if r.ch == 4 && r.conv.plain && pic.key.len() == 0 && rows.planes.w == pic.w && rows.planes.row4(y, mut t, mut line) {
+            r.joined = t
+            return true
+        }
         rows.planes.row(y, mut t)
         r.row(s, pic, t.row, mut line)
         r.joined = t
@@ -768,8 +811,13 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let q = r.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let src = d.raw_stream(o)
-        let rest = wide_rows(src, mut prof, s, rows, pic, r, d.alone, mut k)
-        each_row(src, mut prof, move rest, rows, pic.h) { y, src =>
+        let rest = wide_rows(src, mut prof, s, rows, pic, r, d.alone, d.until, mut k)
+        if d.alone && rows.row * (pic.h - rest.y) > BATCH {
+            batches(src, mut prof, move rest, s, rows, pic, r, d.until, mut k)
+            to_bytes(k.out, mut out)
+            return out
+        }
+        each_row(src, mut prof, move rest, rows, pic.h, d.until) { y, src =>
             q.row(s, pic, src, mut line)
             k.add(y, line)
         }
@@ -871,7 +919,17 @@ priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
 /// almost nothing to draw again, and each time leaves another paint.
 const MAX_HELD: u64 = 64000000
 const PAINT: u64 = 100
-fn Scene.crowded(s: Scene) -> bool { s.held > MAX_HELD }
+/// Pixels of all the pictures of a list, in words, as they are there until it is painted: this many, or four times the page.
+const MAX_STORED: u64 = 180000000
+fn Scene.crowded(s: Scene) -> bool { s.held > MAX_HELD || s.stored > s.most_stored() }
+fn Scene.most_stored(s: Scene) -> u64 { std.num.max<u64>(MAX_STORED, s.w.to_u64() * s.h.to_u64() * 4) }
+
+/// Adds a picture, and tells its place.
+fn Scene.store(mut s: Scene, move im: Image) -> u32 {
+    s.stored += im.px.len() + im.grey.len() / 4
+    s.images.push(im)
+    (s.images.len() - 1).to_u32()
+}
 
 /// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
 priv fn Scene.again(mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
@@ -925,6 +983,8 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
     let c = d.cells(mut prof, s, o, mut rows, pic, r, p)
+    // its rows end when the time does
+    if rows.flow && late(d.until) { d.short = true }
     if gray && p.grid && !grow && !p.turned && p.sx > 0.0 && p.sy > 0.0 && sm.k != STREAM && mk.k != STREAM && pic.alpha.len() == 0 { im.grey = c } else { im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof) }
     d.prof = prof
     let total = im.px.len()
@@ -968,8 +1028,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
         paint.inv = (m.inverse() ?? return .None).then(cells)
     }
-    s.images.push(im)
-    paint.image = (s.images.len() - 1).to_u32()
+    paint.image = s.store(im)
     s.paints.push(paint)
     .Some((s.paints.len() - 1).to_u32())
 }
@@ -1001,6 +1060,7 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
     let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, p, m, im, vis)
+    if rows.flow && late(d.until) { d.short = true }
     d.prof = prof
     k
 }
@@ -1026,60 +1086,86 @@ test "a byte for each bit, whatever the width" {
     } }
 }
 
-/// A picture of samples of a byte, squeezed to 50 x 40, by many threads as far as they can or by one.
-priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, many: bool) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+/// A picture of samples of a byte, squeezed to 50 x 40, by one thread, by many as far as they can, or by batches
+/// (`how` is 0, 1 or 2).
+priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
     let s = Scene.new(50, 40)
     let prof = Prof {}
     let rows = Rows { flow: true, row: w, pred, bpp: 3 }
     let pic = Pic { w, h }
     let r = Reader {}
     let k = Shrink.new(w, h, 1, 50, 40, 0.0, 0.0, w.to_f64() / 50.0, h.to_f64() / 40.0)
-    let from = if many { wide_rows(src, mut prof, s, rows, pic, r, true, mut k) } else {
+    let from = if how == 1 { wide_rows(src, mut prof, s, rows, pic, r, true, 0, mut k) } else {
         let z = Inflate.zlib(src)
         Flow { z: z.pause(), above: Vec.filled(w, 0) }
     }
     let y = from.y
-    each_row(src, mut prof, move from, rows, h) { y, px => k.add(y, px) }
+    if how == 2 { batches(src, mut prof, move from, s, rows, pic, r, 0, mut k) } else { each_row(src, mut prof, move from, rows, h, 0) { y, px => k.add(y, px) } }
     (k.out, y)
 }
 
-test "a long picture read by many threads is the same" {
+/// Reads a long picture with one thread and with many. `kind` is how its rows are predicted: not at all, every way, all from the
+/// row above, and that but for a few.
+priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
     let (w, h) = (3001u64, 2200u64)
+    let wide = std.tasks.Tasks.width() >= 3
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for y in 0..h {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        let tag = (v >> 16) % 5
+        if kind > 0 { plain.push(if kind == 1 || (kind == 3 && y % 50 == 7) { tag.to_u8() } else { 4 }) }
+        for x in 0..w {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            // noise that is stored as it is, in the middle
+            plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
+        }
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()].to_vec()
+    assert src.len() > WIDE
+    let pred = if kind == 0 { 1i64 } else { 15 }
+    let (one, _a) = squeezed(src, w, h, pred, 0)
+    let (many, n) = squeezed(src, w, h, pred, 1)
+    assert one == many && one == squeezed(src, w, h, pred, 2).0
+    assert !wide || n > 0
+    // cut, spoilt, and with rows missing
+    let bad = src.clone()
+    for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
+    for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
+        let (a, _b) = squeezed(t, w, h, pred, 0)
+        let (b, _c) = squeezed(t, w, h, pred, 1)
+        assert a == b && a == squeezed(t, w, h, pred, 2).0
+    }
+    let (a, _d) = squeezed(src, w, h + 300, pred, 0)
+    let (b, _e) = squeezed(src, w, h + 300, pred, 1)
+    assert a == b && a == squeezed(src, w, h + 300, pred, 2).0
+}
+
+// apart, because each takes some seconds, and a test has 30
+test "a long picture read by many threads is the same, its rows not predicted" { provide { std.tasks.PoolTasks } { same_by_many(0) } }
+test "a long picture read by many threads is the same, its rows predicted every way" { provide { std.tasks.PoolTasks } { same_by_many(1) } }
+test "a long picture read by many threads is the same, its rows predicted from the one above" { provide { std.tasks.PoolTasks } { same_by_many(2) } }
+test "a long picture read by many threads is the same, its rows predicted from the one above but for a few" { provide { std.tasks.PoolTasks } { same_by_many(3) } }
+
+test "a long picture stops when the time is over, and says so" {
+    let raw: Vec<u8> = Vec.filled(9000000, 0)
+    let packed = std.compress.gzip.compress(raw)
     provide { std.tasks.PoolTasks } {
-        let wide = std.tasks.Tasks.width() >= 3
-        // how rows are predicted: not at all, every way, all from the row above, and that but for a few
-        for kind in 0u64..4 {
-            let plain: Vec<u8> = []
-            let v: u32 = 1
-            for y in 0..h {
-                v = v.wrapping_mul(1103515245).wrapping_add(12345)
-                let tag = (v >> 16) % 5
-                if kind > 0 { plain.push(if kind == 1 || (kind == 3 && y % 50 == 7) { tag.to_u8() } else { 4 }) }
-                for x in 0..w {
-                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
-                    // noise that is stored as it is, in the middle
-                    plain.push(if y / 100 == 9 { (v >> 23).to_u8() } else { (v >> 28).to_u8() + (x >> 6).to_u8() })
-                }
-            }
-            let packed = std.compress.gzip.compress(plain)
-            let src = packed[10..packed.len()].to_vec()
-            assert src.len() > WIDE
-            let pred = if kind == 0 { 1i64 } else { 15 }
-            let (one, _a) = squeezed(src, w, h, pred, false)
-            let (many, n) = squeezed(src, w, h, pred, true)
-            assert one == many
-            assert !wide || n > 0
-            // cut, spoilt, and with rows missing
-            let bad = src.clone()
-            for i in 0..40 { bad[src.len() * 2 / 3 + i] = 255 }
-            for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
-                let (a, _b) = squeezed(t, w, h, pred, false)
-                let (b, _c) = squeezed(t, w, h, pred, true)
-                assert a == b
-            }
-            let (a, _d) = squeezed(src, w, h + 300, pred, false)
-            let (b, _e) = squeezed(src, w, h + 300, pred, true)
-            assert a == b
+        for (until, alone) in [(0u64, true), (1, true), (1, false)] {
+            let file = page_of("/XObject<</A 5 0 R>>", "", "")
+            file.push_bytes("5 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 3000/Height 3000/Filter/FlateDecode/Length ${packed.len() - 8}>>stream\n")
+            file.append_copy([0x78, 1])
+            file.append_copy(packed[10..packed.len()].to_vec())
+            file.push_bytes("\nendstream endobj\n")
+            let d = Doc.open(file)
+            d.until = until
+            d.alone = alone
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(5)
+            assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+            assert d.short == (until != 0)
         }
     }
 }
