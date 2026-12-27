@@ -61,8 +61,10 @@ to choose it. With Ctrl, or Cmd on macOS:
   pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
 
 F1 lists all the keys. A document with a password asks for it. If a page could not be drawn whole, the reader says so.
-Nothing is remembered about the documents. A file of more than 256 MB is not kept in memory: if another program cuts it
-short while it is open, the reader ends.
+When the file changes, it is read again in the same place, once it is whole: with `%%EOF` at its end and its table of objects
+where it says. One that needs a password has to be opened again, as nobody keeps the password. Nothing is remembered about the
+documents. A file of more than 256 MB is not kept in memory nor read again: if another program cuts it short while it is open,
+the reader ends.
 
 It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
 no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and

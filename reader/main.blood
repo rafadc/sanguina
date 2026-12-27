@@ -136,6 +136,9 @@ enum Job {
 enum Got {
     Leaf(Leaf)
     Small(Leaf)
+    /// The file has changed and here it is, or there is something to say about it.
+    Changed(Fresh)
+    Told { what: str }
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
     Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
     Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, turn: u32 }
@@ -362,6 +365,8 @@ struct Finds {
     done: u64 = 0
     /// Some of them could not be read whole.
     partial: bool = false
+    /// The document was read again: the window does not go to what is found.
+    quiet: bool = false
     /// The place shown, counting from the first page.
     now: Option<u64> = .None
 }
@@ -453,6 +458,8 @@ pub struct App {
     press: Option<(f64, f64)> = .None
     /// A page to go to, and how far down in points. Places to go back to and forward.
     place: Option<(u64, f64)> = .None
+    /// The document is the one that there was, read again.
+    renewed: bool = false
     back: Vec<(u64, f64)> = []
     forth: Vec<(u64, f64)> = []
     /// The address of a link, waiting for a yes, and whether it came or it only has to be copied.
@@ -464,6 +471,10 @@ pub struct App {
     strip: Strip = Strip {}
     /// The path of the document that is open: the box may say another by now.
     opened: str = ""
+    /// How its file was when it was read, and how it is now if it has changed. What there is to say about that.
+    mark: Option<Mark> = .None
+    fresh: Option<Fresh> = .None
+    told: str = ""
     /// The document needs a password.
     locked: bool = false
     secret: Secret = Secret {}
@@ -791,6 +802,9 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.waiting = but(a.waiting, leaf.n, leaf.side)
                 a.clock += 1
                 leaf.used = a.clock
+                // the one of the file as it was is of no use any more
+                let i: u64 = 0
+                while i < a.leaves.len() { if a.leaves[i].n == leaf.n && a.leaves[i].side == 0 { let _ = a.leaves.swap_remove(i) ?? break } else { i += 1 } }
                 a.leaves.push(leaf)
                 a.drawn += 1
                 a.stale = true
@@ -803,9 +817,15 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 for p in a.strip.came { twice = twice || (p.n == leaf.n && p.side == leaf.side) }
                 if !twice { a.strip.came.push(leaf) }
             }
+            .Changed(x) => { a.fresh = .Some(x) }
+            .Told { what } => {
+                a.told = what
+                a.stale = true
+            }
             .Plan { chapters, labels, less, turn } => {
                 if turn != a.turn { continue }
-                a.plan = Plan { chapters, labels, less }
+                let old = std.mem.replace(mut a.plan, Plan { chapters, labels, less })
+                a.plan.like(old)
                 a.plan.fold()
                 a.stale = true
             }
@@ -822,7 +842,7 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 if what != a.finds.what || turn != a.turn { continue }
                 a.finds.add(n, spots)
                 a.finds.partial = a.finds.partial || partial
-                if a.finds.now is .None && a.finds.len() > 0 { a.step(true) }
+                if a.finds.now is .None && a.finds.len() > 0 { if a.finds.quiet { a.finds.now = .Some(0) } else { a.step(true) } }
                 for s in a.seen { if s.n == n { a.stale = true } }
                 a.changed = true
             }
@@ -940,7 +960,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     a.trim(since)
     a.page_text = sg.label_of(a.plan.labels, a.page)
     a.page_said = a.read_out()
-    if a.count > 0 { a.note = if partial { "Part of this page could not be drawn" } else { "" } }
+    if a.count > 0 { a.note = if a.told.len > 0 { a.told.clone() } else if partial { "Part of this page could not be drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
     bytes_of(out)
 }
@@ -1278,7 +1298,8 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
     let view = ui.key("root").child("body").child("view")
     a.open = false
     a.stale = true
-    let fresh = true
+    // a document that is read again leaves the keyboard where it is
+    let fresh = !a.renewed
     loop {
         let turn = a.prof.clock()
         // the size of the page area is known once the window has been laid out
@@ -1386,7 +1407,7 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
         }
         if a.prof.on { a.prof.idle += std.perf.now_ns() - from }
         if !more { return false }
-        if a.open { return true }
+        if a.open || a.fresh is .Some(_) { return true }
     }
     false
 }
@@ -1408,6 +1429,7 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     if a.prof.on { a.prof.note("the file is ready ${sg.ms(std.perf.now_ns() - from)} after it was read") }
     let asks = std.sync.Channel.unbounded<Ask>()
     let done = std.sync.Channel.unbounded<Got>()
+    let quit = std.sync.Channel.unbounded<u8>()
     let timed = a.prof.on
     let again = false
     scope {
@@ -1416,16 +1438,47 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
             let own = sg.Doc.open_with(file, timed, move key)
             work(asks, done, move own, fonts, folders)
         }
+        let path = full_path(a.opened)
+        let mark = a.mark
+        let eye = fork { if mark is .Some(m) { watch(quit, done, path, file, m) } }
         again = show(mut a, mut d, asks, done, mut sh, mut w)
         asks.close()
+        quit.close()
+        std.tasks.Task.join_ok(move eye)
         a.prof.keep(std.tasks.Task.join_ok(move task))
     }
     let _ = std.sync.Mutex.into_inner(move spare)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move quit)
     a.waiting.clear()
     a.prof.keep(d.prof)
     again
+}
+
+/// Forgets the document that there was: another one is opened.
+fn App.start(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    a.leaves.clear()
+    a.strip.clear()
+    a.strip.off = 0.0
+    a.finds = Finds {}
+    a.picked = Picked {}
+    a.forget_text()
+    a.plan = Plan {}
+    a.turn = 0
+    a.back.clear()
+    a.forth.clear()
+    a.place = .None
+    a.web = ""
+    a.seen.clear()
+    a.go(0)
+    a.told = ""
+    a.mark = .None
+    a.fit = true
+    a.locked = false
+    a.opened = a.path.clone()
+    a.naming = false
+    let _ = sh.set_title(if a.path.len > 0 { "${title_of(a.path)} - sanguina" } else { "sanguina" })
 }
 
 fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.desktop.Host, AskedSys } {
@@ -1445,28 +1498,21 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     let more = true
     while more {
-        a.leaves.clear()
-        a.strip.clear()
-        a.strip.off = 0.0
-        a.finds = Finds {}
-        a.picked = Picked {}
-        a.forget_text()
-        a.plan = Plan {}
-        a.turn = 0
-        a.back.clear()
-        a.forth.clear()
-        a.place = .None
-        a.web = ""
-        a.seen.clear()
-        a.go(0)
-        a.fit = true
-        a.locked = false
-        a.opened = a.path.clone()
-        a.naming = false
-        let _ = sh.set_title(if a.path.len > 0 { "${title_of(a.path)} - sanguina" } else { "sanguina" })
+        // what was asked for goes before what came by itself
+        let next = std.mem.take(mut a.fresh)
+        a.renewed = next is .Some(_) && !a.open
+        if a.renewed { a.renew() } else { a.start(mut sh) }
         more = try {
-            let path = full_path(a.path)
             let fonts: [u8] = if extra is .Ok(x) { x.view_of() } else { "" }
+            if a.renewed {
+                if move next is .Some(x) {
+                    a.mark = .Some(x.mark)
+                    more = read(mut a, x.file, fonts, mut sh, mut w)
+                    continue
+                }
+            }
+            let path = full_path(a.path)
+            a.mark = mark_of(path)
             let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
             if info.kind is .File && info.len <= MAX_WHOLE {
                 let file = std.sys.Fs.read(path)?
