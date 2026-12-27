@@ -733,7 +733,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
         if n >= 2 && t.is(a[n - 2], "OC") {
             let o = a[n - 1]
             if o.k == NAME {
-                let layer = g.named(mut d, res, "Properties", t.bytes(o))
+                let layer = g.named_raw(mut d, res, "Properties", t.bytes(o))
                 hid = d.hidden(layer)
             }
         }
@@ -1077,8 +1077,8 @@ fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks
         g.lost()
         return
     }
-    let oc = d.get(x, "OC")
-    if oc.k == DICT && d.hidden(oc) { return }
+    let oc = d.st.raw(x, "OC")
+    if d.hidden(oc) { return }
     if d.has(x, "Subtype", "Image") { g.image(mut d, x, res, .None) } else if d.has(x, "Subtype", "Form") || d.get(x, "BBox").k == ARR { g.form(mut d, x, res, false) }
 }
 
@@ -1325,23 +1325,27 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     g.image(mut d, dict, res, .Some(data[from..std.num.max<u64>(from, end)].to_vec()))
 }
 
-/// The value under a name that comes from a content stream.
 /// What a name stands for. The letters of a Type 3 font without resources take those of the form where they are written,
 /// and then those of the page.
-fn Gen.named(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
+fn Gen.named(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj { d.resolve(g.named_raw(mut d, res, kind, name)) }
+
+fn Gen.named_raw(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
     let list = d.get(res, kind)
-    let v = d.find(list, name)
-    if v.k != NULL || g.spare.k != DICT { return v }
+    let v = d.find_raw(list, name)
+    if g.spare.k != DICT || d.resolve(v).k != NULL { return v }
     let more = d.get(g.spare, kind)
-    d.find(more, name)
+    d.find_raw(more, name)
 }
 
-pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj {
+/// The value under a name that comes from a content stream.
+pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj { d.resolve(d.find_raw(dict, name)) }
+
+fn Doc.find_raw(d: Doc, dict: Obj, name: [u8]) -> Obj {
     if dict.k != DICT { return Obj {} }
     let i = dict.b
     let end = dict.b + dict.a.to_u64() * 2
     while i < end {
-        if d.st.bytes(d.st.items[i]).eq(name) { return d.resolve(d.st.items[i + 1]) }
+        if d.st.bytes(d.st.items[i]).eq(name) { return d.st.items[i + 1] }
         i += 2
     }
     Obj {}
@@ -1349,17 +1353,20 @@ pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj {
 
 // ---------------------------------------------------------------- optional content
 
-/// Whether a layer, or a membership dictionary, is off.
+/// Whether a layer, or a membership dictionary, is off. It is given as the document has it, not followed: its number says who it is.
 pub fn Doc.hidden(mut d: Doc, o: Obj) -> bool {
     let left: u32 = 10000
     d.veiled(o, 0, mut left)
 }
 
 /// `left` is how many more layers and operands may be looked at: some contain themselves.
-fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
+fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
+    let o = d.resolve(r)
     if o.k != DICT { return false }
     if depth > 8 || left == 0 || !d.spare_time() {
         d.short = true
+        // too deep counts too, or there would be no end of them
+        left = left.saturating_sub(1)
         return false
     }
     left -= 1
@@ -1374,8 +1381,14 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
         let on: u64 = 0
         let off: u64 = 0
         for i in 0..std.num.min<u64>(n, 10000) {
-            let q = if list.k == ARR { d.at(list, i) } else { list }
-            if q.k != DICT { continue }
+            let q = if list.k == ARR { d.st.raw_at(list, i) } else { d.st.raw(o, "OCGs") }
+            if d.resolve(q).k != DICT { continue }
+            // nothing more may be looked at: the rest counts as seen
+            if left == 0 {
+                d.short = true
+                on += 1
+                break
+            }
             if d.veiled(q, depth + 1, mut left) { off += 1 } else { on += 1 }
         }
         if on + off == 0 { return false }
@@ -1384,6 +1397,7 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
         if d.has(o, "P", "AllOff") { return on > 0 }
         return on == 0
     }
+    if r.k == REF && d.shown.len() > 0 { if d.shown.get_cloned(r.a.to_u64()) is .Some(seen) { return !seen } }
     let root = d.trail("Root")
     let props = d.get(root, "OCProperties")
     let conf = d.get(props, "D")
@@ -1395,24 +1409,30 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
     // what the layer says of itself, if the document wants it to count when it is seen
     let auto = d.get(conf, "AS")
     if auto.k != ARR { return state }
-    let use = d.get(o, "Usage")
     let said = false
     for i in 0..std.num.min<u64>(auto.a.to_u64(), 20) {
         let e = d.at(auto, i)
         let who = d.get(e, "OCGs")
         if !d.has(e, "Event", "View") || !d.lists(who, o) { continue }
-        let cats = d.get(e, "Category")
-        for j in 0..(if cats.k == ARR { std.num.min<u64>(cats.a.to_u64(), 10) } else { 0 }) {
-            let c = d.at(cats, j)
-            let key = if d.is(c, "View") { "ViewState" } else if d.is(c, "Print") { "PrintState" } else if d.is(c, "Export") { "ExportState" } else { continue }
-            let v = d.get(d.resolve(d.st.raw_name(use, c)), key)
-            if v.k != NAME { continue }
-            // one that says no is enough
-            state = (said && state) || d.is(v, "OFF")
-            said = true
-        }
+        d.usage(o, e, mut state, mut said)
     }
     state
+}
+
+/// Counts what a layer says of itself, in the categories that `e` lists. `off` is what it is until now, and `said` if that is what
+/// it has said.
+fn Doc.usage(mut d: Doc, o: Obj, e: Obj, mut off: bool, mut said: bool) {
+    let use = d.get(o, "Usage")
+    let cats = d.get(e, "Category")
+    for j in 0..(if cats.k == ARR { std.num.min<u64>(cats.a.to_u64(), 10) } else { 0 }) {
+        let c = d.at(cats, j)
+        let key = if d.is(c, "View") { "ViewState" } else if d.is(c, "Print") { "PrintState" } else if d.is(c, "Export") { "ExportState" } else { continue }
+        let v = d.get(d.resolve(d.st.raw_name(use, c)), key)
+        if v.k != NAME { continue }
+        // one that says no is enough
+        off = (said && off) || d.is(v, "OFF")
+        said = true
+    }
 }
 
 fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
@@ -1427,7 +1447,9 @@ fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
 
 /// `nest` is how many operators are around this one, inside the same layer.
 fn Doc.visible(mut d: Doc, e: Obj, depth: u32, nest: u32, mut left: u32) -> bool {
-    if e.k == DICT { return !d.veiled(e, depth + 1, mut left) }
+    let r = e
+    let e = d.resolve(r)
+    if e.k == DICT { return !d.veiled(r, depth + 1, mut left) }
     if e.k != ARR || e.a == 0 { return true }
     if nest > 32 || left == 0 {
         d.short = true
@@ -1436,12 +1458,12 @@ fn Doc.visible(mut d: Doc, e: Obj, depth: u32, nest: u32, mut left: u32) -> bool
     left -= 1
     let op = d.at(e, 0)
     if d.is(op, "Not") {
-        let x = d.at(e, 1)
+        let x = d.st.raw_at(e, 1)
         return !d.visible(x, depth, nest + 1, mut left)
     }
     let all = d.is(op, "And")
     for i in 1..std.num.min<u64>(e.a.to_u64(), 1000) {
-        let x = d.at(e, i)
+        let x = d.st.raw_at(e, i)
         if d.visible(x, depth, nest + 1, mut left) != all { return !all }
     }
     all

@@ -14,7 +14,9 @@ You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
     ./sanguina FILE.pdf 1000 out 1 2 3     # pages 1, 2 and 3 to out_p1.ppm...
 
 The command follows the arena's adapter protocol. `"parcial":true` in its output means that something was
-left undrawn, because of a limit or because no font had the letters.
+left undrawn or had to be guessed: a limit was reached, no font had the letters, something that the page asks for is missing
+or cannot be read, or the document is still locked. What does not count is at the end of
+[COVERAGE.md](../COVERAGE.md#what-is-left-out-without-saying-so).
 
 A document that needs a password takes it from the variable `SANGUINA_PASSWORD`, or before its name, `--password TEXT
 FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see

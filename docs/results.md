@@ -67,9 +67,10 @@ What these numbers do not say:
 
 ## Linux
 
-Measured before the last changes to fonts and shadings, with the arena's own scripts on a shared Linux x86-64 server (8
-threads, container capped at 12 GB). The first seed is the published one; the other two were drawn at random and never
-used while developing the engine, except to find the errors that were then fixed.
+Of an engine from before v0.1.0: the table is from f9521a8, 26 December 2026, which does not say the exact commit that
+was measured. Measured with the arena's own scripts on a shared Linux x86-64 server (8 threads, container capped at 12
+GB). The first seed is the published one; the other two were drawn at random and never used while developing the engine,
+except to find the errors that were then fixed.
 
 | Suite | Seed 525608750 | Seed 317411074 | Seed 488967245 |
 |---|---|---|---|

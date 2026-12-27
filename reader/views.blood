@@ -4,6 +4,7 @@ namespace sanguina.reader
 /// Turns the pages a quarter, to the right or to the left. All that was drawn and read is of no use then.
 fn App.turn_by(mut a: App, quarters: u32) {
     a.turn = (a.turn + quarters) % 4
+    a.version += 1
     a.leaves.clear()
     a.strip.clear()
     a.forget_text()
@@ -135,7 +136,7 @@ fn App.news(a: App) -> str {
 }
 
 /// What the keys do. `Ctrl` is said as `Cmd` on macOS.
-const KEYS: [(str, str); 26] = [
+const KEYS: [(str, str); 27] = [
     ("Ctrl+O", "Choose another file, or write its path"),
     ("Page Down, Page Up", "A screen down or up"),
     ("Arrows", "Move a little"),
@@ -152,6 +153,7 @@ const KEYS: [(str, str); 26] = [
     ("Ctrl+Shift+F", "Full screen, with the pages alone"),
     ("F9", "Outline of the document"),
     ("F7", "Small pictures of the pages"),
+    ("F6", "Layers of the document, to see them or not"),
     ("Ctrl+I", "Properties of the document"),
     ("F8", "Dark or light window"),
     ("Drag on the text", "Select; two clicks take a word, three a line"),
