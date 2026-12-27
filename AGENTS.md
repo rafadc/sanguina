@@ -30,7 +30,7 @@ Needs clang 16 or newer.
   `bidi` turns the lines that go from right to left, and `actual` has what the document says that a piece stands for.
 - `nav` has the links of a page and the places they go to, and the outline and the labels of the pages.
 - In `reader/`: `main` has the window and the two threads, `find` the search, `select` the selection, `travel` links and history,
-  `panel` the outline, `open` choosing a file, `views` turns, fits, pairs and the list of keys.
+  `panel` the outline, `open` choosing a file (`asked.m`: the one that macOS asks for), `views` turns, fits, pairs and the list of keys.
 - `prof` times the parts for `--profile`. A new slow part goes between `enter` and `leave`; look first at where time goes.
 - `font_data.blood` is generated data (stand-in fonts, glyph names), and so is `cmap_data.blood` (encodings of Asian
   fonts, by `tools/cmaps.py`). Don't edit them by hand.

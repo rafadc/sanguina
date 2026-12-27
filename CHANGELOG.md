@@ -28,6 +28,8 @@ The reader is becoming one for every day.
   overwritten as soon as it is used, and its field has only dots, also to copy from.
 - The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
   whole screen (Ctrl+Shift+F). F1 has the list of keys.
+- On macOS, `sh reader/build.sh app` makes an application with its icon, which opens PDFs with a double click or "Open with". On
+  Linux there is a `.desktop` file. Neither is installed, nor becomes the usual program for PDFs.
 - A file that another program cuts short or writes again while it is open no longer ends the reader, up to 256 MB.
 - The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
   Blood's window library has one to talk to: macOS, not Linux.

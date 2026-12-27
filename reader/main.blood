@@ -1084,7 +1084,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, ui.desktop.Host } {
+fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, ui.desktop.Host, AskedSys } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
     let view = ui.key("root").child("body").child("view")
@@ -1119,13 +1119,15 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             a.changed = false
             w.invalidate()
         }
+        let path = asked()
         if a.choose {
             a.choose = false
-            if chosen() is .Some(path) {
-                a.path = path
-                a.secret.forget()
-                a.open = true
-            }
+            path = chosen() ?? path
+        }
+        if path.len > 0 {
+            a.path = path
+            a.secret.forget()
+            a.open = true
         }
         if a.browse || a.copy_web {
             if a.browse && !browse(a.web) { a.note = "No browser could be opened" }
@@ -1172,7 +1174,7 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
 }
 
 /// Shows a file while another thread draws its pages: see `show`.
-fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host, std.sys.Env } {
+fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host, AskedSys, std.sys.Env } {
     // each thread has its own copy, and both are overwritten as soon as they are used
     let password = std.mem.take(mut a.secret.bytes)
     a.secret.forget()
@@ -1208,7 +1210,7 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     again
 }
 
-fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.desktop.Host } {
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.desktop.Host, AskedSys } {
     let sh = ui.Window.open(1000.0, 800.0, "sanguina", ui.tokens.Theme.Light, .Standard {})
     if !sh.is_open() {
         std.sys.Stdio.eprintln("cannot open a window")
@@ -1265,7 +1267,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host, std.tasks.PoolTasks } { run() }
+    provide { ui.WindowHost, AskedSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host, std.tasks.PoolTasks } { run() }
 }
 
 /// Three pages of 100 by 200 points, without a cross-reference table.

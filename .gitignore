@@ -4,3 +4,4 @@
 *.ppm
 *.pdf
 __pycache__/
+/sanguina-reader.app

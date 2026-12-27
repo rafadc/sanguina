@@ -48,4 +48,4 @@ jobs:
       - name: Reader
         run: |
           sh reader/build.sh test
-          sh reader/build.sh
+          sh reader/build.sh ${{ runner.os == 'macOS' && 'app' || '' }}
