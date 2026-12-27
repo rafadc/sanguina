@@ -1,0 +1,45 @@
+/// Choosing what to open.
+namespace sanguina.reader
+
+/// The file that the user picks with the dialog of the system, if there is one: Blood has it for macOS and Windows.
+fn chosen() -> Option<str> needs { ui.desktop.Host } {
+    let all = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { allowed_extensions: ["pdf"] })? } catch { _ => { return .None } }
+    let list = all?
+    if list.len() == 0 { return .None }
+    .Some(list[0].clone())
+}
+
+/// A path as somebody writes it or pastes it: with quotes, or from the home folder.
+fn full_path(text: str) -> str needs { std.sys.Env } {
+    let t = text.trim().clone()
+    for q in ["\"", "'"] { if t.len > 1 && t.starts_with(q) && t.ends_with(q) { t = t[1..t.len - 1].clone() } }
+    if t.starts_with("~/") {
+        if std.sys.Env.var("HOME") is .Some(home) { return "$home${t[1..]}" }
+    }
+    t.clone()
+}
+
+/// The last part of a path.
+fn name_of(path: str) -> str {
+    let b: [u8] = path
+    let i = b.len()
+    while i > 0 && b[i - 1] != '/' { i -= 1 }
+    path[i..].clone()
+}
+
+/// A dot for each character.
+fn dots(text: str) -> str {
+    let s = ""
+    for _c in text.chars() { s.push("\u{2022}") }
+    s
+}
+
+test "reader: a path may come with quotes or from the home folder" {
+    provide { std.sys.Host } {
+        assert full_path(" '/a b/c.pdf' ") == "/a b/c.pdf" && full_path("\"x.pdf\"") == "x.pdf" && full_path("'") == "'"
+        let home = std.sys.Env.var("HOME") ?? ""
+        assert home.len == 0 || full_path("~/x.pdf") == "$home/x.pdf"
+    }
+    assert name_of("/a/b c.pdf") == "b c.pdf" && name_of("x") == "x" && name_of("a/") == ""
+    assert dots("a\u{f1}o") == "\u{2022}\u{2022}\u{2022}"
+}

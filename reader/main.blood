@@ -28,6 +28,11 @@ pub enum Msg {
     Page { text: str }
     Path { text: str }
     Open
+    /// Choose a file, or write its path where there is nothing to choose with.
+    Choose
+    /// The password that is being written, and to try it.
+    Password { text: str }
+    Unlock
     Find
     Query { text: str }
     /// The next place found, or the one before.
@@ -128,8 +133,8 @@ struct Hunt {
 }
 
 /// Does what the last message that came asks for, first the pages to draw, until nobody can ask for more.
-fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fonts: [u8], timed: bool) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
-    let d = sg.Doc.open_timed(file, timed)
+fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fonts: [u8], timed: bool, password: [u8]) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
+    let d = sg.Doc.open_with(file, timed, password)
     d.installed = fonts
     let ask = Ask {}
     let hunt = Hunt { count: d.page_count() }
@@ -329,6 +334,10 @@ pub struct App {
     browse: bool = false
     copy_web: bool = false
     plan: Plan = Plan {}
+    /// The document needs a password, and the one written so far. It is forgotten as soon as it is tried.
+    locked: bool = false
+    password: str = ""
+    choose: bool = false
     /// The shape that the mouse has to have.
     cursor: ui.PointerCursor = ui.PointerCursor.Default
     /// A place of a page, in its points, that the window has to show.
@@ -387,7 +396,13 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.page_text = text.clone()
         }
         .Path { text } => { a.path = text.clone() }
-        .Open => { a.open = true }
+        .Open => {
+            a.password = ""
+            a.open = true
+        }
+        .Choose => { if std.os.target_os() == MACOS { a.choose = true } else { cmds.focus(ui.key("root").child("bar").child("path")) } }
+        .Password { text } => { a.password = text.clone() }
+        .Unlock => { a.open = a.password.len > 0 }
         .Find => {
             a.finds.shown = true
             cmds.focus(ui.key("root").child("find").child("query"))
@@ -774,6 +789,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 48 }, cmd, .Fit)
         v.key(.Char { ch: 49 }, cmd, .Whole)
         v.key(.Char { ch: 113 }, cmd, .Quit)
+        v.key(.Char { ch: 111 }, cmd, .Choose)
         v.key(.Char { ch: 102 }, cmd, .Find)
         v.key(.Char { ch: 99 }, cmd, .Copy)
         v.key(.Char { ch: 97 }, cmd, .All)
@@ -792,7 +808,9 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         if std.os.target_os() == MACOS { pad.top += 28.0 }
         v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
             v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+            v.on_key(.Enter, none, .Open)
             v.button("open", "Open", .Open)
+            if std.os.target_os() == MACOS { v.button("choose", "Choose...", .Choose) }
             if a.plan.chapters.len() > 0 { v.button("plan", "Contents", .Contents) }
             if a.back.len() > 0 { v.button("back", "Back", .Back) }
             if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
@@ -802,6 +820,17 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             v.button("fit", "Fit width", .Fit)
             v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
             v.text("count", a.counted(), ui.StyleId.none())
+        }
+        if a.locked {
+            v.row("lock", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                // the library has no field for secrets: the letters are not painted, and dots count them
+                let secret = v.style(ui.Style { color: .Some(ui.Color.srgb(0, 0, 0, 0.0)), caret_ink: .Some(ui.Color.srgb(60, 130, 240, 1.0)) })
+                v.text("ask", "Password", ui.StyleId.none())
+                v.field("password", "Password", a.password, ui.FieldSpec { w: .Fixed { pt: 320.0 }, style: secret }, |move s| Msg.Password { text: s })
+                v.on_key(.Enter, none, .Unlock)
+                v.button("unlock", "Unlock", .Unlock)
+                v.text("dots", dots(a.password), ui.StyleId.none())
+            }
         }
         if a.web.len > 0 {
             v.row("web", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
@@ -847,7 +876,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process } {
+fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, ui.desktop.Host } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
     let view = ui.key("root").child("body").child("view")
@@ -878,6 +907,14 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
         if a.changed {
             a.changed = false
             w.invalidate()
+        }
+        if a.choose {
+            a.choose = false
+            if chosen() is .Some(path) {
+                a.path = path
+                a.password = ""
+                a.open = true
+            }
         }
         if a.browse || a.copy_web {
             if a.browse && !browse(a.web) { a.note = "No browser could be opened" }
@@ -911,15 +948,19 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
 }
 
 /// Shows a file while another thread draws its pages: see `show`.
-fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
-    let d = sg.Doc.open_timed(file, a.prof.on)
-    a.count = d.page_count()
+fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host } {
+    let password = std.mem.take(mut a.password)
+    let d = sg.Doc.open_with(file, a.prof.on, std.bytes.of_str(password))
+    a.locked = d.st.crypt.locked
+    // nothing of a locked document can be drawn
+    a.count = if a.locked { 0 } else { d.page_count() }
+    if file.len() > 0 && a.count == 0 { a.note = if !a.locked { "This is not a PDF, or it is too broken to show" } else if password.len > 0 { "That is not the password" } else { "This document needs a password" } }
     let asks = std.sync.Channel.unbounded<Ask>()
     let done = std.sync.Channel.unbounded<Got>()
     let timed = a.prof.on
     let again = false
     scope {
-        let task = fork { work(asks, done, file, fonts, timed) }
+        let task = fork { work(asks, done, file, fonts, timed, std.bytes.of_str(password)) }
         again = show(mut a, mut d, asks, done, mut sh, mut w)
         asks.close()
         a.prof.keep(std.tasks.Task.join_ok(move task))
@@ -931,7 +972,7 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     again
 }
 
-fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.desktop.Host } {
     let sh = ui.Window.open(1000.0, 800.0, "sanguina", ui.tokens.Theme.Light, .Standard {})
     if !sh.is_open() {
         std.sys.Stdio.eprintln("cannot open a window")
@@ -961,13 +1002,14 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         a.seen.clear()
         a.go(0)
         a.fit = true
+        a.locked = false
+        let _ = sh.set_title(if a.path.len > 0 { "${name_of(a.path)} - sanguina" } else { "sanguina" })
         more = try {
-            let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
+            let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(full_path(a.path)))?
             defer std.ReadMap.close(move map) ?? ()
-            a.note = "No pages in this file"
             if extra is .Ok(x) { read(mut a, map.view_of(), x.view_of(), mut sh, mut w) } else { read(mut a, map.view_of(), "", mut sh, mut w) }
-        } catch { std.sys.IoError { .. } => {
-            a.note = if a.path.len == 0 { "Write the path of a PDF and press Open" } else { "Cannot read this file" }
+        } catch { std.sys.IoError { kind, .. } => {
+            a.note = if a.path.len == 0 { "Write the path of a PDF and press Open" } else { "Cannot open it: ${kind.message()}" }
             read(mut a, "", "", mut sh, mut w)
         } }
     }
@@ -978,7 +1020,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } { run() }
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host, std.tasks.PoolTasks } { run() }
 }
 
 /// Three pages of 100 by 200 points, without a cross-reference table.
@@ -1042,7 +1084,7 @@ test "reader: the window shows pages on the desk, blank or as they were until th
         assert px[(161 * 120 + 60) * 4] == 0 && px[(162 * 120 + 60) * 4] == 255 && px[(162 * 120 + 60) * 4 + 1] == 0
         a.off = 0.0
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, file, "", false, "") }
             px = whole(mut a, mut d, asks, done)
             // desk, page, gap, second page
             assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
@@ -1081,7 +1123,7 @@ test "reader: a page that is no longer wanted stops, and the next ones are whole
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, file, "", false, "") }
             for wait in 0u64..12 {
                 let _ = asks.try_send(Ask { draw: [(0, 900)] })
                 std.tasks.sleep(std.time.millis(wait.to_i64() * 3)) ?? ()
@@ -1129,7 +1171,7 @@ test "reader: the search starts at the page that is seen, goes round and marks w
         let done = std.sync.Channel.unbounded<Got>()
         a.look_for("tree")
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, file, "", false, "") }
             let _ = whole(mut a, mut d, asks, done)
             // it goes on by itself, without anybody asking again
             for _i in 0..2000 {
