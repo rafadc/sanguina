@@ -23,7 +23,10 @@ Pages with millions of tiny shapes are drawn sooner, the layers of a document ca
   little less memory, and their smallest details are closer to what they should be.
 
 What gets worse: a page with 22 million lines without length needs 14% more memory, 2.0 → 2.3 GB, though it takes 1.9 s and took
-3.1. Shapes of a third of a pixel, repeated by the thousand over the same place, are 0.1 levels of 255 further from the right colour.
+3.1. Shapes of a third of a pixel, repeated by the thousand over the same place, are 0.1 levels of 255 further from the right
+colour. A huge page that adds one more slanted clip in each megabyte, and never takes them out, is 3 to 5 times slower, and with
+hundreds of them it ends partial and says so: it was only seen in pages made to look for it, and is to be corrected in the next
+version.
 
 Against 0.1.8. Measured at aeccfb3; only texts, results and the number of the version changed after it.
 
@@ -38,6 +41,9 @@ Against 0.1.8. Measured at aeccfb3; only texts, results and the number of the ve
 | Overall, estimate for the arena's M1 Pro | 0.9891 → 0.9908 |
 
 Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
+
+On a seed that no engine had seen before, 935381044, run once with each: the same suites full, 791 / 792 of pdf.js, fidelity
+0.975, interactivity 0.985 → 0.989, overall 0.992 → 0.993.
 
 ## 0.1.8 (2026-12-27)
 
