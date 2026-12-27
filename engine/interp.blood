@@ -86,6 +86,9 @@ pub struct Gen {
     /// Something was left undrawn because of a limit.
     pub partial: bool = false
     stop: bool = false
+    /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
+    reads: bool = false
+    letters: Vec<Glyph> = []
 }
 
 pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
@@ -549,6 +552,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
     let c1 = ((op >> 8) & 255).to_u8()
     let c2 = ((op >> 16) & 255).to_u8()
     let n = a.len()
+    if g.reads && !matters(c0, c1, c2) { return }
     // paths first: they are the most common
     if c1 == 0 {
         match c0 {
@@ -697,6 +701,13 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
     } else if op == op_code(b"EMC") {
         if g.marks.try_pop() ?? false { g.hide -= 1 }
     }
+}
+
+/// Whether an operator of these letters has to do with text: the state, the text itself, forms and hidden layers.
+priv fn matters(a: u8, b: u8, c: u8) -> bool {
+    if b == 0 { return a == 'q' || a == 'Q' || a == '\'' || a == '"' }
+    if c != 0 { return a == 'B' || a == 'E' }
+    a == 'T' || (a == 'B' && b == 'T') || (a == 'E' && b == 'T') || (a == 'c' && b == 'm') || (a == 'D' && b == 'o') || (a == 'g' && b == 's')
 }
 
 fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
@@ -936,7 +947,7 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
         }
     }
     v = d.get(e, "SMask")
-    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT {
+    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT && !g.reads {
         d.prof.enter(P_SOFT)
         g.g.soft = g.soft(mut d, v, res)
         d.prof.leave()
@@ -1045,7 +1056,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let knock = g.knock
         let tm = g.tm
         let tlm = g.tlm
-        let group = !bare && grp.k == DICT && d.has(grp, "S", "Transparency")
+        let group = !bare && !g.reads && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
         let key: u64 = 0
         let before: u64 = 0
@@ -1160,7 +1171,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
-    if g.hide > 0 { return }
+    if g.hide > 0 || g.reads { return }
     let clip = g.clip_now()
     let m = g.g.m
     let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
