@@ -50,6 +50,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - `leap` reads a JPEG scan without restart markers in many threads, each from a place in the middle, and joins them where they meet.
 - `later` keeps the pictures of a page waiting until its content is read, and then many threads unpack them at once.
 - `speck` has the shapes smaller than a pixel: where a band is crowded with them they share out each pixel, with no finer grid.
+  In the threads of `pieces`, long runs of them, and thin or long strokes, are drawn as they are read and never listed (`Dots`, `Sums`).
 - `text` reads a page: `Gen` runs with `reads` on, does nothing but the text, and the letters are put in reading order.
   `bidi` turns the lines that go from right to left, and `actual` has what the document says that a piece stands for.
 - `layers` has the list of layers (optional content). `Doc.shown` is what somebody chose of them, by the number of their objects;

@@ -14,6 +14,8 @@ found.
 
 - **A change can make another function slow.** When code grows, the compiler stops inlining small functions in it, with no
   warning. A hot and small one needs `@inline(always)`; `@inline` alone was not enough (b3538c3, 56272c0).
+- `.all()` of a SIMD mask is one of those: with one use more somewhere else it became a call, and cebolla went from 5 to 6 s. In
+  the loops of pixels compare `bitmask()`, which is always in place (`ONES`, `scene.blood`).
 - `v.get(i)` and `map.get(k)` clone what they give. Index, or use `get_view` (skill, `references/traps.md`).
 - `std.f64.max` is in some builds a call for each number: it was a tenth of a page of text (`larger`, `path.blood`).
 - An atomic inside `Doc` made everything a tenth slower (`Busy`, `prof.blood`).
