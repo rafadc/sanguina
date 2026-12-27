@@ -63,7 +63,7 @@ test "reader: links go to their place and back, and one to the web only asks" {
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, file, "", false, "") }
             calm(mut a, mut d, asks, done)
             // a page of 200 pixels in a window of 120: 40 are out on the left
             assert a.link_at(0.0, 30.0) is .Some(g) && g is .Place { n, y, .. } && n == 2 && y == 50.0

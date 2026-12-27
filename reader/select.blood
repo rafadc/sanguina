@@ -170,7 +170,7 @@ test "reader: text is selected by letters, words and lines, over two pages, and 
         let asks = std.sync.Channel.unbounded<Ask>()
         let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, file, "", false, "") }
             calm(mut a, mut d, asks, done)
             assert a.texts.len() == 2
             // far from the text there is nothing to take

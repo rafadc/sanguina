@@ -16,7 +16,7 @@ if [ -n "$BLOOD_SRC" ]; then
     mkdir "$stage/pkg"
     cp -R "$BLOOD_SRC/pkg/abi" "$BLOOD_SRC/pkg/motion" "$BLOOD_SRC/pkg/ui" "$BLOOD_SRC/pkg/verify" "$stage/pkg"
     sed -i.bak -e '/toolchain:/d' -e 's/source: .Blood, //' -e 's/, allow_callbacks: \[[^]]*\]//' package.blood
-    echo 'Workspace { toolchain: "0.0.23", members: ["reader", "pkg/abi", "pkg/motion", "pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/verify"] }' > "$stage/workspace.blood"
+    echo 'Workspace { toolchain: "0.0.23", members: ["reader", "pkg/abi", "pkg/motion", "pkg/ui", "pkg/ui/authority", "pkg/ui/desktop", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/verify"] }' > "$stage/workspace.blood"
 else
     cp "$root/reader/package.lock" .
     blood pkg fetch

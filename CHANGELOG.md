@@ -20,6 +20,8 @@ The reader is becoming one for every day.
   scripts and other files do nothing.
 - The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
   calls them (iv, A-3), and the page box takes those names too.
+- The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
+  from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
   `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
