@@ -350,9 +350,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
         for v in 0..(1u64 << pic.bits.to_u32()) {
             let x: [f64; 32] = [0.0; 32]
             x[0] = c.lo[0] + v.to_f64() * c.step[0]
-            c.lut.push(to_rgb(s.spaces, s.fns, pic.space, x).pack())
+            c.lut.push(s.color(pic.space, x).pack())
         }
-    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
+    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same && s.inks.plate == 0 { c.plain = true } else {
         c.memo_key = Vec.filled(4096, 0xffffffffffffffff)
         c.memo = Vec.filled(4096, 0)
     }
@@ -392,7 +392,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
             if c.memo_key[slot] != k {
                 let q: [f64; 32] = [0.0; 32]
                 for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
-                c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+                c.memo[slot] = s.color(pic.space, q).pack()
                 c.memo_key[slot] = k
             }
             put(mut out, x * 4, c.memo[slot])
@@ -427,7 +427,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         if c.memo_key[slot] != h || n * pic.bits > 64 {
             let q: [f64; 32] = [0.0; 32]
             for i in 0..std.num.min<u64>(n, 32) { q[i] = c.lo[i] + v[i].to_f64() * c.step[i] }
-            c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+            c.memo[slot] = s.color(pic.space, q).pack()
             c.memo_key[slot] = h
         }
         put(mut out, x * 4, c.memo[slot])
@@ -729,6 +729,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let r = Reader {}
     let gray = false
     if stencil { r.on = if pic.decode.len() >= 2 && pic.decode[0] > pic.decode[1] { 1 } else { 0 } } else {
+        s.know_inks(pic.space)
         r.conv = Convert.new(s, pic)
         r.ch = 4
         // greys need one channel only
@@ -745,6 +746,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     d.prof = prof
     let total = im.px.len()
     if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
+        s.mixed = true
         let a = if pic.alpha.len() > 0 && sm.k != STREAM {
             let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
             let prof = std.mem.replace(mut d.prof, Prof {})
@@ -758,7 +760,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
             // the samples are already mixed with this colour: only its part has to go
             let c: [f64; 32] = [0.0; 32]
             for i in 0..pic.n { c[i] = matte[i] }
-            let back = to_rgb(s.spaces, s.fns, pic.space, c).pack()
+            let back = s.color(pic.space, c).pack()
             for i in 0..total {
                 let k = a[i]
                 let q = k << 24

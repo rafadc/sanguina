@@ -94,6 +94,12 @@ pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
     g
 }
 
+/// The graphics state that everything begins with: its black has to be the one of the scene.
+fn Gen.start(g: Gen, m: Mat) -> Gs {
+    let black = g.s.exact(0, [0.0; 32]).pack()
+    Gs { m, fc: black, sc: black }
+}
+
 fn Gen.give_up(mut g: Gen) {
     g.partial = true
     g.stop = true
@@ -347,7 +353,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     } else { g.clip_box(Box4 { x0: o.box[0].to_f64(), y0: o.box[1].to_f64(), x1: o.box[2].to_f64(), y1: o.box[3].to_f64() }) }
     let clip = g.g.clip
     g.busy.push(pat.b)
-    let st = Gs { m, clip }
+    let st = g.start(m)
+    st.clip = clip
     if plain {
         st.fc = color
         st.sc = color
@@ -415,6 +422,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.streams = std.mem.replace(mut g.streams, Map.new())
     c.decoded = std.mem.take(mut g.decoded)
     c.s.space_ids = std.mem.replace(mut g.s.space_ids, Map.new())
+    c.s.inks = std.mem.take(mut g.s.inks)
     c.pics = std.mem.take(mut g.pics)
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
@@ -430,6 +438,8 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
     g.s.space_ids = std.mem.replace(mut c.s.space_ids, Map.new())
+    g.s.inks = std.mem.take(mut c.s.inks)
+    if c.s.mixes() { g.s.mixed = true }
     g.pics = std.mem.take(mut c.pics)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
@@ -795,7 +805,7 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
 // ---------------------------------------------------------------- colour
 
 fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
-    let v = to_rgb(g.s.spaces, g.s.fns, id, c).pack()
+    let v = g.s.exact(id, c).pack()
     let none = g.s.spaces[id.to_u64()].nothing
     if stroke {
         g.g.sc = v
@@ -998,8 +1008,28 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.knock = false
     g.fixed = false
     g.hide = 0
-    g.g = Gs { m: save.m }
+    // what a mask says is how light it is, not its inks: nothing made for the page serves for it
+    let plate = g.s.inks.plate
+    let ids = Map.new()
+    let ready = Map.new()
+    let whole = Map.new()
+    let pics = Map.new()
+    if plate != 0 {
+        g.s.inks.plate = 0
+        ids = std.mem.replace(mut g.paint_ids, Map.new())
+        pics = std.mem.replace(mut g.pic_ids, Map.new())
+        ready = std.mem.replace(mut g.s.ready, Map.new())
+        whole = std.mem.replace(mut g.s.whole, Map.new())
+    }
+    g.g = g.start(save.m)
     g.form(mut d, form, res, true)
+    if plate != 0 {
+        g.s.inks.plate = plate
+        g.paint_ids = ids
+        g.pic_ids = pics
+        g.s.ready = ready
+        g.s.whole = whole
+    }
     g.level -= 1
     g.g = save
     g.knock = knock

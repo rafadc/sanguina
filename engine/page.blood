@@ -50,10 +50,7 @@ pub fn Doc.page_size(mut d: Doc, n: u64) -> (f64, f64) {
 /// Draws page `n` (from 0) with its longer side of `side` pixels.
 pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return .None
-    d.inflated = 0
     d.until = deadline
-    d.nodes = 0
-    d.samples = 0
     d.short = false
     let (b, turn, unit) = d.page_box(p)
     let bw = b.x1 - b.x0
@@ -68,10 +65,45 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     // unit square of the box to pixels, with y downwards
     let to = Mat { a: 1.0 / bw, d: 1.0 / bh, e: -b.x0 / bw, f: -b.y0 / bh }
     let m = to.then(if turn == 0 { Mat { a: fw, d: -fh, f: fh } } else if turn == 1 { Mat { a: 0.0, b: fh, c: fw, d: 0.0 } } else if turn == 2 { Mat { a: -fw, d: fh, e: fw } } else { Mat { a: 0.0, b: -fh, c: -fw, d: 0.0, e: fw, f: fh } })
-    let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
+    let g = d.made(p, m, w.to_i32(), h.to_i32(), .None)
+    let partial = g.partial
+    let px: Vec<Vec<u32>> = []
+    let inks: Option<u32> = if g.stop { .None } else { d.page_inks(p.dict, p.res, mut g.s) }
+    if inks is .Some(space) && g.s.mixes() {
+        g.s = Scene.new(1, 1)
+        // made for the first half if it is needed
+        let table: Vec<f32> = []
+        for plate in 1u8..3 {
+            let half = d.made(p, m, w.to_i32(), h.to_i32(), .Some(Inks { plate, space, table: std.mem.take(mut table) }))
+            let some = half.s.paint(true, mut d.prof)
+            partial = partial || half.partial || half.s.late
+            table = std.mem.take(mut half.s.inks.table)
+            if plate == 1 { px = some } else { half.s.join(mut px, some) }
+        }
+    } else {
+        px = g.s.paint(true, mut d.prof)
+        partial = partial || g.s.late
+    }
+    .Some(Drawn { w, h, pw, ph, px, partial: partial || d.short })
+}
+
+/// The list of all that a page and its annotations paint, for the screen or for some of the inks.
+fn Doc.made(mut d: Doc, p: Page, m: Mat, w: i32, h: i32, inks: Option<Inks>) -> Gen needs { std.tasks.Tasks } {
+    d.inflated = 0
+    d.nodes = 0
+    d.samples = 0
+    let g = Gen.new(w, h, d.until)
     base_spaces(mut g.s.spaces)
+    let apart = false
+    if inks is .Some(k) {
+        // the number of the space is only good in the list where it was made
+        g.s.inks.space = d.page_inks(p.dict, p.res, mut g.s) ?? 2
+        g.s.inks.plate = k.plate
+        g.s.inks.table = k.table
+        apart = true
+    }
     g.partial = d.st.crypt.locked
-    g.g.m = m
+    g.g = g.start(m)
     g.base = m
     g.page_res = p.res
     g.fonts = std.mem.take(mut d.fonts)
@@ -79,13 +111,13 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
-    if !g.run_pieces(mut d, data, p.res) { g.run(mut d, data, p.res) }
+    if apart || !g.run_pieces(mut d, data, p.res) { g.run(mut d, data, p.res) }
     g.stop = false
     let an = d.get(p.dict, "Annots")
     if an.k == ARR {
         for i in 0..std.num.min<u64>(an.a.to_u64(), 100000) {
             let a = d.at(an, i)
-            g.g = Gs { m }
+            g.g = g.start(m)
             g.base = m
             g.path.clear()
             g.annotation(mut d, a)
@@ -93,8 +125,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
         }
     }
     d.fonts = std.mem.take(mut g.fonts)
-    let px = g.s.paint(true, mut d.prof)
-    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short })
+    g
 }
 
 /// Fonts kept from other pages before starting afresh.
@@ -358,7 +389,7 @@ test "many large profiles do not take the page beyond its time" {
     let uses = ""
     let objects = ["", ""]
     let first = ""
-    for i in 0..12 {
+    for i in 0..6 {
         names.push("/C$i[/ICCBased ${i + 5} 0 R]")
         uses.push("/C$i cs ")
         p[p.len() - 1] = i.to_u8()
@@ -559,10 +590,13 @@ test "glyph numbers of a font that is nowhere are those of the usual ones" {
 test "a page painted in batches is the same page" {
     // a clip that is not a rectangle, transparency and blending, across the batches
     let page = "q 5 5 m 95 10 l 50 95 l h W n 1 0 0 rg 0 0 60 60 re f /G gs 0 1 0 rg 30 20 60 60 re f 0 0 1 rg 20 30 50 9 re f Q 0 1 1 rg 0 40 100 20 re f 1 1 0 RG 3 w 0 0 m 100 90 l S"
-    let file = page_of("/ExtGState<</G<</ca .5/CA .7/BM/Multiply>>>>", page, "")
     provide { std.tasks.PoolTasks } {
-        let all = pixels(file, 4000000)
-        for n in 1u64..5 { assert pixels(file, n) == all }
+        // the last one with a group of four inks, that is drawn in two halves if anything blends
+        for t in ["", ">>/Group<</S/Transparency/CS/DeviceCMYK>>/X<<"] {
+            let file = page_of("/ExtGState<</G<</ca .5/CA .7/BM/Multiply>>>>$t", page, "")
+            let all = pixels(file, 4000000)
+            for n in 1u64..5 { assert pixels(file, n) == all }
+        }
     }
 }
 

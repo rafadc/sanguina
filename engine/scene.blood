@@ -76,6 +76,10 @@ pub struct Scene {
     /// What `MAX_HELD` limits.
     held: u64 = 0
     pub spaces: Vec<Space> = []
+    /// See `Scene.color`.
+    pub inks: Inks = Inks {}
+    /// A picture with a mask, or a pattern, lets see what is below.
+    pub mixed: bool = false
     /// Where the ones made from an array are, by its place and that of the spaces it was read with: see `Doc.space_in`.
     space_ids: Map<(u64, u64), u32> = Map.new()
     pub fns: Vec<Func> = []
@@ -248,6 +252,7 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
 /// Paints what there is and forgets it, so that a page of millions of elements does not hold them all at once.
 /// Only between elements: with a group open or a soft mask made, their numbers are still in use.
 pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
+    s.mixed = s.mixes()
     s.below = s.paint(false, mut prof)
     s.ops.clear()
     s.parts.clear()

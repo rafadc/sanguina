@@ -1,0 +1,263 @@
+/// Pages that blend in the four inks of a press. The page is made twice, as if it were of other colours: first how much of
+/// the paper cyan, magenta and yellow leave to be seen, in the place of red, green and blue, and then how much black
+/// leaves, in the three. Each ink blends apart from the others, so everything else is the same, and in the end the two
+/// are put together. The modes that look at the three colours at once do with black alone what the format says.
+namespace sg
+
+/// What a scene is made of. Nothing changes if `plate` is 0.
+@derive(std.Default)
+pub struct Inks {
+    /// 1 is cyan, magenta and yellow; 2 is black.
+    plate: u8 = 0
+    /// The colour space of those inks.
+    space: u32 = 2
+    /// The inks for each colour of the screen, on a grid of `SHADES` points per axis.
+    table: Vec<f32> = []
+}
+
+const SHADES: u64 = 25
+
+/// The colour of `c` in `space` for this scene, from the table: see `Scene.know_inks`.
+pub fn Scene.color(s: Scene, space: u32, c: [f64; 32]) -> Rgb { s.seen(space, c, false) }
+
+/// The same without the table. It takes longer.
+fn Scene.exact(s: Scene, space: u32, c: [f64; 32]) -> Rgb { s.seen(space, c, true) }
+
+priv fn Scene.seen(s: Scene, space: u32, c: [f64; 32], exact: bool) -> Rgb {
+    if s.inks.plate == 0 { return to_rgb(s.spaces, s.fns, space, c) }
+    let v = s.inks_of(space, c, exact)
+    if s.inks.plate == 1 { Rgb { r: 1.0 - v[0], g: 1.0 - v[1], b: 1.0 - v[2] } } else { Rgb { r: 1.0 - v[3], g: 1.0 - v[3], b: 1.0 - v[3] } }
+}
+
+/// Makes the table for a picture or a gradient in `space`, if it is going to need it.
+fn Scene.know_inks(mut s: Scene, space: u32) needs { std.tasks.Tasks } {
+    if s.inks.plate == 0 || s.inks.table.len() > 0 { return }
+    let id = space
+    for _i in 0..10 {
+        if id == s.inks.space || s.spaces[id.to_u64()].kind == CS_GRAY { return }
+        if s.spaces[id.to_u64()].kind != CS_TINT { break }
+        id = s.spaces[id.to_u64()].base
+    }
+    let top = (SHADES - 1).to_f64()
+    let press = s.spaces[s.inks.space.to_u64()]
+    let out: Vec<f32> = Vec.filled(SHADES * SHADES * SHADES * 4, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, SHADES * SHADES * 4) { i, mut part =>
+        for n in 0..SHADES * SHADES {
+            let v = press.inks([i.to_f64() / top, (n / SHADES).to_f64() / top, (n % SHADES).to_f64() / top])
+            for k in 0..4 { part[n * 4 + k] = v[k] }
+        }
+    }
+    s.inks.table = out
+}
+
+priv fn Scene.inks_of(s: Scene, space: u32, c: [f64; 32], exact: bool) -> [f32; 4] {
+    let id = space
+    let v = c
+    for _i in 0..10 {
+        let sp = s.spaces[id.to_u64()]
+        if id == s.inks.space { return [unit(v[0]).to_f32(), unit(v[1]).to_f32(), unit(v[2]).to_f32(), unit(v[3]).to_f32()] }
+        if sp.kind == CS_GRAY { return [0.0f32, 0.0, 0.0, 1.0 - unit(v[0]).to_f32()] }
+        if sp.kind != CS_TINT { break }
+        v = s.under(id, v)
+        id = sp.base
+    }
+    let q = to_rgb(s.spaces, s.fns, id, v)
+    if exact || s.inks.table.len() == 0 { return s.spaces[s.inks.space.to_u64()].inks([q.r.to_f64(), q.g.to_f64(), q.b.to_f64()]) }
+    // the mean of the eight corners of its cell
+    let at: [u64; 3] = [0; 3]
+    let part: [f32; 3] = [0.0; 3]
+    let x: [f32; 3] = [q.r, q.g, q.b]
+    for i in 0..3 {
+        let k = std.f32.clamp(x[i], 0.0, 1.0) * (SHADES - 1).to_f32()
+        at[i] = std.num.min<u64>(k.to_u64(), SHADES - 2)
+        part[i] = k - at[i].to_f32()
+    }
+    let out: [f32; 4] = [0.0; 4]
+    for k in 0u64..8 {
+        let w: f32 = 1.0
+        let n: u64 = 0
+        for i in 0..3 {
+            let far = (k >> i.to_u32()) & 1
+            w *= if far == 1 { part[i] } else { 1.0 - part[i] }
+            n = n * SHADES + at[i] + far
+        }
+        for i in 0..4 { out[i] += w * s.inks.table[n * 4 + i] }
+    }
+    out
+}
+
+/// What a tint is in the space underneath.
+priv fn Scene.under(s: Scene, id: u32, v: [f64; 32]) -> [f64; 32] {
+    let sp = s.spaces[id.to_u64()]
+    let out: [f64; 32] = [0.0; 32]
+    if sp.fun.len() == 1 { eval(s.fns, sp.fun[0], v, mut out) } else {
+        for i in 0..sp.fun.len() {
+            let one: [f64; 1] = [0.0]
+            eval(s.fns, sp.fun[i], v, mut one)
+            out[i] = one[0]
+        }
+    }
+    out
+}
+
+/// What a press with these inks shows.
+@inline
+priv fn Space.press(p: Space, x: [f64; 32]) -> Rgb { if p.kind == CS_TABLE { p.from_table(x) } else { cmyk(x[0], x[1], x[2], x[3]) } }
+
+/// The inks that give a colour of the screen, or the nearest one that they can give. Of all the ways, the one with as
+/// much black as possible: then one of the other three is not there, and the rest can be found by going downhill.
+priv fn Space.inks(p: Space, want: [f64; 3]) -> [f32; 4] {
+    let best: [f64; 4] = [0.0; 4]
+    let off: f64 = 1e9
+    let light = std.f64.max(want[0], std.f64.max(want[1], want[2]))
+    for skip in 0u64..3 {
+        if off < 1e-5 { break }
+        // the inks that are looked for
+        let which: [u64; 3] = [if skip == 0 { 1 } else { 0 }, if skip == 2 { 1 } else { 2 }, 3]
+        let x: [f64; 32] = [0.0; 32]
+        for i in 0..3 { x[i] = if i == skip || light <= 0.0 { 0.0 } else { 1.0 - want[i] / light } }
+        x[3] = 1.0 - light
+        for _step in 0..12 {
+            let miss = short_of(want, p.press(x))
+            let e = miss[0] * miss[0] + miss[1] * miss[1] + miss[2] * miss[2]
+            if e < off {
+                off = e
+                best = [x[0], x[1], x[2], x[3]]
+            }
+            if e < 1e-6 { break }
+            // how each ink moves the three colours
+            let m: [[f64; 3]; 3] = [[0.0; 3]; 3]
+            for i in 0..3 {
+                let y = x
+                let d = if x[which[i]] > 0.5 { -0.02 } else { 0.02 }
+                y[which[i]] += d
+                let q = short_of(want, p.press(y))
+                for j in 0..3 { m[j][i] = (miss[j] - q[j]) / d }
+            }
+            let go = solve(m, miss) ?? break
+            let moved: f64 = 0.0
+            for i in 0..3 {
+                let to = unit(x[which[i]] + go[i])
+                moved += std.f64.abs(to - x[which[i]])
+                x[which[i]] = to
+            }
+            if moved < 0.001 { break }
+        }
+    }
+    [best[0].to_f32(), best[1].to_f32(), best[2].to_f32(), best[3].to_f32()]
+}
+
+priv fn short_of(want: [f64; 3], c: Rgb) -> [f64; 3] { [want[0] - c.r.to_f64(), want[1] - c.g.to_f64(), want[2] - c.b.to_f64()] }
+
+/// The nearest answer to three equations, that may not have one: a little of each unknown is a fault too.
+priv fn solve(m: [[f64; 3]; 3], v: [f64; 3]) -> Option<[f64; 3]> {
+    let a: [[f64; 4]; 3] = [[0.0; 4]; 3]
+    for i in 0..3 {
+        for j in 0..3 { for k in 0..3 { a[i][j] += m[k][i] * m[k][j] } }
+        for k in 0..3 { a[i][3] += m[k][i] * v[k] }
+        a[i][i] += 0.0001
+    }
+    for i in 0..3 {
+        if !(std.f64.abs(a[i][i]) > 1e-9) { return .None }
+        for j in 0..3 {
+            if j == i { continue }
+            let k = a[j][i] / a[i][i]
+            for z in 0..4 { a[j][z] -= a[i][z] * k }
+        }
+    }
+    .Some([a[0][3] / a[0][0], a[1][3] / a[1][1], a[2][3] / a[2][2]])
+}
+
+/// The space of the group of the page, if it is of four inks.
+fn Doc.page_inks(mut d: Doc, page: Obj, res: Obj, mut s: Scene) -> Option<u32> {
+    let group = d.get(page, "Group")
+    if group.k != DICT || !d.has(group, "S", "Transparency") { return .None }
+    let cs = d.get(group, "CS")
+    if cs.k == NULL { return .None }
+    let k = d.space_in(cs, res, mut s)
+    if k == NONE || (s.spaces[k.to_u64()].kind != CS_CMYK && !(s.spaces[k.to_u64()].kind == CS_TABLE && s.spaces[k.to_u64()].n == 4)) { return .None }
+    .Some(k)
+}
+
+/// Whether something in the list lets see what is below, or blends with it.
+fn Scene.mixes(s: Scene) -> bool {
+    if s.mixed || s.softs.len() > 0 { return true }
+    for o in s.ops { if o.blend != 0 || o.alpha < 1.0 { return true } }
+    false
+}
+
+/// Puts together the two halves of a page, in the first one.
+@overflow(wrap)
+fn Scene.join(s: Scene, mut px: Vec<Vec<u32>>, black: Vec<Vec<u32>>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut px, 1) { i, mut part =>
+        let key: Vec<u64> = Vec.filled(1024, 0xffffffffffffffff)
+        let made: Vec<u32> = Vec.filled(1024, 0)
+        for k in 0..std.num.min<u64>(part[0].len(), black[i].len()) {
+            let v = (part[0][k] & 0xffffff).to_u64() | ((black[i][k] & 255).to_u64() << 24)
+            let slot = (v * 0x9e3779b97f4a7c15) >> 54
+            if key[slot] != v {
+                let c: [f64; 32] = [0.0; 32]
+                for j in 0u64..4 { c[j] = 1.0 - ((v >> (j * 8).to_u32()) & 255).to_f64() / 255.0 }
+                made[slot] = to_rgb(s.spaces, s.fns, s.inks.space, c).pack()
+                key[slot] = v
+            }
+            part[0][k] = made[slot]
+        }
+    }
+}
+
+test "a colour that the inks can give comes back as it was" {
+    let s = Scene.new(1, 1)
+    base_spaces(mut s.spaces)
+    s.inks.plate = 1
+    provide { std.tasks.PoolTasks } { s.know_inks(1) }
+    let rng: u32 = 1
+    // of all of them, and how many are far
+    let total: f64 = 0.0
+    let far: u64 = 0
+    for n in 0..4000 {
+        let c: [f64; 32] = [0.0; 32]
+        for i in 0..4 {
+            rng = rng.wrapping_mul(1103515245).wrapping_add(12345)
+            c[i] = ((rng >> 16) & 1023).to_f64() / 1023.0
+        }
+        c[3] *= c[3]
+        let a = to_rgb(s.spaces, s.fns, 2, c)
+        for i in 0..32 { c[i] = 0.0 }
+        c[0] = a.r.to_f64()
+        c[1] = a.g.to_f64()
+        c[2] = a.b.to_f64()
+        let v = s.inks_of(1, c, n % 2 == 0)
+        let miss = short_of([c[0], c[1], c[2]], cmyk(v[0].to_f64(), v[1].to_f64(), v[2].to_f64(), v[3].to_f64()))
+        let e = std.f64.max(std.f64.abs(miss[0]), std.f64.max(std.f64.abs(miss[1]), std.f64.abs(miss[2]))) * 255.0
+        total += e
+        if e > 6.0 { far += 1 }
+    }
+    assert total < 4000.0 && far < 120
+    // a grey is black alone
+    assert s.exact(0, [0.5; 32]).pack() == 0xffffffff
+}
+
+test "a page whose group is of inks blends in them" {
+    let group = ">>/Group<</S/Transparency/CS/DeviceCMYK>>/X<<"
+    let states = "/ExtGState<</H<</ca .5>>/M<</BM/Multiply>>/L<</BM/Luminosity>>/S<</SMask<</S/Luminosity/G 5 0 R>>>>>>"
+    let mask = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceRGB>>/Length 31>>stream\n.5 .5 .5 rg 0 0 100 100 re f   \nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // what is painted, and the plain colour that it has to be
+        for t in [
+            ("1 0 0 0 k 0 0 100 100 re f /H gs 0 1 0 0 k", ".5 .5 0 0 k"),
+            ("1 0 0 0 k 0 0 100 100 re f /M gs 0 1 0 .5 k", "1 1 0 .5 k"),
+            ("1 0 0 .2 k 0 0 100 100 re f /L gs 0 0 0 .6 k", "0 0 0 .6 k"),
+            ("1 0 0 0 k 0 0 100 100 re f /S gs 0 1 0 0 k", ".5 .5 0 0 k"),
+            ("/H gs 0 g", "0 0 0 .5 k"),
+            (".2 .6 .3 rg 0 0 100 100 re f /M gs 1 g", ".2 .6 .3 rg")
+        ] {
+            let a = drawn("$states$group", "${t.0} 0 0 100 100 re f", mask)[5050]
+            let b = drawn("", "${t.1} 0 0 100 100 re f", "")[5050]
+            assert close(a, b, 5)
+        }
+        // with nothing to blend, the colours are those of the screen
+        assert drawn(group, "1 0 0 rg 0 0 100 100 re f", "")[5050] == 0xff0000ff
+        assert drawn(states, "1 0 0 rg 0 0 100 100 re f /H gs 0 1 0 rg 0 0 1 1 re f", "")[5050] == 0xff0000ff
+    }
+}

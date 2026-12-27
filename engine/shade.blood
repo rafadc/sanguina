@@ -330,7 +330,7 @@ priv fn between(a: u32, b: u32, i: u64, n: u64) -> u32 {
     out
 }
 
-priv fn close(a: u32, b: u32, by: u32) -> bool {
+fn close(a: u32, b: u32, by: u32) -> bool {
     for c in 0u32..4 {
         let x = (a >> (c * 8)) & 255
         let y = (b >> (c * 8)) & 255
@@ -349,7 +349,7 @@ pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u
             c[i] = one[0]
         }
     }
-    to_rgb(s.spaces, s.fns, space, c).pack()
+    s.color(space, c).pack()
 }
 
 fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
@@ -391,7 +391,7 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
                     continue }
                 let c: [f64; 32] = [0.0; 32]
                 for z in 0..std.num.min<u64>(32, b.outs.len()) { c[z] = out[z * TILE + k] }
-                part[at] = to_rgb(q.spaces, q.fns, p.space, c).pack()
+                part[at] = q.color(p.space, c).pack()
             }
             x0 += TILE_SIDE
         }
@@ -425,6 +425,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
     let sk = s.spaces[space.to_u64()].kind
     if sk == CS_PATTERN { return .None }
     let inv = m.inverse() ?? return .None
+    s.know_inks(space)
     let p = Paint { kind: kind.to_u8(), inv, space }
     if pattern {
         let bg = d.get(sh, "Background")
@@ -432,7 +433,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
             let c: [f64; 32] = [0.0; 32]
             let v = d.nums(bg)
             for i in 0..std.num.min<u64>(32, v.len()) { c[i] = v[i] }
-            p.back = to_rgb(s.spaces, s.fns, space, c).pack()
+            p.back = s.color(space, c).pack()
         }
     }
     let fo = d.get(sh, "Function")
@@ -642,7 +643,7 @@ priv fn Mesh.color(f: Mesh, s: Scene, mut b: Bits) -> [f32; 4] {
     let c: [f64; 32] = [0.0; 32]
     for i in 0..f.n { c[i] = f.dv[4 + i * 2] + b.get(f.bp).to_f64() / top * (f.dv[5 + i * 2] - f.dv[4 + i * 2]) }
     if f.func { return [((c[0] - f.t0) / f.span).to_f32(), 0.0, 0.0, 0.0] }
-    let v = to_rgb(s.spaces, s.fns, f.space, c)
+    let v = s.color(f.space, c)
     [v.r, v.g, v.b, 0.0]
 }
 

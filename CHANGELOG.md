@@ -48,6 +48,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - `CalRGB` without a matrix is no longer taken for the colours of the screen.
 - An inline image with both the short key and the long one for something follows the short one.
 - Pages and fonts that a file writes as streams are read.
+- A page whose group is of four inks (CMYK) and that has something transparent blends in those inks, as Ghostscript and MuPDF do, not
+  in the colours of the screen. It takes two or three times as long; the other pages, the same as before.
 
 ## 0.1.6 (2026-12-27)
 
