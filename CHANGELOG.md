@@ -23,6 +23,8 @@ arena's files in another way. The README says what these numbers do not prove.
   Hebrew in them are written letter by letter, and the page is partial.
 - Colours with the profile of a printing press (ICC, CMYK) are those of the profile, not those of general inks. Also RGB with
   a table.
+- In vertical writing with a font that the document does not carry, brackets, commas and long vowels are those of vertical
+  text.
 
 ## 0.1.6 (2026-12-27)
 

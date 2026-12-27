@@ -1137,6 +1137,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         // the character, if it may have to come from another font, and which one of `Fonts.others`
         let u: u32 = 0
         let other: u64 = 0
+        let lying = false
         if q.spare {
             if q.cmap.form != 0 { u = code } else {
                 if q.uni is .Some(t) { u = t.next(s, i - n).2 }
@@ -1161,9 +1162,18 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         if (missing || (q.spare && u > 32)) && seen && mode != 3 && (q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0) {
             // one of the file may be empty on purpose: over a scanned page, for example
             if gid == 0 && (q.stand_in || q.spare || q.face.kind == FACE_NONE) {
-                let (from, k) = g.fonts.letter(mut d, u, q.family)
-                other = from
-                gid = k
+                let form = if q.cmap.vertical { standing(u) } else { 0 }
+                if form > 1 {
+                    let (from, k) = g.fonts.letter(mut d, form, q.family)
+                    other = from
+                    gid = k
+                }
+                if other == 0 {
+                    let (from, k) = g.fonts.letter(mut d, u, q.family)
+                    other = from
+                    gid = k
+                    lying = form != 0 && other != 0
+                }
             }
             if missing && (other == 0 || q.cmap.unknown) { g.partial = true }
         }
@@ -1182,6 +1192,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             vx = v[1].to_f64() * 0.001
             vy = v[2].to_f64() * 0.001
             place = Mat { e: -vx, f: -vy }.then(pos)
+            // a quarter of a turn around the middle of its square
+            if lying { place = Mat { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.12, f: 0.88 }.then(place) }
         }
         let vertical = q.cmap.vertical
         if other != 0 {
@@ -1207,6 +1219,15 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
     }
     if tiny { g.smear(ax, ay, ink, mut b) }
     g.fonts.list[id] = q
+}
+
+/// The characters that are another one in vertical writing, and which: from the block that Unicode has for that.
+const UPRIGHT: [u32; 60] = [0x3001, 0xfe11, 0x3002, 0xfe12, 0xff0c, 0xfe10, 0xff1a, 0xfe13, 0xff1b, 0xfe14, 0x3016, 0xfe17, 0x3017, 0xfe18, 0x2026, 0xfe19, 0x2025, 0xfe30, 0x2014, 0xfe31, 0x2013, 0xfe32, 0xff3f, 0xfe33, 0xff08, 0xfe35, 0xff09, 0xfe36, 0xff5b, 0xfe37, 0xff5d, 0xfe38, 0x3014, 0xfe39, 0x3015, 0xfe3a, 0x3010, 0xfe3b, 0x3011, 0xfe3c, 0x300a, 0xfe3d, 0x300b, 0xfe3e, 0x3008, 0xfe3f, 0x3009, 0xfe40, 0x300c, 0xfe41, 0x300d, 0xfe42, 0x300e, 0xfe43, 0x300f, 0xfe44, 0xff3b, 0xfe47, 0xff3d, 0xfe48]
+
+/// How a character is seen in vertical writing: as another one, 1 if it is turned, 0 if it does not change.
+priv fn standing(u: u32) -> u32 {
+    for i in 0..30 { if UPRIGHT[i * 2] == u { return UPRIGHT[i * 2 + 1] } }
+    if u == 0x30fc || u == 0x301c || u == 0xff5e || u == 0xff1d || u == 0x2015 { 1 } else { 0 }
 }
 
 /// Width of a glyph according to the font program, in thousandths.
@@ -1299,4 +1320,8 @@ fn Gen.end_text(mut g: Gen) {
     let b = g.tbox
     g.tbox = Bounds {}
     g.clip_edges(a, b, false)
+}
+
+test "brackets, commas and long vowels stand up in vertical writing" {
+    for t in [(0x3001u32, 0xfe11u32), (0x300c, 0xfe41), (0xff09, 0xfe36), (0xff3d, 0xfe48), (0x30fc, 1), (0x3042, 0), (0x41, 0)] { assert standing(t.0) == t.1 }
 }
