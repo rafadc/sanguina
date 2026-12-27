@@ -52,7 +52,7 @@ The path of a file goes in the box of the bar; on macOS there is also a dialog t
 
 - `F` finds words, whatever their case and accents. Enter goes to the next place and Shift+Enter to the one before.
 - The mouse selects text, across pages too, and `C` copies it. Two clicks take a word, three a line, and `A` the page.
-  Out of the text, the mouse moves the page.
+  Out of the text, the mouse moves the page, and at the right edge there is a scroll bar.
 - Links go to their place, and Alt+Left comes back. One to the web shows its address, and the browser only opens if you
   say so: `http`, `https` and `mailto`. Programs, scripts and other files are never opened.
 - F9 shows the outline of the document. The page box takes the names that the document gives its pages.

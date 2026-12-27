@@ -45,6 +45,78 @@ fn App.fitting(a: App, mut d: sg.Doc) -> f64 {
     std.f64.clamp(z, 0.05, 40.0)
 }
 
+/// Width of the scroll bar, and least height, in points of the screen.
+const BAR: f64 = 12.0
+const BAR_TALL: f64 = 36.0
+
+/// The scroll bar: where it is, over the pages, and how many rows of pages it stands for.
+struct Bar {
+    top: f64 = 0.0
+    tall: f64 = 0.0
+    /// What there is for it to go down, in pixels and in rows. None if all is seen.
+    way: f64 = 0.0
+    rows: f64 = 0.0
+    /// How far down it the mouse has it, and the row to go to.
+    held: Option<f64> = .None
+    to: Option<f64> = .None
+}
+
+/// ponytail: all the rows count the same, so it goes faster over the short ones. Adding up heights would need all the pages.
+fn App.place_bar(mut a: App, mut d: sg.Doc) {
+    if a.count == 0 {
+        a.bar = Bar {}
+        return
+    }
+    let (_, h) = a.row(mut d, a.page)
+    let rows = ((a.count + a.per() - 1) / a.per()).to_f64()
+    let seen = (a.vh + GAP) / (h + GAP)
+    if seen >= rows {
+        a.bar = Bar {}
+        return
+    }
+    a.bar.rows = rows - seen
+    a.bar.tall = std.f64.min(std.f64.max(a.vh * seen / rows, BAR_TALL * a.scale), a.vh)
+    a.bar.way = a.vh - a.bar.tall
+    let at = (a.page / a.per()).to_f64() + a.off / (h + GAP)
+    // the hand is on it: it stays there
+    if !(a.bar.held is .Some(_)) { a.bar.top = a.bar.way * std.f64.clamp(at / a.bar.rows, 0.0, 1.0) }
+}
+
+/// Whether a place of the window is in the strip of the bar.
+fn Bar.under(b: Bar, x: f64, vw: f64, scale: f64) -> bool { b.way > 0.0 && x >= vw - BAR * scale }
+
+/// Takes the bar, if it is there. Out of it, but in its strip, the bar comes.
+fn Bar.hold(mut b: Bar, x: f64, y: f64, vw: f64, scale: f64) -> bool {
+    if !b.under(x, vw, scale) { return false }
+    let at = y - b.top
+    b.held = .Some(if at >= 0.0 && at <= b.tall { at } else { b.tall * 0.5 })
+    b.drag(y)
+    true
+}
+
+fn Bar.drag(mut b: Bar, y: f64) {
+    let at = b.held ?? return
+    if b.way <= 0.0 { return }
+    b.top = std.f64.clamp(y - at, 0.0, b.way)
+    b.to = .Some(b.rows * b.top / b.way)
+}
+
+fn Bar.paint(b: Bar, mut out: [u32], vw: u64, scale: f64) {
+    if b.way <= 0.0 { return }
+    let gap = (2.0 * scale).to_u64()
+    let wide = (BAR * scale).to_u64()
+    let to = std.num.min<u64>((b.top + b.tall).to_u64(), out.len() / vw)
+    for y in std.num.min<u64>(b.top.to_u64() + gap, to)..to.saturating_sub(gap) {
+        for x in vw.saturating_sub(wide - gap)..vw.saturating_sub(gap) {
+            // seen over white paper and over the dark desk
+            let c = out[y * vw + x]
+            let q: u32 = 0xff000000
+            for k in 0u32..3 { q |= ((c >> (k * 8) & 255) + 3 * 0x99) / 4 << (k * 8) }
+            out[y * vw + x] = q
+        }
+    }
+}
+
 /// Letters of a page that a screen reader is given.
 const MAX_SAID: u64 = 4000
 
@@ -81,7 +153,7 @@ const KEYS: [(str, str); 24] = [
     ("F8", "Dark or light window"),
     ("Drag on the text", "Select; two clicks take a word, three a line"),
     ("Shift+click", "Make the selection longer"),
-    ("Drag out of the text", "Move the pages"),
+    ("Drag out of the text", "Move the pages; at the right edge, the scroll bar"),
     ("Ctrl+C", "Copy what is selected"),
     ("Ctrl+A", "Select the page"),
     ("Tab, Shift+Tab", "Go to the next button or box, or to the one before"),
@@ -101,6 +173,36 @@ fn help(mut v: ui.View<Msg>) {
         }
         v.button("close", "Close", .Escape)
     }
+}
+
+test "reader: the scroll bar goes with the pages, and they with it" {
+    let file = written(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 10, vw: 120.0, vh: 200.0, fit: false }
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let done = std.sync.Channel.unbounded<Got>()
+    let px = a.compose(mut d, asks, done)
+    // ten rows, one of them seen: the bar is at the top, and no smaller than it can be
+    assert a.bar.top == 0.0 && a.bar.tall == 36.0 && a.bar.way == 164.0 && a.bar.rows == 9.0
+    assert px[(20 * 120 + 114) * 4] == 135 && px[(60 * 120 + 114) * 4] == 0x52
+    a.go(4)
+    a.off = 106.0
+    let _ = a.compose(mut d, asks, done)
+    assert a.bar.top == 82.0
+    // taken by its middle and left at the end
+    assert !a.bar.hold(100.0, 100.0, 120.0, 1.0) && a.bar.hold(115.0, 100.0, 120.0, 1.0)
+    a.bar.drag(999.0)
+    let _ = a.compose(mut d, asks, done)
+    assert a.page == 9 && a.bar.top == 164.0
+    a.bar.drag(-5.0)
+    a.bar.held = .None
+    let _ = a.compose(mut d, asks, done)
+    assert a.page == 0 && a.off == 0.0 && a.bar.top == 0.0
+    a.count = 1
+    let _ = a.compose(mut d, asks, done)
+    assert a.bar.way == 0.0 && !a.bar.hold(115.0, 10.0, 120.0, 1.0)
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move done)
 }
 
 test "reader: pages turn, fit whole and go in pairs" {
