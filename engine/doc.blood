@@ -910,6 +910,9 @@ fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
     q
 }
 
+/// The dictionary of a page or a font, that some files write as a stream.
+fn Doc.plain_dict(d: Doc, o: Obj) -> Obj { if o.k == STREAM { d.st.streams[o.b].dict } else { o } }
+
 fn Doc.is_tree_node(mut d: Doc, o: Obj) -> bool { d.get(o, "Kids").k == ARR && !d.has(o, "Type", "Page") }
 
 /// How many pages. Small trees are walked, because /Count often lies; for the huge ones it is trusted.
@@ -948,7 +951,8 @@ fn Doc.walk_pages(mut d: Doc) {
             if n >= seen.len() || seen[n] != 0 { continue }
             seen[n] = 1
         } else if stack.len() > 100000 { continue }
-        let o = d.resolve(s.node)
+        let there = d.resolve(s.node)
+        let o = d.plain_dict(there)
         if o.k != DICT { continue }
         let q = d.inherit(s.page, o)
         if d.is_tree_node(o) {
@@ -991,7 +995,8 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
         let kids = d.get(node, "Kids")
         let next = Obj {}
         for i in 0..kids.a.to_u64() {
-            let k = d.at(kids, i)
+            let there = d.at(kids, i)
+            let k = d.plain_dict(there)
             let c: u64 = if d.is_tree_node(k) { std.num.max<i64>(0, d.get(k, "Count").int()).to_u64() } else { 1 }
             if left < c { next = k
                 break }

@@ -62,6 +62,10 @@ arena's files in another way. The README says what these numbers do not prove.
   their white, are the ones they say.
 - Arabic and Hebrew in fields and notes that bring no drawing are joined and go from right to left, also with numbers and
   Latin letters in between.
+- A JPEG whose header says more rows than the document does has those of the document. It was grey if there were many more.
+- `CalRGB` without a matrix is no longer taken for the colours of the screen.
+- An inline image with both the short key and the long one for something follows the short one.
+- Pages and fonts that a file writes as streams are read.
 
 ## 0.1.6 (2026-12-27)
 

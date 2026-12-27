@@ -1242,6 +1242,11 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     let at = d.st.items.len()
     d.st.items.append_copy(kv)
     let dict = Obj { k: DICT, a: (kv.len() / 2).to_u32(), b: at }
+    // between a short key and the long one, the short one is right
+    for (long, short) in [("Width", "W"), ("Height", "H"), ("BitsPerComponent", "BPC"), ("ColorSpace", "CS"), ("Decode", "D"), ("DecodeParms", "DP"), ("Filter", "F"), ("ImageMask", "IM")] {
+        if d.st.raw(dict, short).k == NULL { continue }
+        for i in 0..kv.len() / 2 { if d.is(kv[i * 2], long) { d.st.items[at + i * 2 + 1] = Obj {} } }
+    }
     let w = d.get2(dict, "Width", "W").int()
     let h = d.get2(dict, "Height", "H").int()
     let from = p
@@ -1398,6 +1403,8 @@ test "the page says what its plain greys and colours are" {
     // light instead of what the screen takes: half of it is a lighter grey
     let cal = "[/CalRGB<</WhitePoint[.9505 1 1.089]/Matrix[.4124 .2126 .0193 .3576 .7152 .1192 .1805 .0722 .9505]>>]"
     provide { std.tasks.PoolTasks } {
+        // without a matrix, the numbers are the ones of the eye
+        assert drawn("/ColorSpace<</C[/CalRGB<</WhitePoint[.9505 1 1.089]>>]>>", "/C cs 0 1 0 sc 0 0 100 100 re f", "")[5050] == 0xff00ff00
         for t in [("/DefaultRGB$cal", 188u32), ("/DefaultGray$cal", 128), ("/DefaultRGB[/Indexed/DeviceRGB 0<00>]", 128), ("/DefaultRGB[/What]", 128), ("", 128)] {
             for c in [".5 .5 .5 rg", "/DeviceRGB cs .5 .5 .5 scn"] {
                 let px = drawn("/ColorSpace<<${t.0}>>", "$c 0 0 100 100 re f", "")
@@ -1405,5 +1412,13 @@ test "the page says what its plain greys and colours are" {
                 assert v + 1 >= t.1 && v <= t.1 + 1
             }
         }
+    }
+}
+
+test "between the short keys of an inline image and the long ones, the short ones are right" {
+    provide { std.tasks.PoolTasks } {
+        let good = drawn("", "100 0 0 100 0 0 cm BI/W 1/H 1/BPC 8/CS/RGB/F/AHx ID ff8000> EI", "")
+        assert good[5050] == 0xff0080ff
+        assert drawn("", "100 0 0 100 0 0 cm BI/Width 2/W 1/H 1/BPC 8/CS/RGB/ColorSpace/DeviceGray/D[0 1 0 1 0 1]/Decode[1 0 1 0 1 0]/F/AHx/Filter/A85 ID ff8000> EI", "") == good
     }
 }

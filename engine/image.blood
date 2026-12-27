@@ -267,7 +267,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
-        let j = jpeg(got.data, ct, want, d.room)
+        let j = jpeg(got.data, ct, want, d.room, pic.w, pic.h)
         d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
