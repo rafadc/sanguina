@@ -89,6 +89,7 @@ struct Made {
     head_box: Bounds = Bounds {}
     tail_box: Bounds = Bounds {}
     ops: Vec<Op> = []
+    dots: Vec<Dots> = []
     clips: Vec<Clip> = []
     /// Clips that are one of those the main thread has already.
     same: Vec<u32> = []
@@ -495,6 +496,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     let on = r.lead && r.head == J_ON
     if !on {
         g.steps(mut d, s[from..if r.tail && r.ends != J_NONE { r.tail_from } else { r.to }], res, 0)
+        g.dot(mut m.dots)
         m.edges = std.mem.take(mut g.s.edges)
         m.same = g.same_clips(base, next)
         if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
@@ -531,10 +533,11 @@ priv fn Gen.long_enough(g: Gen, d: Doc, ops: u64, edges: u64) -> bool {
 }
 
 /// Adds the list of a piece, but for the paths that are cut. `base` is where its own clips begin.
-priv fn Gen.add_made(mut g: Gen, m: Made, base: u32) {
+priv fn Gen.add_made(mut g: Gen, mut m: Made, base: u32) {
     let clips = g.s.clips.len().to_u32()
     let edges = g.s.edges.len().to_u32()
     let ops = g.s.ops.len().to_u32()
+    let dots = g.s.dots.len().to_u32()
     for x in m.clips {
         let c = x
         c.parent = place_clip(c.parent, base, clips, m.same)
@@ -551,10 +554,11 @@ priv fn Gen.add_made(mut g: Gen, m: Made, base: u32) {
         if o.kind == O_FILL {
             o.a = o.a + edges
             o.b = o.b + edges
-        } else if o.kind == O_BEGIN { o.b += ops } else if o.kind == O_END { o.a += ops }
+        } else if o.kind == O_DOTS { o.a += dots } else if o.kind == O_BEGIN { o.b += ops } else if o.kind == O_END { o.a += ops }
         g.s.ops.push(o)
     }
     g.s.edges.append_copy(m.edges)
+    g.s.dots.append_move(std.mem.take(mut m.dots))
 }
 
 @inline
@@ -676,7 +680,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
                 open = g.s.edges.len()
                 if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
             } else {
-                g.add_made(m, base.to_u32())
+                g.add_made(mut m, base.to_u32())
                 open = g.s.edges.len()
                 g.s.edges.append_copy(m.tail)
                 cover = m.tail_box
@@ -714,6 +718,8 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].trailer = d.trailer
             out[0].shelf = d.shelf.clone()
             out[0].g.s.clips = g.s.clips.slice(0, base)
+            out[0].g.old_edges = g.s.edges.slice(0, std.num.min<u64>(g.extra, MAX_COPY + 1))
+            out[0].g.old_clips = base
             out[0].g.s.spaces = g.s.spaces.clone()
             out[0].g.s.fns = g.s.fns.clone()
             out[0].g.dashes = g.dashes.clone()

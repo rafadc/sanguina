@@ -59,6 +59,11 @@ pub struct Gen {
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
     fixed: bool = false
     tokens: Store = Store {}
+    /// Where the specks of a piece are drawn: see `Gen.dot`.
+    pad: Band = Band {}
+    /// The sides of the clips of before the piece, and how many clips those are.
+    old_edges: Vec<Edge> = []
+    old_clips: u64 = 0
     pub fonts: Fonts = Fonts {}
     /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
     extra: u64 = 0

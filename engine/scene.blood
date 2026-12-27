@@ -7,6 +7,8 @@ pub const O_BEGIN: u8 = 2
 pub const O_END: u8 = 3
 /// Everything inside the clip: shadings by `sh`, images.
 pub const O_ALL: u8 = 4
+/// Specks that the thread that read them has drawn already: `dots[a]`.
+pub const O_DOTS: u8 = 5
 
 @derive(Copy)
 pub struct Op {
@@ -71,6 +73,7 @@ pub struct Scene {
     pub ops: Vec<Op> = []
     pub clips: Vec<Clip> = []
     pub softs: Vec<Soft> = []
+    pub dots: Vec<Dots> = []
     pub paints: Vec<Paint> = []
     pub images: Vec<Image> = []
     /// Pictures at hand to be stretched again, by their stream.
@@ -112,12 +115,13 @@ struct Layer { px: Vec<u32>, r: Rect, op: u32 }
 struct Strip { px: Vec<u32> = [], prof: Prof = Prof {} }
 
 struct Mask { node: u32, m: Vec<u8> }
+pub impl std.Default for Band { fn default() -> Band { Band {} } }
 
 /// What one worker needs to paint a band. Rows are counted from `y0`.
 struct Band {
-    y0: i32
-    y1: i32
-    w: u64
+    y0: i32 = 0
+    y1: i32 = 0
+    w: u64 = 0
     /// How many times finer than the page its grid is: all its rows and columns are of that grid.
     k: i32 = 1
     acc: Acc = Acc {}
@@ -137,6 +141,8 @@ struct Band {
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
     specks: Specks = Specks {}
+    /// Pixels that have had specks, if somebody wants to know it.
+    seen: Vec<u32> = []
     prof: Prof = Prof {}
 }
 
@@ -255,6 +261,7 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
 pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
     s.below = s.paint(false, mut prof)
     s.ops.clear()
+    s.dots.clear()
     s.parts.clear()
     s.part_of = Map.new()
     let kept: Vec<Edge> = []
@@ -524,6 +531,12 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
             continue
         }
         if r.empty() || b.over { continue }
+        if o.kind == O_DOTS {
+            if b.specks.on { b.settle_all() }
+            b.prof.turn(T_SMALL)
+            b.dots(s.dots[o.a.to_u64()])
+            continue
+        }
         if b.specks.on {
             if s.speck(o) {
                 b.prof.turn(T_SMALL)

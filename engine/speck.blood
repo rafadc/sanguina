@@ -67,6 +67,7 @@ fn Band.settle_all(mut b: Band) {
         if c.all() > 0.0 { b.layers[top].px[i] = settle(c, b.layers[top].px[i]) }
         b.specks.cells[i] = Share {}
     }
+    b.seen.append_copy(b.specks.touched)
     b.specks.touched.clear()
 }
 
@@ -194,4 +195,122 @@ test "eighths of a pixel" {
     // too thin to reach the middle of one
     assert eighths(2.27, 2.31, 2) == 4 && eighths(2.98, 3.0, 2) == 128 && eighths(1.5, 2.02, 2) == 1 && eighths(3.0, 3.1, 2) == 0
     assert square(255, 255) == std.u64.MAX && square(3, 5) == 0x030003
+}
+
+/// Specks from which it is worth to draw them apart.
+const RUN: u64 = 1024
+/// Pixels of the largest page where that is done: each thread has one as large.
+const MAX_DOTTED: u64 = 4000000
+
+/// What a run of specks leaves in the pixels that it touches, over nothing.
+pub struct Dots {
+    /// Band `i` has those of `from[i]..from[i + 1]`: a pixel of the page and its colour, premultiplied.
+    from: Vec<u32> = []
+    at: Vec<u32> = []
+    px: Vec<u32> = []
+}
+
+/// Draws the long runs of specks of the list and leaves in it one element for each.
+fn Gen.dot(mut g: Gen, mut out: Vec<Dots>) {
+    let n = g.s.ops.len()
+    if n < RUN || g.old_edges.len() > MAX_COPY { return }
+    let ops: Vec<Op> = []
+    let edges: Vec<Edge> = []
+    let i: u64 = 0
+    while i < n {
+        let j = i
+        let mask = g.s.clips[g.s.ops[i].clip.to_u64()].mask
+        while j < n && g.s.speck(g.s.ops[j]) && g.s.clips[g.s.ops[j].clip.to_u64()].mask == mask { j += 1 }
+        if j - i >= RUN {
+            if g.draw_dots(i, j) is .Some((d, r)) {
+                ops.push(Op { kind: O_DOTS, a: out.len().to_u32(), r })
+                out.push(d)
+                i = j
+                continue
+            }
+        }
+        for k in i..std.num.max<u64>(j, i + 1) {
+            let o = g.s.ops[k]
+            if o.kind == O_FILL {
+                let a = edges.len().to_u32()
+                for e in o.a..o.b { edges.push(g.s.edges[e.to_u64()]) }
+                o.a = a
+                o.b = edges.len().to_u32()
+            }
+            // a group knows where its other end is
+            if o.kind == O_BEGIN || o.kind == O_END { return }
+            ops.push(o)
+        }
+        i = std.num.max<u64>(j, i + 1)
+    }
+    g.s.ops = ops
+    g.s.edges = edges
+}
+
+/// Draws the elements from `a` to `b`, all specks. Nothing if they want a finer grid.
+priv fn Gen.draw_dots(mut g: Gen, a: u64, b: u64) -> Option<(Dots, Rect)> {
+    let w = g.s.w.to_u64()
+    let size = w * g.s.h.to_u64()
+    if size > MAX_DOTTED { return .None }
+    let q = std.mem.take(mut g.pad)
+    if q.w != w {
+        q = Band { y0: 0, y1: g.s.h, w, cov: Vec.filled(w + 64, 0) }
+        q.layers.push(Layer { px: Vec.filled(size, 0), r: Rect {}, op: NONE })
+    }
+    q.specks.begin(size)
+    q.seen.clear()
+    // the sides of a clip of before the piece are not in its list
+    let node = g.s.clips[g.s.ops[a].clip.to_u64()].mask
+    if node != 0 {
+        if node.to_u64() >= g.old_clips { g.pad = q
+            return .None }
+        std.mem.swap(mut g.s.edges, mut g.old_edges)
+        let _m = q.clip_mask(g.s, node, 0)
+        std.mem.swap(mut g.s.edges, mut g.old_edges)
+    }
+    let ok = true
+    for i in a..b {
+        let o = g.s.ops[i]
+        if !o.r.empty() && q.speck(g.s, 0, o, o.r) { ok = false
+            break }
+    }
+    q.settle_all()
+    let d = Dots { from: Vec.filled((g.s.h.to_u64() - 1) / BAND + 2, 0) }
+    // by bands; a pixel may be more than once in the list, and is only taken the first time
+    let last = d.from.len() - 1
+    for t in q.seen { if q.layers[0].px[t.to_u64()] != 0 { d.from[t.to_u64() / w / BAND + 1] += 1 } }
+    for i in 1..last + 1 { d.from[i] += d.from[i - 1] }
+    let next = d.from.clone()
+    d.at = Vec.filled(d.from[last].to_u64(), NONE)
+    d.px = Vec.filled(d.from[last].to_u64(), 0)
+    let r = Rect { x0: g.s.w, y0: g.s.h, x1: 0, y1: 0 }
+    for t in q.seen {
+        let c = q.layers[0].px[t.to_u64()]
+        if c == 0 { continue }
+        q.layers[0].px[t.to_u64()] = 0
+        let y = t.to_u64() / w
+        let x = (t.to_u64() - y * w).to_i32()
+        let k = next[y / BAND].to_u64()
+        next[y / BAND] += 1
+        d.at[k] = t
+        d.px[k] = c
+        r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
+    }
+    g.pad = q
+    if ok { .Some((d, r)) } else { .None }
+}
+
+/// Puts them over what the band has.
+fn Band.dots(mut b: Band, d: Dots) {
+    let k = b.k.to_u64()
+    let i = (b.y0 / b.k).to_u64() / BAND
+    let w = b.w / k
+    let top = b.layers.len() - 1
+    for j in d.from[i].to_u64()..d.from[i + 1].to_u64() {
+        if d.at[j] == NONE { continue }
+        let at = d.at[j].to_u64()
+        let y = (at / w - (b.y0 / b.k).to_u64()) * k
+        let x = at % w * k
+        for v in y..y + k { for u in x..x + k { b.layers[top].px[v * b.w + u] = over(d.px[j], b.layers[top].px[v * b.w + u]) } }
+    }
 }
