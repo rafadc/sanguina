@@ -81,7 +81,8 @@ fn App.under(a: App, x: f64, y: f64) -> Option<(u64, f64, f64)> {
     let least: f64 = 1e18
     for s in a.seen {
         let top = s.y.to_f64()
-        let far = std.f64.max(std.f64.max(top - y, y - top - s.h.to_f64()), 0.0)
+        let left = s.x.to_f64()
+        let far = std.f64.max(std.f64.max(top - y, y - top - s.h.to_f64()), 0.0) + std.f64.max(std.f64.max(left - x, x - left - s.w.to_f64()), 0.0)
         if far < least {
             least = far
             best = .Some(s)

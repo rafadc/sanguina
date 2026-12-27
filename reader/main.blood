@@ -22,7 +22,16 @@ pub enum Msg {
     Turn { screens: f64 }
     Zoom { by: f64 }
     Fit
+    /// Fit all the page, and see it in its real size.
+    FitPage
     Whole
+    /// Quarter turns to the right.
+    Rotate { by: u32 }
+    Pair
+    FullScreen
+    Help
+    /// More buttons, or fewer.
+    More
     First
     Last
     Page { text: str }
@@ -63,6 +72,7 @@ pub enum Msg {
 struct Leaf {
     n: u64
     side: u64
+    turn: u32 = 0
     w: u64 = 0
     h: u64 = 0
     partial: bool = false
@@ -79,6 +89,8 @@ struct Ask {
     /// What to look for, and the page to start from.
     find: str = ""
     from: u64 = 0
+    /// Quarter turns of the pages. What is asked for with another one is of no use.
+    turn: u32 = 0
 }
 
 /// What the other thread is doing.
@@ -92,10 +104,10 @@ enum Job {
 enum Got {
     Leaf(Leaf)
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
-    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label> }
-    Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink> }
+    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, turn: u32 }
+    Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, turn: u32 }
     /// The places of a page where the words are, or none, with the boxes that cover each one.
-    Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>> }
+    Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>>, turn: u32 }
 }
 
 fn has(all: [(u64, u64)], n: u64, side: u64) -> bool {
@@ -109,7 +121,8 @@ fn listed(all: [u64], n: u64) -> bool {
 }
 
 /// Whether a job is still worth it. Drawing goes before reading, and both before searching.
-fn Ask.wants(a: Ask, j: Job) -> bool {
+fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
+    if a.turn != turn { return false }
     match j {
         .Draw { n, side } => has(a.draw, n, side)
         .Read { n } => a.draw.len() == 0 && listed(a.read, n)
@@ -144,13 +157,18 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
     loop {
         if ask.draw.len() == 0 && ask.read.len() == 0 && !planned && ready {
             planned = true
-            let _ = done.try_send(.Plan { chapters: d.chapters(), labels: d.labels() })
+            let _ = done.try_send(.Plan { chapters: d.chapters(), labels: d.labels(), turn: d.turn })
         }
         if ask.draw.len() == 0 && ask.read.len() == 0 && (ask.find.len == 0 || hunt.done >= hunt.count) {
             ask = asks.recv() ?? break
             ready = true
         }
         while asks.try_recv().ok() is .Some(x) { ask = x }
+        if ask.turn != d.turn {
+            d.turn = ask.turn
+            planned = false
+            hunt = Hunt { count: hunt.count }
+        }
         if ask.find != hunt.what {
             hunt.what = ask.find.clone()
             hunt.from = ask.from
@@ -159,11 +177,11 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
         let last = std.sync.Mutex.new<Option<Ask>>(.None)
         if ask.draw.len() > 0 {
             let (n, side) = ask.draw[0]
-            let leaf = Leaf { n, side }
+            let leaf = Leaf { n, side, turn: d.turn }
             let p = page(mut d, asks, last, n, side)
-            if p is .Some(p) { leaf = Leaf { n, side, w: p.w, h: p.h, partial: p.partial, px: p.px } }
+            if p is .Some(p) { leaf = Leaf { n, side, turn: d.turn, w: p.w, h: p.h, partial: p.partial, px: p.px } }
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
-            if !has(ask.draw, n, side) { continue }
+            if !has(ask.draw, n, side) || ask.turn != d.turn { continue }
             let left: Vec<(u64, u64)> = []
             for e in ask.draw { if e.0 != n || e.1 != side { left.push(e) } }
             ask.draw = left
@@ -173,7 +191,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
             let whole = hunt.read(mut d, asks, last, n, .Read { n })
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
             if whole {
-                if hunt.texts.get_cloned(n) is .Some(text) { let _ = done.try_send(.Text { n, text, links: d.links(n) }) }
+                if hunt.texts.get_cloned(n) is .Some(text) { let _ = done.try_send(.Text { n, text, links: d.links(n), turn: d.turn }) }
                 let left: Vec<u64> = []
                 for e in ask.read { if e != n { left.push(e) } }
                 ask.read = left
@@ -191,7 +209,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, file: [u8], fo
 /// Reads a page, unless it is known already. False if something else has to be done before.
 fn Hunt.read(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, job: Job) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
     if h.texts.contains(n) { return true }
-    let t = listening(asks, last, job) { => d.read_page(n, std.perf.now_ns() + READ_NS) }
+    let t = listening(asks, last, job, d.turn) { => d.read_page(n, std.perf.now_ns() + READ_NS) }
     if !(t.1) { return false }
     if h.kept > KEEP_TEXT {
         h.texts = Map.new()
@@ -210,22 +228,22 @@ fn Hunt.look(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.
         let all: Vec<u32> = [l.u for l in t.letters]
         for (a, b) in h.plain.fold(all).places(h.plain.query(h.what)) { spots.push(t.boxes(a.to_u64(), b.to_u64())) }
     }
-    let _ = done.try_send(.Found { what: h.what.clone(), n, spots })
+    let _ = done.try_send(.Found { what: h.what.clone(), n, spots, turn: d.turn })
     true
 }
 
 /// Draws a page while another thread listens, and stops if it is not wanted any more.
 fn page(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, side: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
-    listening(asks, last, .Draw { n, side }) { => d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS) }.0
+    listening(asks, last, .Draw { n, side }, d.turn) { => d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS) }.0
 }
 
 /// Runs a job while another thread listens, and stops it if it is not wanted any more: then it says false.
 @inline
-fn listening<T>(asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, job: Job, run: || -> T) -> (T, bool) needs { std.tasks.Tasks } {
+fn listening<T>(asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, job: Job, turn: u32, run: || -> T) -> (T, bool) needs { std.tasks.Tasks } {
     scope {
         let here = std.tasks.scope_token()
         let ear = fork {
-            let wanted = hear(asks, job, last)
+            let wanted = hear(asks, job, turn, last)
             // the engine looks at its scope as often as at the clock
             here.cancel()
             wanted
@@ -239,10 +257,10 @@ fn listening<T>(asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, 
 }
 
 /// While a job is done: keeps the last message that came, until there is one that does not want it or there will be no more.
-fn hear(asks: std.sync.Channel<Ask>, job: Job, last: std.sync.Mutex<Option<Ask>>) -> bool {
+fn hear(asks: std.sync.Channel<Ask>, job: Job, turn: u32, last: std.sync.Mutex<Option<Ask>>) -> bool {
     loop {
         let x = asks.recv() ?? break
-        let wanted = x.wants(job)
+        let wanted = x.wants(job, turn)
         last.with() { mut l => l = .Some(x) }
         if !wanted { return false }
     }
@@ -307,7 +325,15 @@ pub struct App {
     x: f64 = 0.0
     /// 1 shows a point of the page as a point of the screen.
     zoom: f64 = 1.0
+    /// The zoom follows the window: the width of the page fits in it, or all the page with `whole`.
     fit: bool = true
+    whole: bool = false
+    turn: u32 = 0
+    /// Two pages side by side.
+    pair: bool = false
+    full: bool = false
+    help: bool = false
+    more: bool = false
     grab: Option<(f64, f64)> = .None
     /// The picture no longer shows what the rest says.
     stale: bool = true
@@ -355,7 +381,7 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if a.prof.on && a.did.len == 0 {
         a.did = match msg {
             .Scroll { .. } | .Turn { .. } | .Drag { .. } => "scroll"
-            .Zoom { .. } | .Whole | .Fit => "zoom"
+            .Zoom { .. } | .Whole | .Fit | .FitPage => "zoom"
             .First | .Last | .Page { .. } => "go to page"
             .Open => "open"
             _ => ""
@@ -375,8 +401,25 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Turn { screens } => { a.off += a.vh * screens }
         .Zoom { by } => { a.zoom_to(a.zoom * by) }
         .Whole => { a.zoom_to(1.0) }
+        .FitPage => {
+            a.fit = true
+            a.whole = true
+            a.x = 0.0
+        }
+        .Rotate { by } => { a.turn_by(by) }
+        .Pair => {
+            a.pair = !a.pair
+            a.place = .Some((a.page, 0.0))
+        }
+        .FullScreen => {
+            a.full = !a.full
+            cmds.fullscreen()
+        }
+        .Help => { a.help = !a.help }
+        .More => { a.more = !a.more }
         .Fit => {
             a.fit = true
+            a.whole = false
             a.x = 0.0
         }
         .First => { a.jump(0, 0.0) }
@@ -411,6 +454,11 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Next => { a.step(true) }
         .Before => { a.step(false) }
         .Escape => {
+            if a.full && a.web.len == 0 && !a.finds.shown && !a.help {
+                a.full = false
+                cmds.fullscreen()
+            }
+            a.help = false
             a.web = ""
             a.finds = Finds {}
             cmds.focus(ui.Id.none())
@@ -446,6 +494,7 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn App.go(mut a: App, n: u64) {
     a.page = std.num.min(n, if a.count > 0 { a.count - 1 } else { 0 })
+    a.page -= a.page % a.per()
     a.off = 0.0
 }
 
@@ -474,9 +523,15 @@ fn App.reveal(mut a: App, mut d: sg.Doc, n: u64, b: [f32; 4]) {
     }
     let (_, w, h) = a.size(mut d, n)
     let (pw, ph) = d.page_size(n)
-    a.page = n
+    let mid = (b[0] + b[2]).to_f64() * 0.5 * w / pw
+    a.go(n)
+    let (rw, _) = a.row(mut d, a.page)
+    if n > a.page {
+        let (_, before, _) = a.size(mut d, a.page)
+        mid += before + GAP
+    }
     a.off = std.f64.max(b[1].to_f64() * h / ph - a.vh * 0.3, 0.0)
-    a.x = (b[0] + b[2]).to_f64() * 0.5 * w / pw - w * 0.5
+    a.x = mid - rw * 0.5
 }
 
 /// Changes the zoom and keeps the middle of the window where it is.
@@ -501,39 +556,40 @@ fn App.size(a: App, mut d: sg.Doc, n: u64) -> (u64, f64, f64) {
 /// Brings the position back into the document: the offset inside its page, no emptiness past the ends.
 fn App.settle(mut a: App, mut d: sg.Doc) {
     if a.count == 0 { return }
+    let per = a.per()
+    a.page -= a.page % per
     if a.fit {
-        let (pw, _) = d.page_size(a.page)
-        a.zoom = std.f64.clamp((a.vw - 2.0 * GAP) / (pw * a.scale), 0.05, 40.0)
+        a.zoom = a.fitting(mut d)
         a.x = 0.0
     }
     while a.off < 0.0 && a.page > 0 {
-        a.page -= 1
-        let (_, _, h) = a.size(mut d, a.page)
+        a.page -= std.num.min<u64>(a.page, per)
+        let (_, h) = a.row(mut d, a.page)
         a.off += h + GAP
     }
     a.off = std.f64.max(a.off, 0.0)
     loop {
-        let (_, _, h) = a.size(mut d, a.page)
-        if a.off < h + GAP || a.page + 1 >= a.count { break }
+        let (_, h) = a.row(mut d, a.page)
+        if a.off < h + GAP || a.page + per >= a.count { break }
         a.off -= h + GAP
-        a.page += 1
+        a.page += per
     }
     // the end of the last page stays at the bottom of the window
     let below = -a.off
     let n = a.page
     let widest: f64 = 0.0
     while n < a.count && below < a.vh {
-        let (_, w, h) = a.size(mut d, n)
+        let (w, h) = a.row(mut d, n)
         below += h + GAP
         widest = std.f64.max(widest, w)
-        n += 1
+        n += per
     }
     below -= GAP
-    if n == a.count && below < a.vh {
+    if n >= a.count && below < a.vh {
         a.off -= a.vh - below
         while a.off < 0.0 && a.page > 0 {
-            a.page -= 1
-            let (_, _, h) = a.size(mut d, a.page)
+            a.page -= std.num.min<u64>(a.page, per)
+            let (_, h) = a.row(mut d, a.page)
             a.off += h + GAP
         }
         a.off = std.f64.max(a.off, 0.0)
@@ -568,6 +624,7 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
         let got = (if now < until && a.waiting.len() > 0 { done.recv_timeout(until - now).ok() } else { done.try_recv().ok() }) ?? break
         match move got {
             .Leaf(leaf) => {
+                if leaf.turn != a.turn { continue }
                 let left: Vec<(u64, u64)> = []
                 for e in a.waiting { if e.0 != leaf.n || e.1 != leaf.side { left.push(e) } }
                 a.waiting = left
@@ -577,18 +634,20 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.drawn += 1
                 a.stale = true
             }
-            .Plan { chapters, labels } => {
+            .Plan { chapters, labels, turn } => {
+                if turn != a.turn { continue }
                 a.plan = Plan { chapters, labels, shown: a.plan.shown }
                 a.plan.fold()
                 a.stale = true
             }
-            .Text { n, text, links } => {
+            .Text { n, text, links, turn } => {
+                if turn != a.turn { continue }
                 a.hold(n, text, links)
                 a.changed = true
             }
-            .Found { what, n, spots } => {
+            .Found { what, n, spots, turn } => {
                 // the words may be others by now
-                if what != a.finds.what { continue }
+                if what != a.finds.what || turn != a.turn { continue }
                 a.finds.add(n, spots)
                 if a.finds.now is .None && a.finds.len() > 0 { a.step(true) }
                 for s in a.seen { if s.n == n { a.stale = true } }
@@ -618,6 +677,7 @@ fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.lacks().len() > 0 || (a.f
 
 /// The window as RGBA bytes. What is not drawn yet is asked for, and shown as it was with another size, or blank.
 fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) -> Vec<u8> {
+    d.turn = a.turn
     if a.place is .Some(t) {
         a.go(t.0)
         // the zoom of that page
@@ -638,11 +698,16 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     let y = -std.f64.floor(a.off)
     let n = a.page
     while n < a.count && y < a.vh {
-        let (side, w, h) = a.size(mut d, n)
-        let (pw, ph) = d.page_size(n)
-        if y + h > 0.0 { a.seen.push(Seat { n, side, x: std.f64.floor((a.vw - w) * 0.5 - a.x).to_i64(), y: y.to_i64(), w: w.to_u64(), h: h.to_u64(), pw, ph }) }
-        y += h + GAP
-        n += 1
+        let (rw, rh) = a.row(mut d, n)
+        let x = std.f64.floor((a.vw - rw) * 0.5 - a.x)
+        for m in n..std.num.min<u64>(n + a.per(), a.count) {
+            let (side, w, h) = a.size(mut d, m)
+            let (pw, ph) = d.page_size(m)
+            if y + h > 0.0 { a.seen.push(Seat { n: m, side, x: x.to_i64(), y: y.to_i64(), w: w.to_u64(), h: h.to_u64(), pw, ph }) }
+            x += w + GAP
+        }
+        y += rh + GAP
+        n += a.per()
     }
     a.gather(done, 0)
     a.waiting.clear()
@@ -659,7 +724,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
         if !there { a.waiting.push((s.n, s.side)) }
         if !some { blank = true }
     }
-    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read: a.lacks(), find: a.finds.what.clone(), from: a.finds.from })
+    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read: a.lacks(), find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
     // with another size of it to show, waiting only gives the drawing time to take all the cores
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
@@ -797,6 +862,13 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 103 }, ui.Mods { cmd: true, shift: true }, .Before)
         v.key(.F { n: 3 }, none, .Next)
         v.key(.F { n: 3 }, ui.Mods { shift: true }, .Before)
+        v.key(.Char { ch: 50 }, cmd, .FitPage)
+        v.key(.Char { ch: 51 }, cmd, .Pair)
+        v.key(.Char { ch: 114 }, cmd, .Rotate { by: 1 })
+        v.key(.Char { ch: 114 }, ui.Mods { cmd: true, shift: true }, .Rotate { by: 3 })
+        // on Linux the library keeps F11 for itself: it makes the window big, and nobody is told
+        v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .FullScreen)
+        v.key(.F { n: 1 }, none, .Help)
         v.key(.Escape, none, .Escape)
         v.key(.F { n: 9 }, none, .Contents)
         v.key(.Left, ui.Mods { opt: true }, .Back)
@@ -806,20 +878,35 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         // on macOS the page area reaches under the title bar, which keeps its clicks for itself
         let pad = ui.Insets.all(6.0)
         if std.os.target_os() == MACOS { pad.top += 28.0 }
-        v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
-            v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
-            v.on_key(.Enter, none, .Open)
-            v.button("open", "Open", .Open)
-            if std.os.target_os() == MACOS { v.button("choose", "Choose...", .Choose) }
-            if a.plan.chapters.len() > 0 { v.button("plan", "Contents", .Contents) }
-            if a.back.len() > 0 { v.button("back", "Back", .Back) }
-            if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
-            v.button("less", "-", .Zoom { by: 0.8 })
-            v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
-            v.button("more", "+", .Zoom { by: 1.25 })
-            v.button("fit", "Fit width", .Fit)
-            v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
-            v.text("count", a.counted(), ui.StyleId.none())
+        if !a.full {
+            v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
+                v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+                v.on_key(.Enter, none, .Open)
+                v.button("open", "Open", .Open)
+                if std.os.target_os() == MACOS { v.button("choose", "Choose...", .Choose) }
+                if a.plan.chapters.len() > 0 { v.button("plan", "Contents", .Contents) }
+                if a.back.len() > 0 { v.button("back", "Back", .Back) }
+                if a.forth.len() > 0 { v.button("forward", "Forward", .Forward) }
+                v.button("less", "-", .Zoom { by: 0.8 })
+                v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
+                v.button("more", "+", .Zoom { by: 1.25 })
+                v.button("fit", "Fit width", .Fit)
+                v.button("others", if a.more { "Less" } else { "More" }, .More)
+                v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
+                v.text("count", a.counted(), ui.StyleId.none())
+            }
+            if a.more {
+                v.row("more", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                    v.button("page", "Fit page", .FitPage)
+                    v.button("real", "Real size", .Whole)
+                    v.button("pair", if a.pair { "One page" } else { "Two pages" }, .Pair)
+                    v.button("left", "Turn left", .Rotate { by: 3 })
+                    v.button("right", "Turn right", .Rotate { by: 1 })
+                    v.button("full", "Full screen", .FullScreen)
+                    v.button("find", "Find", .Find)
+                    v.button("help", "Keys", .Help)
+                }
+            }
         }
         if a.locked {
             v.row("lock", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
@@ -854,6 +941,10 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         if a.note.len > 0 { v.text("note", a.note, ui.StyleId.none()) }
         v.row("body", ui.Box { w: .Fill, h: .Fill }) { v =>
             if a.plan.shown && a.plan.chapters.len() > 0 { panel(a, mut v) }
+            if a.help {
+                help(mut v)
+                return
+            }
             v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
                 if !a.image.is_none() {
                     v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
@@ -995,6 +1086,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         a.texts = Map.new()
         a.links = Map.new()
         a.plan = Plan { shown: a.plan.shown }
+        a.turn = 0
         a.back.clear()
         a.forth.clear()
         a.place = .None

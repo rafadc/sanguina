@@ -22,6 +22,8 @@ The reader is becoming one for every day.
   calls them (iv, A-3), and the page box takes those names too.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
   from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them.
+- The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
+  whole screen (Ctrl+Shift+F). F1 has the list of keys.
 
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.

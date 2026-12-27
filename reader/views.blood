@@ -1,0 +1,127 @@
+/// Ways of looking at the pages: turned, whole, in pairs, on the whole screen. And the list of keys.
+namespace sanguina.reader
+
+/// Turns the pages a quarter, to the right or to the left. All that was drawn and read is of no use then.
+fn App.turn_by(mut a: App, quarters: u32) {
+    a.turn = (a.turn + quarters) % 4
+    a.leaves.clear()
+    a.texts = Map.new()
+    a.links = Map.new()
+    a.picked = Picked {}
+    a.seen.clear()
+    // the places are others: only the pages are remembered
+    a.place = .Some((a.page, 0.0))
+    for i in 0..a.back.len() { a.back[i].1 = 0.0 }
+    for i in 0..a.forth.len() { a.forth[i].1 = 0.0 }
+    let what = a.finds.what.clone()
+    let shown = a.finds.shown
+    a.look_for(what)
+    a.finds.shown = shown
+}
+
+/// Pages in a row.
+fn App.per(a: App) -> u64 { if a.pair { 2 } else { 1 } }
+
+/// Width and height in pixels of the row that starts at page `n`.
+fn App.row(a: App, mut d: sg.Doc, n: u64) -> (f64, f64) {
+    let (_, w, h) = a.size(mut d, n)
+    if a.pair && n + 1 < a.count {
+        let (_, w2, h2) = a.size(mut d, n + 1)
+        return (w + GAP + w2, std.f64.max(h, h2))
+    }
+    (w, h)
+}
+
+/// The zoom at which the row fits in the window: its width, or all of it.
+fn App.fitting(a: App, mut d: sg.Doc) -> f64 {
+    let (pw, ph) = d.page_size(a.page)
+    let room = a.vw - 2.0 * GAP
+    if a.pair && a.page + 1 < a.count {
+        let (pw2, ph2) = d.page_size(a.page + 1)
+        pw += pw2
+        ph = std.f64.max(ph, ph2)
+        room -= GAP
+    }
+    let z = room / (pw * a.scale)
+    if a.whole { z = std.f64.min(z, (a.vh - 2.0 * GAP) / (ph * a.scale)) }
+    std.f64.clamp(z, 0.05, 40.0)
+}
+
+/// What the keys do. `Ctrl` is said as `Cmd` on macOS.
+const KEYS: [(str, str); 23] = [
+    ("Ctrl+O", "Choose another file, or write its path"),
+    ("Page Down, Page Up", "A screen down or up"),
+    ("Arrows", "Move a little"),
+    ("Home, End", "First and last page"),
+    ("Alt+Left, Alt+Right", "Back and forward after a jump (also Ctrl+[ and Ctrl+])"),
+    ("Ctrl+F", "Find"),
+    ("Enter, F3, Ctrl+G", "Next place found; with Shift, the one before"),
+    ("Ctrl+plus, Ctrl+minus", "Zoom (also Ctrl and the wheel)"),
+    ("Ctrl+0", "Fit the width"),
+    ("Ctrl+1", "Real size"),
+    ("Ctrl+2", "Fit the whole page"),
+    ("Ctrl+3", "One page or two side by side"),
+    ("Ctrl+R", "Turn to the right; with Shift, to the left"),
+    ("Ctrl+Shift+F", "Full screen, with the pages alone"),
+    ("F9", "Outline of the document"),
+    ("Drag on the text", "Select; two clicks take a word, three a line"),
+    ("Shift+click", "Make the selection longer"),
+    ("Drag out of the text", "Move the pages"),
+    ("Ctrl+C", "Copy what is selected"),
+    ("Ctrl+A", "Select the page"),
+    ("Tab, Shift+Tab", "Go to the next button or box, or to the one before"),
+    ("Escape", "Close what is open; leave the full screen"),
+    ("Ctrl+Q", "Leave"),
+]
+
+fn help(mut v: ui.View<Msg>) {
+    v.scroll("help", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { v =>
+        v.text("title", "Keys", ui.StyleId.none())
+        v.describe_heading()
+        for i in 0..KEYS.len() {
+            v.row_at("key", i, ui.Box { h: .Hug, gap: 8.0 }) { v =>
+                v.text_box("key", if std.os.target_os() == MACOS { KEYS[i].0.replace("Ctrl", "Cmd") } else { KEYS[i].0 }, .Fixed { pt: 220.0 }, .Hug, ui.StyleId.none())
+                v.text_box("what", KEYS[i].1, .Fill, .Hug, ui.StyleId.none())
+            }
+        }
+        v.button("close", "Close", .Escape)
+    }
+}
+
+test "reader: pages turn, fit whole and go in pairs" {
+    let file = written(["one", "two", "three"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 3, vw: 324.0, vh: 224.0, scale: 1.0 }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, file, "", false, "") }
+            // pages of 100 by 200: three times as big, or as they are
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 3.0
+            a.whole = true
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 1.0 && a.seen[0].x == 112 && a.texts.get_view(0) is .Some(t) && t.letters[0].box[1] > 90.0
+            a.pair = true
+            a.jump(1, 0.0)
+            calm(mut a, mut d, asks, done)
+            // the second one is beside the first
+            assert a.page == 0 && a.seen.len() == 4 - 1 && a.seen[0].x == 56 && a.seen[1].x == 168 && a.seen[1].y == a.seen[0].y
+            assert a.under(200.0, 100.0) is .Some(u) && u.0 == 1
+            // on their side, 200 by 100, and the text at the right goes down
+            a.pair = false
+            a.turn_by(1)
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 1.5 && a.seen[0].w == 300 && a.leaves[0].w == 300 && a.leaves[0].h == 150
+            assert a.texts.get_view(0) is .Some(t) && t.letters[0].box[3] < 20.0
+            a.turn_by(3)
+            calm(mut a, mut d, asks, done)
+            assert a.turn == 0 && a.zoom == 1.0
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
