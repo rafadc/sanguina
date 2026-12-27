@@ -1,5 +1,5 @@
 """Builds a one-page PDF, draws it with the command and looks at the pixels."""
-import json, os, subprocess, sys, tempfile
+import hashlib, json, os, subprocess, sys, tempfile
 
 body = b"1 0 0 rg 0 0 100 50 re f 0 0 1 rg 0 50 50 50 re f"
 objs = [
@@ -31,6 +31,28 @@ with tempfile.TemporaryDirectory() as d:
     # a password that is not needed changes nothing
     out = subprocess.run([sys.argv[1], "--password", "x", src, "200", os.path.join(d, "open"), "1"], capture_output=True, timeout=30, check=True)
     assert "parcial" not in out.stdout.decode() and open(os.path.join(d, "open_p1.ppm"), "rb").read().endswith(px)
+
+    # a document with a password (RC4 of 40 bits), without it, in the arguments and in the environment
+    def rc4(key, data):
+        s, j, i, out = list(range(256)), 0, 0, bytearray()
+        for k in range(256):
+            j = (j + s[k] + key[k % len(key)]) % 256
+            s[k], s[j] = s[j], s[k]
+        j = 0
+        for c in data:
+            i = (i + 1) % 256
+            j = (j + s[i]) % 256
+            s[i], s[j] = s[j], s[i]
+            out.append(c ^ s[(s[i] + s[j]) % 256])
+        return bytes(out)
+    pad = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+    key = hashlib.md5((b"secret" + pad)[:32] + bytes(32) + bytes([252, 255, 255, 255]) + b"id").digest()[:5]
+    locked = pdf[:xref].replace(body, rc4(hashlib.md5(key + bytes([4, 0, 0, 0, 0])).digest()[:10], body))
+    locked += b"trailer<</Root 1 0 R/ID[(id)(id)]/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<%s>/U<%s>>>>>" % (b"00" * 32, rc4(key, pad).hex().encode())
+    open(os.path.join(d, "locked.pdf"), "wb").write(locked)
+    for flag, word, opens in ([], "", False), (["--password", "secret"], "", True), ([], "secret", True), (["--password", "secret"], "other", True):
+        out = subprocess.run([sys.argv[1], *flag, os.path.join(d, "locked.pdf"), "200", os.path.join(d, "locked"), "1"], capture_output=True, timeout=30, check=True, env={**os.environ, "SANGUINA_PASSWORD": word})
+        assert open(os.path.join(d, "locked_p1.ppm"), "rb").read().endswith(px) == opens and ("parcial" in out.stdout.decode()) != opens
 
     # with the times of each part: the same page, and a file that says where they went
     def timed(profile):

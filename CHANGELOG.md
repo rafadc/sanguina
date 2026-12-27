@@ -7,8 +7,8 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-- A document that needs a password opens with it, the user's or the owner's: `--password TEXT` before the file, or
-  `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
+- A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
+  `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
 - A content that cannot be decompressed leaves the page partial.
 - A stencil filled with a tiling pattern keeps the soft mask that was set.

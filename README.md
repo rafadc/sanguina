@@ -19,8 +19,9 @@ You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
 The command follows the arena's adapter protocol. `"parcial":true` in its output means that something was
 left undrawn, because of a limit or because no font had the letters.
 
-A document that needs a password takes it before its name, `--password TEXT FILE.pdf ...`, after `--profile` if both are
-given. Other programs of the same computer can see it while the command runs.
+A document that needs a password takes it from the variable `SANGUINA_PASSWORD`, or before its name, `--password TEXT
+FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see
+the arguments of a program while it runs.
 
 Text in a font that the file does not carry uses the free fonts inside the engine. They only have the letters of
 western Europe. On macOS, Arial, Times New Roman, Impact and a few more that a document names come from the system, and

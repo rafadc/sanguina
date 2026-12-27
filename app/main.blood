@@ -71,13 +71,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
         let profile = sg.profile_flag(mut a)
-        let password = ""
+        // the arguments of a program are seen by the other users of the computer; its variables are not
+        let password = std.sys.Env.var("SANGUINA_PASSWORD") ?? ""
         if a.len() >= 2 && a[0] == "--password" {
             password = a[1].clone()
             a = a.slice(2, a.len())
         }
         if a.len() < 4 {
-            std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]")
+            std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]\nThe password may also be in the variable SANGUINA_PASSWORD, which other users of the computer cannot see.")
             return 2
         }
         try { run(a, profile, password)? } catch { std.sys.IoError { .. } => {
