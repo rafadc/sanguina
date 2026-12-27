@@ -131,7 +131,8 @@ struct Ask {
 enum Job {
     Draw { n: u64, side: u64 }
     Read { n: u64 }
-    Small { n: u64, side: u64 }
+    /// With what was looked for when it began.
+    Small { n: u64, side: u64, what: str }
     About
     Seek { what: str }
     Outline
@@ -169,13 +170,14 @@ fn listed(all: [u64], n: u64) -> bool {
     false
 }
 
-/// Whether a job is still worth it. Drawing goes before reading, then the small pages, and searching is the last.
+/// Whether a job is still worth it. Drawing goes before reading, then what somebody asked for, and the small
+/// pages are the last.
 fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
     if a.turn != turn { return false }
     match j {
         .Draw { n, side } => has(a.draw, n, side)
         .Read { n } => a.draw.len() == 0 && listed(a.read, n)
-        .Small { n, side } => a.draw.len() == 0 && a.read.len() == 0 && has(a.small, n, side)
+        .Small { n, side, what } => !a.first() && !a.about && (a.find.len == 0 || a.find == what) && has(a.small, n, side)
         .About => !a.first() && a.about
         .Seek { what } => !a.first() && !a.about && a.find == what
         .Outline => !a.first() && !a.about
@@ -183,7 +185,7 @@ fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
 }
 
 /// Whether something is wanted for what is in the window: the rest waits.
-fn Ask.first(a: Ask) -> bool { a.draw.len() > 0 || a.read.len() > 0 || a.small.len() > 0 }
+fn Ask.first(a: Ask) -> bool { a.draw.len() > 0 || a.read.len() > 0 }
 
 /// Letters of the pages read that are kept, to look for something else in them.
 const KEEP_TEXT: u64 = 8000000
@@ -212,7 +214,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
     loop {
         // what is left of a search is of no use when the document closes
         if asks.is_closed() { break }
-        if !ask.first() && !ask.about && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
+        if !ask.first() && !ask.about && ask.small.len() == 0 && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
             ask = asks.recv() ?? break
             ready = true
         }
@@ -252,15 +254,6 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
                 for e in ask.read { if e != n { left.push(e) } }
                 ask.read = left
             }
-        } else if ask.small.len() > 0 {
-            let (n, side) = ask.small[0]
-            let leaf = Leaf { n, side, turn: d.turn }
-            leaf.take(page(mut d, asks, last, .Small { n, side }, n, side, SMALL_NS))
-            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
-            // it may have been left half drawn for a page of the window
-            if !ask.wants(.Small { n, side }, d.turn) { continue }
-            ask.small = but(ask.small, n, side)
-            let _ = done.try_send(.Small(leaf))
         } else if ask.about {
             let t = about_of(mut d, asks, last)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
@@ -278,6 +271,16 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
             let whole = hunt.look(mut d, asks, last, n, done)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
             if whole { hunt.done += 1 }
+        } else if ask.small.len() > 0 {
+            let (n, side) = ask.small[0]
+            let job = Job.Small { n, side, what: ask.find.clone() }
+            let leaf = Leaf { n, side, turn: d.turn }
+            leaf.take(page(mut d, asks, last, job, n, side, SMALL_NS))
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            // it may have been left half drawn for a page of the window
+            if !ask.wants(job, d.turn) { continue }
+            ask.small = but(ask.small, n, side)
+            let _ = done.try_send(.Small(leaf))
         } else { let _ = std.sync.Mutex.into_inner(move last) }
     }
     d.prof
@@ -1361,6 +1364,7 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             }
         }
         // the small pages, that move by themselves and come when they can
+        let small = a.prof.clock()
         if a.strip.came.len() > 0 || a.strip.gone.len() > 0 {
             a.hang(mut sh)
             a.strip.stale = true
@@ -1371,6 +1375,7 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             if a.strip.wanted != missing { a.request(asks) }
             w.invalidate()
         }
+        a.took += a.prof.clock() - small
         // a page that takes long says so
         if a.waiting.len() == 0 { a.wait_from = 0 } else if a.wait_from == 0 { a.wait_from = std.perf.now_ns() }
         let slow = a.wait_from > 0 && std.perf.now_ns() - a.wait_from > SLOW_NS

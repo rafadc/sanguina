@@ -29,6 +29,8 @@ pub struct Doc {
     pub cache: Vec<Obj> = []
     pub trailer: Obj = Obj {}
     pub repaired: bool = false
+    /// A repair is not done, only noted: see `open_strict`.
+    strict: bool = false
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
@@ -145,6 +147,11 @@ pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc { Doc.open_with(file, time
 pub fn Doc.open_with(file: [u8], timed: bool, move password: Vec<u8>) -> Doc {
     let d = Doc { file, installed: file[0..0], password }
     if timed { d.prof = Prof.start() }
+    d.start()
+    d
+}
+
+fn Doc.start(mut d: Doc) {
     d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
     let _ok = d.open_crypt()
@@ -156,6 +163,13 @@ pub fn Doc.open_with(file: [u8], timed: bool, move password: Vec<u8>) -> Doc {
     d.password.zeroize()
     d.password = []
     d.prof.leave()
+}
+
+/// To know whether a file is sound. If it needs a repair, `repaired` says so and the document is of no use: a repair reads the
+/// whole file, and nothing stops it.
+pub fn Doc.open_strict(file: [u8]) -> Doc {
+    let d = Doc { file, installed: file[0..0], strict: true }
+    d.start()
     d
 }
 
@@ -408,8 +422,9 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
 
 /// Rebuilds the table by looking for `n g obj` in the whole file. The last definition of each object wins.
 pub fn Doc.repair(mut d: Doc) {
-    d.prof.enter(P_REPAIR)
     d.repaired = true
+    if d.strict { return }
+    d.prof.enter(P_REPAIR)
     d.xref.clear()
     d.cache.clear()
     let old = d.trailer
@@ -904,7 +919,16 @@ pub struct Pages {
     pub count: u64 = 0
     /// In a tree that is not walked, the last page asked for: going down to it again can take a million steps.
     last: Option<(u64, Page)> = .None
+    /// And the place in the last long list of kids where it was found: the next one is usually near.
+    near: Near = Near {}
 }
+
+/// A kid of a list, and how many pages there are before it in that list.
+@derive(Copy)
+struct Near { list: u64 = 0, len: u64 = 0, kid: u64 = 0, before: u64 = 0 }
+
+/// Lists of kids shorter than this are always gone through from the start.
+const LONG_LIST: u64 = 1000
 
 /// A page and the attributes it inherits.
 @derive(Copy)
@@ -1001,6 +1025,39 @@ fn Doc.walk_pages(mut d: Doc) {
     d.prof.leave()
 }
 
+/// How many pages there are in a kid, by what it says.
+fn Doc.pages_in(mut d: Doc, k: Obj) -> u64 { if d.is_tree_node(k) { std.num.max<i64>(0, d.get(k, "Count").int()).to_u64() } else { 1 } }
+
+/// The kid that has page `left` of a list, and how many pages there are before it. It starts from the last one found, if that is nearer.
+fn Doc.kid_with(mut d: Doc, kids: Obj, left: u64) -> (Obj, u64) {
+    let len = kids.a.to_u64()
+    let i: u64 = 0
+    let before: u64 = 0
+    let t = d.pages.near
+    if len > LONG_LIST && t.list == kids.b && t.len == len && left >= t.before / 2 {
+        i = t.kid
+        before = t.before
+        while i > 0 && left < before {
+            i -= 1
+            let there = d.at(kids, i)
+            before = before.saturating_sub(d.pages_in(d.plain_dict(there)))
+        }
+        if i == 0 { before = 0 }
+    }
+    while i < len {
+        let there = d.at(kids, i)
+        let k = d.plain_dict(there)
+        let c = d.pages_in(k)
+        if left - before < c {
+            if len > LONG_LIST { d.pages.near = Near { list: kids.b, len, kid: i, before } }
+            return (k, before)
+        }
+        before += c
+        i += 1
+    }
+    (Obj {}, 0)
+}
+
 /// Page `n`, from 0. In huge trees it goes down by /Count, without visiting the rest.
 pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
     let total = d.page_count()
@@ -1020,15 +1077,8 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
         steps += 1
         if steps > d.xref.len() { break }
         let kids = d.get(node, "Kids")
-        let next = Obj {}
-        for i in 0..kids.a.to_u64() {
-            let there = d.at(kids, i)
-            let k = d.plain_dict(there)
-            let c: u64 = if d.is_tree_node(k) { std.num.max<i64>(0, d.get(k, "Count").int()).to_u64() } else { 1 }
-            if left < c { next = k
-                break }
-            left -= c
-        }
+        let (next, before) = d.kid_with(kids, left)
+        left -= before
         if next.k != DICT { break }
         node = next
         q = d.inherit(q, node)
@@ -1072,6 +1122,57 @@ test "PNG rows undone together are the same as one by one" {
             }
         }
     }
+}
+
+test "a file that needs a repair is not repaired if it is only being looked at" {
+    let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page>>endobj\n"
+    // no table; one that leads nowhere; and one that is wrong about the root
+    for i in 0..3 {
+        let end = ["trailer<</Root 1 0 R>>\n", "startxref\n7\n%%EOF\n", "xref\n0 2\n0000000000 65535 f \n0000000012 00000 n \ntrailer<</Size 2/Root 1 0 R>>\nstartxref\n${file.len}\n%%EOF\n"][i]
+        let f = "$file$end"
+        let d = Doc.open_strict(std.bytes.of_str(f))
+        assert d.repaired && d.page_count() == 0 && d.xref.len() <= 2
+        let whole = Doc.open(std.bytes.of_str(f))
+        assert whole.repaired && whole.page_count() == 1
+    }
+}
+
+test "in a long list of kids each page is the one, whatever was asked for before" {
+    // 21000 pages: one in each kid but for every hundredth, that is a node with none, or with three
+    let f = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+    let kids = ""
+    let n: u64 = 0
+    let num: u64 = 3
+    while n < 21000 {
+        kids.push("$num 0 R ")
+        if num % 100 == 0 {
+            let some = num % 200 == 0
+            f.push("$num 0 obj<</Type/Pages/Count ${if some { 3u64 } else { 0u64 }}/Kids[")
+            if some { for k in n..n + 3 { f.push("<</Type/Page/MediaBox[0 0 ${k + 1} 9]>>") } }
+            f.push("]>>endobj\n")
+            if some { n += 3 }
+        } else {
+            f.push("$num 0 obj<</Type/Page/MediaBox[0 0 ${n + 1} 9]>>endobj\n")
+            n += 1
+        }
+        num += 1
+    }
+    // the count is only believed with as many objects
+    f.push("30000 0 obj 0 endobj\n2 0 obj<</Type/Pages/Count $n/Kids[$kids]>>endobj\ntrailer<</Root 1 0 R>>\n")
+    let d = Doc.open(std.bytes.of_str(f))
+    assert d.page_count() == n && !d.pages.walked
+    let wrong: u64 = 0
+    // there and back, a step at a time, and jumps
+    let asked: Vec<u64> = [n - 1, 0, n / 2, 3, n - 1]
+    for i in 0u64..700 { asked.push(n - 1 - i) }
+    for i in 0u64..700 { asked.push(12000 + i) }
+    for i in 0u64..60 { asked.push((i * 7919) % n) }
+    for k in asked {
+        let p = d.page(k) ?? Page {}
+        let box = p.media
+        if d.at(box, 2).int() != (k + 1).to_i64() { wrong += 1 }
+    }
+    assert wrong == 0 && !d.pages.walked && d.page(n).is_none()
 }
 
 test "an object that an update frees is gone, though the stream of the update is not there" {

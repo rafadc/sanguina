@@ -26,9 +26,11 @@ The reader is becoming one for every day.
 - The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
   calls them (iv, A-3), and the page box takes those names too.
 - Small pictures of the pages open at the side too (F7, or Pages), and a click goes to one. Only those in sight are drawn, after
-  the page that is read, and few are kept.
+  the page that is read and what is being searched, and few are kept.
 - When the file of a document changes on the disk, as when LaTeX or Typst write it again, the reader reads it again and stays
   in the same page and place, with the same zoom. One that is half written is not shown until it is whole.
+- In a document with hundreds of thousands of pages in one list, going from a page to the next does not go through the whole list
+  again.
 - Ctrl+I (Cmd+I, or More and Properties) shows what a document says about itself: title, author, dates, version, sizes of its
   pages, fonts and whether it has a password.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or

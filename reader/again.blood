@@ -21,11 +21,13 @@ struct Fresh { file: Vec<u8>, mark: Mark }
 /// What can be done with a file that has changed.
 enum State { Whole, Half, Locked }
 
-/// Whether a file is all there. One that somebody is still writing has no end, or its table of objects is not where it says.
+/// Whether a file is all there. One that somebody is still writing has no end, or its table of objects is not where it says. It
+/// is not repaired to find out: whoever closes the window waits for this.
 fn state_of(file: [u8]) -> State {
     let from = file.len().saturating_sub(1024)
     if std.bytes.find(file, from, file.len(), "%%EOF") >= file.len() { return .Half }
-    let d = sg.Doc.open(file)
+    let d = sg.Doc.open_strict(file)
+    if d.repaired { return .Half }
     if d.st.crypt.locked { return .Locked }
     if d.page_count() == 0 || d.repaired { .Half } else { .Whole }
 }
@@ -58,7 +60,7 @@ fn watch(quit: std.sync.Channel<u8>, done: std.sync.Channel<Got>, path: str, fil
         if now == tried {
             if !told && std.perf.now_ns() - since > HALF_NS {
                 told = true
-                let _ = done.try_send(.Told { what: "The file has changed, but it is not whole: this is how it was" })
+                let _ = done.try_send(.Told { what: "The file has changed, but it is not whole: this is how it was. Open it again to see it as it is" })
             }
             continue
         }

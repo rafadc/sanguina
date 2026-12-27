@@ -161,10 +161,13 @@ test "reader: only the small pages in sight are drawn, after the page that is re
         // 400 points: the page at the end of them, and what fits before it
         assert a.strip.cells.len() == 3 && a.strip.cells[2].n == 3000 && a.strip.wanted.len() == 3 && a.strip.wanted[2].1 == 140
         assert asks.try_recv().ok() is .Some(x) && x.small.len() == 3 && x.draw.len() == 2
-        // first the pages of the window, then their text, then these
-        let job = Job.Small { n: 3000, side: 140 }
+        // first the pages of the window, then their text, then what is looked for, then these
+        let job = Job.Small { n: 3000, side: 140, what: "" }
         assert !Ask { draw: [(1, 1)], small: [(3000, 140)] }.wants(job, 0) && !Ask { read: [1], small: [(3000, 140)] }.wants(job, 0)
         assert Ask { small: [(3000, 140)] }.wants(job, 0) && !Ask { small: [(2999, 140)] }.wants(job, 0) && !Ask { small: [(3000, 140)] }.wants(job, 1)
+        let sought = Job.Small { n: 3000, side: 140, what: "a" }
+        let both = Ask { small: [(3000, 140)], find: "a" }
+        assert !both.wants(job, 0) && both.wants(sought, 0) && both.wants(.Seek { what: "a" }, 0) && Ask { small: [(3000, 140)] }.wants(sought, 0)
         scope {
             let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             calm(mut a, mut d, asks, done)

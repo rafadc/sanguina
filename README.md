@@ -64,7 +64,8 @@ to choose it. With Ctrl, or Cmd on macOS:
 
 F1 lists all the keys. A document with a password asks for it. If a page could not be drawn whole, the reader says so.
 When the file changes, it is read again in the same place, once it is whole: with `%%EOF` at its end and its table of objects
-where it says. One that needs a password has to be opened again, as nobody keeps the password. Nothing is remembered about the
+where it says. One that needs a password, or a repair, has to be opened again: nobody
+keeps the password, and a repair may take long. Nothing is remembered about the
 documents. A file of more than 256 MB is not kept in memory nor read again: if another program cuts it short while it is open,
 the reader ends.
 
