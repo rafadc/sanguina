@@ -38,6 +38,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - A layer that depends on itself no longer ends the program.
 - Letters of a font that the document does not carry are seen even if it says that they are almost of no width.
 - JPEG with arithmetic coding, sequential and progressive, is read.
+- Colours with a profile whose table is of version 4 (`mAB`), greys with a profile, and `CalGray` and `CalRGB` with their gamma and
+  their white, are the ones they say.
 
 ## 0.1.6 (2026-12-27)
 
