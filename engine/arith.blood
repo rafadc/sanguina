@@ -1,0 +1,229 @@
+/// JPEG with arithmetic coding (ITU-T T.81, annexes D, F.1.4 and G.1.3): the blocks of each kind of scan.
+namespace sg
+
+/// By state: its interval << 16, the next one after the likely symbol << 8, and the next one after the other. With 128 in
+/// this one, the likely symbol changes too.
+priv const QM: [u32; 113] = [0x5a1d0181, 0x2586020e, 0x11140310, 0x80b0412, 0x3d80514, 0x1da0617, 0xe50719, 0x6f081c, 0x36091e, 0x1a0a21, 0xd0b23, 0x60c09, 0x30d0a, 0x10d0c, 0x5a7f0f8f, 0x3f251024, 0x2cf21126, 0x207c1227, 0x17b91328, 0x1182142a, 0xcef152b, 0x9a1162d, 0x72f172e, 0x55c1830, 0x4061931, 0x3031a33, 0x2401b34, 0x1b11c36, 0x1441d38, 0xf51e39, 0xb71f3b, 0x8a203c, 0x68213e, 0x4e223f, 0x3b2320, 0x2c0921, 0x5ae125a5, 0x484c2640, 0x3a0d2741, 0x2ef12843, 0x261f2944, 0x1f332a45, 0x19a82b46, 0x15182c48, 0x11772d49, 0xe742e4a, 0xbfb2f4b, 0x9f8304d, 0x861314e, 0x706324f, 0x5cd3330, 0x4de3432, 0x40f3532, 0x3633633, 0x2d43734, 0x25c3835, 0x1f83936, 0x1a43a37, 0x1603b38, 0x1253c39, 0xf63d3a, 0xcb3e3b, 0xab3f3d, 0x8f203d, 0x5b1241c1, 0x4d044250, 0x412c4351, 0x37d84452, 0x2fe84553, 0x293c4654, 0x23794756, 0x1edf4857, 0x1aa94957, 0x174e4a48, 0x14244b48, 0x119c4c4a, 0xf6b4d4a, 0xd514e4b, 0xbb64f4d, 0xa40304d, 0x583251d0, 0x4d1c5258, 0x438e5359, 0x3bdd545a, 0x34ee555b, 0x2eae565c, 0x299a575d, 0x25164756, 0x557059d8, 0x4ca95a5f, 0x44d95b60, 0x3e225c61, 0x38245d63, 0x32b45e63, 0x2e17565d, 0x56a860df, 0x4f466165, 0x47e56266, 0x41cf6367, 0x3c3d6468, 0x375e5d63, 0x52316669, 0x4c0f676a, 0x4639686b, 0x415e6367, 0x56276ae9, 0x50e76b6c, 0x4b85676d, 0x55976d6e, 0x504f6b6f, 0x5a106fee, 0x55226d70, 0x59eb6ff0]
+
+/// Where the odds of the tables for AC begin, after four of 64 for DC, and the one that is always even.
+const QM_AC: u64 = 256
+const QM_EVEN: u64 = 1279
+
+@derive(Copy)
+struct Qm {
+    on: bool = false
+    a: u32 = 0
+    c: u32 = 0
+    ct: u32 = 0
+    /// State << 1 | likely symbol of each decision.
+    odds: [u8; 1280] = [0; 1280]
+    /// How the difference before was, by component of the scan: 0, or 4, 8, 12 and 16 for a small one, up or down, and a large one.
+    was: [u64; 4] = [0; 4]
+    /// What is small, by table, and the last coefficient that is low.
+    lo: [i32; 4] = [0; 4]
+    hi: [i32; 4] = [2; 4]
+    low: [u64; 4] = [5; 4]
+}
+
+/// The tables of a DAC segment.
+fn Qm.settings(mut q: Qm, s: [u8]) {
+    for i in 0..s.len() / 2 {
+        let t = (s[i * 2] & 3).to_u64()
+        let v = s[i * 2 + 1]
+        if s[i * 2] >> 4 != 0 { q.low[t] = v.to_u64() } else {
+            q.lo[t] = (1i32 << (v & 15).to_i32()) >> 1
+            q.hi[t] = 1i32 << (v >> 4).to_i32()
+        }
+    }
+}
+
+/// Starts to decode where the data is, with nothing learnt.
+fn Jpeg.arith_start(mut j: Jpeg) {
+    j.qm.odds = [0; 1280]
+    j.qm.was = [0; 4]
+    let b = j.arith_byte()
+    j.qm.c = (b << 24) | (j.arith_byte() << 16)
+    j.qm.a = 0x10000
+    j.qm.ct = 0
+}
+
+/// The next byte, or zeros from a marker or the end on.
+@overflow(wrap)
+priv fn Jpeg.arith_byte(mut j: Jpeg) -> u32 {
+    while j.dry == 0 && j.at < j.s.len() {
+        let b = j.s[j.at]
+        j.at += 1
+        if b != 255 { return b.to_u32() }
+        let c = if j.at < j.s.len() { j.s[j.at] } else { 0xd9 }
+        if c == 0 {
+            j.at += 1
+            return 255
+        }
+        if c != 255 {
+            j.at -= 1
+            break
+        }
+    }
+    j.dry += 1
+    0
+}
+
+@overflow(wrap)
+priv fn Jpeg.decide(mut j: Jpeg, i: u64) -> bool {
+    let st = j.qm.odds[i]
+    let e = QM[(st >> 1).to_u64() % 113]
+    let q = e >> 16
+    let a = j.qm.a - q
+    let likely = true
+    if (j.qm.c >> 16) < a {
+        if a >= 0x8000 {
+            j.qm.a = a
+            return st & 1 != 0
+        }
+        likely = a >= q
+    } else {
+        j.qm.c -= a << 16
+        likely = a < q
+        a = q
+    }
+    let bit = if likely { st & 1 } else { (st & 1) ^ 1 }
+    j.qm.odds[i] = if likely { ((e >> 8) & 127).to_u8() << 1 | (st & 1) } else { (e & 127).to_u8() << 1 | ((st & 1) ^ ((e >> 7) & 1).to_u8()) }
+    while a < 0x8000 {
+        if j.qm.ct == 0 {
+            j.qm.c |= j.arith_byte() << 8
+            j.qm.ct = 8
+        }
+        a <<= 1
+        j.qm.c <<= 1
+        j.qm.ct -= 1
+    }
+    j.qm.a = a
+    bit != 0
+}
+
+/// A bit without odds: signs, and the first coefficient made finer.
+priv fn Jpeg.toss(mut j: Jpeg) -> bool {
+    j.qm.odds[QM_EVEN] = 0
+    j.decide(QM_EVEN)
+}
+
+/// What cannot be is damage: nothing else is read.
+priv fn Jpeg.lost(mut j: Jpeg) { j.dry = 100 }
+
+/// How large a number that is not zero is. The odds are at `first`, then at `second` and from `more` on.
+@overflow(wrap)
+priv fn Jpeg.magnitude(mut j: Jpeg, first: u64, second: u64, more: u64) -> i32 {
+    if !j.decide(first) { return 1 }
+    if !j.decide(second) { return 2 }
+    let top: i32 = 2
+    let i = more
+    while j.decide(i) {
+        top <<= 1
+        i += 1
+        if top >= 0x8000 {
+            j.lost()
+            return 0
+        }
+    }
+    let v = top
+    let bit = top >> 1
+    while bit > 0 {
+        if j.decide(i + 14) { v |= bit }
+        bit >>= 1
+    }
+    v + 1
+}
+
+/// The difference of the first coefficient with that of the block before. `who` is the component in the scan, `t` its table.
+@overflow(wrap)
+fn Jpeg.arith_dc(mut j: Jpeg, t: u64, who: u64, mut pred: i32) {
+    let base = t * 64
+    let i = base + j.qm.was[who]
+    j.qm.was[who] = 0
+    if !j.decide(i) { return }
+    let down = j.decide(i + 1)
+    let v = j.magnitude(i + (if down { 3 } else { 2 }), base + 20, base + 21)
+    if v > j.qm.lo[t] { j.qm.was[who] = (if v <= j.qm.hi[t] { 4 } else { 12 }) + (if down { 4 } else { 0 }) }
+    pred += if down { -v } else { v }
+}
+
+/// The other coefficients of a block, from `ss` to `se`.
+@overflow(wrap)
+fn Jpeg.arith_ac(mut j: Jpeg, t: u64, mut c: [i16], ss: u64, se: u64, al: u32) {
+    let base = QM_AC + t * 256
+    let k = std.num.max<u64>(ss, 1)
+    while k <= se {
+        if j.decide(base + 3 * (k - 1)) { return }
+        while !j.decide(base + 3 * k - 2) {
+            k += 1
+            if k > se {
+                j.lost()
+                return
+            }
+        }
+        let down = j.toss()
+        let i = base + 3 * k - 1
+        let v = j.magnitude(i, i, base + if k <= j.qm.low[t] { 189 } else { 217 })
+        c[ZIGZAG[k].to_u64()] = ((if down { -v } else { v }) << al.to_i32()).to_i16()
+        k += 1
+    }
+}
+
+/// One more bit of those coefficients, and those that begin with it.
+@overflow(wrap)
+priv fn Jpeg.arith_finer(mut j: Jpeg, t: u64, mut c: [i16], ss: u64, se: u64, al: u32) {
+    let base = QM_AC + t * 256
+    let one = (1i32 << al.to_i32()).to_i16()
+    let last = se
+    while last > 0 && c[ZIGZAG[last].to_u64()] == 0 { last -= 1 }
+    let k = ss
+    while k <= se {
+        if k > last && j.decide(base + 3 * (k - 1)) { return }
+        while true {
+            let z = ZIGZAG[k].to_u64()
+            if c[z] != 0 {
+                if j.decide(base + 3 * k - 1) { c[z] += if c[z] > 0 { one } else { -one } }
+                break
+            }
+            if j.decide(base + 3 * k - 2) {
+                c[z] = if j.toss() { -one } else { one }
+                break
+            }
+            k += 1
+            if k > se {
+                j.lost()
+                return
+            }
+        }
+        k += 1
+    }
+}
+
+/// A block of one scan of a progressive file.
+@overflow(wrap)
+fn Jpeg.arith_layer(mut j: Jpeg, t: u64, who: u64, mut pred: i32, mut c: [i16], ss: u64, se: u64, ah: u32, al: u32) {
+    if ss > 0 { if ah == 0 { j.arith_ac(t, mut c, ss, se, al) } else { j.arith_finer(t, mut c, ss, se, al) } } else if ah == 0 {
+        j.arith_dc(t, who, mut pred)
+        c[0] = (pred << al.to_i32()).to_i16()
+    } else if j.toss() { c[0] = (c[0].to_i32() | (1i32 << al.to_i32())).to_i16() }
+}
+
+test "a JPEG with arithmetic coding is the same picture as with Huffman's, and a damaged one ends" {
+    // the same coefficients: as they are, with restart markers and progressive
+    let plain = ascii_hex("ffd8ffe000104a46494600010100000100010000ffdb0043001b12141714111b1716171e1c1b2028422b28252528513a3d3042605565645f555d5b6a7899816a7190735b5d85b586909ea3abadab6780bcc9baa6c799a8aba4ffdb0043011c1e1e2823284e2b2b4ea46e5d6ea4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4ffc00011080018002803012200021101031101ffc4001800010003010000000000000000000000000002040503ffc4002810000104000209050000000000000000000100020311043105212232516171a1b113414281e1ffc4001801000301010000000000000000000000000304050100ffc4001c1100020203010100000000000000000000010200120311210441ffda000c03010002110311003f00a903282ee4d05168a0ba46d6b800f2d0438591f11cf5f7e1ccacd5bb1ef43d45448345957b0d1dd2af1c54e00ef0deac81e1f4b42202289d2381a6824d7240ca75c91c212fd94b4acd6f6e1db93369dd7dbb79454a491d2c8e91e769c6ca2322d5752ea91894249128c1651177c927d6c4b4d0c2c79269697d38190b6adfaddd07ef8444b2f720dc2f8d4584c9251113b37339bcffd9")
+    provide { std.tasks.PoolTasks } {
+        let a = jpeg(plain, Obj {}, 0)
+        assert a.n == 3
+        for hex in ["ffd8ffe000104a46494600010100000100010000ffdb0043001b12141714111b1716171e1c1b2028422b28252528513a3d3042605565645f555d5b6a7899816a7190735b5d85b586909ea3abadab6780bcc9baa6c799a8aba4ffdb0043011c1e1e2823284e2b2b4ea46e5d6ea4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4ffc90011080018002803012200021101031101ffcc000a0010100501101105ffda000c03010002110311003f00fdd6e1efbc9ae1fa7b901f5e968418376f11ee8b8ed3b578310c2bcd3050efe900ddbfe4e492441fad7d673e5967cc7a0b4cf3cc81ad6feac9a88544413f4c9e9b657ad2a834a6ac0ee141322160235aefb026ace8baba1a5235151a260f4ade1a0fb7b1a8b1749e2c23b9755f15e0fbb453d4b42d373ccfee3e72d828f526fc578d1929e3e90b2672ee8ded10fd9d33b36c0be19c23ff00e5ccdaadb77087a2d960ffd9", "ffd8ffe000104a46494600010100000100010000ffdb0043001b12141714111b1716171e1c1b2028422b28252528513a3d3042605565645f555d5b6a7899816a7190735b5d85b586909ea3abadab6780bcc9baa6c799a8aba4ffdb0043011c1e1e2823284e2b2b4ea46e5d6ea4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4ffc90011080018002803012200021101031101ffcc000a0010100501101105ffdd00040002ffda000c03010002110311003f00fdd6e1efbc9ae1fa7b901f5e968418376f11ee8b8ed3b578310c2bcd3050efe900ddbfe4e492441fad7d673e5967cc7a0b4cf3cc81ad6feac9a88544413f4c9e9b657ad2a834a6ac0ee14132216024ffd0cb6b034cc5c5639b4905671c0db485b3962a9c5ef74022f62b9dce9f14bc021397f1651721f3e82479d0834b998300009e5bba4f10ffd1d0582994d631f23f4dbcaffd56f8fb00af14f1cb43c755feff003b9299c2eca7738aa3653f98ea5594300eb8ffd9", "ffd8ffe000104a46494600010100000100010000ffdb0043001b12141714111b1716171e1c1b2028422b28252528513a3d3042605565645f555d5b6a7899816a7190735b5d85b586909ea3abadab6780bcc9baa6c799a8aba4ffdb0043011c1e1e2823284e2b2b4ea46e5d6ea4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4ffca0011080018002803012200021101031101ffcc000600100110ffda000c03010002100310000001fb811f8cdb3bec530378c951313cd3a1dbf7bafa17b8ffcc00041005ffda000801010001050201eec3a4053654343971abd71effcc00041105ffda0008010301013f0142ed153b1a162eedc365ff0064ffcc00041105ffda0008010201013f015924a86e454520ffcc00041005ffda0008010100063f02d6252effcc00041005ffda0008010100013f21d296df515385f81bb01e0cf21dbd673f92c785f3c2ad8cffda000c03010002000300000010ae2b1edfa0ffcc00041105ffda0008010301013f10304fc0c52726f3ced0ffcc00041105ffda0008010201013f10092c6911611886f4ffcc00041005ffda0008010100013f10dcac610457d42a337656bee5b27405b706d10a2e50308a7fb453540b5c26367abf06a906c45256cce8aade9ff2f479611cffd9"] {
+            let s = ascii_hex(hex)
+            let b = jpeg(s, Obj {}, 0)
+            assert b.n == 3
+            for c in 0..3 { assert a.comps[c].px == b.comps[c].px }
+            for i in 0..s.len() {
+                let t = s.clone()
+                t[i] = t[i] ^ (1u8 << (i % 8).to_u8())
+                assert jpeg(t, Obj {}, 0).n <= 4 && jpeg(s[0..i], Obj {}, 0).n <= 4
+            }
+        }
+    }
+}
