@@ -1201,7 +1201,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             std.mem.swap(mut q, mut mine)
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }
-        if q.stand_in && w > 0.0 && gid != 0 {
+        // down a column the width says nothing
+        if q.stand_in && w > 0.0 && gid != 0 && !vertical {
             let real = g.own_width(mut d, mut q, gid)
             if real > w + 1.0 { place = Mat { a: w / real }.then(place) }
         }
