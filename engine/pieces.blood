@@ -173,6 +173,58 @@ priv fn skip_operand(s: [u8], mut p: u64, mut st: Store) -> bool {
     false
 }
 
+/// Goes over the numbers from `p` on, where one may begin, as `skip_operand` would one by one: up to something else, or to a
+/// number that is not written as nearly all are. `n` counts them, and `a1` and `a2` are where the last two begin.
+@overflow(wrap)
+priv fn skip_numbers(s: [u8], mut p: u64, mut n: u64, mut a1: u64, mut a2: u64) {
+    let q = p
+    // whether the byte before is of a number
+    let on: u32 = 0
+    while q + 32 <= s.len() {
+        let v = std.simd.u8x32.load_slice(s, q)
+        let blank = (v == std.simd.u8x32.splat(32)) | (v == std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat(13)) | (v == std.simd.u8x32.splat(9))
+        let digit = (v - std.simd.u8x32.splat(48) < std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat('.')) | (v == std.simd.u8x32.splat('-'))
+        let space = std.simd.boolx32.bitmask(blank)
+        let other = ~(space | std.simd.boolx32.bitmask(digit))
+        let starts = ~space & ~((~space << 1) | on)
+        let k: u64 = 32
+        if other != 0 {
+            k = other.trailing_zeros().to_u64()
+            starts &= (1u32 << k.to_u32()) - 1
+            let inside = if k > 0 { (space >> (k - 1).to_u32()) & 1 == 0 } else { on == 1 }
+            if inside {
+                // it is in the last one, which is left for the long way
+                if starts == 0 {
+                    // that began before these bytes
+                    q = a1
+                    n -= 1
+                    a1 = a2
+                    p = q
+                    return
+                }
+                k = 31 - starts.leading_zeros().to_u64()
+                starts ^= 1u32 << k.to_u32()
+            }
+        }
+        if starts != 0 {
+            let top = 31 - starts.leading_zeros()
+            let rest = starts ^ (1u32 << top)
+            a2 = if rest != 0 { q + 31 - rest.leading_zeros().to_u64() } else { a1 }
+            a1 = q + top.to_u64()
+            n += starts.popcount().to_u64()
+        }
+        q += k
+        if k < 32 { p = q
+            return }
+        on = (~space) >> 31
+    }
+    // the last one may go on
+    if on == 1 { q = a1
+        n -= 1
+        a1 = a2 }
+    p = q
+}
+
 /// Forgets what is of the kinds `kind` and `other` since the last wall.
 priv fn Piece.forget(mut q: Piece, kind: u32, other: u32) {
     let n = q.left.len()
@@ -215,6 +267,11 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
     while p < r.to {
         skip_ws(s, mut p)
         if p >= s.len() { break }
+        if is_digit(s[p]) || s[p] == '-' {
+            let before = p
+            skip_numbers(s, mut p, mut n, mut a1, mut a2)
+            if p > before { continue }
+        }
         let at = p
         if skip_operand(s, mut p, mut st) {
             a2 = a1
@@ -226,7 +283,7 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
         if is_delim(c) { return }
         while p < s.len() && is_regular(s[p]) { p += 1 }
         let w = s[at..p]
-        if w.eq(b"true") || w.eq(b"false") || w.eq(b"null") {
+        if w.len() > 3 && (w.eq(b"true") || w.eq(b"false") || w.eq(b"null")) {
             a2 = a1
             a1 = at
             n += 1
