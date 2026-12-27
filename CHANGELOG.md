@@ -5,7 +5,7 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.1.8 (2026-12-27)
 
 The reader is becoming one for every day.
 
@@ -66,7 +66,8 @@ The reader is becoming one for every day.
 - A page with a huge picture packed with Flate stops when its time is over, and says that it is partial.
 - JPEG without loss, of 2 to 16 bits per sample.
 - Brotli with large windows. Reading any Brotli looks at the clock.
-- Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
+- Pages with hundreds of transparent groups as large as the page, or with thousands of patterns that are a shading, no longer go
+  on for many seconds after their time is over.
 - The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
 - The pixels of all the pictures and shadings of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops
   below 1 GB and says that it is partial.
