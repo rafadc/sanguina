@@ -3,13 +3,14 @@
 A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent skill
 (in github.com/anomalyco/blood): read it before writing any.
 
+    blood check                                # while working: does it compile
+    blood test -k TEXT                         # while working: the tests with TEXT in their names
+    blood build --dev sanguina.main -o sanguina-dev      # while working: an engine to try. Slow, the same pixels
     blood build sanguina.main -o sanguina      # the command the arena drives
-    blood test                                 # unit tests, next to the code they test
+
+    blood test --release --timeout 90          # once before handing over, from here on: unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
-    python3 test/extremes.py ./sanguina 8000 1 FOLDER...     # hostile numbers in the PDFs of a folder
-    python3 test/mix.py ./sanguina 1000 1 FOLDER...          # the objects of several PDFs of a folder, mixed
-    python3 test/arena/round.py --check        # the figures of CHANGELOG.md against the stored results
-    test/arena/                                # overall score of a pdf-arena checkout (docs/measuring.md, "Reproduce")
+    python3 test/compare.py OLD NEW            # which pages of a sample of PDFs differ between two engines; --all before a merge
     sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
 
 Needs clang 16 or newer.
@@ -23,6 +24,8 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - [docs/reader.md](docs/reader.md): before changing what the reader does, its keys or its limits, and to write the change there.
 - [docs/results.md](docs/results.md): before saying anything about the score, and after running a whole suite.
 - [COVERAGE.md](COVERAGE.md): what is done of PDF 2.0, clause by clause. Change it with what the engine draws.
+- [docs/testing.md](docs/testing.md): before handing over a change, merging or releasing, when a test passes its time, and before
+  changing a check: what each one looks for, how long it takes and when it is run.
 - [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
 - [docs/knowledge/](docs/knowledge/index.md): what the code does not say by itself, one card for each part. Read the card before changing
   that part. If your change makes a card untrue, or you try something and leave it out, change the card in the same pull request.

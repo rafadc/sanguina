@@ -8,7 +8,7 @@ as [its own page](https://github.com/anomalyco/blood) says, and the version has 
 You need Blood 0.0.23 and clang 16 or newer, on Linux x86-64 or macOS arm64.
 
     blood build sanguina.main -o sanguina
-    blood test
+    blood test --release --timeout 90
     python3 test/smoke.py ./sanguina
 
     ./sanguina FILE.pdf 1000 out 1 2 3     # pages 1, 2 and 3 to out_p1.ppm...
@@ -27,8 +27,7 @@ What happens with fonts that a file does not carry is in [reader.md](reader.md#f
 
 [COVERAGE.md](../COVERAGE.md) says what the engine does of the PDF 2.0 standard, and what not.
 
-`python3 test/extremes.py` puts hostile numbers in real PDFs, and `python3 test/mix.py ./sanguina 1000 1 FOLDER...` mixes the
-objects of several, and both look for crashes, hangs and too much memory. They need a folder of PDFs.
+The other checks are in [testing.md](testing.md).
 
 ## The reader
 

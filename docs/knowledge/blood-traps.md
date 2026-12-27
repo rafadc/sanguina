@@ -36,13 +36,17 @@ found.
 
 ## Tools
 
-- A test has 30 s. A slow one is cut in several (a833eae).
+- A test has 30 s. A slow one is made smaller, or cut in several (a833eae).
+- `blood test --release` optimises most of the engine again after a change, even with `-k`: 16 to 32 s, and all the tests take 30.
+  Without `--release` it is 5 to 9.
+- A test that gives little time to something large, and counts on it not ending, fails on a faster computer or in `--release`. Give
+  it much less time than it needs, and a document of its own to each check.
 - A package that names `ui` has to download it, even to build the command. That is why the reader is put together in a
   temporary folder (`reader/build.sh`).
 - A downloaded package may not have inline assembly, and `ui` has it on Linux: there it needs a checkout of Blood (PR 1,
   [build.md](../build.md#linux)).
 - For the systems with an older glibc, `tools/linux.sh` builds with `BLOOD_NO_RELR=1`.
 
-How to test is coming in `docs/testing.md`.
+How to test, and what each check finds, is in [testing.md](../testing.md).
 
 **Change this card when** the version of Blood changes: try each one again, and take out those that are gone.
