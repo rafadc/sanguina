@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=sanguina
+GenericName=PDF reader
+Comment=Read PDF documents
+Exec=sanguina-reader %f
+Icon=sanguina-reader
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=PDF;document;reader;

@@ -1,0 +1,143 @@
+/// Going to other places: links, back and forward, and the web.
+namespace sanguina.reader
+
+/// Places remembered to go back to.
+const MAX_BACK: u64 = 1000
+
+/// Goes to a place of the document, and remembers the one it leaves.
+fn App.jump(mut a: App, n: u64, y: f64) {
+    if a.count == 0 { return }
+    if a.back.len() >= MAX_BACK { let _ = a.back.remove(0) ?? (0, 0.0) }
+    a.back.push(a.here())
+    a.forth.clear()
+    a.place = .Some((n, y))
+}
+
+/// The page at the top and how far down it is, in points, or where it is about to go.
+fn App.here(a: App) -> (u64, f64) { a.place ?? (a.page, a.off / a.unit()) }
+
+/// Goes back, or forward again.
+fn App.travel(mut a: App, back: bool) {
+    let to = if back { a.back.pop() ?? return } else { a.forth.pop() ?? return }
+    if back { a.forth.push(a.here()) } else { a.back.push(a.here()) }
+    a.place = .Some(to)
+}
+
+/// The link under a place of the window.
+fn App.link_at(a: App, x: f64, y: f64) -> Option<sg.Goal> {
+    let (n, px, py) = a.under(x, y)?
+    let all = a.links.get_view(n)?
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let b = all[i].box
+        if px >= b[0].to_f64() && px <= b[2].to_f64() && py >= b[1].to_f64() && py <= b[3].to_f64() { return .Some(all[i].to.clone()) }
+    }
+    .None
+}
+
+/// Does what a link says. One to the web only asks.
+fn App.follow(mut a: App, to: sg.Goal) {
+    match to {
+        .Place { n, y, .. } => { a.jump(n, y) }
+        .Web { to } => { a.web = to.clone() }
+        .Nowhere => {}
+    }
+}
+
+/// How wide a letter of an address can be at most, in points: they are ASCII, and no other is as wide as these.
+priv fn wide(c: u32) -> f64 { if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 14.0 } else { 10.0 } }
+
+/// As much of an address as fits in `room` points, whatever its letters are, and saying that there is more. Of a host the end
+/// is what counts: it is always seen.
+fn clipped(s: str, room: f64, end: bool) -> str {
+    let all: Vec<u32> = [c.to_u64().to_u32() for c in s.chars()]
+    let whole = 0.0
+    for c in all { whole += wide(c) }
+    if whole <= room { return s.clone() }
+    let left = room - if end { 20.0 } else { 220.0 }
+    let most: u64 = 0
+    while most < all.len() {
+        left -= wide(all[if end { all.len() - 1 - most } else { most }])
+        if left < 0.0 { break }
+        most += 1
+    }
+    let out: Vec<u8> = []
+    if end { out.push_bytes("...") }
+    for i in 0..most { sg.push_char(mut out, all[if end { all.len() - most + i } else { i }]) }
+    if !end { out.push_bytes("... (${all.len() - most} more characters)") }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Gives an address to the browser of the system.
+fn browse(to: str) -> bool needs { std.sys.Process } {
+    // it comes from the file: looked at again just before leaving the program
+    let safe = sg.web_address(to) ?? return false
+    // the shell only leaves the browser behind, and never reads the address: it is an argument
+    let opener = if std.os.target_os() == MACOS { "open" } else { "xdg-open" }
+    let out = try { std.sys.Process.run_status(std.sys.argv_command(["/bin/sh", "-c", "command -v \"$$0\" >/dev/null || exit 1; \"$$0\" \"$$1\" >/dev/null 2>&1 &", opener, safe]))? } catch { std.sys.IoError { .. } => { return false } }
+    out.status is .Code { code } && code == 0
+}
+
+test "reader: links go to their place and back, and one to the web only asks" {
+    let file = std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 3/Kids[3 0 R 4 0 R 5 0 R]/MediaBox[0 0 100 200]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Annots[<</Subtype/Link/Rect[10 180 30 190]/Dest[5 0 R/XYZ 0 150 0]>><</Subtype/Link/Rect[10 100 30 110]/A<</S/URI/URI(http://a.b)>>>>]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R>>endobj\n5 0 obj<</Type/Page/Parent 2 0 R>>endobj\ntrailer<</Root 1 0 R>>\n")
+    let d = sg.Doc.open(file)
+    let a = App { count: 3, vw: 120.0, vh: 100.0, fit: false, zoom: 2.0 }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            calm(mut a, mut d, asks, done)
+            // a page of 200 pixels in a window of 120: 40 are out on the left
+            assert a.link_at(0.0, 30.0) is .Some(g) && g is .Place { n, y, .. } && n == 2 && y == 50.0
+            assert a.link_at(0.0, 45.0) is .None && a.link_at(30.0, 30.0) is .None
+            a.off = 10.0
+            if a.link_at(0.0, 30.0) is .Some(g) { a.follow(g) }
+            calm(mut a, mut d, asks, done)
+            assert a.page == 2 && a.off == 100.0
+            // with another zoom, the same place
+            a.travel(true)
+            a.zoom = 4.0
+            calm(mut a, mut d, asks, done)
+            assert a.page == 0 && a.off == 20.0 && a.back.len() == 0
+            a.travel(true)
+            a.travel(false)
+            calm(mut a, mut d, asks, done)
+            assert a.page == 2 && a.off == 200.0 && a.forth.len() == 0 && a.back.len() == 1
+            a.follow(.Web { to: "http://a.b" })
+            assert a.web == "http://a.b" && a.place is .None
+            assert !browse("file:///etc/passwd")
+            // where the pages are as big as they can be, the place is still the same
+            a.zoom = 40.0
+            a.travel(true)
+            a.follow(.Place { n: 1, x: 0.0, y: 150.0 })
+            calm(mut a, mut d, asks, done)
+            assert a.page == 1 && a.off == 4500.0 && a.here().1 == 150.0
+            a.zoom_to(40.0)
+            assert a.zoom == 30.0 && a.off == 4500.0
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: an address that does not fit says so, and of a host the end is seen" {
+    assert clipped("a.b", 30.0, true) == "a.b"
+    assert clipped("${"abc.".repeat(30)}evil.example", 145.0, true) == "...evil.example"
+    assert clipped("http://${"abc.".repeat(30)}", 330.0, false) == "http://abc.... (116 more characters)"
+    // the widest letters take no more room than there is, and push nothing out of sight
+    let host = clipped("accounts.mybank.com.${"m".repeat(60)}.${"w".repeat(50)}.evil.example", 600.0, true)
+    assert host.ends_with("w.evil.example") && host.len < 50 && !host.contains("mybank")
+}
+
+/// Waits until the other thread has nothing to do.
+fn calm(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) needs { std.tasks.Tasks } {
+    for _i in 0..2000 {
+        let _ = whole(mut a, mut d, asks, done)
+        if !a.busy() { return }
+        std.tasks.sleep(std.time.millis(5)) ?? ()
+    }
+}

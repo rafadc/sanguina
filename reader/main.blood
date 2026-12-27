@@ -11,8 +11,20 @@ const KEEP: u64 = 80000000
 const LIMIT_NS: u64 = 60000000000
 /// The window waits this long for pages of which it has nothing to show: most of them need no more.
 const WAIT_NS: u64 = 16000000
+/// A turn of the window that is longer than this goes in the profile.
+const STOP_NS: u64 = 50000000
+/// After this time waiting for a page, the bar says it.
+const SLOW_NS: u64 = 700000000
+/// Reading the text of a page may take this long.
+const READ_NS: u64 = 10000000000
+/// Finding the links of a page may take this long, and so may the outline or the names of the pages.
+const LINKS_NS: u64 = 2000000000
+/// Files up to this size are read whole: one that somebody cuts short while it is open would end the program if it were mapped.
+/// ponytail: the bigger ones are mapped, because they may not fit in the memory.
+const MAX_WHOLE: u64 = 268435456
 const MACOS: u8 = 1
 const DESK: u32 = 0xff5c5652
+const DESK_DARK: u32 = 0xff221f1e
 
 pub enum Msg {
     Scroll { dx: f64, dy: f64 }
@@ -20,15 +32,54 @@ pub enum Msg {
     Turn { screens: f64 }
     Zoom { by: f64 }
     Fit
+    /// Fit all the page, and see it in its real size.
+    FitPage
     Whole
+    /// Quarter turns to the right.
+    Rotate { by: u32 }
+    Pair
+    FullScreen
+    Help
+    Dark
+    /// More buttons, or fewer.
+    More
     First
     Last
     Page { text: str }
     Path { text: str }
+    Rename
     Open
-    Press { x: f64, y: f64 }
+    /// Choose a file, or write its path where there is nothing to choose with.
+    Choose
+    /// The password that is being written, and to try it.
+    Password { change: ui.FieldChange }
+    Unlock
+    /// The window is there: the box that has to be written goes first.
+    Ready
+    Nothing
+    Find
+    Query { text: str }
+    /// The next place found, or the one before.
+    Next
+    Before
+    Escape
+    /// The mouse goes over the pages.
+    Hover { x: f64, y: f64 }
+    Press { x: f64, y: f64, clicks: u32, shift: bool }
     Drag { x: f64, y: f64 }
     Release
+    /// Copy what is selected, and select the whole page.
+    Copy
+    All
+    Back
+    Forward
+    /// Open the address that is shown, or copy it.
+    Browse
+    CopyAddress
+    /// Show the outline or hide it, open or close one of its lines, and go to it.
+    Contents
+    Fold { i: u64 }
+    Chapter { i: u64 }
     Quit
 }
 
@@ -36,6 +87,7 @@ pub enum Msg {
 struct Leaf {
     n: u64
     side: u64
+    turn: u32 = 0
     w: u64 = 0
     h: u64 = 0
     partial: bool = false
@@ -43,65 +95,271 @@ struct Leaf {
     px: Vec<Vec<u32>> = []
 }
 
-/// Whether a page is in a list, which has each one with its longer side.
+/// All that the window wants at a time. A new one takes the place of the one before.
+struct Ask {
+    /// Pages to draw, each one with its longer side.
+    draw: Vec<(u64, u64)> = []
+    /// Pages to read.
+    read: Vec<u64> = []
+    /// What to look for, and the page to start from.
+    find: str = ""
+    from: u64 = 0
+    /// Quarter turns of the pages. What is asked for with another one is of no use.
+    turn: u32 = 0
+}
+
+/// What the other thread is doing.
+enum Job {
+    Draw { n: u64, side: u64 }
+    Read { n: u64 }
+    Seek { what: str }
+    Outline
+}
+
+/// What it gives back.
+enum Got {
+    Leaf(Leaf)
+    /// The outline of the document and the names of its pages: once, when nothing else is wanted.
+    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
+    Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, turn: u32 }
+    /// The places of a page where the words are, or none, with the boxes that cover each one.
+    Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>>, partial: bool, turn: u32 }
+}
+
 fn has(all: [(u64, u64)], n: u64, side: u64) -> bool {
     for e in all { if e.0 == n && e.1 == side { return true } }
     false
 }
 
-/// Draws the pages of the last list that came, first the first, until nobody can ask for more.
-fn work(asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>, file: [u8], fonts: [u8], timed: bool) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
-    let d = sg.Doc.open_timed(file, timed)
+fn listed(all: [u64], n: u64) -> bool {
+    for e in all { if e == n { return true } }
+    false
+}
+
+/// Whether a job is still worth it. Drawing goes before reading, and both before searching.
+fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
+    if a.turn != turn { return false }
+    match j {
+        .Draw { n, side } => has(a.draw, n, side)
+        .Read { n } => a.draw.len() == 0 && listed(a.read, n)
+        .Seek { what } => a.draw.len() == 0 && a.read.len() == 0 && a.find == what
+        .Outline => a.draw.len() == 0 && a.read.len() == 0
+    }
+}
+
+/// Letters of the pages read that are kept, to look for something else in them.
+const KEEP_TEXT: u64 = 8000000
+
+/// A search that goes from page to page.
+struct Hunt {
+    what: str = ""
+    /// Pages looked in, the first one, and how many there are.
+    done: u64 = 0
+    from: u64 = 0
+    count: u64 = 0
+    texts: Map<u64, sg.PageText> = Map.new()
+    kept: u64 = 0
+    plain: Plain = Plain.new()
+}
+
+/// Does what the last message that came asks for, first the pages to draw, until nobody can ask for more.
+fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc, fonts: [u8], folders: [str]) -> sg.Prof needs { std.tasks.Tasks, std.sys.Fs } {
     d.installed = fonts
-    let next: Vec<(u64, u64)> = []
+    d.folders = [f.clone() for f in folders]
+    let ask = Ask {}
+    let hunt = Hunt { count: d.page_count() }
+    // the outline goes after the first pages
+    let planned = false
+    let ready = false
     loop {
-        if next.len() == 0 { next = asks.recv() ?? break }
-        while asks.try_recv().ok() is .Some(all) { next = all }
-        if next.len() == 0 { continue }
-        let (n, side) = next.remove(0) ?? break
-        let leaf = Leaf { n, side }
-        let last = std.sync.Mutex.new<Option<Vec<(u64, u64)>>>(.None)
-        let p = page(mut d, asks, last, n, side)
-        if p is .Some(p) { leaf = Leaf { n, side, w: p.w, h: p.h, partial: p.partial, px: p.px } }
-        if std.sync.Mutex.into_inner(move last) is .Some(all) {
-            next.clear()
-            for e in all { if e.0 != n || e.1 != side { next.push(e) } }
-            if !has(all, n, side) { continue }
+        // what is left of a search is of no use when the document closes
+        if asks.is_closed() { break }
+        if ask.draw.len() == 0 && ask.read.len() == 0 && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
+            ask = asks.recv() ?? break
+            ready = true
         }
-        let _ = done.try_send(leaf)
+        while asks.try_recv().ok() is .Some(x) { ask = x }
+        if ask.turn != d.turn {
+            d.turn = ask.turn
+            planned = false
+            hunt = Hunt { count: hunt.count }
+        }
+        if ask.find != hunt.what {
+            hunt.what = ask.find.clone()
+            hunt.from = ask.from
+            hunt.done = 0
+        }
+        let last = std.sync.Mutex.new<Option<Ask>>(.None)
+        if ask.draw.len() > 0 {
+            let (n, side) = ask.draw[0]
+            let leaf = Leaf { n, side, turn: d.turn }
+            let p = page(mut d, asks, last, n, side)
+            if p is .Some(p) { leaf = Leaf { n, side, turn: d.turn, w: p.w, h: p.h, partial: p.partial, px: p.px } }
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            if !has(ask.draw, n, side) || ask.turn != d.turn { continue }
+            let left: Vec<(u64, u64)> = []
+            for e in ask.draw { if e.0 != n || e.1 != side { left.push(e) } }
+            ask.draw = left
+            let _ = done.try_send(.Leaf(leaf))
+        } else if ask.read.len() > 0 {
+            let n = ask.read[0]
+            let links: Vec<sg.PageLink> = []
+            let whole = hunt.read(mut d, asks, last, n, .Read { n })
+            if whole {
+                let t = links_of(mut d, asks, last, n)
+                links = t.0
+                whole = t.1
+            }
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            if whole {
+                if hunt.texts.get_cloned(n) is .Some(text) { let _ = done.try_send(.Text { n, text, links, turn: d.turn }) }
+                let left: Vec<u64> = []
+                for e in ask.read { if e != n { left.push(e) } }
+                ask.read = left
+            }
+        } else if !planned {
+            let t = plan_of(mut d, asks, last)
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            planned = t.3
+            if planned { let _ = done.try_send(.Plan { chapters: t.0, labels: t.1, less: t.2, turn: d.turn }) }
+        } else if ask.find.len > 0 && hunt.done < hunt.count {
+            let n = (hunt.from + hunt.done) % hunt.count
+            let whole = hunt.look(mut d, asks, last, n, done)
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            if whole { hunt.done += 1 }
+        } else { let _ = std.sync.Mutex.into_inner(move last) }
     }
     d.prof
 }
 
+/// Reads a page, unless it is known already. False if something else has to be done before.
+fn Hunt.read(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, job: Job) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
+    if h.texts.contains(n) { return true }
+    let t = listening(asks, last, job, d.turn) { => d.read_page(n, std.perf.now_ns() + READ_NS) }
+    if !(t.1) { return false }
+    if h.kept > KEEP_TEXT {
+        h.texts = Map.new()
+        h.kept = 0
+    }
+    h.kept += t.0.letters.len()
+    h.texts.insert(n, t.0)
+    true
+}
+
+/// Looks in a page and tells what it finds. False if something else has to be done before.
+fn Hunt.look(mut h: Hunt, mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, done: std.sync.Channel<Got>) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
+    if !h.read(mut d, asks, last, n, .Seek { what: h.what.clone() }) { return false }
+    let spots: Vec<Vec<[f32; 4]>> = []
+    let partial = false
+    if h.texts.get_view(n) is .Some(t) {
+        partial = t.partial
+        let all: Vec<u32> = [l.u for l in t.letters]
+        for (a, b) in h.plain.fold(all).places(h.plain.query(h.what)) { spots.push(t.boxes(a.to_u64(), b.to_u64())) }
+    }
+    let _ = done.try_send(.Found { what: h.what.clone(), n, spots, partial, turn: d.turn })
+    true
+}
+
 /// Draws a page while another thread listens, and stops if it is not wanted any more.
-fn page(mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, last: std.sync.Mutex<Option<Vec<(u64, u64)>>>, n: u64, side: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+fn page(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64, side: u64) -> Option<sg.Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+    listening(asks, last, .Draw { n, side }, d.turn) { => d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS) }.0
+}
+
+/// The links of a page, and false if something else has to be done before.
+fn links_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, n: u64) -> (Vec<sg.PageLink>, bool) needs { std.tasks.Tasks } {
+    listening(asks, last, .Read { n }, d.turn) { => d.links(n, std.perf.now_ns() + LINKS_NS) }
+}
+
+/// The outline and the names of the pages, and false if something else has to be done before.
+fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>) -> (Vec<sg.Chapter>, Vec<sg.Label>, bool, bool) needs { std.tasks.Tasks } {
+    let t = listening(asks, last, .Outline, d.turn) { =>
+        let chapters = d.chapters(std.perf.now_ns() + LINKS_NS)
+        let less = d.hurried()
+        (chapters, d.labels(std.perf.now_ns() + LINKS_NS), less || d.hurried())
+    }
+    (t.0.0, t.0.1, t.0.2, t.1)
+}
+
+/// Runs a job while another thread listens, and stops it if it is not wanted any more: then it says false.
+@inline
+fn listening<T>(asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>, job: Job, turn: u32, run: || -> T) -> (T, bool) needs { std.tasks.Tasks } {
     scope {
         let here = std.tasks.scope_token()
         let ear = fork {
-            hear(asks, n, side, last)
+            let wanted = hear(asks, job, turn, last)
             // the engine looks at its scope as often as at the clock
             here.cancel()
+            wanted
         }
-        let p = d.draw_whole(n, side, std.perf.now_ns() + LIMIT_NS)
+        let out = run()
         // nothing more to listen for
         here.cancel()
-        std.tasks.Task.join_ok(move ear)
-        p
+        let wanted = std.tasks.Task.join_ok(move ear)
+        (out, wanted)
     }
 }
 
-/// While a page is drawn: keeps the last list that came, until there is one without the page or there will be no more.
-fn hear(asks: std.sync.Channel<Vec<(u64, u64)>>, n: u64, side: u64, last: std.sync.Mutex<Option<Vec<(u64, u64)>>>) {
+/// While a job is done: keeps the last message that came, until there is one that does not want it or the document closes.
+fn hear(asks: std.sync.Channel<Ask>, job: Job, turn: u32, last: std.sync.Mutex<Option<Ask>>) -> bool {
     loop {
-        let all = asks.recv() ?? break
-        let wanted = has(all, n, side)
-        last.with() { mut l => l = .Some(all) }
-        if !wanted { break }
+        let x = asks.recv() ?? break
+        let wanted = x.wants(job, turn)
+        last.with() { mut l => l = .Some(x) }
+        if !wanted { return false }
+    }
+    !asks.is_closed()
+}
+
+/// A place where the words are.
+struct Hit { n: u64, boxes: Vec<[f32; 4]> }
+
+/// Places kept of a whole document.
+const MAX_HITS: u64 = 100000
+
+/// What has been found so far, in two lists: the search starts in the middle of the document and ends before it.
+struct Finds {
+    /// Whether the box to write is there, and what it says.
+    shown: bool = false
+    what: str = ""
+    before: Vec<Hit> = []
+    after: Vec<Hit> = []
+    from: u64 = 0
+    /// Pages looked in.
+    done: u64 = 0
+    /// Some of them could not be read whole.
+    partial: bool = false
+    /// The place shown, counting from the first page.
+    now: Option<u64> = .None
+}
+
+fn Finds.len(f: Finds) -> u64 { f.before.len() + f.after.len() }
+
+/// Page and box of a place.
+fn Finds.at(f: Finds, i: u64) -> (u64, [f32; 4]) {
+    if i < f.before.len() { (f.before[i].n, f.before[i].boxes[0]) } else { (f.after[i - f.before.len()].n, f.after[i - f.before.len()].boxes[0]) }
+}
+
+/// Takes in what was found in a page.
+fn Finds.add(mut f: Finds, n: u64, spots: Vec<Vec<[f32; 4]>>) {
+    f.done += 1
+    let late = n < f.from
+    for boxes in spots {
+        if boxes.len() == 0 || f.len() >= MAX_HITS { continue }
+        if late {
+            f.before.push(Hit { n, boxes: boxes.clone() })
+            // the ones after it have one more before them
+            if f.now is .Some(i) { if i + 1 >= f.before.len() { f.now = .Some(i + 1) } }
+        } else { f.after.push(Hit { n, boxes: boxes.clone() }) }
     }
 }
 
 /// What the window shows. Lengths are pixels of the screen, not points.
 pub struct App {
+    // how many times all is drawn again when the window opens, and when is the next
+    redraws: u64 = 0
+    redraw_at: u64 = 0
+    /// The bar has the path of the file, to write another one, in the place of the name.
+    naming: bool = false
     path: str = ""
     page_text: str = ""
     note: str = ""
@@ -117,8 +375,23 @@ pub struct App {
     x: f64 = 0.0
     /// 1 shows a point of the page as a point of the screen.
     zoom: f64 = 1.0
+    /// The zoom follows the window: the width of the page fits in it, or all the page with `whole`.
     fit: bool = true
+    whole: bool = false
+    turn: u32 = 0
+    /// Two pages side by side.
+    pair: bool = false
+    full: bool = false
+    help: bool = false
+    more: bool = false
+    /// Light letters over a dark window. The pages stay as they are. ponytail: Blood 0.0.23 does not say what the system has.
+    dark: bool = false
+    was_dark: bool = false
+    /// What a screen reader is told, and what it was told last.
+    said: str = ""
+    page_said: str = ""
     grab: Option<(f64, f64)> = .None
+    bar: Bar = Bar {}
     /// The picture no longer shows what the rest says.
     stale: bool = true
     /// Pages of the window that are still to come.
@@ -126,18 +399,67 @@ pub struct App {
     open: bool = false
     leaves: Vec<Leaf> = []
     clock: u64 = 0
+    /// Since when the window waits for a page, and whether it is time to say so.
+    wait_from: u64 = 0
+    slow: bool = false
+    /// The bar has something new to say, even if the pages have not.
+    changed: bool = false
+    finds: Finds = Finds {}
+    /// Text of the pages of the window and of the selected ones.
+    texts: Map<u64, sg.PageText> = Map.new()
+    links: Map<u64, Vec<sg.PageLink>> = Map.new()
+    /// Letters in `texts`, and pages still to be read of the ones asked for.
+    held: u64 = 0
+    due: u64 = 0
+    picked: Picked = Picked {}
+    /// Where the button went down, until the mouse moves: a link is followed when it goes up.
+    press: Option<(f64, f64)> = .None
+    /// A page to go to, and how far down in points. Places to go back to and forward.
+    place: Option<(u64, f64)> = .None
+    back: Vec<(u64, f64)> = []
+    forth: Vec<(u64, f64)> = []
+    /// The address of a link, waiting for a yes, and whether it came or it only has to be copied.
+    web: str = ""
+    browse: bool = false
+    copy_web: bool = false
+    plan: Plan = Plan {}
+    /// The path of the document that is open: the box may say another by now.
+    opened: str = ""
+    /// The document needs a password.
+    locked: bool = false
+    secret: Secret = Secret {}
+    /// The longer side of the page at the top, in points.
+    long: f64 = 1.0
+    choose: bool = false
+    /// The shape that the mouse has to have.
+    cursor: ui.PointerCursor = ui.PointerCursor.Default
+    /// A place of a page, in its points, that the window has to show.
+    target: Option<(u64, [f32; 4])> = .None
+    /// The pages in the window, and where.
+    seen: Vec<Seat> = []
     /// Times of each part, if they were asked for. What the user did last, when, and pages drawn since.
     prof: sg.Prof = sg.Prof {}
     did: str = ""
     since: u64 = 0
     drawn: u64 = 0
+    /// Time spent by the reader in this turn of the window, and how much of it on what the user did.
+    took: u64 = 0
+    heard: u64 = 0
 }
 
 fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let from = a.prof.clock()
+    let out = act(mut a, move msg, move cmds)
+    a.heard += a.prof.clock() - from
+    a.took += a.prof.clock() - from
+    out
+}
+
+fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if a.prof.on && a.did.len == 0 {
         a.did = match msg {
             .Scroll { .. } | .Turn { .. } | .Drag { .. } => "scroll"
-            .Zoom { .. } | .Whole | .Fit => "zoom"
+            .Zoom { .. } | .Whole | .Fit | .FitPage => "zoom"
             .First | .Last | .Page { .. } => "go to page"
             .Open => "open"
             _ => ""
@@ -145,6 +467,11 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.since = std.perf.now_ns()
     }
     match msg {
+        .Hover { x, y } => {
+            // the picture is the same
+            a.cursor = if a.bar.under(x * a.scale, a.vw, a.scale) { .Default } else if a.link_at(x * a.scale, y * a.scale) is .Some(_) { .Pointer } else if a.piece(x * a.scale, y * a.scale, 1, REACH) is .Some(_) { .Text } else { .Default }
+            return cmds
+        }
         .Scroll { dx, dy } => {
             a.x += dx * a.scale
             a.off += dy * a.scale
@@ -152,28 +479,119 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Turn { screens } => { a.off += a.vh * screens }
         .Zoom { by } => { a.zoom_to(a.zoom * by) }
         .Whole => { a.zoom_to(1.0) }
-        .Fit => {
+        .FitPage => {
             a.fit = true
+            a.whole = true
             a.x = 0.0
         }
-        .First => { a.go(0) }
-        .Last => { a.go(a.count) }
+        .Rotate { by } => { a.turn_by(by) }
+        .Pair => {
+            a.pair = !a.pair
+            a.place = .Some((a.page, 0.0))
+        }
+        .FullScreen => {
+            a.full = !a.full
+            cmds.fullscreen()
+        }
+        .Help => { a.help = !a.help }
+        .Dark => { a.dark = !a.dark }
+        .More => { a.more = !a.more }
+        .Fit => {
+            a.fit = true
+            a.whole = false
+            a.x = 0.0
+        }
+        .First => { a.jump(0, 0.0) }
+        .Last => { a.jump(a.count, 0.0) }
+        .Back => { a.travel(true) }
+        .Forward => { a.travel(false) }
+        .Contents => { a.plan.shown = !a.plan.shown }
+        .Fold { i } => {
+            if i < a.plan.chapters.len() { a.plan.chapters[i].open = !a.plan.chapters[i].open }
+            a.plan.fold()
+        }
+        .Chapter { i } => { if i < a.plan.chapters.len() { a.follow(a.plan.chapters[i].to.clone()) } }
+        .Browse => { a.browse = true }
+        .CopyAddress => { a.copy_web = true }
         .Page { text } => {
-            let n = std.num.parse_u64(text) ?? 0
-            if n > 0 { a.go(n - 1) }
+            if a.plan.page(text, a.count) is .Some(n) { a.go(n) }
             a.page_text = text.clone()
         }
         .Path { text } => { a.path = text.clone() }
-        .Open => { a.open = true }
-        .Press { x, y } => { a.grab = .Some((x, y)) }
+        .Rename => {
+            a.naming = true
+            cmds.focus(ui.key("root").child("bar").child("path"))
+            return cmds
+        }
+        .Open => {
+            a.secret.forget()
+            a.open = true
+        }
+        .Choose => { if std.os.target_os() == MACOS { a.choose = true } else {
+            a.naming = true
+            cmds.focus(ui.key("root").child("bar").child("path")) } }
+        .Password { change } => { a.secret.edit(move change) }
+        .Unlock => {
+            a.path = a.opened.clone()
+            a.open = a.secret.bytes.len() > 0
+        }
+        .Ready => {
+            if a.locked { cmds.focus(ui.key("root").child("lock").child("password")) } else if a.count == 0 { cmds.focus(ui.key("root").child("bar").child("path")) } else { cmds.focus(ui.Id.none()) }
+            return cmds
+        }
+        .Nothing => { return cmds }
+        .Find => {
+            a.finds.shown = true
+            cmds.focus(ui.key("root").child("find").child("query"))
+        }
+        .Query { text } => { a.look_for(text) }
+        .Next => { a.step(true) }
+        .Before => { a.step(false) }
+        .Escape => {
+            if a.full && a.web.len == 0 && !a.finds.shown && !a.help {
+                a.full = false
+                cmds.fullscreen()
+            }
+            a.help = false
+            a.web = ""
+            a.finds = Finds {}
+            if a.naming && a.count > 0 { a.path = a.opened.clone() }
+            a.naming = false
+            cmds.focus(ui.Id.none())
+        }
+        .Press { x, y, clicks, shift } => {
+            cmds.focus(ui.Id.none())
+            if a.bar.hold(x * a.scale, y * a.scale, a.vw, a.scale) {
+                a.stale = true
+                return cmds
+            }
+            a.press = if clicks == 1 && !shift { .Some((x, y)) } else { .None }
+            // on the text it selects, and out of it takes hold of the pages
+            if !a.pick(x * a.scale, y * a.scale, clicks, shift) { a.grab = .Some((x, y)) }
+        }
         .Drag { x, y } => {
+            if a.bar.held is .Some(_) {
+                a.bar.drag(y * a.scale)
+                a.stale = true
+                return cmds
+            }
+            if a.press is .Some(p) { if std.f64.abs(p.0 - x) + std.f64.abs(p.1 - y) < 4.0 { return cmds } }
+            a.press = .None
             if a.grab is .Some(g) {
                 a.x += (g.0 - x) * a.scale
                 a.off += (g.1 - y) * a.scale
                 a.grab = .Some((x, y))
-            }
+            } else { a.stretch(x * a.scale, y * a.scale) }
         }
-        .Release => { a.grab = .None }
+        .Release => {
+            a.grab = .None
+            a.bar.held = .None
+            a.picked.going = false
+            if a.press is .Some(p) { if a.link_at(p.0 * a.scale, p.1 * a.scale) is .Some(to) { a.follow(to) } }
+            a.press = .None
+        }
+        .Copy => { a.picked.copy = a.picked.some() }
+        .All => { a.pick_page() }
         .Quit => cmds.quit()
     }
     a.stale = true
@@ -182,18 +600,60 @@ fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn App.go(mut a: App, n: u64) {
     a.page = std.num.min(n, if a.count > 0 { a.count - 1 } else { 0 })
+    a.page -= a.page % a.per()
     a.off = 0.0
+}
+
+/// Starts to look for something else, from the page at the top.
+fn App.look_for(mut a: App, what: str) {
+    a.finds = Finds { shown: true, what: what.clone(), from: a.page }
+}
+
+/// Goes to the next place found or to the one before, round the document.
+fn App.step(mut a: App, on: bool) {
+    let n = a.finds.len()
+    if n == 0 { return }
+    let i = a.finds.now ?? (if on { n - 1 } else { 0 })
+    i = if on { (i + 1) % n } else { (i + n - 1) % n }
+    a.finds.now = .Some(i)
+    a.target = .Some(a.finds.at(i))
+}
+
+/// Moves the window to a place of a page, unless it is seen already.
+fn App.reveal(mut a: App, mut d: sg.Doc, n: u64, b: [f32; 4]) {
+    if n >= a.count { return }
+    for s in a.seen {
+        if s.n != n { continue }
+        let r = s.out(b)
+        if r[0] >= 0 && r[1] >= 0 && r[2] <= a.vw.to_i64() && r[3] <= a.vh.to_i64() { return }
+    }
+    let (_, w, h) = a.size(mut d, n)
+    let (pw, ph) = d.page_size(n)
+    let mid = (b[0] + b[2]).to_f64() * 0.5 * w / pw
+    a.go(n)
+    let (rw, _) = a.row(mut d, a.page)
+    if n > a.page {
+        let (_, before, _) = a.size(mut d, a.page)
+        mid += before + GAP
+    }
+    a.off = std.f64.max(b[1].to_f64() * h / ph - a.vh * 0.3, 0.0)
+    a.x = mid - rw * 0.5
 }
 
 /// Changes the zoom and keeps the middle of the window where it is.
 fn App.zoom_to(mut a: App, z: f64) {
-    let to = std.f64.clamp(z, 0.05, 40.0)
-    let k = to / a.zoom
+    let before = a.unit()
+    // no more than what the page at the top can take
+    let to = std.f64.min(std.f64.clamp(z, 0.05, 40.0), std.f64.max(MAX_SIDE / (a.long * a.scale), 0.05))
+    a.zoom = to
+    let k = a.unit() / before
     a.off = (a.off + a.vh * 0.5) * k - a.vh * 0.5
     a.x *= k
-    a.zoom = to
     a.fit = false
 }
+
+/// Pixels of the window in a point of the page at the top.
+fn App.unit(a: App) -> f64 { std.f64.min(a.zoom * a.scale, MAX_SIDE / a.long) }
 
 /// Longer side, width and height of a page in pixels, as the engine draws it.
 fn App.size(a: App, mut d: sg.Doc, n: u64) -> (u64, f64, f64) {
@@ -207,43 +667,46 @@ fn App.size(a: App, mut d: sg.Doc, n: u64) -> (u64, f64, f64) {
 /// Brings the position back into the document: the offset inside its page, no emptiness past the ends.
 fn App.settle(mut a: App, mut d: sg.Doc) {
     if a.count == 0 { return }
+    let per = a.per()
+    a.page -= a.page % per
     if a.fit {
-        let (pw, _) = d.page_size(a.page)
-        a.zoom = std.f64.clamp((a.vw - 2.0 * GAP) / (pw * a.scale), 0.05, 40.0)
+        a.zoom = a.fitting(mut d)
         a.x = 0.0
     }
     while a.off < 0.0 && a.page > 0 {
-        a.page -= 1
-        let (_, _, h) = a.size(mut d, a.page)
+        a.page -= std.num.min<u64>(a.page, per)
+        let (_, h) = a.row(mut d, a.page)
         a.off += h + GAP
     }
     a.off = std.f64.max(a.off, 0.0)
     loop {
-        let (_, _, h) = a.size(mut d, a.page)
-        if a.off < h + GAP || a.page + 1 >= a.count { break }
+        let (_, h) = a.row(mut d, a.page)
+        if a.off < h + GAP || a.page + per >= a.count { break }
         a.off -= h + GAP
-        a.page += 1
+        a.page += per
     }
     // the end of the last page stays at the bottom of the window
     let below = -a.off
     let n = a.page
     let widest: f64 = 0.0
     while n < a.count && below < a.vh {
-        let (_, w, h) = a.size(mut d, n)
+        let (w, h) = a.row(mut d, n)
         below += h + GAP
         widest = std.f64.max(widest, w)
-        n += 1
+        n += per
     }
     below -= GAP
-    if n == a.count && below < a.vh {
+    if n >= a.count && below < a.vh {
         a.off -= a.vh - below
         while a.off < 0.0 && a.page > 0 {
-            a.page -= 1
-            let (_, _, h) = a.size(mut d, a.page)
+            a.page -= std.num.min<u64>(a.page, per)
+            let (_, h) = a.row(mut d, a.page)
             a.off += h + GAP
         }
         a.off = std.f64.max(a.off, 0.0)
     }
+    let (pw, ph) = d.page_size(a.page)
+    a.long = std.f64.max(std.f64.max(pw, ph), 1e-3)
     let room = std.f64.max(0.0, (widest - a.vw) * 0.5 + GAP)
     a.x = if widest > a.vw { std.f64.clamp(a.x, -room, room) } else { 0.0 }
 }
@@ -267,19 +730,48 @@ fn App.leaf(mut a: App, n: u64, side: u64) -> Option<u64> {
     best
 }
 
-/// Takes in the pages drawn meanwhile. If some of the window are to come, it waits for them until `until`.
-fn App.gather(mut a: App, done: std.sync.Channel<Leaf>, until: u64) {
+/// Takes in what was done meanwhile. If some pages of the window are to come, it waits for them until `until`.
+fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
     loop {
         let now = std.perf.now_ns()
-        let leaf = (if now < until && a.waiting.len() > 0 { done.recv_timeout(until - now).ok() } else { done.try_recv().ok() }) ?? break
-        let left: Vec<(u64, u64)> = []
-        for e in a.waiting { if e.0 != leaf.n || e.1 != leaf.side { left.push(e) } }
-        a.waiting = left
-        a.clock += 1
-        leaf.used = a.clock
-        a.leaves.push(leaf)
-        a.drawn += 1
-        a.stale = true
+        let got = (if now < until && a.waiting.len() > 0 { done.recv_timeout(until - now).ok() } else { done.try_recv().ok() }) ?? break
+        match move got {
+            .Leaf(leaf) => {
+                if leaf.turn != a.turn { continue }
+                let left: Vec<(u64, u64)> = []
+                for e in a.waiting { if e.0 != leaf.n || e.1 != leaf.side { left.push(e) } }
+                a.waiting = left
+                a.clock += 1
+                leaf.used = a.clock
+                a.leaves.push(leaf)
+                a.drawn += 1
+                a.stale = true
+            }
+            .Plan { chapters, labels, less, turn } => {
+                if turn != a.turn { continue }
+                a.plan = Plan { chapters, labels, less, shown: a.plan.shown }
+                a.plan.fold()
+                a.stale = true
+            }
+            .Text { n, text, links, turn } => {
+                if turn != a.turn { continue }
+                a.hold(n, text, links)
+                a.changed = true
+                // more pages may be wanted than those asked for at a time
+                a.due -= std.num.min<u64>(a.due, 1)
+                if a.due == 0 && a.lacks().len() > 0 { a.stale = true }
+            }
+            .Found { what, n, spots, partial, turn } => {
+                // the words may be others by now
+                if what != a.finds.what || turn != a.turn { continue }
+                a.finds.add(n, spots)
+                a.finds.partial = a.finds.partial || partial
+                if a.finds.now is .None && a.finds.len() > 0 { a.step(true) }
+                for s in a.seen { if s.n == n { a.stale = true } }
+                a.changed = true
+            }
+        }
+        if a.target is .Some(_) { a.stale = true }
     }
 }
 
@@ -297,50 +789,85 @@ fn App.trim(mut a: App, since: u64) {
     }
 }
 
+/// Whether something is to come from the other thread.
+fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
+
 /// The window as RGBA bytes. What is not drawn yet is asked for, and shown as it was with another size, or blank.
-fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>) -> Vec<u8> {
+fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) -> Vec<u8> {
+    d.turn = a.turn
+    if a.place is .Some(t) {
+        a.go(t.0)
+        // the zoom of that page
+        a.settle(mut d)
+        a.go(t.0)
+        a.off = t.1 * a.size(mut d, a.page).2 / d.page_size(a.page).1
+        a.place = .None
+    }
+    if a.bar.to is .Some(at) {
+        a.go(at.to_u64() * a.per())
+        a.off = (at - std.f64.floor(at)) * (a.row(mut d, a.page).1 + GAP)
+        a.bar.to = .None
+    }
+    if a.target is .Some(t) {
+        a.settle(mut d)
+        a.reveal(mut d, t.0, t.1)
+        a.target = .None
+    }
     a.settle(mut d)
     let vw = a.vw.to_u64()
     let vh = a.vh.to_u64()
-    let seen: Vec<(u64, u64, Spot)> = []
+    a.seen.clear()
     let y = -std.f64.floor(a.off)
     let n = a.page
     while n < a.count && y < a.vh {
-        let (side, w, h) = a.size(mut d, n)
-        if y + h > 0.0 { seen.push((n, side, Spot { x: std.f64.floor((a.vw - w) * 0.5 - a.x).to_i64(), y: y.to_i64(), w: w.to_u64(), h: h.to_u64() })) }
-        y += h + GAP
-        n += 1
+        let (rw, rh) = a.row(mut d, n)
+        let x = std.f64.floor((a.vw - rw) * 0.5 - a.x)
+        for m in n..std.num.min<u64>(n + a.per(), a.count) {
+            let (side, w, h) = a.size(mut d, m)
+            let (pw, ph) = d.page_size(m)
+            if y + h > 0.0 { a.seen.push(Seat { n: m, side, x: x.to_i64(), y: y.to_i64(), w: w.to_u64(), h: h.to_u64(), pw, ph }) }
+            x += w + GAP
+        }
+        y += rh + GAP
+        n += a.per()
     }
     a.gather(done, 0)
     a.waiting.clear()
     let blank = false
-    for (n, side, _) in seen {
+    for s in a.seen {
         let there = false
         let some = false
         for i in 0..a.leaves.len() {
-            if a.leaves[i].n == n {
+            if a.leaves[i].n == s.n {
                 some = true
-                if a.leaves[i].side == side { there = true }
+                if a.leaves[i].side == s.side { there = true }
             }
         }
-        if !there { a.waiting.push((n, side)) }
+        if !there { a.waiting.push((s.n, s.side)) }
         if !some { blank = true }
     }
-    let _ = asks.try_send(a.waiting.clone())
+    let read = a.lacks()
+    a.due = read.len()
+    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read, find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
     // with another size of it to show, waiting only gives the drawing time to take all the cores
     a.gather(done, if blank { std.perf.now_ns() + WAIT_NS } else { 0 })
     let since = a.clock
     let partial = false
-    let out: Vec<u32> = std.Vec.filled(vw * vh, DESK)
-    for (n, side, to) in seen {
-        if a.leaf(n, side) is .Some(at) {
+    let out: Vec<u32> = std.Vec.filled(vw * vh, if a.dark { DESK_DARK } else { DESK })
+    for i in 0..a.seen.len() {
+        let s = a.seen[i]
+        if a.leaf(s.n, s.side) is .Some(at) {
             partial = partial || a.leaves[at].partial
-            blit(mut out, vw, vh, a.leaves[at], to)
-        } else { blit(mut out, vw, vh, Leaf { n, side, w: 1, h: 1, px: [[0xffffffff]] }, to) }
+            blit(mut out, vw, vh, a.leaves[at], s)
+        } else { blit(mut out, vw, vh, Leaf { n: s.n, side: s.side, w: 1, h: 1, px: [[0xffffffff]] }, s) }
     }
+    a.mark(mut out, vw, vh)
+    a.place_bar(mut d)
+    a.bar.paint(mut out, vw, a.scale)
     a.trim(since)
-    a.page_text = "${a.page + 1}"
-    if a.count > 0 { a.note = if partial { "Not wholly drawn" } else { "" } }
+    a.page_text = sg.label_of(a.plan.labels, a.page)
+    a.page_said = a.read_out()
+    if a.count > 0 { a.note = if partial { "Part of this page could not be drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
     let bytes: Vec<u8> = std.Vec.filled(out.len() * 4, 255)
     for i in 0..out.len() {
@@ -351,11 +878,90 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>
     bytes
 }
 
-/// Where a page goes in the window.
-struct Spot { x: i64, y: i64, w: u64, h: u64 }
+/// Where a page is in the window, in pixels, and its size in points.
+@derive(Copy)
+struct Seat { n: u64, side: u64, x: i64, y: i64, w: u64, h: u64, pw: f64, ph: f64 }
+
+/// A box of the page, in pixels of the window.
+fn Seat.out(s: Seat, b: [f32; 4]) -> [i64; 4] {
+    let kx = s.w.to_f64() / s.pw
+    let ky = s.h.to_f64() / s.ph
+    [s.x + std.f64.floor(b[0].to_f64() * kx).to_i64(), s.y + std.f64.floor(b[1].to_f64() * ky).to_i64(), s.x + std.f64.ceil(b[2].to_f64() * kx).to_i64(), s.y + std.f64.ceil(b[3].to_f64() * ky).to_i64()]
+}
+
+/// A place of the window, in points of the page.
+fn Seat.into(s: Seat, x: f64, y: f64) -> (f64, f64) { ((x - s.x.to_f64()) * s.pw / s.w.to_f64(), (y - s.y.to_f64()) * s.ph / s.h.to_f64()) }
+
+const FOUND: u32 = 0xff70e8ff
+const FOUND_NOW: u32 = 0xff40a0ff
+
+/// How many times the pixels of the window can be gone over in a frame, to mark letters that are one over another.
+const MAX_OVER: u64 = 32
+
+/// What is marked of the window, before it is painted: a pixel is painted once, however many boxes have it.
+struct Marks { of: Vec<u8>, vw: u64, vh: u64, left: u64 }
+
+/// The colour of each mark. Where there are two, the later one is seen.
+const INKS: [u32; 4] = [0xffffffff, PICKED, FOUND, FOUND_NOW]
+
+/// Goes over a box of the window with a marker.
+fn Marks.add(mut m: Marks, r: [i64; 4], ink: u8) {
+    let w = m.vw.to_i64()
+    let h = m.vh.to_i64()
+    let x0 = std.num.clamp<i64>(r[0], 0, w).to_u64()
+    let x1 = std.num.clamp<i64>(r[2], 0, w).to_u64()
+    let y0 = std.num.clamp<i64>(r[1], 0, h).to_u64()
+    let y1 = std.num.clamp<i64>(r[3], 0, h).to_u64()
+    if x1 <= x0 || y1 <= y0 { return }
+    let area = (x1 - x0) * (y1 - y0)
+    if area > m.left { return }
+    m.left -= area
+    for y in y0..y1 {
+        for i in y * m.vw + x0..y * m.vw + x1 { m.of[i] = std.num.max<u8>(m.of[i], ink) }
+    }
+}
+
+/// Marks in the window what was found and what is selected: white takes the colour, and black stays black.
+fn App.mark(a: App, mut out: [u32], vw: u64, vh: u64) {
+    if !a.picked.some() && a.finds.len() == 0 { return }
+    let m = Marks { of: std.Vec.filled(vw * vh, 0), vw, vh, left: vw * vh * MAX_OVER }
+    for s in a.seen { a.mark_found(mut m, s) }
+    for s in a.seen {
+        let (from, to) = a.picked.on(s.n)
+        if from < to { if a.texts.get_view(s.n) is .Some(t) { for b in t.boxes(from, to) { m.add(s.out(b), 1) } } }
+    }
+    for i in 0..std.num.min<u64>(out.len(), m.of.len()) {
+        if m.of[i] == 0 { continue }
+        let c = out[i]
+        let color = INKS[(m.of[i] & 3).to_u64()]
+        let q: u32 = 0xff000000
+        for k in 0u32..3 { q |= ((c >> (k * 8) & 255) * (color >> (k * 8) & 255) / 255) << (k * 8) }
+        out[i] = q
+    }
+}
+
+/// What was found in a page of the window.
+fn App.mark_found(a: App, mut m: Marks, s: Seat) {
+    let first = a.finds.before.len()
+    let now = a.finds.now ?? 0xffffffffffffffff
+    let late = s.n >= a.finds.from
+    let list = if late { a.finds.after.view_of() } else { a.finds.before.view_of() }
+    // the first place of the page
+    let lo: u64 = 0
+    let hi = list.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if list[mid].n < s.n { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < list.len() && list[lo].n == s.n {
+        let ink: u8 = if (if late { first + lo } else { lo }) == now { 3 } else { 2 }
+        for b in list[lo].boxes { m.add(s.out(b), ink) }
+        lo += 1
+    }
+}
 
 /// Copies the part of a page that falls inside the window, stretched if it was drawn with another size.
-fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, to: Spot) {
+fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, to: Seat) {
     let x0 = std.num.max<i64>(to.x, 0)
     let x1 = std.num.min<i64>(to.x + to.w.to_i64(), vw.to_i64())
     if x1 <= x0 || p.px.len() == 0 { return }
@@ -375,6 +981,35 @@ fn blit(mut out: [u32], vw: u64, vh: u64, p: Leaf, to: Spot) {
     }
 }
 
+/// How the search goes, in words.
+fn App.found(a: App) -> str {
+    let f = a.finds.len()
+    let more = if a.finds.done < a.count { "..." } else { "" }
+    if a.finds.what.trim().len() == 0 { return "" }
+    let but = if a.finds.partial { ". Some pages could not be read whole" } else { "" }
+    if f == 0 { return if more.len > 0 { "Looking$more" } else { "Not found$but" } }
+    "${(a.finds.now ?? 0) + 1} of $f$more$but"
+}
+
+/// A button without a box of its own: it shows under the mouse, with the keyboard on it, and when what it does is `on`.
+fn look(dark: bool, on: bool) -> ui.Style {
+    let ink: u8 = if dark { 255 } else { 0 }
+    ui.Style {
+        radius: 4.0,
+        text_align: .Some(ui.TextAlign.Center),
+        bg: .Some(if on { ui.Color.srgb(60, 130, 240, 0.3) } else { ui.Color.clear() }),
+        hover_bg: .Some(ui.Color.srgb(ink, ink, ink, 0.1)),
+        pressed_bg: .Some(ui.Color.srgb(60, 130, 240, 0.45)),
+    }
+}
+
+/// Buttons that go together, on one ground.
+@inline
+fn group(a: App, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let ground = v.style(ui.Style { radius: 5.0, bg: .Some(if a.dark { ui.Color.srgb(255, 255, 255, 0.05) } else { ui.Color.srgb(255, 255, 255, 1.0) }) })
+    v.row(key, ui.Box { style: ground, w: .Hug, h: .Hug, gap: 1.0, align: .Center, pad: ui.Insets.all(2.0) }) { v => body(mut v) }
+}
+
 fn draw(a: App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     let none = ui.Mods {}
@@ -387,7 +1022,6 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Left, none, .Scroll { dx: -60.0, dy: 0.0 })
         v.key(.Home, none, .First)
         v.key(.End, none, .Last)
-        v.key(.Enter, none, .Open)
         v.key(.Char { ch: 43 }, cmd, .Zoom { by: 1.25 })
         v.key(.Char { ch: 43 }, ui.Mods { cmd: true, shift: true }, .Zoom { by: 1.25 })
         v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25 })
@@ -395,33 +1029,167 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 48 }, cmd, .Fit)
         v.key(.Char { ch: 49 }, cmd, .Whole)
         v.key(.Char { ch: 113 }, cmd, .Quit)
+        v.key(.Char { ch: 111 }, cmd, .Choose)
+        v.key(.Char { ch: 102 }, cmd, .Find)
+        v.key(.Char { ch: 99 }, cmd, .Copy)
+        v.key(.Char { ch: 97 }, cmd, .All)
+        v.key(.Char { ch: 103 }, cmd, .Next)
+        v.key(.Char { ch: 103 }, ui.Mods { cmd: true, shift: true }, .Before)
+        v.key(.F { n: 3 }, none, .Next)
+        v.key(.F { n: 3 }, ui.Mods { shift: true }, .Before)
+        v.key(.Char { ch: 50 }, cmd, .FitPage)
+        v.key(.Char { ch: 51 }, cmd, .Pair)
+        v.key(.Char { ch: 114 }, cmd, .Rotate { by: 1 })
+        v.key(.Char { ch: 114 }, ui.Mods { cmd: true, shift: true }, .Rotate { by: 3 })
+        // on Linux the library keeps F11 for itself: it makes the window big, and nobody is told
+        v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .FullScreen)
+        v.key(.F { n: 1 }, none, .Help)
+        v.key(.F { n: 8 }, none, .Dark)
+        v.key(.Escape, none, .Escape)
+        v.key(.F { n: 9 }, none, .Contents)
+        v.key(.Left, ui.Mods { opt: true }, .Back)
+        v.key(.Right, ui.Mods { opt: true }, .Forward)
+        v.key(.Char { ch: 91 }, cmd, .Back)
+        v.key(.Char { ch: 93 }, cmd, .Forward)
         // on macOS the page area reaches under the title bar, which keeps its clicks for itself
         let pad = ui.Insets.all(6.0)
         if std.os.target_os() == MACOS { pad.top += 28.0 }
-        v.row("bar", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad }) { v =>
-            v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
-            v.button("open", "Open", .Open)
-            v.button("less", "-", .Zoom { by: 0.8 })
-            v.text_box("zoom", "${(a.zoom * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 60.0 }, .Hug, ui.StyleId.none())
-            v.button("more", "+", .Zoom { by: 1.25 })
-            v.button("fit", "Fit width", .Fit)
-            v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 80.0 } }, |move s| Msg.Page { text: s })
-            v.text("count", "of ${a.count}", ui.StyleId.none())
-        }
-        if a.note.len > 0 { v.text("note", a.note, ui.StyleId.none()) }
-        v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
-            if !a.image.is_none() {
-                v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+        let flat = v.style(look(a.dark, false))
+        let on = v.style(look(a.dark, true))
+        let left = look(a.dark, false)
+        left.text_align = .Some(ui.TextAlign.Left)
+        let line = v.style(left)
+        let middle = v.style(ui.Style { text_align: .Some(ui.TextAlign.Center) })
+        if !a.full {
+            v.row("bar", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad }) { v =>
+                if a.count == 0 || a.naming {
+                    v.field("path", "PDF file", a.path, ui.FieldSpec {}, |move s| Msg.Path { text: s })
+                    v.on_key(.Enter, none, .Open)
+                    group(a, mut v, "file") { v =>
+                        v.button_styled("open", "Open", flat, .Open)
+                        if std.os.target_os() == MACOS { v.button_styled("choose", "Choose...", flat, .Choose) }
+                    }
+                } else {
+                    v.button_box("name", name_of(a.opened), .Fill, .Hug, line, .Rename)
+                    v.describe(0, a.opened)
+                    group(a, mut v, "file") { v => v.button_styled("open", "Open...", flat, .Choose) }
+                }
+                // with nothing open there is nothing else to do
+                if a.count == 0 { return }
+                if a.plan.chapters.len() > 0 || a.back.len() > 0 || a.forth.len() > 0 {
+                    group(a, mut v, "ways") { v =>
+                        if a.plan.chapters.len() > 0 {
+                            v.button_styled("plan", "Contents", if a.plan.shown { on } else { flat }, .Contents)
+                            v.describe(if a.plan.shown { ui.EXPANDED } else { 0 }, "")
+                        }
+                        if a.back.len() > 0 { v.button_styled("back", "Back", flat, .Back) }
+                        if a.forth.len() > 0 { v.button_styled("forward", "Forward", flat, .Forward) }
+                    }
+                }
+                group(a, mut v, "size") { v =>
+                    v.button_styled("less", "-", flat, .Zoom { by: 0.8 })
+                    v.describe(0, "Smaller")
+                    v.text_box("zoom", "${(a.unit() / a.scale * 100.0 + 0.5).to_u64()}%", .Fixed { pt: 48.0 }, .Hug, middle)
+                    v.button_styled("more", "+", flat, .Zoom { by: 1.25 })
+                    v.describe(0, "Bigger")
+                }
+                group(a, mut v, "tools") { v =>
+                    v.button_styled("find", "Find", if a.finds.shown { on } else { flat }, .Find)
+                    v.button_styled("others", "More", if a.more { on } else { flat }, .More)
+                    v.describe(if a.more { ui.EXPANDED } else { 0 }, "")
+                }
+                v.row("pages", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { v =>
+                    v.field("page", "Page", a.page_text, ui.FieldSpec { w: .Fixed { pt: 56.0 } }, |move s| Msg.Page { text: s })
+                    v.text("count", a.counted(), ui.StyleId.none())
+                }
+            }
+            if a.more && a.count > 0 {
+                v.row("more", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                    group(a, mut v, "fits") { v =>
+                        v.button_styled("fit", "Fit width", if a.fit && !a.whole { on } else { flat }, .Fit)
+                        v.describe(if a.fit && !a.whole { ui.SELECTED } else { 0 }, "")
+                        v.button_styled("page", "Fit page", if a.fit && a.whole { on } else { flat }, .FitPage)
+                        v.describe(if a.fit && a.whole { ui.SELECTED } else { 0 }, "")
+                        v.button_styled("real", "Real size", flat, .Whole)
+                    }
+                    group(a, mut v, "turns") { v =>
+                        v.button_styled("pair", "Two pages", if a.pair { on } else { flat }, .Pair)
+                        v.describe_switch(a.pair)
+                        v.button_styled("left", "Turn left", flat, .Rotate { by: 3 })
+                        v.button_styled("right", "Turn right", flat, .Rotate { by: 1 })
+                    }
+                    group(a, mut v, "window") { v =>
+                        v.button_styled("full", "Full screen", flat, .FullScreen)
+                        v.button_styled("dark", "Dark", if a.dark { on } else { flat }, .Dark)
+                        v.describe_switch(a.dark)
+                        v.button_styled("help", "Keys", flat, .Help)
+                    }
+                }
             }
         }
-        v.on_input(|move e| match e.kind {
-            .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
-            .Down { .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64() })
-            .Move => if a.grab is .Some(_) { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Pass }
-            .Up { .. } => .Send(.Release)
-            .Cancel => .Send(.Release)
-            _ => .Pass
-        })
+        if a.locked {
+            v.row("lock", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                v.text("ask", "Password", ui.StyleId.none())
+                v.text_field("password", "Password", a.secret.dots, ui.FieldSpec { w: .Fixed { pt: 320.0 } }, |move c| Msg.Password { change: c })
+                v.on_key(.Enter, none, .Unlock)
+                // not even the dots go to the clipboard, over what there is
+                v.on_key(.Char { ch: 99 }, cmd, .Nothing)
+                v.on_key(.Char { ch: 120 }, cmd, .Nothing)
+                group(a, mut v, "try") { v => v.button_styled("unlock", "Unlock", flat, .Unlock) }
+            }
+        }
+        if a.web.len > 0 {
+            // the host has the whole line, and it is cut to what fits there: its end says who it is
+            let room = if a.scale > 0.0 { a.vw / a.scale - 20.0 } else { 0.0 }
+            v.row("where", ui.Box { h: .Hug, pad: ui.Insets.all(6.0) }) { v =>
+                v.text_box("host", clipped(sg.web_host(a.web), room, true), .Fill, .Hug, ui.StyleId.none())
+            }
+            v.row("web", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                group(a, mut v, "do") { v =>
+                    v.button_styled("browse", "Open in the browser", flat, .Browse)
+                    v.button_styled("copy", "Copy", flat, .CopyAddress)
+                    v.button_styled("cancel", "Cancel", flat, .Escape)
+                }
+                v.text_box("address", clipped(a.web, room - 300.0, false), .Fill, .Hug, ui.StyleId.none())
+            }
+        }
+        if a.finds.shown {
+            v.row("find", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
+                v.field("query", "Find in the document", a.finds.what, ui.FieldSpec { w: .Fixed { pt: 320.0 } }, |move s| Msg.Query { text: s })
+                v.on_key(.Enter, none, .Next)
+                v.on_key(.Enter, ui.Mods { shift: true }, .Before)
+                group(a, mut v, "steps") { v =>
+                    v.button_styled("before", "Previous", flat, .Before)
+                    v.button_styled("next", "Next", flat, .Next)
+                }
+                group(a, mut v, "end") { v => v.button_styled("close", "Close", flat, .Escape) }
+                v.text("found", a.found(), ui.StyleId.none())
+            }
+        }
+        if a.note.len > 0 {
+            v.row("tell", ui.Box { h: .Hug, pad: ui.Insets.all(8.0) }) { v => v.text("note", a.note, ui.StyleId.none()) }
+        }
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { v =>
+            if a.plan.shown && a.plan.chapters.len() > 0 && a.count > 0 { panel(a, mut v) }
+            if a.help {
+                help(mut v)
+                return
+            }
+            v.stack("view", ui.Box { w: .Fill, h: .Fill }) { v =>
+                if !a.image.is_none() {
+                    v.image("picture", ui.Size { w: (a.vw / a.scale).to_f32(), h: (a.vh / a.scale).to_f32() }, a.image)
+                    v.describe(ui.READ_ONLY, a.page_said)
+                }
+            }
+            v.on_input(|move e| match e.kind {
+                .Wheel { dx, dy, .. } => if e.mods.cmd { .Send(.Zoom { by: if dy > 0.0 { 0.9 } else { 1.0 / 0.9 } }) } else { .Send(.Scroll { dx: dx.to_f64(), dy: dy.to_f64() }) }
+                .Down { clicks, .. } => .Send(.Press { x: e.x.to_f64(), y: e.y.to_f64(), clicks, shift: e.mods.shift })
+                .Move => if a.grab is .Some(_) || a.picked.going || a.bar.held is .Some(_) { .Send(.Drag { x: e.x.to_f64(), y: e.y.to_f64() }) } else { .Send(.Hover { x: e.x.to_f64(), y: e.y.to_f64() }) }
+                .Up { .. } => .Send(.Release)
+                .Cancel => .Send(.Release)
+                _ => .Pass
+            })
+        }
     }
 }
 
@@ -430,13 +1198,15 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
+fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, ui.desktop.Host, AskedSys } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
-    let view = ui.key("root").child("view")
+    let view = ui.key("root").child("body").child("view")
     a.open = false
     a.stale = true
+    let fresh = true
     loop {
+        let turn = a.prof.clock()
         // the size of the page area is known once the window has been laid out
         if w.rect_of(view) is .Some(r) {
             let scale = std.f64.max(0.5, shown_scale(sh))
@@ -451,26 +1221,83 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done
             a.gather(done, 0)
             if a.stale && a.vw >= 1.0 && a.vh >= 1.0 {
                 d.prof.enter(sg.P_SHOW)
+                let from = a.prof.clock()
                 let px = a.compose(mut d, asks, done)
+                a.took += a.prof.clock() - from
                 a.image = sh.replace_image(a.image, px.view_of(), a.vw.to_u64(), a.vh.to_u64())
                 a.stale = false
                 w.invalidate()
                 d.prof.leave()
             }
         }
+        // a page that takes long says so
+        if a.waiting.len() == 0 { a.wait_from = 0 } else if a.wait_from == 0 { a.wait_from = std.perf.now_ns() }
+        let slow = a.wait_from > 0 && std.perf.now_ns() - a.wait_from > SLOW_NS
+        if slow != a.slow {
+            a.slow = slow
+            a.changed = true
+        }
+        if a.changed {
+            a.changed = false
+            w.invalidate()
+        }
+        let path = asked()
+        if a.choose {
+            a.choose = false
+            path = chosen() ?? path
+        }
+        if path.len > 0 {
+            a.path = path
+            a.secret.forget()
+            a.open = true
+        }
+        if a.browse || a.copy_web {
+            if a.browse && !browse(a.web) { a.note = "No browser could be opened" }
+            if a.copy_web { let _ = sh.clipboard_write(a.web) }
+            a.browse = false
+            a.copy_web = false
+            a.web = ""
+            w.invalidate()
+        }
+        if a.copied() is .Some(text) { let _ = sh.clipboard_write(text) }
+        let _ = sh.set_cursor(a.cursor)
+        if a.dark != a.was_dark {
+            let _ = sh.set_theme(if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+            a.was_dark = a.dark
+            w.invalidate()
+        }
+        let said = a.news()
+        if said != a.said {
+            let _ = sh.a11y_announce(said, true)
+            a.said = said
+        }
+        // macOS loses a frame that comes while the window is opening, and says nothing: a few more follow
+        if a.redraws > 0 && std.perf.now_ns() > a.redraw_at {
+            a.redraws -= 1
+            a.redraw_at = std.perf.now_ns() + 500000000
+            w.invalidate()
+        }
         d.prof.enter(sg.P_SHOW)
         let kind = w.step_with(a, mut sh, text, draw)
-        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        // the system may not take a frame: then it goes again
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
         d.prof.leave()
+        if fresh {
+            fresh = false
+            ui.dispatch_with(mut w, mut a, .Ready, draw, on)
+        }
         if a.did.len > 0 && !a.stale && a.waiting.len() == 0 {
             a.prof.note("${a.did}: ${sg.ms(std.perf.now_ns() - a.since)}, now at page ${a.page + 1}, ${(a.zoom * 100.0 + 0.5).to_u64()}%, pages drawn: ${a.drawn}")
             a.did = ""
             a.drawn = 0
         }
         let from = a.prof.clock()
+        if a.prof.on && from - turn + a.heard > STOP_NS { a.prof.note("the window stopped ${sg.ms(from - turn + a.heard)}, ${sg.ms(a.took)} of them in the reader and the rest in the library, at page ${a.page + 1}") }
+        a.took = 0
+        a.heard = 0
         let more = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-            sh.poll_inputs_with(if w.wants_frame() || a.waiting.len() > 0 { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
+            sh.poll_inputs_with(if w.wants_frame() || a.busy() { 4 } else { 50 }, mut into, mut w, mut a, text, draw, on)
         }
         if a.prof.on { a.prof.idle += std.perf.now_ns() - from }
         if !more { return false }
@@ -480,19 +1307,35 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done
 }
 
 /// Shows a file while another thread draws its pages: see `show`.
-fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs } {
-    let d = sg.Doc.open_timed(file, a.prof.on)
-    a.count = d.page_count()
-    let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
-    let done = std.sync.Channel.unbounded<Leaf>()
+fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, ui.desktop.Host, AskedSys, std.sys.Env } {
+    // each thread has its own copy, and both are overwritten as soon as they are used
+    let password = std.mem.take(mut a.secret.bytes)
+    a.secret.forget()
+    let spare = std.sync.Mutex.new<Vec<u8>>(password.clone())
+    let given = password.len() > 0
+    let folders = sg.own_folders()
+    let from = a.prof.clock()
+    let d = sg.Doc.open_with(file, a.prof.on, move password)
+    a.locked = d.st.crypt.locked
+    // nothing of a locked document can be drawn
+    a.count = if a.locked { 0 } else { d.page_count() }
+    if file.len() > 0 && a.count == 0 { a.note = if !a.locked { "This is not a PDF, or it is too broken to show" } else if given { "That is not the password" } else { "This document needs a password" } }
+    if a.prof.on { a.prof.note("the file is ready ${sg.ms(std.perf.now_ns() - from)} after it was read") }
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let done = std.sync.Channel.unbounded<Got>()
     let timed = a.prof.on
     let again = false
     scope {
-        let task = fork { work(asks, done, file, fonts, timed) }
+        let task = fork {
+            let key = spare.with() { mut p => std.mem.take(mut p) }
+            let own = sg.Doc.open_with(file, timed, move key)
+            work(asks, done, move own, fonts, folders)
+        }
         again = show(mut a, mut d, asks, done, mut sh, mut w)
         asks.close()
         a.prof.keep(std.tasks.Task.join_ok(move task))
     }
+    let _ = std.sync.Mutex.into_inner(move spare)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move done)
     a.waiting.clear()
@@ -500,14 +1343,14 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     again
 }
 
-fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.desktop.Host, AskedSys } {
     let sh = ui.Window.open(1000.0, 800.0, "sanguina", ui.tokens.Theme.Light, .Standard {})
     if !sh.is_open() {
         std.sys.Stdio.eprintln("cannot open a window")
         return 1
     }
     let w = ui.Scene.open<Msg>(64, 1000.0, 800.0)
-    let a = App {}
+    let a = App { redraws: if std.os.target_os() == MACOS { 4 } else { 0 } }
     let args = std.os.args()
     let profile = sg.profile_flag(mut args)
     if profile.len() > 0 { a.prof = sg.Prof.start() }
@@ -518,15 +1361,36 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
     let more = true
     while more {
         a.leaves.clear()
+        a.finds = Finds {}
+        a.picked = Picked {}
+        a.forget_text()
+        a.plan = Plan { shown: a.plan.shown }
+        a.turn = 0
+        a.back.clear()
+        a.forth.clear()
+        a.place = .None
+        a.web = ""
+        a.seen.clear()
         a.go(0)
         a.fit = true
+        a.locked = false
+        a.opened = a.path.clone()
+        a.naming = false
+        let _ = sh.set_title(if a.path.len > 0 { "${title_of(a.path)} - sanguina" } else { "sanguina" })
         more = try {
-            let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a.path))?
-            defer std.ReadMap.close(move map) ?? ()
-            a.note = "No pages in this file"
-            if extra is .Ok(x) { read(mut a, map.view_of(), x.view_of(), mut sh, mut w) } else { read(mut a, map.view_of(), "", mut sh, mut w) }
-        } catch { std.sys.IoError { .. } => {
-            a.note = if a.path.len == 0 { "Write the path of a PDF and press Open" } else { "Cannot read this file" }
+            let path = full_path(a.path)
+            let fonts: [u8] = if extra is .Ok(x) { x.view_of() } else { "" }
+            let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+            if info.kind is .File && info.len <= MAX_WHOLE {
+                let file = std.sys.Fs.read(path)?
+                read(mut a, file, fonts, mut sh, mut w)
+            } else {
+                let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+                defer std.ReadMap.close(move map) ?? ()
+                read(mut a, map.view_of(), fonts, mut sh, mut w)
+            }
+        } catch { std.sys.IoError { kind, .. } => {
+            a.note = if a.path.len == 0 { if std.os.target_os() == MACOS { "Choose a PDF, or write its path above and press Enter" } else { "Write the path of a PDF above and press Enter. F1 has the list of keys" } } else { "Cannot open it: ${kind.message()}" }
             read(mut a, "", "", mut sh, mut w)
         } }
     }
@@ -537,7 +1401,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } { run() }
+    provide { ui.WindowHost, AskedSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host, std.tasks.PoolTasks } { run() }
 }
 
 /// Three pages of 100 by 200 points, without a cross-reference table.
@@ -575,7 +1439,7 @@ test "reader: the position stays inside the document" {
 }
 
 /// The window once all its pages have come.
-fn whole(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Vec<(u64, u64)>>, done: std.sync.Channel<Leaf>) -> Vec<u8> {
+fn whole(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>) -> Vec<u8> {
     loop {
         let px = a.compose(mut d, asks, done)
         if a.waiting.len() == 0 { return px }
@@ -589,8 +1453,8 @@ test "reader: the window shows pages on the desk, blank or as they were until th
     let d = sg.Doc.open(file)
     let a = App { count: 3, vw: 120.0, vh: 220.0, fit: false }
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
-        let done = std.sync.Channel.unbounded<Leaf>()
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
         // nobody draws yet: the second page is black at another size, and the first one is not there
         a.leaves.push(Leaf { n: 1, side: 2, w: 1, h: 2, px: [[0xff000000], [0xff0000ff]] })
         let px = a.compose(mut d, asks, done)
@@ -601,7 +1465,7 @@ test "reader: the window shows pages on the desk, blank or as they were until th
         assert px[(161 * 120 + 60) * 4] == 0 && px[(162 * 120 + 60) * 4] == 255 && px[(162 * 120 + 60) * 4 + 1] == 0
         a.off = 0.0
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             px = whole(mut a, mut d, asks, done)
             // desk, page, gap, second page
             assert px[0] == 0x52 && px[60 * 4] == 255 && px[(205 * 120 + 60) * 4] == 0x52 && px[(215 * 120 + 60) * 4] == 255
@@ -614,10 +1478,21 @@ test "reader: the window shows pages on the desk, blank or as they were until th
     }
 }
 
+/// The next page that comes, or one that does not exist.
+fn leaf_of(done: std.sync.Channel<Got>) -> Leaf {
+    loop {
+        match (done.recv_timeout(25000000000).ok() ?? break) {
+            .Leaf(p) => return p
+            _ => {}
+        }
+    }
+    Leaf { n: 9, side: 0 }
+}
+
 test "reader: a page that is no longer wanted stops, and the next ones are whole" {
     // a page with so many lines that it takes a while, and a light one
     let lines: Vec<u8> = []
-    for i in 0..60000 { lines.push_bytes("${i % 97} ${i % 89} m ${i % 83} ${i % 199} l S\n") }
+    for i in 0..20000 { lines.push_bytes("${i % 97} ${i % 89} m ${i % 83} ${i % 199} l S\n") }
     let file: Vec<u8> = []
     file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]/Contents 5 0 R>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\n5 0 obj<</Length ${lines.len()}>>stream\n")
     file.push_bytes(lines)
@@ -626,21 +1501,21 @@ test "reader: a page that is no longer wanted stops, and the next ones are whole
         let d = sg.Doc.open(file)
         let right = d.draw(0, 400, 0) ?? sg.Drawn { w: 0, h: 0, pw: 0.0, ph: 0.0, px: [], partial: true }
         assert !right.partial
-        let asks = std.sync.Channel.unbounded<Vec<(u64, u64)>>()
-        let done = std.sync.Channel.unbounded<Leaf>()
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
         scope {
-            let task = fork { work(asks, done, file, "", false) }
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
             for wait in 0u64..12 {
-                let _ = asks.try_send([(0, 900)])
+                let _ = asks.try_send(Ask { draw: [(0, 900)] })
                 std.tasks.sleep(std.time.millis(wait.to_i64() * 3)) ?? ()
-                let _ = asks.try_send([(1, 10)])
-                let got = done.recv_timeout(5000000000).ok() ?? Leaf { n: 9, side: 0 }
+                let _ = asks.try_send(Ask { draw: [(1, 10)] })
+                let got = leaf_of(done)
                 // the first one may have been in time
-                if got.n == 0 { got = done.recv_timeout(5000000000).ok() ?? Leaf { n: 9, side: 0 } }
+                if got.n == 0 { got = leaf_of(done) }
                 assert got.n == 1 && got.w == 5 && got.h == 10
             }
-            let _ = asks.try_send([(0, 400)])
-            let got = done.recv_timeout(20000000000).ok() ?? Leaf { n: 9, side: 0 }
+            let _ = asks.try_send(Ask { draw: [(0, 400)] })
+            let got = leaf_of(done)
             assert got.n == 0 && !got.partial && got.px.len() == right.px.len()
             for i in 0..got.px.len() { assert got.px[i] == right.px[i] }
             asks.close()
@@ -649,4 +1524,107 @@ test "reader: a page that is no longer wanted stops, and the next ones are whole
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move done)
     }
+}
+
+/// As many pages of 100 by 200 as texts, each one with its text in Helvetica of 10 points, 100 points from the top.
+fn written(texts: [str]) -> Vec<u8> {
+    let f: Vec<u8> = []
+    let kids = ""
+    for i in 0..texts.len() { kids.push("${i * 2 + 4} 0 R ") }
+    f.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count ${texts.len()}/Kids[$kids]>>endobj\n3 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>endobj\n")
+    for i in 0..texts.len() {
+        let c = "BT /F 10 Tf 10 100 Td (${texts[i]}) Tj ET"
+        f.push_bytes("${i * 2 + 4} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]/Resources<</Font<</F 3 0 R>>>>/Contents ${i * 2 + 5} 0 R>>endobj\n${i * 2 + 5} 0 obj<</Length ${c.len}>>stream\n$c\nendstream endobj\n")
+    }
+    f.push_bytes("trailer<</Root 1 0 R>>\n")
+    f
+}
+
+/// A pixel of a window 120 wide.
+fn rgb(px: [u8], x: u64, y: u64) -> [u8; 3] { [px[(y * 120 + x) * 4], px[(y * 120 + x) * 4 + 1], px[(y * 120 + x) * 4 + 2]] }
+
+test "reader: the search starts at the page that is seen, goes round and marks what it finds" {
+    let file = written(["a tree", "nothing", "Tree, tr\\351e", "the TREE"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 4, vw: 120.0, vh: 220.0, fit: false, page: 2 }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        a.look_for("tree")
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            let _ = whole(mut a, mut d, asks, done)
+            // it goes on by itself, without anybody asking again
+            for _i in 0..2000 {
+                if !a.busy() { break }
+                a.gather(done, 0)
+                std.tasks.sleep(std.time.millis(5)) ?? ()
+            }
+            assert a.finds.len() == 4 && a.finds.done == 4 && a.finds.before.len() == 1
+            // the one shown is the first from page 2 on, which is the second of the document
+            assert (a.finds.now ?? 9u64) == 1 && a.found() == "2 of 4"
+            let px = whole(mut a, mut d, asks, done)
+            // over the line of the text, white is now the colour of the marker, and of the other one further on
+            assert rgb(px, 22, 101) == [255, 160, 64] && rgb(px, 50, 101) == [255, 232, 112] && rgb(px, 20, 60) == [255, 255, 255]
+            a.step(true)
+            a.step(true)
+            let _ = whole(mut a, mut d, asks, done)
+            assert a.finds.at(a.finds.now ?? 0).0 == 3 && a.seen[a.seen.len() - 1].n == 3
+            a.step(true)
+            let _ = whole(mut a, mut d, asks, done)
+            assert a.page == 0 && a.found() == "1 of 4"
+            a.step(false)
+            assert a.found() == "4 of 4"
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: a search ends when the document closes, and says what it could not read" {
+    let all: Vec<str> = []
+    for _i in 0..5000 { all.push("a") }
+    let file = written(all)
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            let _ = asks.try_send(Ask { find: "b" })
+            loop { if (done.recv_timeout(25000000000).ok() ?? break) is .Found { .. } { break } }
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        let n: u64 = 1
+        while done.try_recv().ok() is .Some(x) { if x is .Found { .. } { n += 1 } }
+        assert n < 5000
+        let a = App { count: 2, finds: Finds { shown: true, what: "b" } }
+        let _ = done.try_send(.Found { what: "b", n: 0, spots: [], partial: true, turn: 0 })
+        let _ = done.try_send(.Found { what: "b", n: 1, spots: [], partial: false, turn: 0 })
+        a.gather(done, 0)
+        assert a.found() == "Not found. Some pages could not be read whole"
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}
+
+test "reader: a pixel is marked once, and there is an end to it" {
+    let m = Marks { of: std.Vec.filled(100, 0), vw: 10, vh: 10, left: 250 }
+    m.add([-5, 2, 50, 4], 2)
+    m.add([0, 3, 5, 9], 3)
+    m.add([0, 0, 10, 4], 1)
+    assert m.of[0] == 1 && m.of[25] == 2 && m.of[35] == 2 && m.of[34] == 3 && m.of[80] == 3 && m.of[90] == 0 && m.left == 160
+    m.add([0, 0, 10, 10], 1)
+    m.add([0, 0, 10, 10], 1)
+    assert m.left == 60 && m.of[95] == 1
+    // 600 letters as big as the window, one over another
+    let a = App { count: 1, vw: 1000.0, vh: 800.0, picked: Picked { set: true, to: Caret { i: 600 } }, seen: [Seat { n: 0, side: 1000, x: 0, y: 0, w: 1000, h: 800, pw: 1000.0, ph: 800.0 }] }
+    let t = sg.PageText {}
+    for i in 0..600 { t.letters.push(sg.Glyph { u: 'a', box: [i.to_f32(), 0.0, 1000.0, 800.0] }) }
+    a.texts.insert(0, t)
+    let out: Vec<u32> = std.Vec.filled(800000, 0xffffffff)
+    a.mark(mut out, 1000, 800)
+    assert out[799999] == PICKED && out[0] == PICKED
 }

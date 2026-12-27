@@ -1,0 +1,248 @@
+/// Ways of looking at the pages: turned, whole, in pairs, on the whole screen. And the list of keys.
+namespace sanguina.reader
+
+/// Turns the pages a quarter, to the right or to the left. All that was drawn and read is of no use then.
+fn App.turn_by(mut a: App, quarters: u32) {
+    a.turn = (a.turn + quarters) % 4
+    a.leaves.clear()
+    a.forget_text()
+    a.seen.clear()
+    // the places are others: only the pages are remembered
+    a.place = .Some((a.page, 0.0))
+    for i in 0..a.back.len() { a.back[i].1 = 0.0 }
+    for i in 0..a.forth.len() { a.forth[i].1 = 0.0 }
+    let what = a.finds.what.clone()
+    let shown = a.finds.shown
+    a.look_for(what)
+    a.finds.shown = shown
+}
+
+/// Pages in a row.
+fn App.per(a: App) -> u64 { if a.pair { 2 } else { 1 } }
+
+/// Width and height in pixels of the row that starts at page `n`.
+fn App.row(a: App, mut d: sg.Doc, n: u64) -> (f64, f64) {
+    let (_, w, h) = a.size(mut d, n)
+    if a.pair && n + 1 < a.count {
+        let (_, w2, h2) = a.size(mut d, n + 1)
+        return (w + GAP + w2, std.f64.max(h, h2))
+    }
+    (w, h)
+}
+
+/// The zoom at which the row fits in the window: its width, or all of it.
+fn App.fitting(a: App, mut d: sg.Doc) -> f64 {
+    let (pw, ph) = d.page_size(a.page)
+    let room = a.vw - 2.0 * GAP
+    if a.pair && a.page + 1 < a.count {
+        let (pw2, ph2) = d.page_size(a.page + 1)
+        pw += pw2
+        ph = std.f64.max(ph, ph2)
+        room -= GAP
+    }
+    let z = room / (pw * a.scale)
+    if a.whole { z = std.f64.min(z, (a.vh - 2.0 * GAP) / (ph * a.scale)) }
+    std.f64.clamp(z, 0.05, 40.0)
+}
+
+/// Width of the scroll bar, and least height, in points of the screen.
+const BAR: f64 = 12.0
+const BAR_TALL: f64 = 36.0
+
+/// The scroll bar: where it is, over the pages, and how many rows of pages it stands for.
+struct Bar {
+    top: f64 = 0.0
+    tall: f64 = 0.0
+    /// What there is for it to go down, in pixels and in rows. None if all is seen.
+    way: f64 = 0.0
+    rows: f64 = 0.0
+    /// How far down it the mouse has it, and the row to go to.
+    held: Option<f64> = .None
+    to: Option<f64> = .None
+}
+
+/// ponytail: all the rows count the same, so it goes faster over the short ones. Adding up heights would need all the pages.
+fn App.place_bar(mut a: App, mut d: sg.Doc) {
+    if a.count == 0 {
+        a.bar = Bar {}
+        return
+    }
+    let (_, h) = a.row(mut d, a.page)
+    let rows = ((a.count + a.per() - 1) / a.per()).to_f64()
+    let seen = (a.vh + GAP) / (h + GAP)
+    if seen >= rows {
+        a.bar = Bar {}
+        return
+    }
+    a.bar.rows = rows - seen
+    a.bar.tall = std.f64.min(std.f64.max(a.vh * seen / rows, BAR_TALL * a.scale), a.vh)
+    a.bar.way = a.vh - a.bar.tall
+    let at = (a.page / a.per()).to_f64() + a.off / (h + GAP)
+    // the hand is on it: it stays there
+    if !(a.bar.held is .Some(_)) { a.bar.top = a.bar.way * std.f64.clamp(at / a.bar.rows, 0.0, 1.0) }
+}
+
+/// Whether a place of the window is in the strip of the bar.
+fn Bar.under(b: Bar, x: f64, vw: f64, scale: f64) -> bool { b.way > 0.0 && x >= vw - BAR * scale }
+
+/// Takes the bar, if it is there. Out of it, but in its strip, the bar comes.
+fn Bar.hold(mut b: Bar, x: f64, y: f64, vw: f64, scale: f64) -> bool {
+    if !b.under(x, vw, scale) { return false }
+    let at = y - b.top
+    b.held = .Some(if at >= 0.0 && at <= b.tall { at } else { b.tall * 0.5 })
+    b.drag(y)
+    true
+}
+
+fn Bar.drag(mut b: Bar, y: f64) {
+    let at = b.held ?? return
+    if b.way <= 0.0 { return }
+    b.top = std.f64.clamp(y - at, 0.0, b.way)
+    b.to = .Some(b.rows * b.top / b.way)
+}
+
+fn Bar.paint(b: Bar, mut out: [u32], vw: u64, scale: f64) {
+    if b.way <= 0.0 { return }
+    let gap = (2.0 * scale).to_u64()
+    let wide = (BAR * scale).to_u64()
+    let to = std.num.min<u64>((b.top + b.tall).to_u64(), out.len() / vw)
+    for y in std.num.min<u64>(b.top.to_u64() + gap, to)..to.saturating_sub(gap) {
+        for x in vw.saturating_sub(wide - gap)..vw.saturating_sub(gap) {
+            // seen over white paper and over the dark desk
+            let c = out[y * vw + x]
+            let q: u32 = 0xff000000
+            for k in 0u32..3 { q |= ((c >> (k * 8) & 255) + 3 * 0x99) / 4 << (k * 8) }
+            out[y * vw + x] = q
+        }
+    }
+}
+
+/// Letters of a page that a screen reader is given.
+const MAX_SAID: u64 = 4000
+
+/// The page at the top, for who cannot see it: its name and its text.
+fn App.read_out(a: App) -> str {
+    let text = if a.texts.get_view(a.page) is .Some(t) { t.string(0, MAX_SAID) } else { "" }
+    "Page ${sg.label_of(a.plan.labels, a.page)} of ${a.count}. $text"
+}
+
+/// What a screen reader has to say by itself when it changes.
+fn App.news(a: App) -> str {
+    if a.note.len > 0 { return a.note.clone() }
+    let page = "Page ${sg.label_of(a.plan.labels, a.page)}"
+    if a.finds.what.len > 0 && !a.busy() { "${a.found()}. $page" } else { page }
+}
+
+/// What the keys do. `Ctrl` is said as `Cmd` on macOS.
+const KEYS: [(str, str); 24] = [
+    ("Ctrl+O", "Choose another file, or write its path"),
+    ("Page Down, Page Up", "A screen down or up"),
+    ("Arrows", "Move a little"),
+    ("Home, End", "First and last page"),
+    ("Alt+Left, Alt+Right", "Back and forward after a jump (also Ctrl+[ and Ctrl+])"),
+    ("Ctrl+F", "Find"),
+    ("Enter, F3, Ctrl+G", "Next place found; with Shift, the one before"),
+    ("Ctrl+plus, Ctrl+minus", "Zoom (also Ctrl and the wheel)"),
+    ("Ctrl+0", "Fit the width"),
+    ("Ctrl+1", "Real size"),
+    ("Ctrl+2", "Fit the whole page"),
+    ("Ctrl+3", "One page or two side by side"),
+    ("Ctrl+R", "Turn to the right; with Shift, to the left"),
+    ("Ctrl+Shift+F", "Full screen, with the pages alone"),
+    ("F9", "Outline of the document"),
+    ("F8", "Dark or light window"),
+    ("Drag on the text", "Select; two clicks take a word, three a line"),
+    ("Shift+click", "Make the selection longer"),
+    ("Drag out of the text", "Move the pages; at the right edge, the scroll bar"),
+    ("Ctrl+C", "Copy what is selected"),
+    ("Ctrl+A", "Select the page"),
+    ("Tab, Shift+Tab", "Go to the next button or box, or to the one before"),
+    ("Escape", "Close what is open; leave the full screen"),
+    ("Ctrl+Q", "Leave"),
+]
+
+fn help(mut v: ui.View<Msg>) {
+    v.scroll("help", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { v =>
+        v.text("title", "Keys", ui.StyleId.none())
+        v.describe_heading()
+        for i in 0..KEYS.len() {
+            v.row_at("key", i, ui.Box { h: .Hug, gap: 8.0 }) { v =>
+                v.text_box("key", if std.os.target_os() == MACOS { KEYS[i].0.replace("Ctrl", "Cmd") } else { KEYS[i].0 }, .Fixed { pt: 220.0 }, .Hug, ui.StyleId.none())
+                v.text_box("what", KEYS[i].1, .Fill, .Hug, ui.StyleId.none())
+            }
+        }
+        v.button("close", "Close", .Escape)
+    }
+}
+
+test "reader: the scroll bar goes with the pages, and they with it" {
+    let file = written(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 10, vw: 120.0, vh: 200.0, fit: false }
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let done = std.sync.Channel.unbounded<Got>()
+    let px = a.compose(mut d, asks, done)
+    // ten rows, one of them seen: the bar is at the top, and no smaller than it can be
+    assert a.bar.top == 0.0 && a.bar.tall == 36.0 && a.bar.way == 164.0 && a.bar.rows == 9.0
+    assert px[(20 * 120 + 114) * 4] == 135 && px[(60 * 120 + 114) * 4] == 0x52
+    a.go(4)
+    a.off = 106.0
+    let _ = a.compose(mut d, asks, done)
+    assert a.bar.top == 82.0
+    // taken by its middle and left at the end
+    assert !a.bar.hold(100.0, 100.0, 120.0, 1.0) && a.bar.hold(115.0, 100.0, 120.0, 1.0)
+    a.bar.drag(999.0)
+    let _ = a.compose(mut d, asks, done)
+    assert a.page == 9 && a.bar.top == 164.0
+    a.bar.drag(-5.0)
+    a.bar.held = .None
+    let _ = a.compose(mut d, asks, done)
+    assert a.page == 0 && a.off == 0.0 && a.bar.top == 0.0
+    a.count = 1
+    let _ = a.compose(mut d, asks, done)
+    assert a.bar.way == 0.0 && !a.bar.hold(115.0, 10.0, 120.0, 1.0)
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move done)
+}
+
+test "reader: pages turn, fit whole and go in pairs" {
+    let file = written(["one", "two", "three"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 3, vw: 324.0, vh: 224.0, scale: 1.0 }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            // pages of 100 by 200: three times as big, or as they are
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 3.0
+            a.whole = true
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 1.0 && a.seen[0].x == 112 && a.texts.get_view(0) is .Some(t) && t.letters[0].box[1] > 90.0
+            a.pair = true
+            a.jump(1, 0.0)
+            calm(mut a, mut d, asks, done)
+            // the second one is beside the first
+            assert a.page == 0 && a.seen.len() == 4 - 1 && a.seen[0].x == 56 && a.seen[1].x == 168 && a.seen[1].y == a.seen[0].y
+            assert a.under(200.0, 100.0) is .Some(u) && u.0 == 1
+            // on their side, 200 by 100, and the text at the right goes down
+            a.pair = false
+            a.turn_by(1)
+            calm(mut a, mut d, asks, done)
+            assert a.zoom == 1.5 && a.seen[0].w == 300 && a.leaves[0].w == 300 && a.leaves[0].h == 150
+            assert a.texts.get_view(0) is .Some(t) && t.letters[0].box[3] < 20.0
+            a.turn_by(3)
+            calm(mut a, mut d, asks, done)
+            assert a.turn == 0 && a.zoom == 1.0
+            assert a.read_out() == "Page 1 of 3. one\n" && a.news() == "Page 1"
+            a.look_for("two")
+            calm(mut a, mut d, asks, done)
+            assert a.news() == "1 of 1. Page 1" || a.news() == "1 of 1. Page 2"
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}

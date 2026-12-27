@@ -1,0 +1,955 @@
+/// The text of a page: its letters with their Unicode and their place, in the order in which they are read.
+///
+/// `Doc.read_page` runs the content like `draw`, with `Gen.reads` on: only what has to do with text is looked at, and
+/// `Gen.letter` notes each glyph. Then the letters become rows, the rows are cut in pieces where there is a hole, and the
+/// pieces are put in order, column by column where there are columns.
+namespace sg
+
+/// Letters of a page that are read. The rest is left out.
+const MAX_LETTERS: u64 = 300000
+/// Characters that a single code may stand for.
+const MAX_LONG: u64 = 32
+/// Codes of a map that stand for several characters, bytes of a map, and what all the maps of a document may take.
+const MAX_LONG_CODES: u64 = 100000
+const MAX_MAP: u64 = 8000000
+const MAX_CODES: u64 = 4000000
+
+/// A letter as it comes out of the content. The box is in points of the page as it is seen, from its top left corner.
+@derive(Copy)
+pub struct Glyph {
+    pub u: u32
+    pub box: [f32; 4]
+    /// Where the line goes, in quarter turns: right, down, left, up.
+    dir: u8 = 0
+    /// The writing goes against it, like Hebrew.
+    back: bool = false
+    /// It comes from the same code as the one before.
+    tied: bool = false
+    /// Its place among the letters of the page, for its marks.
+    from: u32 = 0
+    /// What the page itself puts between all the letters (`Tc`), after this one, along the line.
+    room: f32 = 0.0
+}
+
+/// A page read. Between words there is a space and after each line a line feed, each one with a box too.
+pub struct PageText {
+    pub letters: Vec<Glyph> = []
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// There was more than what is here, because of a limit.
+    pub partial: bool = false
+}
+
+/// What the codes of a font mean.
+struct Sense {
+    /// Whether the font has been asked.
+    known: bool = false
+    /// Its ToUnicode, in `Fonts.maps`: the first one is empty.
+    said: u64 = 0
+    /// Characters of the glyphs, by the character map of the font itself.
+    back: Map<u64, u32> = Map.new()
+    looked: bool = false
+    /// It is the font of signs that everybody has, whose codes are not letters.
+    signs: bool = false
+}
+
+/// A character, or the one that says that it is none: halves of a pair and what is past the end of Unicode.
+fn character(u: u32) -> u32 { if u > 0x10ffff || u >> 11 == 0x1b { 0xfffd } else { u } }
+
+/// The characters of a string in UTF-16.
+fn utf16(b: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i + 1 < b.len() {
+        let u = u16at(b, i).to_u32()
+        i += 2
+        if u >> 10 == 0x36 && i + 1 < b.len() && u16at(b, i) >> 10 == 0x37 {
+            u = 0x10000 + ((u & 1023) << 10) + (u16at(b, i).to_u32() & 1023)
+            i += 2
+        }
+        out.push(character(u))
+    }
+    out
+}
+
+/// Notes what code `v` stands for if a range cannot say it. `add` goes to the last character.
+fn CMap.keep_long(mut c: CMap, v: u32, st: Store, o: Obj, add: u32) {
+    if o.k != STR || o.a < 3 || o.a.to_u64() > MAX_LONG * 2 || c.long.len() >= c.room { return }
+    let w = utf16(st.bytes(o))
+    if w.len() == 0 { return }
+    let i = w.len() - 1
+    if w[i] != 0xfffd { w[i] = character(w[i] + add) }
+    c.long.insert(v.to_u64(), w)
+}
+
+/// Signs that only say how to join or turn the letters.
+fn no_width(u: u32) -> bool { (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e) || (u >= 0x2060 && u <= 0x206f) || u == 0xfeff }
+
+/// Notes a glyph of the font `id` of the list. `place` goes from its em to user space, and `adv` is its width in ems.
+fn Gen.letter(mut g: Gen, mut d: Doc, mut q: Font, id: u64, code: [u8], cid: u32, gid: u32, place: Mat, adv: f64) {
+    if g.hide > 0 { return }
+    if g.letters.len() >= MAX_LETTERS {
+        g.give_up()
+        return
+    }
+    let m = place.then(g.g.m)
+    let b = m.box(Box4 { x0: std.f64.min(adv, 0.0), y0: -0.2, x1: std.f64.max(adv, 0.0), y1: 0.8 })
+    // what is out of the page is not there for whoever reads it, nor are letters of no size
+    if !(b.x1 >= 0.0 && b.y1 >= 0.0 && b.x0 <= g.s.w.to_f64() && b.y0 <= g.s.h.to_f64() && b.x1 - b.x0 < 1e6 && b.y1 - b.y0 < 1e6) { return }
+    if b.x1 - b.x0 + b.y1 - b.y0 < 0.01 { return }
+    let (dx, dy) = if q.cmap.vertical { (-m.c, -m.d) } else { (m.a, m.b) }
+    let dir: u8 = if std.f64.abs(dx) >= std.f64.abs(dy) { if dx >= 0.0 { 0 } else { 2 } } else if dy > 0.0 { 1 } else { 3 }
+    // seen in a mirror, but not upside down
+    if dir == 2 && m.d < 0.0 { dir = 0 }
+    let fresh = !q.sense.known
+    let all = d.meaning(mut q, mut g.fonts, id, code, cid, gid)
+    // what a font says can take long to read
+    if fresh { let _t = g.tick(2048) }
+    let room = (if g.g.tc > 0.0 && g.g.size != 0.0 && !q.cmap.vertical { std.f64.min(g.g.tc / std.f64.abs(g.g.size), 100.0) * std.f64.sqrt(m.a * m.a + m.b * m.b) } else { 0.0 }).to_f32()
+    // the characters of a ligature share its box
+    let n = all.len()
+    for i in 0..n {
+        let u = all[i]
+        // all white space is the same
+        if no_width(u) { continue }
+        if u == 0xad { u = '-' } else if u < 32 || blank(u) { u = 32 }
+        let j = if rtl(all[0]) { n - 1 - i } else { i }
+        let k0 = j.to_f64() / n.to_f64()
+        let k1 = (j + 1).to_f64() / n.to_f64()
+        let c = b
+        if dir == 0 || dir == 2 {
+            let w = b.x1 - b.x0
+            c = Box4 { x0: b.x0 + w * (if dir == 0 { k0 } else { 1.0 - k1 }), y0: b.y0, x1: b.x0 + w * (if dir == 0 { k1 } else { 1.0 - k0 }), y1: b.y1 }
+        } else {
+            let h = b.y1 - b.y0
+            c = Box4 { x0: b.x0, y0: b.y0 + h * (if dir == 1 { k0 } else { 1.0 - k1 }), x1: b.x1, y1: b.y0 + h * (if dir == 1 { k1 } else { 1.0 - k0 }) }
+        }
+        g.letters.push(Glyph { u, box: [c.x0.to_f32(), c.y0.to_f32(), c.x1.to_f32(), c.y1.to_f32()], dir, tied: i > 0, room: if i + 1 == n { room } else { 0.0 } })
+    }
+}
+
+/// The characters of a code: those that the font says, or else those of its encoding, or of the glyph.
+fn Doc.meaning(mut d: Doc, mut q: Font, mut all: Fonts, id: u64, code: [u8], cid: u32, gid: u32) -> Vec<u32> {
+    if !q.sense.known {
+        q.sense.known = true
+        let o = d.get(all.asked[id], "ToUnicode")
+        if o.k == STREAM { q.sense.said = d.map_of(mut all, o) }
+        q.sense.signs = !q.composite && stand_in(d.st.bytes(d.get(all.asked[id], "BaseFont")), 0) == 13
+    }
+    let v = code_of(code)
+    let u: u32 = 0
+    let said = q.sense.said
+    if all.maps[said].long.get_cloned(v.to_u64()) is .Some(w) { return w }
+    if all.maps[said].ranges.len() > 0 {
+        u = all.maps[said].find(v, code.len())
+        // some say it with codes of another length
+        if u == 0 { u = all.maps[said].find(v, 0) }
+    }
+    // ponytail: by its code, though a file could give the signs others by their names (a1 to a206), which none was seen to do
+    if u < 32 && q.sense.signs { u = dingbat(v) }
+    if u < 32 && !q.composite && v < 256 && q.chars.len() == 256 {
+        u = q.chars[v.to_u64()]
+        if u == 0 && q.names[v.to_u64()] != 0 {
+            if all.agl.len() == 0 { let _u = all.unicode(b"A") }
+            u = all.agl.get_cloned(q.names[v.to_u64()]) ?? 0
+        }
+    }
+    if u < 32 && q.composite {
+        if q.cmap.form != 0 { u = q.cmap.next(code, 0).0 } else if q.order is .Some(t) { u = t.find(cid, 0) }
+    }
+    if u < 32 && gid != 0 && !q.stand_in {
+        if !q.sense.looked {
+            q.sense.looked = true
+            q.sense.back = q.face.characters(mut all)
+        }
+        u = q.sense.back.get_cloned(gid.to_u64()) ?? 0
+    }
+    if u < 32 && !q.composite { u = latin(v.to_u64() & 255, false) }
+    if u < 32 { u = 0xfffd }
+    u = character(u)
+    if u >= 0xfb00 && u <= 0xfb06 {
+        // the ligatures of Latin, letter by letter
+        let w: [u8] = ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][(u - 0xfb00).to_u64()]
+        return [c.to_u32() for c in w]
+    }
+    let forms = plain_forms(u)
+    if forms.len() > 0 { return forms }
+    [u]
+}
+
+/// The sign of a code of ZapfDingbats, or 0. Unicode has them in the same order, but for those that it had already.
+priv fn dingbat(c: u32) -> u32 {
+    for t in [(0x25u32, 0x260eu32), (0x2a, 0x261b), (0x2b, 0x261e), (0x48, 0x2605), (0x6c, 0x25cf), (0x6e, 0x25a0), (0x73, 0x25b2), (0x74, 0x25bc), (0x75, 0x25c6), (0x77, 0x25d7), (0xa8, 0x2663), (0xa9, 0x2666), (0xaa, 0x2665), (0xab, 0x2660), (0xd5, 0x2192), (0xd6, 0x2194), (0xd7, 0x2195)] { if c == t.0 { return t.1 } }
+    if c > 0x20 && c < 0x7f { return 0x2700 + c - 0x20 }
+    if c >= 0x80 && c <= 0x8d { return 0x2768 + c - 0x80 }
+    if c >= 0xa1 && c <= 0xa7 { return 0x2761 + c - 0xa1 }
+    if c >= 0xac && c <= 0xb5 { return 0x2460 + c - 0xac }
+    if c >= 0xb6 && c <= 0xd4 { return 0x2776 + c - 0xb6 }
+    if c >= 0xd8 && c <= 0xfe && c != 0xf0 { 0x2798 + c - 0xd8 } else { 0 }
+}
+
+/// The place in `Fonts.maps` of what a stream says.
+fn Doc.map_of(mut d: Doc, mut all: Fonts, o: Obj) -> u64 {
+    if all.map_ids.get_cloned(o.b) is .Some(i) { return i }
+    let at: u64 = 0
+    if all.codes < MAX_CODES {
+        let c = d.cmap(o, 0)
+        // each long one is a list of its own
+        all.codes += c.ranges.len() + c.long.len() * 8 + 100
+        at = all.maps.len()
+        all.maps.push(c)
+    } else { d.short = true }
+    all.map_ids.insert(o.b, at)
+    at
+}
+
+/// Which character each glyph is, by the maps of the font or by the names of the glyphs.
+fn Face.characters(f: Face, mut all: Fonts) -> Map<u64, u32> {
+    let out: Map<u64, u32> = Map.new()
+    if f.uni != 0 {
+        for c in 32u32..0xfffe {
+            if c >> 11 == 0x1b || (c >= 0xe000 && c < 0xf900) { continue }
+            let g = f.look(f.uni, c).to_u64()
+            if g != 0 && !out.contains(g) { out.insert(g, c) }
+        }
+    }
+    if out.len() == 0 && f.names.len() > 0 {
+        if all.agl.len() == 0 { let _u = all.unicode(b"A") }
+        for (key, g) in f.names.entries() {
+            if all.agl.get_cloned(key) is .Some(u) { if !out.contains(g.to_u64()) { out.insert(g.to_u64(), u) } }
+        }
+    }
+    out
+}
+
+/// Reads page `n` (from 0). It stops like `draw`: at `deadline`, or if its scope is cancelled.
+pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.tasks.Tasks } {
+    let p = d.page(n) ?? return PageText {}
+    d.inflated = 0
+    let before = d.until
+    d.until = deadline
+    defer d.until = before
+    d.nodes = 0
+    d.short = false
+    d.reads = true
+    defer d.reads = false
+    let (b, turn, unit) = d.page_box(p)
+    let (w, h) = turned(b, turn, unit)
+    let g = Gen.new(std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32(), deadline)
+    base_spaces(mut g.s.spaces)
+    g.reads = true
+    let m = facing(b, turn, w, h)
+    g.g.m = m
+    g.base = m
+    g.page_res = p.res
+    g.fonts = std.mem.take(mut d.fonts)
+    if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
+    let c = d.get(p.dict, "Contents")
+    let data = d.contents(c, mut g)
+    g.name_parts(mut d, p.dict)
+    g.run(mut d, data, p.res)
+    g.parts = Obj {}
+    let late = g.stop
+    if !late { g.annotations(mut d, p, m) }
+    d.fonts = std.mem.take(mut g.fonts)
+    let marks = part_marks(mut g.letters)
+    PageText { letters: in_order(g.letters, marks), w, h, partial: late || g.stop || g.partial || d.short }
+}
+
+// ---------------------------------------------------------------- order
+
+/// The box of a letter turned so that the writing goes to the right and the lines go down.
+priv fn as_read(l: Glyph) -> [f32; 4] {
+    let b = l.box
+    if l.dir == 0 { b } else if l.dir == 1 { [b[1], -b[2], b[3], -b[0]] } else if l.dir == 2 { [-b[2], -b[3], -b[0], -b[1]] } else { [-b[3], b[0], -b[1], b[2]] }
+}
+
+/// The other way.
+priv fn as_seen(b: [f32; 4], dir: u8) -> [f32; 4] {
+    if dir == 0 { b } else if dir == 1 { [-b[3], b[0], -b[1], b[2]] } else if dir == 2 { [-b[2], -b[3], -b[0], -b[1]] } else { [b[1], -b[2], b[3], -b[0]] }
+}
+
+/// Letters one after another on the same line, or a piece of a row: `a..b` of a list.
+@derive(Copy)
+struct TextRun {
+    a: u32
+    b: u32
+    box: [f32; 4]
+    row: u32 = 0
+}
+
+fn TextRun.height(r: TextRun) -> f32 { r.box[3] - r.box[1] }
+
+/// Whether two boxes are on the same line: they share half the height of the lower one, and are not of very different size.
+priv fn level_with(a: [f32; 4], b: [f32; 4]) -> bool {
+    let p = a[3] - a[1]
+    let q = b[3] - b[1]
+    let low = std.f32.min(p, q)
+    low >= std.f32.max(p, q) * 0.4 && std.f32.min(a[3], b[3]) - std.f32.max(a[1], b[1]) >= low * 0.5
+}
+
+priv fn both_boxes(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { [std.f32.min(a[0], b[0]), std.f32.min(a[1], b[1]), std.f32.max(a[2], b[2]), std.f32.max(a[3], b[3])] }
+
+priv fn by(a: f32, b: f32) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Puts the letters in the order in which they are read, with the spaces and the ends of line that are only seen.
+fn in_order(all: Vec<Glyph>, marks: Map<u64, Vec<Glyph>>) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    let count: [u64; 4] = [0; 4]
+    for l in all { count[l.dir.to_u64()] += 1 }
+    // each direction apart, the one with more letters first
+    for _i in 0..4 {
+        let best: u64 = 0
+        for k in 0..4 { if count[k] > count[best] { best = k } }
+        if count[best] == 0 { break }
+        count[best] = 0
+        one_way(all, marks, best.to_u8(), mut out)
+    }
+    out
+}
+
+/// Rows looked at for one that is level with a run.
+const ROWS_BACK: u64 = 64
+
+priv fn one_way(all: Vec<Glyph>, marks: Map<u64, Vec<Glyph>>, dir: u8, mut out: Vec<Glyph>) {
+    // runs, as the content has them
+    let boxes: Vec<[f32; 4]> = []
+    let runs: Vec<TextRun> = []
+    let from: Vec<u32> = []
+    for i in 0..all.len() {
+        if all[i].dir != dir { continue }
+        let b = as_read(all[i])
+        let k = boxes.len().to_u32()
+        boxes.push(b)
+        from.push(i.to_u32())
+        let n = runs.len()
+        if n > 0 {
+            let last = boxes[k.to_u64() - 1]
+            let size = std.f32.max(b[3] - b[1], 0.01)
+            // a program that turns a line may leave holes in it to fill them later
+            let most = if rtl(all[i].u) || rtl(all[from[k.to_u64() - 1].to_u64()].u) { size * 0.2 } else { size }
+            if level_with(last, b) && b[0] - last[2] < most && b[0] - last[2] > -std.f32.min(most, size * 0.5) {
+                runs[n - 1].b = k + 1
+                runs[n - 1].box = both_boxes(runs[n - 1].box, b)
+                continue
+            }
+        }
+        runs.push(TextRun { a: k, b: k + 1, box: b })
+    }
+    // letters that go to the left may have been written in either order
+    let sides: [u64; 2] = [0; 2]
+    for r in runs {
+        let some = false
+        for k in r.a..r.b {
+            let u = all[from[k.to_u64()].to_u64()].u
+            if rtl(u) {
+                some = true
+                sides[1] += 1
+            } else if u > 64 { sides[0] += 1 }
+        }
+        if !some { continue }
+        let own: Vec<(u32, [f32; 4])> = [(from[k.to_u64()], boxes[k.to_u64()]) for k in r.a..r.b]
+        own.sort_by { (a: (u32, [f32; 4]), b: (u32, [f32; 4])) -> Ordering => by(a.1[0] + a.1[2], b.1[0] + b.1[2]) }
+        for i in 0..own.len() {
+            from[r.a.to_u64() + i] = own[i].0
+            boxes[r.a.to_u64() + i] = own[i].1
+        }
+    }
+    let page = sides[1] > sides[0]
+    // rows: runs level with one another, wherever they are
+    runs.sort_by { (a: TextRun, b: TextRun) -> Ordering => by(a.box[1] + a.box[3], b.box[1] + b.box[3]) }
+    let rows: Vec<[f32; 4]> = []
+    let members: Vec<Vec<u64>> = []
+    for j in 0..runs.len() {
+        let r = runs[j]
+        let found: Option<u64> = .None
+        let most: f32 = 0.0
+        let i = rows.len()
+        let end = if i > ROWS_BACK { i - ROWS_BACK } else { 0 }
+        while i > end {
+            i -= 1
+            let share = std.f32.min(rows[i][3], r.box[3]) - std.f32.max(rows[i][1], r.box[1])
+            if share > most && level_with(rows[i], r.box) {
+                most = share
+                found = .Some(i)
+            }
+        }
+        if found is .None {
+            rows.push(r.box)
+            members.push([])
+        }
+        members[found ?? (rows.len() - 1)].push(j)
+    }
+    // pieces of rows, cut where there is a hole as wide as a letter is high
+    let list: Vec<u32> = []
+    let bits: Vec<TextRun> = []
+    for y in 0..members.len() {
+        // the runs from left to right, but each one as it was written: what overlaps does not mix its letters
+        members[y].sort_by { (a: u64, b: u64) -> Ordering => by(runs[a].box[0], runs[b].box[0]) }
+        let start = true
+        for m in 0..members[y].len() {
+            let at = members[y][m]
+            let again = false
+            for o in (if m > 3 { m - 3 } else { 0 })..m { again = again || twice(all, from, runs[members[y][o]], runs[at]) }
+            if again { continue }
+            for k in runs[at].a..runs[at].b {
+            let b = boxes[k.to_u64()]
+            let u = all[from[k.to_u64()].to_u64()].u
+            let n = bits.len()
+            if start && u == 32 { continue }
+            if !start {
+                let e = bits[n - 1].box
+                if u == 32 && b[2] <= e[2] { continue }
+                let size = std.f32.max(b[3] - b[1], 0.01)
+                if u != 32 && b[0] - e[2] < size && b[0] - e[2] > -size * 0.5 {
+                    list.push(k)
+                    bits[n - 1].b = list.len().to_u32()
+                    bits[n - 1].box = both_boxes(e, b)
+                    continue
+                }
+                // a space does not make the piece longer until something comes after it
+                if u == 32 {
+                    if all[from[list[list.len() - 1].to_u64()].to_u64()].u != 32 { list.push(k) }
+                    continue
+                }
+            }
+            list.push(k)
+            let a = (list.len() - 1).to_u32()
+            bits.push(TextRun { a, b: a + 1, box: b, row: y.to_u32() })
+            start = false
+        } }
+    }
+    // columns and cells go from right to left too, as in a mirror
+    if page { for i in 0..bits.len() { bits[i].box = [-bits[i].box[2], bits[i].box[1], -bits[i].box[0], bits[i].box[3]] } }
+    let order: Vec<u32> = []
+    let first: Vec<u32> = [i.to_u32() for i in 0..bits.len()]
+    arrange(bits, first, 0, mut order)
+    // and the letters, with what goes between them
+    let line: Vec<Glyph> = []
+    for j in 0..order.len() {
+        let r = bits[order[j].to_u64()]
+        let (wide, even) = word_gap(all, from, boxes, list[r.a.to_u64()..r.b.to_u64()])
+        line.clear()
+        let some = false
+        let edge: f32 = 0.0
+        for i in r.a..r.b {
+            let k = list[i.to_u64()].to_u64()
+            let l = all[from[k].to_u64()]
+            // the place where a word could be cut is only a hyphen if it is
+            if l.u == 0xad {
+                if i + 1 < r.b {
+                    if line.len() > 0 { edge = std.f32.max(edge, boxes[k][2]) }
+                    continue
+                }
+                l.u = '-'
+            }
+            if rtl(l.u) {
+                some = true
+                l.from = from[k]
+            }
+            if line.len() > 0 && l.u != 32 {
+                let last = line[line.len() - 1]
+                if last.u != 32 && boxes[k][0] - edge - (if even { shared_room(last, l) } else { 0.0 }) > (boxes[k][3] - boxes[k][1]) * wide { line.push(space_from(last, l)) }
+            }
+            edge = if line.len() > 0 { std.f32.max(edge, boxes[k][2]) } else { boxes[k][2] }
+            line.push(l)
+        }
+        if some { line = Glyph.in_turn(line, page) }
+        if j > 0 {
+            let last = out[out.len() - 1]
+            // pieces of the same row are one line, like the cells of a table
+            let p = bits[order[j - 1].to_u64()]
+            if p.row == r.row && p.box[2] <= r.box[0] { out.push(space_from(last, line[0])) } else { out.push(Glyph { u: 10, box: last.box, dir }) }
+        }
+        for l in line {
+            out.push(l)
+            if some && marks.get_cloned(l.from.to_u64()) is .Some(own) && rtl(l.u) { for m in own { out.push(m) } }
+        }
+    }
+    if order.len() > 0 { out.push(Glyph { u: 10, box: out[out.len() - 1].box, dir }) }
+}
+
+/// What the page puts between two letters because it does so between all. With another one after the next, it was for that
+/// place alone, as good as a space.
+priv fn shared_room(a: Glyph, b: Glyph) -> f32 { if std.f32.abs(a.room - b.room) <= b.room * 0.01 { a.room } else { 0.0 } }
+
+/// From how much a gap between two letters is a space, in heights of the letter: more where the letters are spread out.
+/// And whether the room that the page puts between all is really there: some give it and take it back letter by letter.
+priv fn word_gap(all: Vec<Glyph>, from: Vec<u32>, boxes: Vec<[f32; 4]>, ids: [u32]) -> (f32, bool) {
+    let gaps: Vec<f32> = []
+    let rooms: Vec<f32> = []
+    for i in 1..std.num.max<u64>(1, ids.len()) {
+        let p = boxes[ids[i - 1].to_u64()]
+        let q = boxes[ids[i].to_u64()]
+        let tall = std.f32.max(q[3] - q[1], 0.01)
+        gaps.push((q[0] - p[2]) / tall)
+        rooms.push(shared_room(all[from[ids[i - 1].to_u64()].to_u64()], all[from[ids[i].to_u64()].to_u64()]) / tall)
+    }
+    let even = quarter(gaps.clone()) > quarter(rooms.clone()) * 0.5
+    if gaps.len() < 4 { return (0.18, even) }
+    if even { for i in 0..gaps.len() { gaps[i] -= rooms[i] } }
+    // most letters have at least this much after them. As wide as a space, they are words of one letter
+    let most = quarter(gaps)
+    (if most > 0.2 { 0.18 } else { std.f32.max(0.18, most + 0.12) }, even)
+}
+
+/// What three of each four are not below.
+priv fn quarter(move all: Vec<f32>) -> f32 {
+    if all.len() == 0 { return 0.0 }
+    all.sort_by { (a: f32, b: f32) -> Ordering => by(a, b) }
+    all[all.len() / 4]
+}
+
+/// A space that fills what there is from a letter to the next one, on whichever side it is.
+priv fn space_from(a: Glyph, b: Glyph) -> Glyph {
+    let p = as_read(a)
+    let q = as_read(b)
+    let x = if q[0] >= p[2] { [p[2], q[0]] } else if q[2] <= p[0] { [q[2], p[0]] } else { [p[2], p[2]] }
+    Glyph { u: 32, box: as_seen([x[0], p[1], x[1], p[3]], a.dir), dir: a.dir, back: a.back && b.back }
+}
+
+/// Whether two runs are the same: some programs write everything twice, a little to the side, to make it bold.
+priv fn twice(all: Vec<Glyph>, from: Vec<u32>, a: TextRun, b: TextRun) -> bool {
+    let near = b.height() * 0.08
+    if a.b - a.a != b.b - b.a || std.f32.abs(a.box[0] - b.box[0]) > near || std.f32.abs(a.box[1] - b.box[1]) > near { return false }
+    for i in 0..(a.b - a.a).to_u64() { if all[from[a.a.to_u64() + i].to_u64()].u != all[from[b.a.to_u64() + i].to_u64()].u { return false } }
+    true
+}
+
+/// Letters that a piece has to have, as a mean, for two sides of a page to be columns and not the cells of a table.
+const WORDY: u64 = 12
+
+/// Puts pieces of rows in order. From the top down, those that leave a hole between two sides go together while they
+/// do; if both sides are text, they are columns, and each one is put in order by itself.
+/// ponytail: a heading over one column only is read as part of it.
+priv fn arrange(bits: Vec<TextRun>, ids: Vec<u32>, depth: u32, mut out: Vec<u32>) {
+    if ids.len() < 4 || depth > 12 {
+        by_rows(bits, ids, mut out)
+        return
+    }
+    let all: Vec<u32> = ids.clone()
+    all.sort_by { (a: u32, b: u32) -> Ordering => by(bits[a.to_u64()].box[1], bits[b.to_u64()].box[1]) }
+    let hole: f32 = 0.0
+    for i in all { hole += bits[i.to_u64()].height() }
+    hole /= all.len().to_f32()
+    let group: Vec<u32> = []
+    let free: Vec<[f32; 2]> = []
+    let open = false
+    let i: u64 = 0
+    while i < all.len() {
+        // a band: pieces that nothing separates from side to side
+        let band: Vec<u32> = []
+        let low: f32 = -3e38
+        while i < all.len() {
+            let b = bits[all[i].to_u64()].box
+            let trim = (b[3] - b[1]) * 0.2
+            if band.len() > 0 && b[1] + trim > low { break }
+            low = std.f32.max(low, b[3] - trim)
+            band.push(all[i])
+            i += 1
+        }
+        let own = holes(bits, band, [[-3e38, 3e38]], hole)
+        // a band with a hole of its own starts afresh after those that have none
+        let both = if !open { own.clone() } else { holes(bits, band, free, hole) }
+        // the holes at the sides are always there
+        let apart = both.len() > 2
+        if group.len() > 0 && open != apart {
+            // columns that do not begin at the same height: the first lines of one are not level with those of the other
+            let early: Vec<u32> = []
+            if apart {
+                let top: f32 = 3e38
+                for k in band { top = std.f32.min(top, bits[k.to_u64()].box[1]) }
+                while group.len() > 0 && bits[group[group.len() - 1].to_u64()].box[3] > top { early.push(group.pop() ?? 0) }
+                let more = holes(bits, early, own, hole)
+                if more.len() > 2 { own = more } else {
+                    while early.try_pop() is .Some(k) { group.push(k) }
+                }
+            }
+            columns(bits, group, free, open, depth, mut out)
+            group.clear()
+            for k in early { group.push(k) }
+            both = own
+            apart = both.len() > 2
+        }
+        for k in band { group.push(k) }
+        free = both
+        open = apart
+    }
+    columns(bits, group, free, open, depth, mut out)
+}
+
+/// What is left of the holes `free` under those pieces, if it is as wide as `least`. In order, and not more than 64.
+priv fn holes(bits: Vec<TextRun>, ids: Vec<u32>, free: Vec<[f32; 2]>, least: f32) -> Vec<[f32; 2]> {
+    let spans: Vec<[f32; 2]> = [[bits[i.to_u64()].box[0], bits[i.to_u64()].box[2]] for i in ids]
+    spans.sort_by { (a: [f32; 2], b: [f32; 2]) -> Ordering => by(a[0], b[0]) }
+    let out: Vec<[f32; 2]> = []
+    let j: u64 = 0
+    for f in free {
+        let x = f[0]
+        // what ends before this hole does not count for the next ones either
+        while j < spans.len() && spans[j][1] <= x { j += 1 }
+        let k = j
+        while k < spans.len() && spans[k][0] < f[1] {
+            if spans[k][0] - x >= least { out.push([x, spans[k][0]]) }
+            x = std.f32.max(x, spans[k][1])
+            k += 1
+        }
+        if f[1] - x >= least { out.push([x, f[1]]) }
+        if out.len() >= 64 { break }
+    }
+    out
+}
+
+priv fn columns(bits: Vec<TextRun>, ids: Vec<u32>, free: Vec<[f32; 2]>, open: bool, depth: u32, mut out: Vec<u32>) {
+    if open && ids.len() >= 4 {
+        // the widest hole with something on both sides
+        let at: f32 = 0.0
+        let most: f32 = 0.0
+        for i in 1..free.len() - 1 {
+            if free[i][1] - free[i][0] > most {
+                most = free[i][1] - free[i][0]
+                at = (free[i][0] + free[i][1]) * 0.5
+            }
+        }
+        let left: Vec<u32> = []
+        let right: Vec<u32> = []
+        let n: [u64; 2] = [0; 2]
+        for i in ids {
+            let r = bits[i.to_u64()]
+            if r.box[0] < at {
+                left.push(i)
+                n[0] += (r.b - r.a).to_u64()
+            } else {
+                right.push(i)
+                n[1] += (r.b - r.a).to_u64()
+            }
+        }
+        if left.len() >= 2 && right.len() >= 2 && n[0] >= left.len() * WORDY && n[1] >= right.len() * WORDY {
+            arrange(bits, left, depth + 1, mut out)
+            arrange(bits, right, depth + 1, mut out)
+            return
+        }
+    }
+    by_rows(bits, ids, mut out)
+}
+
+priv fn by_rows(bits: Vec<TextRun>, ids: Vec<u32>, mut out: Vec<u32>) {
+    let all: Vec<u32> = ids.clone()
+    all.sort_by { (a: u32, b: u32) -> Ordering =>
+        let p = bits[a.to_u64()]
+        let q = bits[b.to_u64()]
+        if p.row != q.row { if p.row < q.row { .Less } else { .Greater } } else { by(p.box[0], q.box[0]) }
+    }
+    for i in all { out.push(i) }
+}
+
+// ---------------------------------------------------------------- using it
+
+/// Adds a character to a text.
+pub fn push_char(mut s: Vec<u8>, v: u32) {
+    let u = character(v)
+    if u < 0x80 { s.push_byte(u.to_u8()) } else if u < 0x800 {
+        s.push_byte((0xc0 | u >> 6).to_u8())
+        s.push_byte((0x80 | (u & 63)).to_u8())
+    } else if u < 0x10000 {
+        s.push_byte((0xe0 | u >> 12).to_u8())
+        s.push_byte((0x80 | (u >> 6 & 63)).to_u8())
+        s.push_byte((0x80 | (u & 63)).to_u8())
+    } else {
+        s.push_byte((0xf0 | (u >> 18 & 7)).to_u8())
+        s.push_byte((0x80 | (u >> 12 & 63)).to_u8())
+        s.push_byte((0x80 | (u >> 6 & 63)).to_u8())
+        s.push_byte((0x80 | (u & 63)).to_u8())
+    }
+}
+
+/// Letters `a..b` as text.
+pub fn PageText.string(t: PageText, a: u64, b: u64) -> str {
+    let s: Vec<u8> = []
+    // a letter that is none spoils only itself: `push_char` writes another one
+    for i in a..std.num.max<u64>(a, std.num.min<u64>(b, t.letters.len())) { push_char(mut s, t.letters[i].u) }
+    std.text.from_utf8(s) ?? ""
+}
+
+/// The boxes that cover letters `a..b`: one for each line, or more where the writing changes sides.
+pub fn PageText.boxes(t: PageText, a: u64, b: u64) -> Vec<[f32; 4]> {
+    let out: Vec<[f32; 4]> = []
+    let fresh = true
+    for i in a..std.num.max<u64>(a, std.num.min<u64>(b, t.letters.len())) {
+        let l = t.letters[i]
+        if l.u == 10 {
+            fresh = true
+            continue
+        }
+        if fresh || l.back != t.letters[i - 1].back { out.push(l.box) } else { out[out.len() - 1] = both_boxes(out[out.len() - 1], l.box) }
+        fresh = false
+    }
+    out
+}
+
+/// The letter nearest to a point, if it is not further than `far` points.
+pub fn PageText.near(t: PageText, x: f64, y: f64, far: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = far * far
+    for i in 0..t.letters.len() {
+        let l = t.letters[i]
+        if l.u == 10 { continue }
+        let dx = std.f64.max(std.f64.max(l.box[0].to_f64() - x, x - l.box[2].to_f64()), 0.0)
+        let dy = std.f64.max(std.f64.max(l.box[1].to_f64() - y, y - l.box[3].to_f64()), 0.0)
+        let k = dx * dx + dy * dy
+        if k < least || (k == least && best is .None) {
+            least = k
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Whether a point falls on the second half of a letter, in the direction of the writing.
+pub fn Glyph.past(l: Glyph, x: f64, y: f64) -> bool {
+    let b = l.box
+    let mx = (b[0] + b[2]).to_f64() * 0.5
+    let my = (b[1] + b[3]).to_f64() * 0.5
+    (if l.dir == 0 { x > mx } else if l.dir == 1 { y > my } else if l.dir == 2 { x < mx } else { y < my }) != l.back
+}
+
+/// 0 white space, 1 letters and digits, 2 an ideogram or a sign: each of these is a word.
+priv fn sort_of(u: u32) -> u8 {
+    if blank(u) { return 0 }
+    if u < 128 { return if (u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '_' { 1 } else { 2 } }
+    if u < 0xc0 { return if u == 0xaa || u == 0xb5 || u == 0xba { 1 } else { 2 } }
+    if u == 0xd7 || u == 0xf7 || u == 0x5be || u == 0x60c || u == 0x61b || u == 0x61f || (u >= 0x2010 && u < 0x2c00) || (u >= 0x3000 && u < 0xa000) || u >= 0xf900 { 2 } else { 1 }
+}
+
+/// The word around a letter.
+pub fn PageText.word(t: PageText, i: u64) -> (u64, u64) {
+    if i >= t.letters.len() { return (0, 0) }
+    let k = sort_of(t.letters[i].u)
+    let a = i
+    let b = i + 1
+    if k == 1 {
+        while a > 0 && sort_of(t.letters[a - 1].u) == 1 { a -= 1 }
+        while b < t.letters.len() && sort_of(t.letters[b].u) == 1 { b += 1 }
+    }
+    (a, b)
+}
+
+/// The line around a letter, without its end.
+pub fn PageText.line(t: PageText, i: u64) -> (u64, u64) {
+    if i >= t.letters.len() { return (0, 0) }
+    let a = i
+    let b = i
+    while a > 0 && t.letters[a - 1].u != 10 { a -= 1 }
+    while b < t.letters.len() && t.letters[b].u != 10 { b += 1 }
+    (a, b)
+}
+
+// ---------------------------------------------------------------- tests
+
+/// The text of a page of 100 by 100 with font F, Helvetica, and what `fonts` adds.
+fn read_of(content: str, fonts: str, objects: str) -> PageText needs { std.tasks.Tasks } {
+    let d = Doc.open(page_of("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>$fonts>>", content, objects))
+    d.read_page(0, std.perf.now_ns() + 10000000000)
+}
+
+fn said(content: str) -> str needs { std.tasks.Tasks } {
+    let t = read_of(content, "", "")
+    t.string(0, t.letters.len())
+}
+
+test "the text of a page, with the spaces that are only seen" {
+    provide { std.tasks.PoolTasks } {
+        assert said("BT /F 10 Tf 5 80 Td (Hello) Tj 0 -12 Td [(W) 20 (or) -400 (ld)] TJ ET") == "Hello\nWor ld\n"
+        // written from the bottom up, and a word in pieces
+        assert said("BT /F 10 Tf 5 20 Td (last) Tj 0 60 Td (fir) Tj 8.33 0 Td (st) Tj ET") == "first\nlast\n"
+        // everything twice, to look bold; and what is out of the page
+        assert said("BT /F 10 Tf 5 50 Td (bold) Tj .3 0 Td (bold) Tj 200 0 Td (away) Tj ET") == "bold\n"
+        // letters spread out are still a word, and what overlaps keeps its own order
+        assert said("BT 2.5 Tc /F 10 Tf 5 50 Td (wide) Tj 36 0 Td (word) Tj ET") == "wide word\n"
+        // but not words of one letter, nor figures in a row
+        assert said("BT /F 10 Tf 5 50 Td [(a) -400 (b) -400 (c) -400 (d) -400 (e)] TJ ET") == "a b c d e\n"
+        assert said("BT /F 10 Tf 5 50 Td [(OA) -300 (OB) -300 (OC) -300 (u)] TJ ET") == "OA OB OC u\n"
+        assert said("BT /F 10 Tf 5 50 Td [(s) -150 (p) -150 (r) -150 (e) -150 (a) -150 (d) -400 (o) -150 (u) -150 (t)] TJ ET") == "spread out\n"
+        assert said("BT /F 10 Tf 4 Tc 5 50 Td (A) Tj 0 Tc (section) Tj ET") == "A section\n"
+        // the letters of a font that is not there are as wide as it says
+        assert read_of("BT /M 10 Tf 5 50 Td (FOTBOLL) Tj ET", "/M<</Type/Font/Subtype/Type1/BaseFont/Nobody/FirstChar 65/LastChar 90/Widths[${"900 ".repeat(26)}]>>", "").string(0, 99) == "FOTBOLL\n"
+        assert said("BT /F 10 Tf 5 50 Td (over) Tj 3 1 Td (lap) Tj ET") == "over\nlap\n"
+        // accents, and text that is there but not seen, as the one of a scanned page
+        assert said("BT 3 Tr /F 10 Tf 5 50 Td (a\\361o) Tj ET") == "año\n"
+        assert said("") == "" && said("BT /F 0 Tf (none) Tj ET") == "" && said("BT /F 1e300 Tf (none) Tj ET") == ""
+    }
+}
+
+test "a letter is where it is seen" {
+    provide { std.tasks.PoolTasks } {
+        let t = read_of("BT /F 10 Tf 20 70 Td (nn) Tj ET", "", "")
+        // Helvetica's n is 0.556 wide; the box goes from 0.8 above the line to 0.2 below
+        for v in [(0u64, 20.0f32), (1, 25.56)] {
+            let b = t.letters[v.0].box
+            assert std.f32.abs(b[0] - v.1) < 0.01 && std.f32.abs(b[2] - v.1 - 5.56) < 0.01 && std.f32.abs(b[1] - 22.0) < 0.01 && std.f32.abs(b[3] - 32.0) < 0.01
+        }
+        assert (t.near(26.0, 25.0, 1.0) ?? 9u64) == 1 && t.near(80.0, 80.0, 5.0) is .None
+    }
+}
+
+test "two columns are read one after the other, and a table by rows" {
+    provide { std.tasks.PoolTasks } {
+        let two = "BT /F 3 Tf 5 90 Td (A title that goes over both columns, from side to side of it) Tj ET "
+        let table = "BT /F 3 Tf "
+        let want = "A title that goes over both columns, from side to side of it\n"
+        let rows = ""
+        // the lines of the right column are not level with those of the left one
+        for i in 0..5 { two.push("BT /F 3 Tf 5 ${80 - i * 5} Td (left column line $i) Tj 50 -${i % 2} Td (right column line $i) Tj ET ") }
+        for i in 0..5 { want.push("left column line $i\n") }
+        for i in 0..5 { want.push("right column line $i\n") }
+        assert said(two) == want
+        for i in 0..5 {
+            table.push("1 0 0 1 5 ${80 - i * 5} Tm (one $i) Tj 40 0 Td (two) Tj ")
+            rows.push("one $i two\n")
+        }
+        assert said("$table ET") == rows
+    }
+}
+
+test "text turned a quarter is read along its lines" {
+    provide { std.tasks.PoolTasks } {
+        assert said("BT /F 10 Tf 0 1 -1 0 30 10 Tm (up one) Tj 0 -12 Td (two) Tj ET") == "up one\ntwo\n"
+        assert said("BT /F 10 Tf 0 -1 1 0 60 90 Tm (down one) Tj 0 -12 Td (two) Tj ET") == "down one\ntwo\n"
+        assert said("BT /F 10 Tf -1 0 0 -1 90 20 Tm (over one) Tj 0 -12 Td (two) Tj ET") == "over one\ntwo\n"
+    }
+}
+
+test "the codes mean what the font says they do" {
+    provide { std.tasks.PoolTasks } {
+        let map = "1 begincodespacerange <00> <ff> endcodespacerange 2 beginbfchar <41> <00660069> <42> <d83dde00> endbfchar 1 beginbfrange <43> <45> <00780061> endbfrange"
+        let font = "/G<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 5 0 R>>/H<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[65/fi/uni0416/Euro]>>>>"
+        let cmap = "5 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n"
+        let t = read_of("BT /G 10 Tf 5 50 Td (ABDz) Tj /H 10 Tf 0 -20 Td (ABC) Tj ET", font, cmap)
+        assert t.string(0, 99) == "fi\u{1f600}xbz\nfiЖ€\n"
+        // signs are not letters, though their codes are
+        let signs = read_of("BT /Z 10 Tf 5 50 Td (KH4 \\300) Tj ET", "/Z<</Type/Font/Subtype/Type1/BaseFont/ZapfDingbats>>", "")
+        assert signs.string(0, 99) == "\u{272b}\u{2605}\u{2714} \u{2780}\n"
+        // the two letters of a ligature share its width
+        assert t.letters[0].box[2] == t.letters[1].box[0] && t.letters[0].box[2] > t.letters[0].box[0]
+        // two bytes for each code, in a font that is not there
+        let wide = "/G<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/UniGB-UCS2-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(GB1)/Supplement 0>>>>]>>"
+        let u = read_of("BT /G 10 Tf 5 50 Td <4e2d6587> Tj ET", wide, "")
+        assert u.string(0, 99) == "中文\n" && u.word(0).1 == 1
+    }
+}
+
+test "words, lines and the boxes of a selection" {
+    provide { std.tasks.PoolTasks } {
+        let t = read_of("BT /F 10 Tf 5 80 Td (one two,) Tj 0 -12 Td (three) Tj ET", "", "")
+        assert t.word(5) == (4, 7) && t.word(7) == (7, 8) && t.line(5) == (0, 8) && t.line(10) == (9, 14)
+        let b = t.boxes(4, 12)
+        assert b.len() == 2 && b[0][0] > 20.0 && b[1][0] == 5.0 && t.string(4, 12) == "two,\nthr"
+        assert t.boxes(12, 4).len() == 0 && t.boxes(0, 999).len() == 2 && t.word(999) == (0, 0)
+    }
+}
+
+test "a page that is read leaves its pictures alone, and drawing it afterwards still has them" {
+    let gray = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 250/Height 200/Filter/ASCIIHexDecode/Length 100001"
+    let more = ""
+    for i in 5..8 { more.push("$i 0 obj<<$gray>>stream\n${"40".repeat(50000)}>\nendstream endobj\n") }
+    let page = "q 40 0 0 40 0 0 cm /A Do Q q 40 0 0 40 50 0 cm /B Do Q q 40 0 0 40 0 50 cm /C Do Q BT /F 10 Tf 5 92 Td (seen) Tj ET"
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R/C 7 0 R>>/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>", page, more)
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        d.turn = 2
+        let t = d.read_page(0, 0)
+        assert t.string(0, 9).starts_with("seen") && !t.partial && d.inflated == 0 && !d.reads
+        // the turn is passed to the threads that read the pictures, and nothing of the reading is left
+        let got = d.draw(0, 100, 0)
+        assert got is .Some(_)
+        if got is .Some(p) { assert !p.partial && p.px[80 / BAND][80 % BAND * 100 + 80] == 0xff404040 && p.px[80 / BAND][80 % BAND * 100 + 30] == 0xffffffff && p.px[30 / BAND][30 % BAND * 100 + 80] == 0xff404040 && p.px[30 / BAND][30 % BAND * 100 + 30] == 0xff404040 }
+    }
+}
+
+test "what a field without a drawing says is read once" {
+    let file = page_of("", "", "").clone()
+    let text = (str.from_utf8(file) ?? "").replace("/MediaBox", "/Annots[<</Subtype/Widget/FT/Tx/Rect[5 5 95 30]/V(Option B)/DA(/Helv 10 Tf 0 g)>>]/MediaBox")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(std.bytes.of_str(text))
+        let t = d.read_page(0, 0)
+        assert t.string(0, t.letters.len()).trim() == "Option B"
+    }
+}
+
+test "a note without a drawing keeps its words whole, in letters that its font lacks" {
+    let file = page_of("", "", "").clone()
+    // "Załącznik" and "שלום עולם", which no font of ours has
+    for v in [("005A0061014201050063007A006E0069006B", "Za\u{142}\u{105}cznik"), ("05E905DC05D505DD002005E205D505DC05DD", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}")] {
+        let text = (str.from_utf8(file) ?? "").replace("/MediaBox", "/Annots[<</Subtype/FreeText/Rect[5 5 95 30]/Contents<FEFF${v.0}>/DA(/Helv 10 Tf 0 g)>>]/MediaBox")
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(std.bytes.of_str(text))
+            let t = d.read_page(0, 0)
+            assert t.string(0, t.letters.len()).trim() == v.1
+        }
+    }
+}
+
+test "a page with letters everywhere ends soon" {
+    provide { std.tasks.PoolTasks } {
+        let s = "BT /F 1 Tf "
+        let x: u64 = 7
+        for _i in 0..20000 {
+            x = (x * 1103515245 + 12345) & 0x7fffffff
+            s.push("1 0 0 1 ${x % 997}e-1 ${x / 1000 % 997}e-1 Tm (a b) Tj ")
+        }
+        let from = std.perf.now_ns()
+        let t = read_of(s, "", "")
+        assert t.letters.len() > 20000 && std.perf.now_ns() - from < 20000000000
+    }
+}
+
+test "a page with many fonts that say long things ends in time, and they share what they say" {
+    provide { std.tasks.PoolTasks } {
+        // 60 fonts with one map of sixteen thousand codes of eight letters
+        let map = "1 begincodespacerange <0000> <ffff> endcodespacerange 100 beginbfrange "
+        for i in 0..64 { map.push("<${hexes(i)}00> <${hexes(i)}ff> <00410042004300440045004600470048> ") }
+        map.push("endbfrange")
+        let fonts = ""
+        let use = ""
+        for i in 0..60 {
+            fonts.push("/G$i<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode 5 0 R/DescendantFonts[6 0 R]>>")
+            use.push("/G$i 1 Tf <0001> Tj ")
+        }
+        let more = "5 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n6 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/X/DW 600>>endobj\n"
+        let d = Doc.open(page_of("/Font<<$fonts>>", "BT 5 50 Td $use ET", more))
+        let t = std.perf.now_ns()
+        let got = d.read_page(0, t + 10000000000)
+        assert got.string(0, 8) == "ABCDEFGI" && got.letters.len() > 200 && d.fonts.maps.len() == 2
+        // drawing keeps nothing of this
+        assert d.cmap(d.get(d.fonts.asked[0], "ToUnicode"), 0).long.len() == 0
+        // and a deadline is kept from one font to the next, though each one says other things
+        let own = ""
+        for i in 0..60 { own.push("${i + 10} 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n") }
+        let apart = fonts.clone()
+        for i in 0..60 { apart = apart.replace("/G$i<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode 5 0 R", "/G$i<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode ${i + 10} 0 R") }
+        let e = Doc.open(page_of("/Font<<$apart>>", "BT 5 50 Td $use ET", "$more$own"))
+        let u = std.perf.now_ns()
+        assert e.read_page(0, u + 300000000).partial && std.perf.now_ns() - u < 3000000000
+        // without a deadline, there is a limit for all of them, that is near here
+        e.fonts.codes = MAX_CODES - 300000
+        assert e.read_page(0, 0).partial && e.fonts.codes < MAX_CODES + 1000000
+    }
+}
+
+fn hexes(i: u64) -> str {
+    let hex = "0123456789abcdef"
+    "${hex[i / 16..i / 16 + 1]}${hex[i % 16..i % 16 + 1]}"
+}
+
+test "a character that is none does not take the page with it" {
+    provide { std.tasks.PoolTasks } {
+        for last in ["0041D7FF", "DBFFDFFF", "0041D800"] {
+            let map = "1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfrange <41> <5a> <$last> endbfrange"
+            let t = read_of("BT /G 10 Tf 5 50 Td (hello B world) Tj ET", "/G<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 5 0 R>>", "5 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n")
+            let s = t.string(0, 99)
+            assert s.starts_with("hello ") && s.ends_with(" world\n") && s.contains("\u{fffd}")
+        }
+        let odd = PageText { letters: [Glyph { u: 'a', box: [0.0; 4] }, Glyph { u: 0xd800, box: [0.0; 4] }, Glyph { u: 0x110000, box: [0.0; 4] }] }
+        assert odd.string(0, 9) == "a\u{fffd}\u{fffd}"
+    }
+}

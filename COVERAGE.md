@@ -56,7 +56,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Type 3 fonts | yes | |
 | Composite fonts, with the named encodings of Chinese, Japanese and Korean | yes | Vertical writing too |
 | Fonts that the file does not carry | in part | Free ones of western Europe inside the engine, and those of the system. If no font has a letter, the page is partial |
-| Taking the text out (`ToUnicode`, `ActualText`) | no | `ToUnicode` only helps to choose letters of other fonts |
+| Taking the text out (`ToUnicode`, `ActualText`) | in part | For the reader, to search and copy. The order is that of the page as it is seen, not that of the logical structure |
 
 ## Rendering (clause 10)
 
@@ -84,7 +84,8 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. They cannot be filled in |
 | XFA forms | no | PDF 2.0 advises against them. The page that the file has for others is drawn |
 | Signatures | in part | Their drawing is shown. They are not checked |
-| Outlines, destinations, page labels, actions, JavaScript | no | The engine draws pages. JavaScript, never |
+| Outlines, destinations, page labels, links | in part | In the reader. Links go to a place of the same document or to the web, and never to other files or programs |
+| Other actions, JavaScript | no | On purpose |
 | Films, sound, 3D, attached files, collections, measures | no | On purpose |
 | Logical structure, tagged PDF, metadata | no | They do not change what is seen |
 

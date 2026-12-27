@@ -1,0 +1,116 @@
+/// The outline of the document, in a panel at the side, and the names of the pages.
+namespace sanguina.reader
+
+/// Lines of the outline shown at a time. ponytail: all of them are laid out in each frame; a list that only makes the ones
+/// in sight would allow more.
+const MAX_ROWS: u64 = 1000
+/// Pages whose names are looked at to find one.
+const MAX_NAMED: u64 = 50000
+
+struct Plan {
+    chapters: Vec<sg.Chapter> = []
+    labels: Vec<sg.Label> = []
+    /// The lines in sight: the ones inside no closed line.
+    rows: Vec<u64> = []
+    cut: bool = false
+    /// There was no time to read it all.
+    less: bool = false
+    shown: bool = false
+}
+
+fn Plan.fold(mut p: Plan) {
+    p.rows.clear()
+    p.cut = false
+    let i: u64 = 0
+    while i < p.chapters.len() {
+        if p.rows.len() >= MAX_ROWS {
+            p.cut = true
+            break
+        }
+        p.rows.push(i)
+        let level = p.chapters[i].level
+        let shut = !p.chapters[i].open
+        i += 1
+        if shut { while i < p.chapters.len() && p.chapters[i].level > level { i += 1 } }
+    }
+}
+
+/// The line of the outline where page `n` is: the last one in sight that goes to it or before it.
+fn Plan.at(p: Plan, n: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let far: u64 = 0
+    for i in p.rows {
+        if p.chapters[i].to is .Place { n: to, .. } {
+            if to <= n && to >= far {
+                best = .Some(i)
+                far = to
+            }
+        }
+    }
+    best
+}
+
+/// The page that somebody calls so: by its name, or else by its number.
+fn Plan.page(p: Plan, text: str, count: u64) -> Option<u64> {
+    let t = text.trim()
+    if p.labels.len() > 0 && t.len > 0 {
+        for n in 0..std.num.min<u64>(count, MAX_NAMED) { if sg.label_of(p.labels, n) == t { return .Some(n) } }
+    }
+    let n = std.num.parse_u64(t) ?? 0
+    if n > 0 { .Some(n - 1) } else { .None }
+}
+
+/// How many pages there are, and the number of this one if it is called otherwise. And what the window is waiting for.
+fn App.counted(a: App) -> str {
+    let more = if a.picked.copy { ", copying..." } else if a.slow { ", drawing..." } else { "" }
+    if a.plan.labels.len() > 0 && a.page_text != "${a.page + 1}" { "(${a.page + 1} of ${a.count})$more" } else { "of ${a.count}$more" }
+}
+
+fn panel(a: App, mut v: ui.View<Msg>) {
+    let plain = look(a.dark, false)
+    let flat = v.style(plain)
+    plain.text_align = .Some(ui.TextAlign.Left)
+    let line = v.style(plain)
+    let here = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.srgb(60, 130, 240, 0.3)) })
+    let now = a.plan.at(a.page) ?? 0xffffffffffffffff
+    v.scroll("contents", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, pad: ui.Insets.all(6.0), gap: 0.0 }) { v =>
+        for i in a.plan.rows {
+            let c = a.plan.chapters[i].clone()
+            let pad = ui.Insets.all(0.0)
+            pad.left = c.level.to_f32() * 14.0
+            v.row_at("chapter", i, ui.Box { style: if i == now { here } else { ui.StyleId.none() }, h: .Hug, align: .Center, pad }) { v =>
+                if c.has {
+                    v.button_box("fold", if c.open { "-" } else { "+" }, .Fixed { pt: 24.0 }, .Hug, flat, .Fold { i })
+                    v.describe(if c.open { ui.EXPANDED } else { 0 }, c.title)
+                } else { v.text_box("leaf", "", .Fixed { pt: 24.0 }, .Hug, ui.StyleId.none()) }
+                v.button_box("go", if c.title.len > 0 { c.title } else { "(no title)" }, .Fill, .Hug, line, .Chapter { i })
+                if i == now { v.describe(ui.SELECTED, "") }
+            }
+        }
+        if a.plan.cut { v.text("cut", "There is more: close some of these", ui.StyleId.none()) }
+        if a.plan.less { v.text("less", "There is more, but it took too long to read", ui.StyleId.none()) }
+    }
+}
+
+test "reader: the outline opens and closes, and knows where the reader is" {
+    let p = Plan {}
+    for t in [("a", 0u64, true, false, 0u64), ("a1", 1, true, true, 1), ("a11", 2, false, false, 2), ("b", 0, false, false, 5)] {
+        p.chapters.push(sg.Chapter { title: t.0, level: t.1, has: t.2, open: t.3, to: .Place { n: t.4, x: 0.0, y: 0.0 } })
+    }
+    p.fold()
+    assert p.rows == [0, 3] && (p.at(3) ?? 9u64) == 0 && (p.at(7) ?? 9u64) == 3
+    p.chapters[0].open = true
+    p.fold()
+    assert p.rows == [0, 1, 2, 3] && (p.at(3) ?? 9u64) == 2
+    p.chapters[1].open = false
+    p.fold()
+    assert p.rows == [0, 1, 3]
+    assert (p.page(" 12 ", 20) ?? 99u64) == 11 && p.page("x", 20) is .None && p.page("0", 20) is .None
+}
+
+test "reader: pages are found by the names that the document gives them" {
+    let file = std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/PageLabels<</Nums[0<</S/r>>2<</S/D>>]>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>>endobj\ntrailer<</Root 1 0 R>>\n")
+    let d = sg.Doc.open(file)
+    let p = Plan { labels: d.labels(std.perf.now_ns() + LINKS_NS) }
+    assert (p.page("ii", 9) ?? 99u64) == 1 && (p.page("1", 9) ?? 99u64) == 2 && (p.page("9", 9) ?? 99u64) == 8
+}

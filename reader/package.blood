@@ -4,5 +4,12 @@ Package {
     name: "sanguina.reader"
     entry: "sanguina.reader.main"
     toolchain: "0.0.23"
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["sanguina_*"]
+        macos: Link { c_sources: ["asked.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+    } }
 }

@@ -42,8 +42,37 @@ A small window over the engine, made with Blood's own `ui` library:
     BLOOD_SRC=/path/to/blood-0.0.23 sh reader/build.sh          # Linux
     ./sanguina-reader FILE.pdf
 
-Wheel, arrows, Page Up/Down, Home/End and dragging move the page. Ctrl or Cmd with `+`, `-` or the wheel changes
-the zoom; with `0` it fits the width and with `1` it goes back to 100%. The box in the bar goes to a page. If a page could not be drawn whole, the reader says so.
+`sh reader/build.sh app`, on macOS, leaves `sanguina-reader.app` in the folder of the repository instead: a double click opens
+it, and it is offered in "Open with" for PDFs, without becoming the usual program for them. Nothing is installed: move it to
+Applications, or delete it, as you like. A PDF opened while it runs takes the place of the one in its window.
+
+The app is not signed by anybody: it only has the seal that programs need to run on Apple's processors. macOS says nothing of that in the computer where it was built, because it only checks what
+comes from outside: downloaded, or received by AirDrop or by mail. Copied so to another Mac, it will say that it cannot
+check who made it, and it has to be allowed there in System Settings, Privacy & Security. It is better to build it there.
+
+For the menu of a Linux desktop, put `sanguina-reader` in a folder of the `PATH`, `reader/sanguina-reader.desktop` in
+`~/.local/share/applications`, and `reader/icon.svg`, called `sanguina-reader.svg`, in `~/.local/share/icons/hicolor/scalable/apps`.
+
+The bar has the name of the document. A click on it shows its path, to write another one; on macOS there is also a dialog
+to choose it. With Ctrl, or Cmd on macOS:
+
+- `F` finds words, whatever their case and accents. Enter goes to the next place and Shift+Enter to the one before.
+- The mouse selects text, across pages too, and `C` copies it. Two clicks take a word, three a line, and `A` the page.
+  Out of the text, the mouse moves the page, and at the right edge there is a scroll bar.
+- Links go to their place, and Alt+Left comes back. One to the web shows its address, and the browser only opens if you
+  say so: `http`, `https` and `mailto`. Programs, scripts and other files are never opened.
+- F9 shows the outline of the document. The page box takes the names that the document gives its pages.
+- `+`, `-` and the wheel change the zoom; `0` fits the width, `1` is the real size and `2` fits the page. `3` shows two
+  pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
+
+F1 lists all the keys. A document with a password asks for it. If a page could not be drawn whole, the reader says so.
+Nothing is remembered about the documents. A file of more than 256 MB is not kept in memory: if another program cuts it
+short while it is open, the reader ends.
+
+It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
+no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and
+does not talk to screen readers. Arabic and Hebrew are found, selected and copied in the order in which they are read, with
+a simple version of the algorithm of Unicode: writing of several directions, one inside another, may come out in another order.
 
 Pages are drawn in another thread. Meanwhile the window goes on: it shows the page as it was, enlarged or shrunk, or blank
 if it was never drawn, and what is no longer needed is dropped half way.

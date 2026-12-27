@@ -92,6 +92,13 @@ pub struct Gen {
     /// Whether pictures may wait, and those that do: see `Gen.fetch`.
     waits: bool = false
     later: Vec<Later> = []
+    /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
+    reads: bool = false
+    letters: Vec<Glyph> = []
+    actual: Actual = Actual {}
+    /// Elements of the structure by the marks of the page, and the ones whose text is already said.
+    parts: Obj = Obj {}
+    told: Map<u64, bool> = Map.new()
 }
 
 pub fn Gen.new(w: i32, h: i32, deadline: u64) -> Gen {
@@ -550,6 +557,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     g.near = near
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
+    if g.actual.on && g.actual.marks >= marks { g.actual_to() }
     g.hide = hide
     g.depth -= 1
     d.prof.leave()
@@ -589,6 +597,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
     let c1 = ((op >> 8) & 255).to_u8()
     let c2 = ((op >> 16) & 255).to_u8()
     let n = a.len()
+    if g.reads && !matters(c0, c1, c2) { return }
     // paths first: they are the most common
     if c1 == 0 {
         match c0 {
@@ -728,11 +737,20 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 hid = d.hidden(layer)
             }
         }
+        if g.reads && n >= 2 { g.actual_from(mut d, a[n - 1], t, res) }
         if g.marks.len() < 10000000 { g.marks.push(hid) }
         if hid { g.hide += 1 }
     } else if op == op_code(b"EMC") {
         if g.marks.try_pop() ?? false { g.hide -= 1 }
+        if g.actual.on && g.marks.len() <= g.actual.marks { g.actual_to() }
     }
+}
+
+/// Whether an operator of these letters has to do with text: the state, the text itself, forms and hidden layers.
+priv fn matters(a: u8, b: u8, c: u8) -> bool {
+    if b == 0 { return a == 'q' || a == 'Q' || a == '\'' || a == '"' }
+    if c != 0 { return a == 'B' || a == 'E' }
+    a == 'T' || (a == 'B' && b == 'T') || (a == 'E' && b == 'T') || (a == 'c' && b == 'm') || (a == 'D' && b == 'o') || (a == 'g' && b == 's')
 }
 
 fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
@@ -973,7 +991,7 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
         }
     }
     v = d.get(e, "SMask")
-    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT {
+    if v.k == NAME { g.g.soft = 0 } else if v.k == DICT && !g.reads {
         d.prof.enter(P_SOFT)
         g.g.soft = g.soft(mut d, v, res)
         d.prof.leave()
@@ -1079,7 +1097,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let own = d.get(x, "Resources")
         let grp = d.get(x, "Group")
         let knock = g.knock
-        let group = !bare && grp.k == DICT && d.has(grp, "S", "Transparency")
+        let group = !bare && !g.reads && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
         let key: u64 = 0
         let before: u64 = 0
@@ -1193,7 +1211,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
-    if g.hide > 0 { return }
+    if g.hide > 0 || g.reads { return }
     let clip = g.clip_now()
     let m = g.g.m
     let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
@@ -1400,6 +1418,7 @@ fn Doc.veiled(mut d: Doc, o: Obj, depth: u32, mut left: u32) -> bool {
 fn Doc.lists(mut d: Doc, list: Obj, o: Obj) -> bool {
     if list.k != ARR { return false }
     for i in 0..list.a.to_u64() {
+        if d.watch.over && d.watch.on { return false }
         let v = d.at(list, i)
         if v.k == DICT && v.b == o.b { return true }
     }

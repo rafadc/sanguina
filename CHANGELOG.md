@@ -7,6 +7,38 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
+The reader is becoming one for every day.
+
+- The engine can read the text of a page, with the place of each letter and in reading order, columns included. It is for the
+  reader: drawing is the same and takes the same.
+- Arabic and Hebrew are read from right to left, with the numbers and the Latin words in them as they go, their columns too,
+  and with letters instead of shapes of letters. Vowels and points do not matter to find a word. Where the document says what
+  a piece of it stands for (`ActualText`), that is what is found and copied.
+- Notes and fields without a drawing are read with their words whole, also in letters that their font lacks: they came with a
+  space between each two.
+- The reader finds words: Ctrl+F (Cmd+F on macOS), Enter or F3 for the next one and with Shift for the one before. Case,
+  accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
+- Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a
+  click make the selection longer, and Ctrl+A takes the page. Out of the text, the mouse still moves the pages.
+- The reader follows the links of a document, and Alt+Left and Alt+Right (Cmd+[ and Cmd+]) go back and forward. A link to the
+  web shows where it goes, the host first and by itself, and only opens it, in the browser, if you say so; only `http`,
+  `https` and `mailto`. Links to programs, scripts and other files do nothing.
+- The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
+  calls them (iv, A-3), and the page box takes those names too.
+- The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
+  from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them: the password is
+  overwritten as soon as it is used, and its field has only dots, also to copy from.
+- The reader has a scroll bar, says when a page or a long copy is taking its time, and shows nothing that is of no use before
+  a document is open.
+- The bar of the reader has the name of the document, and its path when you click on it; its buttons go in groups, and what is
+  on is marked. The outline is plain lines.
+- The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
+  whole screen (Ctrl+Shift+F). F1 has the list of keys.
+- On macOS, `sh reader/build.sh app` makes an application with its icon, which opens PDFs with a double click or "Open with". On
+  Linux there is a `.desktop` file. Neither is installed, nor becomes the usual program for PDFs.
+- A file that another program cuts short or writes again while it is open no longer ends the reader, up to 256 MB.
+- The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
+  Blood's window library has one to talk to: macOS, not Linux.
 - JPEG without loss, of 2 to 16 bits per sample.
 - Brotli with large windows. Reading any Brotli looks at the clock.
 - Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.

@@ -1,0 +1,143 @@
+/// Choosing what to open.
+namespace sanguina.reader
+
+/// The file that the user picks with the dialog of the system, if there is one: Blood has it for macOS and Windows.
+fn chosen() -> Option<str> needs { ui.desktop.Host } {
+    let all = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { allowed_extensions: ["pdf"] })? } catch { _ => { return .None } }
+    let list = all?
+    if list.len() == 0 { return .None }
+    .Some(list[0].clone())
+}
+
+@target(os: "macos")
+extern service AskedSys { fn path(mut out: [u8]) -> u64 = "sanguina_asked_path" }
+
+/// The file that macOS asks to open, once, or nothing: see `asked.m`. Elsewhere it comes as an argument.
+fn asked() -> str needs { AskedSys } {
+    if !(std.os.target() is .MacOs) { return "" }
+    let b: Vec<u8> = std.Vec.filled(4096, 0)
+    let n = AskedSys.path(mut b)
+    b.truncate(n)
+    std.text.from_utf8(b) ?? ""
+}
+
+/// A path as somebody writes it or pastes it: with quotes, or from the home folder.
+fn full_path(text: str) -> str needs { std.sys.Env } {
+    let t = text.trim().clone()
+    for q in ["\"", "'"] { if t.len > 1 && t.starts_with(q) && t.ends_with(q) { t = t[1..t.len - 1].clone() } }
+    if t.starts_with("~/") {
+        if std.sys.Env.var("HOME") is .Some(home) { return "$home${t[1..]}" }
+    }
+    t.clone()
+}
+
+/// The last part of a path.
+fn name_of(path: str) -> str {
+    let b: [u8] = path
+    let i = b.len()
+    while i > 0 && b[i - 1] != '/' { i -= 1 }
+    path[i..].clone()
+}
+
+/// The same for the title of the window, that is painted by the system: without the characters that turn the writing round, with
+/// which `exe.pdf` can be read as something else.
+fn title_of(path: str) -> str { sg.clean([c.to_u64().to_u32() for c in name_of(path).chars()], 250) }
+
+/// Bytes of a password: PDF does not look at more than the first 127.
+const MAX_SECRET: u64 = 512
+const DOT: str = "\u{2022}"
+
+/// A password as it is written. The library has no field for secrets: this one has only dots, and what they stand for is here,
+/// in one place that is overwritten when it is not needed any more.
+///
+/// What the library keeps cannot be reached: the letters that it gave one by one, and the whole of a password that was
+/// pasted, which stays in its copy of the clipboard until something else is copied or pasted.
+struct Secret { dots: ui.TextField = ui.TextField {}, bytes: Vec<u8> = [] }
+
+fn Secret.forget(mut s: Secret) {
+    s.bytes.zeroize()
+    s.bytes = []
+    s.dots = ui.TextField {}
+}
+
+/// Does in the password what was done in the field.
+fn Secret.edit(mut s: Secret, move c: ui.FieldChange) {
+    let typed: Vec<u8> = std.bytes.of_str(c.text)
+    std.text.zeroize(mut c.text)
+    defer typed.zeroize()
+    // there is nothing to go back to
+    if c.operation is .Undo | .Redo | .Cut || s.bytes.len() + typed.len() > MAX_SECRET { return }
+    let before = s.dots.value.len / DOT.len
+    let added = letters_in(typed)
+    c.text = ""
+    for _i in 0..added { c.text.push(DOT) }
+    if !(s.dots.apply_change(c) is .Changed) { return }
+    // what is new ends where the caret is now
+    let from = s.dots.selection.caret / DOT.len - added
+    let gone = before + added - s.dots.value.len / DOT.len
+    let a = byte_of(s.bytes, from)
+    let b = byte_of(s.bytes, from + gone)
+    let next: Vec<u8> = std.Vec.with_capacity(MAX_SECRET)
+    next.push_bytes(s.bytes[0..a])
+    next.push_bytes(typed)
+    next.push_bytes(s.bytes[b..])
+    s.bytes.zeroize()
+    s.bytes = next
+}
+
+/// Characters of a text in UTF-8.
+fn letters_in(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in b { if c & 0xc0 != 0x80 { n += 1 } }
+    n
+}
+
+/// Where the character number `n` of a text in UTF-8 begins.
+fn byte_of(b: [u8], n: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..b.len() {
+        if b[i] & 0xc0 != 0x80 {
+            if seen == n { return i }
+            seen += 1
+        }
+    }
+    b.len()
+}
+
+test "reader: the bar has the name, then the path, and Escape forgets what was written" {
+    let a = App { count: 3, path: "/some/folder/a book.pdf", opened: "/some/folder/a book.pdf" }
+    assert !a.naming && name_of(a.opened) == "a book.pdf"
+    let _ = on(mut a, .Rename, ui.Cmds.new<Msg>())
+    let _ = on(mut a, .Path { text: "/other" }, ui.Cmds.new<Msg>())
+    assert a.naming && a.path == "/other"
+    let _ = on(mut a, .Escape, ui.Cmds.new<Msg>())
+    assert !a.naming && a.path == a.opened
+}
+
+test "reader: the field of a password has only dots, and the password follows what is done in it" {
+    let s = Secret {}
+    let does = [(ui.FieldOperation.Type, 0u64, 0u64, "a"), (.Type, 1, 1, "\u{f1}o"), (.Paste, 1, 1, "bc"), (.Backspace, 5, 5, ""), (.ForwardDelete, 0, 0, ""), (.Type, 1, 2, "X\u{20ac}"), (.Undo, 0, 0, ""), (.Cut, 0, 2, ""), (.Select, 0, 2, "")]
+    let after = ["a", "a\u{f1}o", "abc\u{f1}o", "abc\u{f1}", "bc\u{f1}", "bX\u{20ac}\u{f1}", "bX\u{20ac}\u{f1}", "bX\u{20ac}\u{f1}", "bX\u{20ac}\u{f1}"]
+    for i in 0..does.len() {
+        let (operation, from, to, text) = does[i]
+        s.edit(ui.FieldChange { operation, selection: ui.FieldSelection { anchor: from * 3, caret: to * 3 }, text: text.clone() })
+        assert s.bytes.view_of().eq(std.bytes.of_str(after[i]))
+        assert s.dots.value.replace(DOT, "") == "" && s.dots.value.len == letters_in(s.bytes) * 3
+    }
+    // it is for the document that is open, whatever the box of the path says by now
+    let a = App { opened: "x.pdf", path: "y.pdf", secret: s }
+    let _ = on(mut a, .Unlock, ui.Cmds.new<Msg>())
+    assert a.open && a.path == "x.pdf"
+    let _ = on(mut a, .Open, ui.Cmds.new<Msg>())
+    assert a.secret.bytes.len() == 0 && a.secret.dots.value == ""
+}
+
+test "reader: a path may come with quotes or from the home folder" {
+    provide { std.sys.Host } {
+        assert full_path(" '/a b/c.pdf' ") == "/a b/c.pdf" && full_path("\"x.pdf\"") == "x.pdf" && full_path("'") == "'"
+        let home = std.sys.Env.var("HOME") ?? ""
+        assert home.len == 0 || full_path("~/x.pdf") == "$home/x.pdf"
+    }
+    assert name_of("/a/b c.pdf") == "b c.pdf" && name_of("x") == "x" && name_of("a/") == ""
+    assert title_of("/a/x \u{202e}fdp\n.exe") == "x fdp .exe"
+}
