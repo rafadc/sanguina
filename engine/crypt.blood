@@ -277,8 +277,8 @@ priv fn passwords(typed: [u8], r: i64) -> Vec<Vec<u8>> {
     out
 }
 
-fn Doc.method(mut d: Doc, enc: Obj, which: str) -> u8 {
-    let f = d.get(enc, which)
+/// How a crypt filter (`f`, its name) of the document ciphers.
+fn Doc.method(mut d: Doc, enc: Obj, f: Obj) -> u8 {
     if f.k != NAME || d.st.is(f, "Identity") { return C_NONE }
     let cfs = d.get(enc, "CF")
     let cf = d.resolve(d.st.raw_name(cfs, f))
@@ -302,13 +302,12 @@ pub fn Doc.open_crypt(mut d: Doc) -> bool {
     let c = Crypt { on: true, v }
     c.meta = !(meta.k == BOOL && meta.a == 0)
     if v >= 4 {
-        c.strings = d.method(enc, "StrF")
-        c.streams = d.method(enc, "StmF")
+        c.strings = d.method(enc, d.get(enc, "StrF"))
+        c.streams = d.method(enc, d.get(enc, "StmF"))
     } else {
         c.strings = C_RC4
         c.streams = C_RC4
     }
-    if c.strings == C_NONE && c.streams == C_NONE { return true }
     if r >= 5 {
         let ue: Vec<u8> = d.st.bytes(d.get(enc, "UE")).to_vec()
         if u.len() < 48 || ue.len() < 32 { return d.lock(move c) }
@@ -376,6 +375,8 @@ priv fn old_key(mut c: Crypt, given: [u8], o: Vec<u8>, u: Vec<u8>, r: i64, perm:
 }
 
 priv fn Doc.lock(mut d: Doc, move c: Crypt) -> bool {
+    // only the streams that say so are encrypted, if any
+    if c.strings == C_NONE && c.streams == C_NONE { return true }
     c.locked = true
     d.st.crypt = c
     d.forget()
@@ -429,6 +430,20 @@ test "the password of the user or of the owner opens, and no other does" {
     }
     // a space that does not break and an invisible letter are the same password in AES-256
     assert saslprep("a\u{a0}b\u{ad}\u{ff11}").view_of().eq(b"a b1")
+}
+
+test "a stream is deciphered with the crypt filter that it names" {
+    // only object 2 is encrypted, with RC4
+    let raw: [u8; 6] = [0x5f, 0x17, 0x02, 0xce, 0x8f, 0x51]
+    let file: Vec<u8> = []
+    file.push_str("%PDF-1.5\n1 0 obj<</Type/Catalog>>endobj\n2 0 obj<</Length 6/Filter[/Crypt]/DecodeParms[<</Name/Old>>]>>stream\n")
+    file.push_bytes(raw)
+    file.push_str("\nendstream endobj\n3 0 obj<</Length 6/Filter/Crypt>>stream\npublic\nendstream endobj\n4 0 obj<</Length 6>>stream\npublic\nendstream endobj\ntrailer<</Root 1 0 R/ID[<30313233343536373839616263646566>]/Encrypt<</Filter/Standard/V 4/R 4/Length 128/P -4/O<1111111111111111111111111111111111111111111111111111111111111111>/U<0d5e67ba5e09860e2f3750dc052f5dfd00000000000000000000000000000000>/CF<</Old<</CFM/V2>>>>>>>>\n")
+    let d = Doc.open(file)
+    for t in [(2u32, "secret"), (3, "public"), (4, "public")] {
+        let s = d.load(t.0)
+        assert d.decode(s).data.view_of().eq(std.bytes.of_str(t.1))
+    }
 }
 
 pub fn Store.decrypt_string(mut st: Store, o: Obj, num: u32, gen: u32) -> Obj {

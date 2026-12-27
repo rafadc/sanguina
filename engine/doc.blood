@@ -510,18 +510,24 @@ fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
 pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
     if s.k != STREAM { return Decoded { data: [] } }
     let e = d.st.streams[s.b]
-    let c = d.st.crypt.streams
-    let plain = !d.st.crypt.on || c == 0 || d.has(e.dict, "Type", "XRef") || d.has_crypt_filter(e.dict) || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
+    let c = if d.st.crypt.on { d.stream_method(e.dict) } else { 0 }
+    let plain = c == 0 || d.has(e.dict, "Type", "XRef") || (!d.st.crypt.meta && d.has(e.dict, "Type", "Metadata"))
     if !plain { d.prof.enter(P_CRYPT) }
     let raw = if plain { d.raw_stream(s).to_vec() } else { d.st.crypt.apply(c, d.raw_stream(s), e.num, e.gen) }
     if !plain { d.prof.leave() }
     d.unfilter(e.dict, move raw)
 }
 
-fn Doc.has_crypt_filter(mut d: Doc, dict: Obj) -> bool {
+/// How a stream is ciphered: as all of them, unless it names a crypt filter of its own (none is Identity).
+fn Doc.stream_method(mut d: Doc, dict: Obj) -> u8 {
     let f = d.get(dict, "Filter")
     let g = d.at(f, 0)
-    d.is(f, "Crypt") || d.is(g, "Crypt")
+    if !d.is(f, "Crypt") && !d.is(g, "Crypt") { return d.st.crypt.streams }
+    let p = d.get2(dict, "DecodeParms", "DP")
+    if p.k == ARR { p = d.at(p, 0) }
+    let name = d.get(p, "Name")
+    let enc = d.trail("Encrypt")
+    d.method(enc, name)
 }
 
 /// Whether the only filter is Flate and nothing is encrypted: then it can be read little by little.
