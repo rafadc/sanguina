@@ -496,3 +496,16 @@ test "a page that is not whole pixels is cut, not stretched" {
         }
     }
 }
+
+test "tiles through a stencil, and a soft mask on both" {
+    // the mask lets the left half through, the stencil its upper half; few cells and many go different ways
+    let half = "0 0 50 100 re f"
+    for step in [50u64, 2] {
+        let cell = "1 0 0 rg 0 0 $step $step re f"
+        let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Length ${half.len}>>stream\n$half\nendstream endobj\n6 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 $step $step]/XStep $step/YStep $step/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n7 0 obj<</Type/XObject/Subtype/Image/ImageMask true/Width 1/Height 2/BitsPerComponent 1/Filter/ASCIIHexDecode/Length 4>>stream\n0080\nendstream endobj\n"
+        provide { std.tasks.PoolTasks } {
+            let px = drawn("/ExtGState<</G<</SMask<</S/Alpha/G 5 0 R>>>>>>/Pattern<</P 6 0 R>>/XObject<</I 7 0 R>>", "/G gs /Pattern cs /P scn 100 0 0 100 0 0 cm /I Do", more)
+            assert px[2020] == 0xff0000ff && px[2070] == 0xffffffff && px[7020] == 0xffffffff
+        }
+    }
+}

@@ -11,6 +11,7 @@ arena's files in another way. The README says what these numbers do not prove.
   `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
 - A content that cannot be decompressed leaves the page partial.
+- A stencil filled with a tiling pattern keeps the soft mask that was set.
 
 ## 0.1.6 (2026-12-27)
 
