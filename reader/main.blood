@@ -487,6 +487,8 @@ pub struct App {
     /// The address of a link, waiting for a yes, and whether it came or it only has to be copied.
     web: str = ""
     browse: bool = false
+    /// The address that is shown could not be opened.
+    deaf: bool = false
     copy_web: bool = false
     side: Side = Side.Nothing
     plan: Plan = Plan {}
@@ -994,7 +996,7 @@ fn App.compose(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std
     a.trim(since)
     a.page_text = sg.label_of(a.plan.labels, a.page)
     a.page_said = a.read_out()
-    if a.count > 0 { a.note = if a.told.len > 0 { a.told.clone() } else if partial { "Part of this page could not be drawn" } else { "" } }
+    if a.count > 0 { a.note = if a.deaf && a.web.len > 0 { "The browser could not be opened with this address. It can be copied" } else if a.told.len > 0 { a.told.clone() } else if partial { "Part of this page could not be drawn" } else { "" } }
     // in this thread: waiting for others, it could be given a long piece of the page being drawn
     bytes_of(out)
 }
@@ -1344,7 +1346,7 @@ fn shown_scale(sh: ui.Window) -> f64 needs { ui.WindowHost } {
 }
 
 /// Shows one document until the window closes (false) or another one is asked for (true).
-fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, ui.desktop.Host, AskedSys } {
+fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Env, ui.desktop.Host, AskedSys } {
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let text = ui.OutlineText { advance: 8.5 }
     let view = ui.key("root").child("body").child("view")
@@ -1412,11 +1414,15 @@ fn show(mut a: App, mut d: sg.Doc, asks: std.sync.Channel<Ask>, done: std.sync.C
             a.open = true
         }
         if a.browse || a.copy_web {
-            if a.browse && !browse(a.web) { a.note = "No browser could be opened" }
+            if a.browse {
+                a.deaf = !browse(a.web)
+                a.stale = true
+            }
             if a.copy_web { let _ = sh.clipboard_write(a.web) }
+            // what could not be opened stays, to be copied
+            if a.copy_web || !a.deaf { a.web = "" }
             a.browse = false
             a.copy_web = false
-            a.web = ""
             w.invalidate()
         }
         if a.copied() is .Some(text) { let _ = sh.clipboard_write(text) }
