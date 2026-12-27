@@ -18,6 +18,8 @@ The reader is becoming one for every day.
 - The reader follows the links of a document, and Alt+Left and Alt+Right (Cmd+[ and Cmd+]) go back and forward. A link to the
   web shows its address and only opens it, in the browser, if you say so; only `http`, `https` and `mailto`. Links to programs,
   scripts and other files do nothing.
+- The outline of a document opens at the side (F9, or Contents), and marks where you are. Pages are called as the document
+  calls them (iv, A-3), and the page box takes those names too.
 
 - A document of a few hundred bytes with a layer that depends on itself ended the program, or kept it busy without end. Now
   the page is drawn, and says that it is partial.

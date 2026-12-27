@@ -234,6 +234,170 @@ pub fn web_address(s: [u8]) -> Option<str> {
     .Some(std.text.from_utf8(out) ?? return .None)
 }
 
+/// Chapters of an outline, and how deep they go.
+const MAX_CHAPTERS: u64 = 50000
+const MAX_LEVEL: u64 = 32
+
+/// A line of the outline of a document.
+pub struct Chapter {
+    pub title: str
+    /// 0 for the ones that are inside no other.
+    pub level: u64
+    /// Whether it has others inside, and they are seen at the beginning.
+    pub has: bool = false
+    pub open: bool = false
+    pub to: Goal
+}
+
+/// The outline, from the first line to the last.
+pub fn Doc.chapters(mut d: Doc) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    let root = d.trail("Root")
+    let top = d.get(root, "Outlines")
+    let seen: Map<u64, u8> = Map.new()
+    let stack: Vec<(Obj, u64)> = [(d.st.raw(top, "First"), 0)]
+    while stack.try_pop() is .Some((o, level)) {
+        if out.len() >= MAX_CHAPTERS { break }
+        // each one once: a list may go round
+        if o.k == REF {
+            if seen.contains(o.a.to_u64()) { continue }
+            seen.insert(o.a.to_u64(), 1)
+        }
+        let c = d.resolve(o)
+        if c.k != DICT { continue }
+        let next = d.st.raw(c, "Next")
+        if !next.is_null() { stack.push((next, level)) }
+        let inside = d.st.raw(c, "First")
+        let has = !inside.is_null() && level + 1 < MAX_LEVEL
+        if has { stack.push((inside, level + 1)) }
+        let t = d.get(c, "Title")
+        let title = text_of(d.st.bytes(t), 300)
+        let to = d.goal(c)
+        out.push(Chapter { title, level, has, open: d.get(c, "Count").int() > 0, to })
+    }
+    out
+}
+
+/// How some pages are called: `from` is the first one.
+pub struct Label {
+    from: u64
+    prefix: str
+    /// D, R, r, A or a, or 0 for no number at all.
+    style: u8
+    first: u64
+}
+
+/// The labels of the pages, if the document gives them.
+pub fn Doc.labels(mut d: Doc) -> Vec<Label> {
+    let out: Vec<Label> = []
+    let root = d.trail("Root")
+    let tree = d.st.raw(root, "PageLabels")
+    for e in d.pairs(tree, "Nums") {
+        let from = e.0.int()
+        // in order, or it cannot be looked up
+        if from < 0 || (out.len() > 0 && from.to_u64() <= out[out.len() - 1].from) { continue }
+        let l = d.resolve(e.1)
+        let p = d.get(l, "P")
+        let s = d.get(l, "S")
+        let prefix = text_of(d.st.bytes(p), 40)
+        out.push(Label { from: from.to_u64(), prefix, style: if s.k == NAME && s.a == 1 { d.st.bytes(s)[0] } else { 0 }, first: std.num.clamp<i64>(d.get(l, "St").int(), 1, 1000000000).to_u64() })
+    }
+    out
+}
+
+/// What page `n`, from 0, is called.
+pub fn label_of(all: [Label], n: u64) -> str {
+    let lo: u64 = 0
+    let hi = all.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if all[mid].from <= n { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return "${n + 1}" }
+    let l = all[lo - 1].clone()
+    let k = l.first + (n - l.from)
+    let s = l.prefix.clone()
+    if (l.style == 'R' || l.style == 'r') && k < 5000 {
+        let big = l.style == 'R'
+        for t in [(1000u64, "M", "m"), (900, "CM", "cm"), (500, "D", "d"), (400, "CD", "cd"), (100, "C", "c"), (90, "XC", "xc"), (50, "L", "l"), (40, "XL", "xl"), (10, "X", "x"), (9, "IX", "ix"), (5, "V", "v"), (4, "IV", "iv"), (1, "I", "i")] {
+            while k >= t.0 {
+                s.push(if big { t.1 } else { t.2 })
+                k -= t.0
+            }
+        }
+    } else if (l.style == 'A' || l.style == 'a') && k <= 26 * 20 {
+        let letter: Vec<u8> = [l.style + ((k - 1) % 26).to_u8()]
+        for _i in 0..(k - 1) / 26 + 1 { s.push(std.text.from_utf8(letter) ?? "") }
+    } else if l.style != 0 || s.len == 0 { s.push("$k") }
+    s
+}
+
+/// The characters of a text that is not of a page, on one line: UTF-16, UTF-8, or the encoding of PDF.
+fn text_of(b: [u8], max: u64) -> str {
+    let all: Vec<u32> = []
+    if has_at(b, 0, [0xfe, 0xff]) { all = utf16(b[2..std.num.min<u64>(b.len(), max * 4 + 2)]) } else if has_at(b, 0, [0xff, 0xfe]) {
+        let turned: Vec<u8> = []
+        let i: u64 = 2
+        while i + 1 < b.len() && i < max * 4 {
+            turned.push_byte(b[i + 1])
+            turned.push_byte(b[i])
+            i += 2
+        }
+        all = utf16(turned)
+    } else {
+        if has_at(b, 0, [0xef, 0xbb, 0xbf]) {
+            let end = std.num.min<u64>(b.len(), max * 4)
+            // a character is not cut
+            while end > 3 && end < b.len() && b[end] >> 6 == 2 { end -= 1 }
+            let part: Vec<u8> = []
+            part.push_bytes(b[3..std.num.max<u64>(end, 3)])
+            if (try std.text.from_utf8(part)) is .Ok(s) { return clean([c.to_u64().to_u32() for c in s.chars()], max) }
+        }
+        for c in b {
+            if all.len() >= max * 2 { break }
+            all.push(if c >= 0x18 && c < 0x20 { PDF_LOW[c.to_u64() - 0x18] } else if c >= 0x80 && c <= 0xa0 { PDF_HIGH[c.to_u64() - 0x80] } else { c.to_u32() })
+        }
+    }
+    clean(all, max)
+}
+
+const PDF_LOW: [u32; 8] = [0x2d8, 0x2c7, 0x2c6, 0x2d9, 0x2dd, 0x2db, 0x2da, 0x2dc]
+const PDF_HIGH: [u32; 33] = [0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x192, 0x2044, 0x2039, 0x203a, 0x2212, 0x2030, 0x201e, 0x201c, 0x201d, 0x2018, 0x2019, 0x201a, 0x2122, 0xfb01, 0xfb02, 0x141, 0x152, 0x160, 0x178, 0x17d, 0x131, 0x142, 0x153, 0x161, 0x17e, 0xfffd, 0x20ac]
+
+/// One space for each run of controls and spaces, and none at the ends. Nor the marks that turn the writing round.
+fn clean(all: [u32], max: u64) -> str {
+    let out: Vec<u8> = []
+    let gap = false
+    let n: u64 = 0
+    for u in all {
+        if n >= max { break }
+        if u >= 0x202a && u <= 0x202e || u >= 0x2066 && u <= 0x2069 { continue }
+        if u <= 32 || (u >= 0x7f && u <= 0xa0) {
+            gap = out.len() > 0
+            continue
+        }
+        if gap { out.push_byte(32) }
+        gap = false
+        push_char(mut out, u)
+        n += 1
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+test "the outline and the labels of the pages, even if they go round" {
+    let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 4 0 R/PageLabels<</Nums[0<</S/r>>3<</S/D/P(A-)/St 7>>5<</P(Cover)>>6<</S/A/St 27>>]>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 100 200]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n"
+    file.push("4 0 obj<</First 5 0 R>>endobj\n5 0 obj<</Title(One\\r\\n \\204 dash)/First 6 0 R/Count 1/Next 7 0 R/Dest[3 0 R/Fit]>>endobj\n6 0 obj<</Title<FEFF00D1D83DDE00>/Next 5 0 R/A<</S/URI/URI(http://a.b)>>>>endobj\n7 0 obj<</Title<EFBBBFC3B1>/First 7 0 R/Next 5 0 R>>endobj\ntrailer<</Root 1 0 R>>\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    let all = d.chapters()
+    assert all.len() == 3
+    assert all[0].title == "One \u{2014} dash" && all[0].level == 0 && all[0].has && all[0].open && all[0].to is .Place { n, .. } && n == 0
+    assert all[1].title == "\u{d1}\u{1f600}" && all[1].level == 1 && !all[1].has && all[1].to is .Web { .. }
+    assert all[2].title == "\u{f1}" && all[2].level == 0 && all[2].to is .Nowhere
+    let l = d.labels()
+    for t in [(0u64, "i"), (2, "iii"), (3, "A-7"), (4, "A-8"), (5, "Cover"), (6, "AA"), (7, "BB")] { assert label_of(l, t.0) == t.1 }
+    assert label_of([], 4) == "5"
+}
+
 test "only addresses of the web and of mail are given" {
     for s in ["http://a.b/c?d=e&f#g", "https://a.b", "mailto:a@b.c"] { assert (web_address(s) ?? "") == s }
     assert (web_address("HTTP://A.b/x y") ?? "") == "HTTP://A.b/x%20y"
