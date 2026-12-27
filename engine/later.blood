@@ -146,7 +146,13 @@ priv fn Later.work(l: Later) -> u64 { l.bytes + l.area / 4 }
 priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Reading>) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
-        let mine = Doc { file: d.file, installed: d.installed, repaired: d.repaired, scanned: d.scanned, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer }
+        let mine = Doc { file: d.file, installed: d.installed, repaired: d.repaired, scanned: d.scanned, until: d.until, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
+        // each one keeps its own copies of functions and profiles, so it may keep less
+        mine.samples = std.num.max<u64>(d.samples, MAX_SAMPLES / 16 * 15)
+        mine.nodes = std.num.max<u64>(d.nodes, MAX_NODES / 2 * 5)
+        // the spaces of a picture serve the next one: a profile takes a while to read
+        let own = Scene.new(1, 1)
+        base_spaces(mut own.spaces)
         mine.prof = std.mem.take(mut out[0].prof)
         mine.prof.enter(P_PICTURE)
         while true {
@@ -157,15 +163,22 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], mut hands: Vec<Re
             let budget = std.num.max<u64>(d.inflated, MAX_INFLATED - mine.room * 2)
             mine.inflated = budget
             let u = Unpacked { which: groups[i].clone() }
-            base_spaces(mut u.s.spaces)
+            std.mem.swap(mut u.s.spaces, mut own.spaces)
+            std.mem.swap(mut u.s.fns, mut own.fns)
+            std.mem.swap(mut u.s.space_ids, mut own.space_ids)
+            mine.short = false
             for k in groups[i] {
                 let l = all[k]
                 let id = mine.picture(mut u.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) ?? break
-                if mine.inflated >= MAX_INFLATED { break }
+                // what did not fit here is read again by the one that has it all, and that one tells
+                if mine.short || mine.inflated >= MAX_INFLATED { break }
                 u.ids.push(id)
             }
             // what is read again counts once
             if u.ids.len() == groups[i].len() { out[0].inflated += mine.inflated - budget }
+            std.mem.swap(mut u.s.spaces, mut own.spaces)
+            std.mem.swap(mut u.s.fns, mut own.fns)
+            std.mem.swap(mut u.s.space_ids, mut own.space_ids)
             out[0].made.push(u)
         }
         mine.prof.leave()
@@ -224,5 +237,119 @@ test "pictures read together are as if each had been read in its turn" {
             seen.push(px)
         }
         assert seen[0] == seen[1]
+    }
+}
+
+/// 50000 bytes in hexadecimal digits, other ones for each `k`, after `before` and up to `after`.
+priv fn noise_hex(k: u64, before: str, after: str) -> str {
+    let hex: Vec<u8> = []
+    hex.push_bytes(std.bytes.of_str(before))
+    for i in 0u64..50000 {
+        let v = i * (k + 3) / 7 % 256
+        hex.push_byte(b"0123456789abcdef"[v / 16])
+        hex.push_byte(b"0123456789abcdef"[v % 16])
+    }
+    "${str.from_utf8(hex) ?? ""}$after"
+}
+
+/// Draws a page without letting its pictures wait, and then letting them: they have to give the same, and to say the same.
+priv fn waits_the_same(file: [u8], page: str, least: u64) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
+    let seen: Vec<(Vec<u32>, bool)> = []
+    for waits in [false, true] {
+        let d = Doc.open(file)
+        let p = d.page(0) ?? return ([], false)
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.waits = waits
+        g.g.m = Mat { a: 1.0, d: -1.0, f: 100.0 }
+        g.base = g.g.m
+        g.page_res = p.res
+        g.run(mut d, std.bytes.of_str(page), p.res)
+        if waits {
+            assert g.later.len() >= least
+            let read: u64 = 0
+            for u in d.read_together(g.later, 0) { read += u.ids.len() }
+            assert read >= least || std.tasks.Tasks.width() < 2
+            assert !d.short
+        }
+        g.fetch(mut d)
+        let prof = Prof {}
+        let px: Vec<u32> = []
+        for strip in g.s.paint(true, mut prof) { px.append_copy(strip) }
+        seen.push((px, g.partial || d.short))
+    }
+    assert seen[0].0 == seen[1].0 && seen[0].1 == seen[1].1
+    seen.try_pop() ?? ([], false)
+}
+
+test "pictures that wait are the same under masks, layers and groups, and in the colours of the page" {
+    // a table for four inks, with two points for each: the first ink alone is red, and the others leave it as it is
+    let table: Vec<u8> = Vec.filled(16, 0)
+    table.push_bytes("CMYKLab ")
+    table.append_copy(Vec.filled(107, 0u8))
+    table.push_bytes([1u8])
+    table.push_bytes("A2B1")
+    table.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])
+    table.push_bytes("mft1")
+    table.push_bytes([0u8, 0, 0, 0, 4, 3, 2, 0])
+    table.append_copy(Vec.filled(36, 0u8))
+    for _i in 0..4 { for v in 0u32..256 { table.push_byte(v.to_u8()) } }
+    for v in 0u64..16 { table.push_bytes(if v >= 8 { [130u8, 200, 190] } else { [250u8, 128, 128] }) }
+    for _i in 0..3 { for v in 0u32..256 { table.push_byte(v.to_u8()) } }
+    let hex = ""
+    for b in table { for k in [b >> 4, b & 15] { hex.push(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"][k.to_u64()]) } }
+    let gray = "/Type/XObject/Subtype/Image/BitsPerComponent 8/Width 250/Height 200/ColorSpace/DeviceGray"
+    let inks = "/Type/XObject/Subtype/Image/BitsPerComponent 8/Width 250/Height 50/ColorSpace/DeviceCMYK"
+    let more = ""
+    // greys, inks, the same in a piece of Brotli that is stored as it is, a stencil, and greys with a mask
+    for t in [(5u64, gray.clone(), "/ASCIIHexDecode", "", ""), (6, inks.clone(), "/ASCIIHexDecode", "", ""), (7, inks, "[/ASCIIHexDecode/BrotliDecode]", "f0341c", "03"), (8, "/Type/XObject/Subtype/Image/ImageMask true/BitsPerComponent 1/Width 2000/Height 200", "/ASCIIHexDecode", "", ""), (9, "$gray/SMask 5 0 R", "/ASCIIHexDecode", "", "")] {
+        let text = noise_hex(t.0, t.3, t.4)
+        more.push("${t.0} 0 obj<<${t.1}/Filter${t.2}/Length ${text.len}>>stream\n$text\nendstream endobj\n")
+    }
+    let res = "/XObject<</A 5 0 R/B 6 0 R/C 7 0 R/D 8 0 R/E 9 0 R>>"
+    // half of the page through a picture, and a group whose pictures take the place of one another and blend
+    for t in [(10u64, "/Group<</S/Transparency/CS/DeviceGray>>", "q 100 0 0 60 0 20 cm /A Do Q"), (11, "/Group<</S/Transparency/K true>>", "q 50 0 0 50 0 0 cm /B Do Q /M gs q 50 0 0 50 25 25 cm /E Do Q q 30 0 0 30 10 40 cm /C Do Q")] {
+        more.push("${t.0} 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]${t.1}/Resources<<$res/ExtGState<</M<</BM/Multiply/ca .6>>>>>>/Length ${t.2.len}>>stream\n${t.2}\nendstream endobj\n")
+    }
+    let cell = "1 0 0 rg 0 0 3 5 re f"
+    more.push("12 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 6 6]/XStep 6/YStep 6/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+    more.push("13 0 obj<</Type/OCG/Name(a)>>endobj\n14 0 obj<</N 4/Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n")
+    more.push("15 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[13 0 R]/D<</OFF[13 0 R]>>>>>>endobj\n")
+    let page = "q 90 0 0 40 5 55 cm /B Do Q /S gs q 60 0 0 60 0 0 cm /C Do Q /Pattern cs /P scn q 70 0 0 70 30 5 cm /D Do Q /N gs /OC /L BDC q 99 0 0 99 0 0 cm /A Do Q EMC .8 0 0 .8 10 10 cm /G Do q 30 0 0 30 60 60 cm /E Do Q 0 0 1 rg q 20 0 0 20 5 75 cm /D Do Q"
+    let file = page_of("/ColorSpace<</DefaultCMYK[/ICCBased 14 0 R]>>/Properties<</L 13 0 R>>/Pattern<</P 12 0 R>>/ExtGState<</S<</SMask<</S/Luminosity/G 10 0 R>>>>/N<</SMask/None>>>>${res.replace("/E 9", "/G 11 0 R/E 9")}", page, more)
+    let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 15 0 R>>")
+    provide { std.tasks.PoolTasks } {
+        let (px, partial) = waits_the_same(std.bytes.of_str(text), page, 8)
+        assert !partial
+        // inks by the table of the page, a corner that only the hidden layer would paint, and the plain stencil
+        let (r, b) = (px[1050] & 255, (px[1050] >> 16) & 255)
+        assert r > b + 30 && px[9999] == 0xffffffff
+        let blue: u64 = 0
+        for c in px { if (c >> 16) & 255 > (c & 255) + 40 { blue += 1 } }
+        assert blue > 0
+    }
+}
+
+test "what pictures that wait need has a limit, and the page says so" {
+    // both colour spaces share a function of 22 others, of three million samples each if they are large: too many
+    let text = noise_hex(1, "", "")
+    let subs = ""
+    let more = ""
+    for i in 0u64..22 {
+        subs.push("${i + 10} 0 R ")
+        more.push("${i + 10} 0 obj<</FunctionType 0/Domain[0 1]/Range[0 1 0 1 0 1]/Size[1000]/BitsPerSample 8/Decode[1 0 1 1 1 1]/Length 0>>stream\n\nendstream endobj\n")
+    }
+    let bounds = ""
+    for i in 1..22 { bounds.push("${i.to_f64() / 22.0} ") }
+    more.push("9 0 obj<</FunctionType 3/Domain[0 1]/Functions[$subs]/Bounds[$bounds]/Encode[]>>endobj\n")
+    for i in 5..8 { more.push("$i 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/Width 250/Height 200/ColorSpace[/Separation/A/DeviceRGB 9 0 R]/Filter/ASCIIHexDecode/Length ${text.len}>>stream\n$text\nendstream endobj\n") }
+    let page = "q 90 0 0 30 5 5 cm /A Do Q q 90 0 0 30 5 35 cm /B Do Q q 90 0 0 30 5 65 cm /C Do Q"
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R/C 7 0 R>>", page, more)
+    let large = (str.from_utf8(file) ?? "").replace("/Size[1000]", "/Size[1000000]")
+    provide { std.tasks.PoolTasks } {
+        let (_px, small) = waits_the_same(file, page, 3)
+        assert !small
+        let (_py, partial) = waits_the_same(std.bytes.of_str(large), page, 0)
+        assert partial
     }
 }
