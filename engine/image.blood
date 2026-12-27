@@ -246,7 +246,9 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         for v in d.nums(key) { pic.key.push(v.to_i64()) }
     }
     let flat = d.space(Obj {}, res, mut s.spaces, mut s.fns, 0)
-    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && pic.w * pic.h * pic.n * pic.bits / 8 > 4000000 && d.plain_flate(o) {
+    let size = pic.w * pic.h * pic.n * pic.bits / 8
+    // by rows if it is large, or if the stream is so long that it has much more than the picture needs
+    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && (size > 4000000 || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
         let pm = d.get2(o, "DecodeParms", "DP")
         if pm.k == ARR { pm = d.at(pm, 0) }
         rows.flow = true
@@ -267,8 +269,9 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
-        let j = jpeg(got.data, ct, want, d.room, pic.w, pic.h)
+        let j = jpeg(got.data, ct, want, d.room, pic.w, pic.h, d.until)
         d.prof.leave()
+        if j.late { d.short = true }
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
@@ -1078,5 +1081,35 @@ test "a long picture read by many threads is the same" {
             let (b, _e) = squeezed(src, w, h + 300, pred, true)
             assert a == b
         }
+    }
+}
+
+test "a stream with much more than its picture needs is not kept whole" {
+    // stored blocks: three hundred thousand bytes for a picture of ten thousand
+    let raw: Vec<u8> = [0x78, 1]
+    for i in 0u8..5 {
+        raw.append_copy([i / 4, 0x60, 0xea, 0x9f, 0x15])
+        for k in 0u64..60000 { raw.push_byte((k % 251).to_u8()) }
+    }
+    raw.append_copy([0, 0, 0, 0])
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R>>", "", "")
+    for (n, len) in [(5u8, raw.len()), (6, 10007)] {
+        // the second one has only its own rows
+        file.push_bytes("$n 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 100/Height 100/Filter/FlateDecode/Length $len>>stream\n")
+        file.append_copy(raw[0..len].to_vec())
+        file.push_bytes("\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        let seen: Vec<Vec<u32>> = []
+        for name in ["A", "B"] {
+            let d = Doc.open(file.clone())
+            let p = d.page(0) ?? return
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.run(mut d, std.bytes.of_str("50 0 0 50 0 0 cm /$name Do"), p.res)
+            assert g.s.images.len() == 1 && d.inflated < 100000
+            seen.push(g.s.images[0].px.clone())
+        }
+        assert seen[0] == seen[1]
     }
 }

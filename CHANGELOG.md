@@ -26,6 +26,13 @@ arena's files in another way. The README says what these numbers do not prove.
   same to the last bit: 4946 pages compared. Turning pages needs 4 MB more on average, and 17 at most.
 - A page that draws large pictures thousands of times stops at the 80 seconds and says that it is partial. The clock was only
   looked at every 512 pictures.
+- A JPEG that says it has restart markers and has none is no longer looked through to its end at each place where one should
+  be: a PDF of 2 KB took more than 110 s. The clock is also looked at inside a JPEG, and a page left halfway says so.
+- The memory of a JPEG counts its coefficients and all its components: a file of less than 1 KB took 4.4 GB. One that would
+  need more than 1 GB is left out, and the page says that it is partial.
+- Large tables of functions are no longer copied for each thread that reads a long content, nor for each cell of a pattern: a
+  page of 11 MB with twenty of them took 2.7 GB, and now 0.4. A picture whose stream is much longer than it should is
+  read by rows, not whole: a page with a hundred of them took 1.4 GB, and now 30 MB.
 - Calculator functions whose steps multiply, add and take a remainder, with whole numbers below 2^24, do it four steps at a
   time and with numbers of 32 bits, where it is exact. The page of enigma takes 2.4 s, and took 9.3; its drawing is the same.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
@@ -66,6 +73,10 @@ arena's files in another way. The README says what these numbers do not prove.
 - `CalRGB` without a matrix is no longer taken for the colours of the screen.
 - An inline image with both the short key and the long one for something follows the short one.
 - Pages and fonts that a file writes as streams are read.
+
+What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
+at 1000 pixels wide, 31 → 37 ms). A page that comes after one with several pictures may take about 10% longer. The page of
+marcas_abiertas goes from 0.168 to 0.205 s. The page of gigapixel needs more memory, as said above.
 
 ## 0.1.6 (2026-12-27)
 
