@@ -18,6 +18,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - The pictures of a page wait until its content is read, and then many threads unpack them at the same time. Pages of the
   internet with several take from 1.4 to 2.6 times less, as 19.8 → 7.5 ms, 16.8 → 7.7 and 14.2 → 7.2. Their drawings are the
   same to the last bit: 4946 pages compared. Turning pages needs 4 MB more on average, and 17 at most.
+- Calculator functions whose steps multiply, add and take a remainder, with whole numbers below 2^24, do it four steps at a
+  time and with numbers of 32 bits, where it is exact. The page of enigma takes 2.4 s, and took 9.3; its drawing is the same.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
 
 ## 0.1.6 (2026-12-27)
