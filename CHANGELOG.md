@@ -7,7 +7,15 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+- JPEG without loss, of 2 to 16 bits per sample.
+- Brotli with large windows.
+- Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
+- The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
+- The pixels of all the pictures and shadings of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops
+  below 1 GB and says that it is partial.
+- A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
+- Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
+- A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
 
 ## 0.1.7 (2026-12-27)
 
@@ -83,15 +91,6 @@ a page can have is drawn: annotations, form fields, and colours with the profile
 - Brackets in fields and notes that go from right to left stay with what they have inside, and the spaces at the end of a line do not go
   to its beginning.
 - Annotations with up to 100,000 numbers and texts of up to 200,000 bytes are drawn whole; past that, the page says that it is partial.
-- JPEG without loss, of 2 to 16 bits per sample.
-- Brotli with large windows.
-- Pages with hundreds of transparent groups as large as the page no longer go on for many seconds after their time is over.
-- The letters of a Type 3 font that names no resources find those of the form where they are written, not only those of the page.
-- The pixels of all the pictures and shadings of a page have a limit together: a page of hundreds of large ones took 1.5 GB, and now stops
-  below 1 GB and says that it is partial.
-- A page that uses a picture, a form, a shading, a pattern or a font that the file does not have, or that makes no sense, says that it is partial. It was left out in silence.
-- Letters filled with a pattern whose cells are written in the same font are filled. Only their outline was seen.
-- A JPEG 2000 picture coded for high throughput (part 15) is left out and the page says that it is partial. It was drawn as noise.
 
 What gets worse: photographs in CMYK with a profile are slower, as their colours are now the profile's (one of 12 megapixels
 at 1000 pixels wide, 31 → 37 ms). A page drawn at once after one with several pictures takes up to
