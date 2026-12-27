@@ -32,9 +32,10 @@ pub struct Doc {
     pub pages: Pages = Pages {}
     /// Decoded bytes so far in this page: a bomb of many small streams stops here.
     pub inflated: u64 = 0
-    /// When the page has to be given up, or 0, and points of tables of profiles made for it. See `spare_time`.
+    /// When the page has to be given up, or 0, points of tables of profiles made for it, and samples of functions. See `spare_time`.
     until: u64 = 0
     nodes: u64 = 0
+    samples: u64 = 0
     /// Something of the page could not be had as the document says.
     short: bool = false
     /// The words that Brotli knows, once a stream has needed them.
