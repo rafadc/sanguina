@@ -9,6 +9,8 @@ pub const O_END: u8 = 3
 pub const O_ALL: u8 = 4
 /// Specks that the thread that read them has drawn already: `dots[a]`.
 pub const O_DOTS: u8 = 5
+/// A stroke whose signed areas are added up already: those of `sums[a..b]`.
+pub const O_SUMS: u8 = 6
 
 @derive(Copy)
 pub struct Op {
@@ -74,6 +76,9 @@ pub struct Scene {
     pub clips: Vec<Clip> = []
     pub softs: Vec<Soft> = []
     pub dots: Vec<Dots> = []
+    pub sums: Vec<Sums> = []
+    /// The parts of a stroke turned out to be too many on one pixel for that: the page has to be drawn again without it.
+    pub again: bool = false
     pub paints: Vec<Paint> = []
     pub images: Vec<Image> = []
     /// Pictures at hand to be stretched again, by their stream.
@@ -112,7 +117,7 @@ const BAND: u64 = 32
 struct Layer { px: Vec<u32>, r: Rect, op: u32 }
 
 /// The pixels of a band, and in the first band of each task the times that it noted.
-struct Strip { px: Vec<u32> = [], prof: Prof = Prof {} }
+struct Strip { px: Vec<u32> = [], prof: Prof = Prof {}, again: bool = false }
 
 struct Mask { node: u32, m: Vec<u8> }
 pub impl std.Default for Band { fn default() -> Band { Band {} } }
@@ -134,6 +139,7 @@ struct Band {
     /// Work since the last look at the clock, and whether it was too late.
     work: u64 = 0
     over: bool = false
+    again: bool = false
     layers: Vec<Layer> = []
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
@@ -262,6 +268,7 @@ pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
     s.below = s.paint(false, mut prof)
     s.ops.clear()
     s.dots.clear()
+    s.sums.clear()
     s.parts.clear()
     s.part_of = Map.new()
     let kept: Vec<Edge> = []
@@ -290,14 +297,15 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     prof.enter(P_PAINT)
     s.until = if s.deadline == 0 { 0 } else { std.num.max<u64>(s.deadline, std.perf.now_ns() + GRACE_NS) }
     s.finish()
-    let px = s.render(white, mut prof)
+    let (px, again) = s.render(white, mut prof)
+    s.again = s.again || again
     prof.leave()
     if s.until != 0 && (std.perf.now_ns() > s.until || std.tasks.scope_cancelled()) { s.late = true }
     px
 }
 
 /// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
-pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> (Vec<Vec<u32>>, bool) needs { std.tasks.Tasks } {
     let w = s.w.to_u64()
     let h = s.h.to_u64()
     let bands = (h + BAND - 1) / BAND
@@ -336,15 +344,18 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
         }
         b.prof.turn(PARTS)
         out[0].prof = b.prof
+        out[0].again = b.again
     }
     let all = prof.twin()
     let px: Vec<Vec<u32>> = []
+    let again = false
     for i in 0..bands {
+        again = again || strips[i].again
         all.add(strips[i].prof)
         px.push(std.mem.take(mut strips[i].px))
     }
     prof.join(all, from)
-    px
+    (px, again)
 }
 
 /// Paints some elements of band `i` on a grid `k` times finer, over `px`, of the size of the page, or if there is nothing over
@@ -535,6 +546,12 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
             if b.specks.on { b.settle_all() }
             b.prof.turn(T_SMALL)
             b.dots(s.dots[o.a.to_u64()])
+            continue
+        }
+        if o.kind == O_SUMS {
+            if b.specks.on { b.settle_all() }
+            b.prof.turn(T_EDGES)
+            b.sums(s, id, r)
             continue
         }
         if b.specks.on {

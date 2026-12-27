@@ -314,3 +314,83 @@ fn Band.dots(mut b: Band, d: Dots) {
         for v in y..y + k { for u in x..x + k { b.layers[top].px[v * b.w + u] = over(d.px[j], b.layers[top].px[v * b.w + u]) } }
     }
 }
+
+/// The signed areas that a piece of a stroke leaves in the pixels, as `Acc` has them.
+pub struct Sums {
+    /// Band `i` has those of `from[i]..from[i + 1]`: the place in a grid of three columns more than the page, and the area.
+    from: Vec<u32> = []
+    at: Vec<u32> = []
+    v: Vec<f32> = []
+}
+
+/// Adds up the sides from `a` on, which are of a stroke, and takes them out of the list. If its parts are too many on some
+/// pixel, or something else is in the way, they stay as they are.
+fn Gen.add_up(mut g: Gen, a: u64) {
+    if g.exact || g.g.sp.k != NULL || g.g.blend != 0 || g.s.edges.len() - a < RUN || g.s.w.to_u64() * g.s.h.to_u64() > MAX_DOTTED { return }
+    let q = std.mem.replace(mut g.pad.acc, Acc {})
+    q.begin(Rect { x1: g.s.w, y1: g.s.h })
+    q.add(g.s.edges.view_of()[a..g.s.edges.len()], 1.0)
+    if q.faint() {
+        g.s.edges.truncate(a)
+        let stride = q.stride.to_u64()
+        let u = Sums {}
+        for y in 0..q.lo.len() {
+            if y % BAND == 0 { u.from.push(u.at.len().to_u32()) }
+            if q.hi[y] < 0 { continue }
+            for i in y * stride + q.lo[y].to_u64()..std.num.min<u64>(y * stride + q.hi[y].to_u64() + 1, (y + 1) * stride) {
+                if q.cells[i] != 0.0 {
+                    u.at.push(i.to_u32())
+                    u.v.push(q.cells[i])
+                    q.cells[i] = 0.0
+                }
+            }
+        }
+        u.from.push(u.at.len().to_u32())
+        g.s.sums.push(u)
+    }
+    g.pad.acc = q
+}
+
+/// The sums from `a` on become one element.
+fn Gen.fill_sums(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
+    let clip = g.clip_now()
+    let r = b.rect().meet(g.s.clips[clip.to_u64()].r)
+    if r.empty() || g.hide > 0 { g.s.sums.truncate(a)
+        return }
+    g.colored(mut d, Op { kind: O_SUMS, stroke: true, a: a.to_u32(), b: g.s.sums.len().to_u32(), r, clip }, true)
+}
+
+/// Paints them. On a finer grid all the points of a pixel are covered alike.
+fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
+    let o = s.ops[id.to_u64()]
+    let k = b.k
+    let page = Rect { x0: 0, y0: b.y0 / k, x1: b.w.to_i32() / k, y1: b.y1 / k }
+    b.acc.begin(page)
+    let stride = b.acc.stride.to_u64()
+    let top = page.y0.to_u64() * stride
+    let i = page.y0.to_u64() / BAND
+    for u in o.a.to_u64()..o.b.to_u64() {
+        for j in s.sums[u].from[i].to_u64()..s.sums[u].from[i + 1].to_u64() {
+            let at = s.sums[u].at[j].to_u64() - top
+            b.acc.cells[at] += s.sums[u].v[j]
+        }
+    }
+    for y in 0..b.acc.lo.len() {
+        b.acc.lo[y] = 0
+        b.acc.hi[y] = b.acc.stride - 1
+    }
+    if o.b - o.a > 1 && !b.acc.faint() { b.again = true
+        return }
+    let m = b.clip_mask(s, o.clip, id)
+    let a = Rgb.byte(o.alpha)
+    let n = k.to_u64()
+    let line: Vec<u8> = Vec.filled(b.w / n + 64, 0)
+    for y in page.y0..page.y1 {
+        let _r = b.acc.row((y - page.y0).to_u64(), false, mut line)
+        for v in std.num.max<i32>(y * k, r.y0)..std.num.min<i32>((y + 1) * k, r.y1) {
+            for x in r.x0.to_u64()..r.x1.to_u64() { b.cov[x] = line[x / n] }
+            b.clip_row(s, o.clip, m, v, r.x0.to_u64(), r.x1.to_u64())
+            b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, a)
+        }
+    }
+}

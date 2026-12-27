@@ -58,6 +58,12 @@ fn facing(b: Box4, turn: u32, w: f64, h: f64) -> Mat {
 
 /// Draws page `n` (from 0) with its longer side of `side` pixels.
 pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks } {
+    let (one, again) = d.draw_once(n, side, deadline, false) ?? return .None
+    if again { .Some((d.draw_once(n, side, deadline, true) ?? return .None).0) } else { .Some(one) }
+}
+
+/// And whether it has to be drawn again, `exact`.
+priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool) -> Option<(Drawn, bool)> needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return .None
     d.inflated = 0
     d.until = deadline
@@ -77,6 +83,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
     g.partial = d.st.crypt.locked
+    g.exact = exact
     g.g.m = m
     g.base = m
     g.page_res = p.res
@@ -93,7 +100,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
     let px = g.s.paint(true, mut d.prof)
-    .Some(Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short })
+    .Some((Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short }, g.s.again))
 }
 
 /// Fonts kept from other pages before starting afresh.

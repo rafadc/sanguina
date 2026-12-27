@@ -86,6 +86,9 @@ struct Made {
     /// Those of the path that it goes on with, and those of the path that it leaves open.
     head: Vec<Edge> = []
     tail: Vec<Edge> = []
+    /// The same, if they are added up already.
+    head_sums: Vec<Sums> = []
+    tail_sums: Vec<Sums> = []
     head_box: Bounds = Bounds {}
     tail_box: Bounds = Bounds {}
     ops: Vec<Op> = []
@@ -492,7 +495,9 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         m.head_box = g.stretch(mut d, s, res, line, r.from, r.head_at, if r.head == J_ON { r.ends } else { r.head })
         from = r.head_to
     }
+    if r.lead && (if r.head == J_ON { r.ends } else { r.head }) == J_STROKE { g.add_up(0) }
     m.head = std.mem.take(mut g.s.edges)
+    m.head_sums = std.mem.take(mut g.s.sums)
     let on = r.lead && r.head == J_ON
     if !on {
         g.steps(mut d, s[from..if r.tail && r.ends != J_NONE { r.tail_from } else { r.to }], res, 0)
@@ -500,7 +505,9 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         m.edges = std.mem.take(mut g.s.edges)
         m.same = g.same_clips(base, next)
         if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+        if r.tail && r.ends == J_STROKE { g.add_up(0) }
         m.tail = std.mem.take(mut g.s.edges)
+        m.tail_sums = std.mem.take(mut g.s.sums)
     }
     m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
     m.partial = g.partial
@@ -597,6 +604,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     h.page_res = g.page_res
     h.partial = g.partial
     h.depth = 1
+    h.exact = g.exact
     let known: Vec<Vec<u8>> = []
     let list = d.get(res, "ColorSpace")
     let names: Vec<Vec<u8>> = [b"DeviceGray".to_vec(), b"DeviceRGB".to_vec(), b"DeviceCMYK".to_vec()]
@@ -631,6 +639,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
     // the path that is open: where its edges begin and what they cover
     let open: u64 = 0
+    let open_sums: u64 = 0
     let cover = Bounds {}
     let from: u64 = 0
     while from < all.len() && !g.stop {
@@ -656,11 +665,13 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
             if r.lead {
                 let how = if r.head == J_ON { r.ends } else { r.head }
                 g.s.edges.append_copy(m.head)
+                g.s.sums.append_move(std.mem.take(mut m.head_sums))
                 cover.meet_all(m.head_box)
                 if g.s.edges.len() > MAX_EDGES || m.stop { g.give_up() }
                 if r.head == J_ON { continue }
                 g.back_to(snaps[i])
-                if how != J_NONE { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
+                if g.s.sums.len() > open_sums { g.fill_sums(mut d, open_sums, cover) }
+                if how != J_NONE && g.s.edges.len() > open { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
                 if g.long_enough(d, 0, 0) { g.s.batch(mut d.prof) }
                 begin = r.head_to
             }
@@ -678,11 +689,15 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
                     }
                 }
                 open = g.s.edges.len()
+                open_sums = g.s.sums.len()
                 if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+                if r.tail && r.ends == J_STROKE { g.add_up(open) }
             } else {
                 g.add_made(mut m, base.to_u32())
                 open = g.s.edges.len()
+                open_sums = g.s.sums.len()
                 g.s.edges.append_copy(m.tail)
+                g.s.sums.append_move(std.mem.take(mut m.tail_sums))
                 cover = m.tail_box
                 g.partial = g.partial || m.partial
                 if m.stop { g.give_up() }
@@ -720,6 +735,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].g.s.clips = g.s.clips.slice(0, base)
             out[0].g.old_edges = g.s.edges.slice(0, std.num.min<u64>(g.extra, MAX_COPY + 1))
             out[0].g.old_clips = base
+            out[0].g.exact = g.exact
             out[0].g.s.spaces = g.s.spaces.clone()
             out[0].g.s.fns = g.s.fns.clone()
             out[0].g.dashes = g.dashes.clone()

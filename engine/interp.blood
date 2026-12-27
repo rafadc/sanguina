@@ -64,6 +64,8 @@ pub struct Gen {
     /// The sides of the clips of before the piece, and how many clips those are.
     old_edges: Vec<Edge> = []
     old_clips: u64 = 0
+    /// Strokes are not added up by pieces: see `Scene.again`.
+    exact: bool = false
     pub fonts: Fonts = Fonts {}
     /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
     extra: u64 = 0
