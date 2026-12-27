@@ -13,8 +13,14 @@ const STRANDS: u64 = 64
 const MAX_STRAND: u64 = 6400000
 const MAX_FALSE: u64 = 1000
 const WINDOW: u64 = 32768
+/// Bytes that a strand asks for each time, from those that a batch may hold.
+const STEP: u64 = 131072
 
 struct Strand {
+    /// Of the bytes that the batch may hold, those that it has.
+    got: u64 = 0
+    /// It asked for more and there was none.
+    full: bool = false
     /// In bits: where it began and where it ended.
     from: u64 = 0
     to: u64 = 0
@@ -30,6 +36,17 @@ struct Strand {
 
 /// Bytes that come out.
 priv fn Strand.size(t: Strand) -> u64 { t.n - WINDOW + if t.m > 0 { t.m - WINDOW } else { 0 } }
+
+/// Takes room for one more step out of what is `left` for the whole batch. False if there is none.
+priv fn Strand.ask(mut t: Strand, left: std.sync.Atomic<i64>) -> bool {
+    if left.fetch_sub(STEP.to_i64(), .Relaxed) < STEP.to_i64() {
+        let _l = left.fetch_add(STEP.to_i64(), .Relaxed)
+        t.full = true
+        return false
+    }
+    t.got += STEP
+    true
+}
 
 /// The first bit from `at` on, before `end`, where a block with its own codes may begin.
 @overflow(wrap)
@@ -73,7 +90,7 @@ priv fn stored_at(src: [u8], at: u64) -> bool {
 }
 
 /// Goes on from the bit `t.to` to the first end of a block from `stop` on, or to the end of the stream.
-priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64) {
+priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64, left: std.sync.Atomic<i64>) {
     let z = Inflate { src, at: t.to / 8, upto: stop }
     t.ok = false
     if !z.need(t.to & 7) { return }
@@ -86,12 +103,14 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64) {
             if z.done { break }
             continue
         }
+        if t.n > WINDOW + t.got && !t.ask(left) { return }
         if t.n + WINDOW * 2 + SLACK > t.sym.len() {
             if t.n > most { return }
             let more: Vec<u16> = Vec.filled(std.num.min<u64>(t.sym.len(), most + WINDOW * 3 + SLACK - t.sym.len()), 0)
             t.sym.append_copy(more)
         }
         if z.mode == 1 {
+            // no more than 64 KB
             while z.stored > 0 {
                 if !z.need(8) { return }
                 t.sym[t.n] = z.take(8).to_u16()
@@ -120,7 +139,11 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64) {
     if t.m > 0 {
         z.buf = std.mem.take(mut t.tail)
         z.n = t.m
-        z.fill(most)
+        let room = true
+        while room && !z.done && z.n < most && !(z.mode == 0 && !z.last && z.at * 8 - z.nbits >= stop) {
+            if t.n + z.n > WINDOW * 2 + t.got { room = t.ask(left) }
+            if room { z.fill(std.num.min<u64>(most, z.n + STEP)) }
+        }
         t.m = z.n
         t.tail = std.mem.take(mut z.buf)
         // no more room
@@ -141,7 +164,7 @@ priv fn any_mark(v: [u16]) -> bool {
 
 /// Looks for its beginning and goes on until `stop`. The first of a batch is `sure`: it knows its beginning, and its window
 /// unless it is empty.
-priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, window: [u8], most: u64) {
+priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, window: [u8], most: u64, left: std.sync.Atomic<i64>) {
     if t.sym.len() == 0 {
         t.sym = Vec.filled(WINDOW * 8, 0)
         for i in 0..WINDOW { t.sym[i] = (WINDOW + i).to_u16() }
@@ -155,6 +178,8 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
     let p = at
     for _i in 0..MAX_FALSE {
         t.n = WINDOW
+        let _l = left.fetch_add(t.got.to_i64(), .Relaxed)
+        t.got = 0
         t.m = if known { WINDOW } else { 0 }
         t.ok = false
         t.done = false
@@ -162,8 +187,8 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
         if p >= stop { return }
         t.from = p
         t.to = p
-        t.run(src, stop, most)
-        if sure { return }
+        t.run(src, stop, most, left)
+        if sure || t.full { return }
         // an end found from the middle, with more than a check sum after it, is most likely false. If it is true, the strand
         // before goes on from here in the next round, and it is sure
         if t.done && t.to / 8 + 64 < src.len() { t.ok = false }
@@ -318,8 +343,9 @@ fn Wide.rest(w: Wide, src: [u8]) -> Inflate {
     z
 }
 
-/// Inflates the next batch. False, and everything as it was before, if one thread has to go on from here.
-fn Wide.batch(mut w: Wide, src: [u8]) -> bool needs { std.tasks.Tasks } {
+/// Inflates the next batch. `need` is how many bytes are still wanted: a stream may have many more than it should, and the
+/// strands together hold little more than those. False, and everything as it was before, if one thread has to go on from here.
+fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks } {
     let end = src.len() * 8
     let at = w.at
     let each = w.each
@@ -328,9 +354,14 @@ fn Wide.batch(mut w: Wide, src: [u8]) -> bool needs { std.tasks.Tasks } {
     let window = std.mem.take(mut w.window)
     let before = if w.begun { window[0..WINDOW] } else { window[0..0] }
     let count = std.num.min<u64>(w.strands.len(), (src.len() - 1) / each + 1 - first)
+    let left: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>((need + need / 8 + count * STEP * 2).to_i64())
+    for i in 0..w.strands.len() {
+        w.strands[i].got = 0
+        w.strands[i].full = false
+    }
     std.tasks.par_for_chunks_mut(mut w.strands, 1) { i, mut t =>
         t[0].ok = false
-        if i < count { t[0].begin(src, if i == 0 { at } else { (first + i) * each * 8 }, std.num.min<u64>((first + i + 1) * each * 8, end), i == 0, before, most) }
+        if i < count { t[0].begin(src, if i == 0 { at } else { (first + i) * each * 8 }, std.num.min<u64>((first + i + 1) * each * 8, end), i == 0, before, most, left) }
     }
     w.window = window
     w.used.clear()
@@ -344,7 +375,7 @@ fn Wide.batch(mut w: Wide, src: [u8]) -> bool needs { std.tasks.Tasks } {
         if i > 0 {
             if !w.strands[i].ok { continue }
             // some block that does not look like one in between
-            if w.strands[last].to < w.strands[i].from && !w.strands[last].done { w.strands[last].run(src, w.strands[i].from, most) }
+            if w.strands[last].to < w.strands[i].from && !w.strands[last].done { w.strands[last].run(src, w.strands[i].from, most, left) }
             if !w.strands[last].ok || w.strands[last].to != w.strands[i].from || w.strands[last].done { return false }
             w.sum += w.strands[last].size()
         }
@@ -407,7 +438,7 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
     // `out` is longer than what is in it, which is `n`
     let n = start
     while !w.done {
-        if !w.batch(src) || n - start + w.sum > limit { out.truncate(start)
+        if !w.batch(src, limit - (n - start)) || n - start + w.sum > limit { out.truncate(start)
             return false }
         let sum = w.sum
         if out.len() < n + sum {
@@ -456,6 +487,29 @@ test "a stream inflated by many threads is the same" {
         // cut short, or with not enough room: the other way
         out = [1]
         assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
+    }
+}
+
+test "a stream with much more than what is needed does not fill the memory" {
+    // three thousand bytes of noise and three hundred thousand zeros, many times
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for _i in 0..800 {
+        for _j in 0..3000 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            plain.push((v >> 23).to_u8())
+        }
+        plain.resize_u8(plain.len() + 300000, 0)
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()]
+    provide { std.tasks.PoolTasks } {
+        if Wide.open(src, 16, STRAND / 2, 8000000) is .Some(w) {
+            assert !w.batch(src, 6000000)
+            let held: u64 = 0
+            for t in w.strands { held += t.sym.len() * 2 + t.tail.len() }
+            assert held < 40000000
+        } else { assert std.tasks.Tasks.width() < 3 }
     }
 }
 
@@ -512,9 +566,9 @@ test "a strand can do the work of its neighbour too" {
     let packed = std.compress.gzip.compress(plain)
     let src = packed[10..packed.len()].to_vec()
     let t = Strand {}
-    t.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], MAX_STRAND)
+    t.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], MAX_STRAND, std.sync.Atomic.new<i64>(1 << 40))
     assert t.ok && t.done && t.m == 0 && t.size() > 4300000
     let less = Strand {}
-    less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000)
+    less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000, std.sync.Atomic.new<i64>(1 << 40))
     assert less.from > t.from && less.sym.len() < 2000000 + WINDOW * 4
 }

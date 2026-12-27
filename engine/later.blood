@@ -154,6 +154,8 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, mu
         while true {
             let i = turn.fetch_add(1, .Relaxed)
             if i >= groups.len() || late(deadline) { break }
+            // the longest one
+            mine.alone = i == 0
             // a file may say that a picture is small when it is not: then it is left for later, on its own
             mine.room = all[groups[i][0]].area * 4 + SPARE
             let budget = std.num.max<u64>(d.inflated, MAX_INFLATED - mine.room * 2)

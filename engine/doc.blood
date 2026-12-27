@@ -29,6 +29,8 @@ pub struct Doc {
     pub inflated: u64 = 0
     /// Samples that a picture may have, all its colours counted.
     room: u64 = 1099511627776
+    /// Whether many threads may unpack a picture: not if others are being read, as each takes that memory.
+    alone: bool = true
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.

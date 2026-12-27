@@ -10,7 +10,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - A huge picture packed with Flate is unpacked, freed of its predictor and reduced by many threads, a piece at a time. The
   page of gigapixel takes 2.8 s on its own, and took 10 to 13 (in the arena, 4 and 13 to 16); its drawing is the same to the
   last bit. It needs about 450 MB, and needed 36 (without counting the file). A picture that shrank to less than an eighth
-  is read by one thread, as before.
+  is read by one thread, as before. One whose stream has much more than it should takes little more memory than its rows, and
+  of several pictures read at once only the longest is unpacked by many threads.
 - Shapes smaller than a pixel that lie side by side share the pixel out by their areas, instead of being painted on a grid
   four times finer. The page of abismo takes a third less, 1.1 → 0.73 s. A quarter of its pixels change, nearly all by one
   or two levels of 255 and none by more than 38; the largest changes are where dark letters lie over tiny buildings.
@@ -19,6 +20,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - The pictures of a page wait until its content is read, and then many threads unpack them at the same time. Pages of the
   internet with several take from 1.4 to 2.6 times less, as 19.8 → 7.5 ms, 16.8 → 7.7 and 14.2 → 7.2. Their drawings are the
   same to the last bit: 4946 pages compared. Turning pages needs 4 MB more on average, and 17 at most.
+- A page that draws large pictures thousands of times stops at the 80 seconds and says that it is partial. The clock was only
+  looked at every 512 pictures.
 - Calculator functions whose steps multiply, add and take a remainder, with whole numbers below 2^24, do it four steps at a
   time and with numbers of 32 bits, where it is exact. The page of enigma takes 2.4 s, and took 9.3; its drawing is the same.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
