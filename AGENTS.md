@@ -24,6 +24,8 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - [docs/results.md](docs/results.md): before saying anything about the score, and after running a whole suite.
 - [COVERAGE.md](COVERAGE.md): what is done of PDF 2.0, clause by clause. Change it with what the engine draws.
 - [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
+- [docs/knowledge/](docs/knowledge/index.md): what the code does not say by itself, one card for each part. Read the card before changing
+  that part. If your change makes a card untrue, or you try something and leave it out, change the card in the same pull request.
 
 ## Layout
 
