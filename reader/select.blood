@@ -2,7 +2,7 @@
 namespace sanguina.reader
 
 /// Letters kept by the window: the text of the pages it shows and of the ones selected.
-const HOLD: u64 = 4000000
+const HOLD: u64 = 3000000
 /// Pages kept by the window.
 const HOLD_PAGES: u64 = 5000
 /// How far from a letter, in points, the mouse still takes it.
