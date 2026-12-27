@@ -512,10 +512,8 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
                 }
             }
             if l.font == NONE {
-                if v < 32 || v > 0xffff { continue }
                 l.font = d.font(d.get(d.typing, "W"), mut g.fonts)
-                // ponytail: letters go one after another as they come; joining them and going to the left need tables
-                if v >= 0x590 && v < 0x900 || v >= 0xfb1d && v < 0xff00 { g.partial = true }
+                if !stands_alone(v) { g.partial = true }
             }
         }
         // written where nobody sees it, it says how far it goes
@@ -527,7 +525,7 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
         g.g.tw = 0.0
         g.tm = Mat {}
         g.write(mut d, l)
-        l.w = if g.tm.e > 0.0 || v == 32 { g.tm.e } else { 0.5 }
+        l.w = if g.tm.e > 0.0 || v == 32 || is_mark(v) { g.tm.e } else { 0.5 }
         g.g = save
         codes.insert(v.to_u64(), l)
         out.push(l)
@@ -551,8 +549,15 @@ fn Gen.typed(mut g: Gen, mut d: Doc, text: Vec<u32>, da: Obj, b: Box4, q: i64, m
     for i in 0..text.len() {
         let u = text[i]
         if u == 13 { u = 10 } else if u == 10 && i > 0 && text[i - 1] == 13 { continue }
+        // ponytail: the fonts of what we write have two bytes; past them, nothing
+        if u > 0xffff && u < 0xf0000 { g.partial = true
+            continue }
+        if u < 32 && u != 9 && u != 10 { continue }
         plain.push(if u == 10 && !many { 32 } else { u })
     }
+    plain = joined(plain)
+    let sides = levels(plain)
+    for i in 0..sides.len() { if sides[i] & 1 == 1 { plain[i] = mirrored(plain[i]) } }
     let all: Vec<Letter> = []
     // the ends of line are not letters
     let from: u64 = 0
@@ -591,11 +596,13 @@ fn Gen.typed(mut g: Gen, mut d: Doc, text: Vec<u32>, da: Obj, b: Box4, q: i64, m
         let w: f64 = 0.0
         for i in t.0..t.1 { w += all[i].w * size }
         let x = if q == 1 { (b.x0 + b.x1 - w) / 2.0 } else if q == 2 { b.x1 - pad - w } else { b.x0 + pad }
-        for i in t.0..t.1 {
+        let order = if sides.len() > 0 { seen_order(sides[t.0..t.1]) } else { [] }
+        for k in t.0..t.1 {
+            let i = if sides.len() > 0 { t.0 + order[k - t.0] } else { k }
             if comb > 0 {
                 let cell = (b.x1 - b.x0) / comb.to_f64()
                 let skip = if q == 1 { (comb.saturating_sub(all.len())) / 2 } else if q == 2 { comb.saturating_sub(all.len()) } else { 0 }
-                x = b.x0 + ((i + skip).to_f64() + 0.5) * cell - all[i].w * size / 2.0
+                x = b.x0 + ((k + skip).to_f64() + 0.5) * cell - all[i].w * size / 2.0
             }
             g.tm = Mat { e: x, f: y }
             x += all[i].w * size

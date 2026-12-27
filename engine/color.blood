@@ -82,8 +82,7 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let n = d.get(s, "N").int()
         let alt = d.get(s, "Alternate")
         if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
-        if n == 1 { return .Some(0) }
-        if n == 3 || n == 4 { return .Some(d.profile(s, n.to_u64(), mut all)) }
+        if n == 1 || n == 3 || n == 4 { return .Some(d.profile(s, n.to_u64(), mut all)) }
         return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
     }
     if d.is(name, "Indexed") || d.is(name, "I") {
@@ -138,6 +137,14 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         all.push(s)
         return .Some((all.len() - 1).to_u32())
     }
+    if d.is(name, "CalGray") {
+        let g = d.get(d.at(o, 1), "Gamma").num()
+        let light: Vec<f64> = []
+        for k in 0..256 { light.push(std.f64.pow(k.to_f64() / 255.0, if g > 0.0 { g } else { 1.0 })) }
+        let s = grey_space(light) ?? return .Some(0)
+        all.push(s)
+        return .Some((all.len() - 1).to_u32())
+    }
     if d.is(name, "CalRGB") {
         let dict = d.at(o, 1)
         let wo = d.get(dict, "WhitePoint")
@@ -148,9 +155,18 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let m = d.nums(mo)
         if m.len() != 9 || w.len() != 3 || !(w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) { return .Some(1) }
         let s = Space { kind: CS_CAL, n: 3 }
-        let to: [f64; 3] = [0.9505, 1.0, 1.089]
+        // the white goes to the one of the screen as an eye does it (Bradford)
+        let from = to_cones([w[0], w[1], w[2]])
+        let to = to_cones([0.9505, 1.0, 1.089])
+        for i in 0..3 { if !(from[i] > 0.0) { return .Some(1) } }
         for i in 0..3 { s.cal[i] = if g.len() == 3 && g[i] > 0.0 { g[i] } else { 1.0 } }
-        for i in 0..9 { s.cal[3 + i] = m[i] * to[i % 3] / w[i % 3] }
+        for i in 0..3 {
+            let c = to_cones([m[i * 3], m[i * 3 + 1], m[i * 3 + 2]])
+            for k in 0..3 { c[k] = c[k] * to[k] / from[k] }
+            s.cal[3 + i * 3] = 0.9869929 * c[0] - 0.1470543 * c[1] + 0.1599627 * c[2]
+            s.cal[4 + i * 3] = 0.4323053 * c[0] + 0.5183603 * c[1] + 0.0492912 * c[2]
+            s.cal[5 + i * 3] = -0.0085287 * c[0] + 0.0400428 * c[1] + 0.9684867 * c[2]
+        }
         all.push(s)
         return .Some((all.len() - 1).to_u32())
     }
@@ -218,7 +234,7 @@ fn Space.stands_for(s: Space, i: u32) -> bool { s.kind != CS_INDEXED && s.kind !
 
 /// A profile made of a table, or of curves and a matrix. Most of these are sRGB in disguise and end as the device space.
 priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
-    let plain: u32 = if n == 4 { 2 } else { 1 }
+    let plain: u32 = if n == 4 { 2 } else if n == 3 { 1 } else { 0 }
     if o.k != STREAM { return plain }
     for i in 0..all.len() { if all[i].icc == o.b + 1 && all[i].n == n { return if all[i].kind == CS_CAL || all[i].kind == CS_TABLE { i.to_u32() } else { plain } } }
     // each one takes a while to read: many of them would be all the time and memory that there is
@@ -229,8 +245,8 @@ priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
     let p = d.decode(o).data
     // even if it has no table
     d.nodes += 1000
-    let made = table_profile(p, n) ?? Space { kind: plain.to_u8(), n }
-    if made.kind == CS_TABLE || n == 4 {
+    let made = table_profile(p, n) ?? grey_profile(p, n) ?? Space { kind: plain.to_u8(), n }
+    if made.kind == CS_TABLE || n != 3 {
         made.icc = o.b + 1
         let tabled = made.kind == CS_TABLE
         d.nodes += made.nodes.len() / 3
@@ -274,9 +290,14 @@ priv fn Doc.profile(mut d: Doc, o: Obj, n: u64, mut all: Vec<Space>) -> u32 {
     if good { (all.len() - 1).to_u32() } else { 1 }
 }
 
-priv fn fixed(p: [u8], at: u64) -> f64 { be_i32(p, at).to_f64() / 65536.0 }
+/// What the three kinds of cones of the eye see of XYZ, by Bradford.
+priv fn to_cones(v: [f64; 3]) -> [f64; 3] {
+    [0.8951 * v[0] + 0.2664 * v[1] - 0.1614 * v[2], -0.7502 * v[0] + 1.7135 * v[1] + 0.0367 * v[2], 0.0389 * v[0] - 0.0685 * v[1] + 1.0296 * v[2]]
+}
 
-priv fn icc_curve(p: [u8], at: u64, x: f64) -> f64 {
+fn fixed(p: [u8], at: u64) -> f64 { be_i32(p, at).to_f64() / 65536.0 }
+
+fn icc_curve(p: [u8], at: u64, x: f64) -> f64 {
     if be(p, at, 4) == 0x70617261 {
         let f = be(p, at + 8, 2)
         let v: [f64; 7] = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -315,7 +336,7 @@ pub fn Space.initial(s: Space, i: u64) -> f64 {
 }
 
 @inline
-priv fn unit(v: f64) -> f64 { if !(v > 0.0) { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+fn unit(v: f64) -> f64 { if !(v > 0.0) { 0.0 } else if v > 1.0 { 1.0 } else { v } }
 
 /// Colours of the sixteen overprints of the four inks on paper (C is bit 0, K is bit 3), for red, green and blue, and
 /// how far each ink spreads in its halftones. Fitted by least squares to what common readers show for uncalibrated
@@ -345,7 +366,7 @@ pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> Rgb {
     Rgb { r: out[0], g: out[1], b: out[2] }
 }
 
-priv fn srgb(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
+fn srgb(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
 
 pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
     let s = id
@@ -394,7 +415,7 @@ pub fn even(all: Vec<Space>, fns: Vec<Func>, id: u32) -> bool {
     false
 }
 
-priv fn cube(x: f64) -> f64 { if x >= 6.0 / 29.0 { x * x * x } else { 108.0 / 841.0 * (x - 4.0 / 29.0) } }
+fn cube(x: f64) -> f64 { if x >= 6.0 / 29.0 { x * x * x } else { 108.0 / 841.0 * (x - 4.0 / 29.0) } }
 
 priv fn Space.from_lab(s: Space, v: [f64; 32]) -> Rgb {
     let m = (std.f64.clamp(v[0], 0.0, 100.0) + 16.0) / 116.0
