@@ -10,6 +10,11 @@ arena's files in another way. The README says what these numbers do not prove.
 - A huge picture packed with Flate is unpacked, freed of its predictor and reduced by many threads, a piece at a time. The
   page of gigapixel takes 2.8 s, and took 10 to 13; its drawing is the same to the last bit. It needs about 450 MB, and
   needed 36 (without counting the file). A picture that shrank to less than an eighth is read by one thread, as before.
+- Shapes smaller than a pixel that lie side by side share the pixel out by their areas, instead of being painted on a grid
+  four times finer. The page of abismo takes a third less, 1.1 → 0.73 s. A quarter of its pixels change, nearly all by one
+  or two levels of 255 and none by more than 38; the largest changes are where dark letters lie over tiny buildings.
+  Against a drawing eight times larger, the mean error of that page goes from 2.3 to 2.4 levels of 255; on 11 random pages
+  crowded with such shapes it goes down. Of 4178 other pages compared one changes, by one level.
 - In pictures of 16 bits and four inks, a pixel with all of them full was left transparent instead of black.
 
 ## 0.1.6 (2026-12-27)

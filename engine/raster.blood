@@ -239,14 +239,17 @@ priv fn Acc.line(mut a: Acc, x0: f32, y0: f32, x1: f32, y1: f32, k: f32, dir: f3
 }
 
 @inline(always)
-priv fn shade_of(sum: f32, eo: bool) -> u8 {
+priv fn covered(sum: f32, eo: bool) -> f32 {
     let v = std.f32.abs(sum)
     if eo {
         v = v - 2.0 * std.f32.floor(v * 0.5)
         if v > 1.0 { v = 2.0 - v }
     } else if v > 1.0 { v = 1.0 }
-    (v * 255.0 + 0.5).to_u8()
+    v
 }
+
+@inline(always)
+priv fn shade_of(sum: f32, eo: bool) -> u8 { (covered(sum, eo) * 255.0 + 0.5).to_u8() }
 
 /// Running sums of signed areas as coverage, clearing them.
 priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool) {
@@ -295,6 +298,40 @@ pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
         x += 1
     }
     (from, to)
+}
+
+/// The coverage of a row of a few pixels as it is, clearing it.
+fn Acc.parts(mut a: Acc, y: u64, eo: bool, mut out: [f32]) {
+    let base = y * a.stride.to_u64()
+    let sum: f32 = 0.0
+    for x in 0..a.stride.to_u64() {
+        sum += a.cells[base + x]
+        a.cells[base + x] = 0.0
+        if x < out.len() { out[x] = covered(sum, eo) }
+    }
+}
+
+/// The most that the parts of a stroke may cover of a pixel, all together, for their areas to be added even if some
+/// of them lie on others: that is also the most that the result can be wrong.
+const FAINT: f32 = 0.0625
+
+/// Whether no pixel is covered more than that. If not, it is all zero again.
+pub fn Acc.faint(mut a: Acc) -> bool {
+    let w = (a.stride - 3).to_u64()
+    let most: f32 = 0.0
+    for y in 0..a.lo.len() {
+        if a.hi[y] < 0 { continue }
+        let sum: f32 = 0.0
+        let base = y * a.stride.to_u64()
+        for x in std.num.min<u64>(a.lo[y].to_u64(), w)..std.num.min<u64>(a.hi[y].to_u64(), w) {
+            sum += a.cells[base + x]
+            most = std.f32.max(most, std.f32.abs(sum))
+        }
+        if most > FAINT { break }
+    }
+    if most <= FAINT { return true }
+    fill(mut a.cells.slice_mut(0, a.lo.len() * a.stride.to_u64()), 0.0)
+    false
 }
 
 /// Points per pixel, down and across, where `Dense` counts turns. Those across cost less: a side is noted once a row.
@@ -475,4 +512,19 @@ test "a shape written many times covers the same as once" {
     let out: [u8; 3] = [0; 3]
     q.row(0, false, mut out)
     assert out == [128, 255, 0]
+}
+
+priv fn post(x: f32, w: f32) -> Vec<Edge> { [Edge { x0: x, y0: 0.0, x1: x, y1: 4.0 }, Edge { x0: x + w, y0: 4.0, x1: x + w, y1: 0.0 }] }
+
+test "a faint stroke is known by the most that it covers" {
+    let a = Acc {}
+    let r = Rect { x1: 4, y1: 4 }
+    a.begin(r)
+    a.add(post(1.5, 0.03), 1.0)
+    a.add(post(2.5, 0.05), 1.0)
+    assert a.faint()
+    a.add(post(1.6, 0.04), 1.0)
+    // too much in one pixel, and then nothing is left of it
+    assert !a.faint()
+    for c in a.cells { assert c == 0.0 }
 }

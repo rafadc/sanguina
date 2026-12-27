@@ -168,7 +168,7 @@ fn Gen.fill_edges(mut g: Gen, mut d: Doc, a: u64, b: Bounds, eo: bool, stroke: b
     let r = b.rect().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { g.s.edges.truncate(a)
         return }
-    let o = Op { eo, a: a.to_u32(), b: g.s.edges.len().to_u32(), r, clip, blend: g.g.blend }
+    let o = Op { eo, stroke, a: a.to_u32(), b: g.s.edges.len().to_u32(), r, clip, blend: g.g.blend }
     g.colored(mut d, o, stroke)
 }
 
