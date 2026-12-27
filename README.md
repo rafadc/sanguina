@@ -37,8 +37,23 @@ A small window over the engine, made with Blood's own `ui` library:
     BLOOD_SRC=/path/to/blood-0.0.23 sh reader/build.sh          # Linux
     ./sanguina-reader FILE.pdf
 
-Wheel, arrows, Page Up/Down, Home/End and dragging move the page. Ctrl or Cmd with `+`, `-` or the wheel changes
-the zoom; with `0` it fits the width and with `1` it goes back to 100%. The box in the bar goes to a page. If a page could not be drawn whole, the reader says so.
+The path of a file goes in the box of the bar; on macOS there is also a dialog to choose it. With Ctrl, or Cmd on macOS:
+
+- `F` finds words, whatever their case and accents. Enter goes to the next place and Shift+Enter to the one before.
+- The mouse selects text, across pages too, and `C` copies it. Two clicks take a word, three a line, and `A` the page.
+  Out of the text, the mouse moves the page.
+- Links go to their place, and Alt+Left comes back. One to the web shows its address, and the browser only opens if you
+  say so: `http`, `https` and `mailto`. Programs, scripts and other files are never opened.
+- F9 shows the outline of the document. The page box takes the names that the document gives its pages.
+- `+`, `-` and the wheel change the zoom; `0` fits the width, `1` is the real size and `2` fits the page. `3` shows two
+  pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
+
+F1 lists all the keys. A document with a password asks for it. If a page could not be drawn whole, the reader says so.
+Nothing is remembered about the documents.
+
+It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
+no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and
+does not talk to screen readers. Arabic and Hebrew are selected and copied in the order in which they are seen.
 
 Pages are drawn in another thread. Meanwhile the window goes on: it shows the page as it was, enlarged or shrunk, or blank
 if it was never drawn, and what is no longer needed is dropped half way.
