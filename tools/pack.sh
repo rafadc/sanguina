@@ -32,9 +32,19 @@ tar -czf "dist/$command.tar.gz" -C "$stage" "$command"
 
 reader=sanguina-reader-$version-$system
 folder "$reader"
-cp -R sanguina-reader.app "$stage/$reader"
-# ditto and not zip: it keeps all that the seal covers
-ditto -c -k --norsrc --keepParent "$stage/$reader" "dist/$reader.zip"
+case $system in
+macos-*)
+    cp -R sanguina-reader.app "$stage/$reader"
+    # ditto and not zip: it keeps all that the seal covers
+    ditto -c -k --norsrc --keepParent "$stage/$reader" "dist/$reader.zip" ;;
+linux-*)
+    mkdir "$stage/$reader/lib"
+    cp sanguina-reader reader/sanguina-reader.desktop "$stage/$reader"
+    cp reader/icon.svg "$stage/$reader/sanguina-reader.svg"
+    cp libwgpu_native.so "$stage/$reader/lib"
+    cp -R wgpu-papers "$stage/$reader/licences/wgpu-native"
+    tar -czf "dist/$reader.tar.gz" --owner=0 --group=0 -C "$stage" "$reader" ;;
+esac
 
 cd dist
 shasum -a 256 sanguina* > "$stage/sums"

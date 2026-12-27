@@ -70,6 +70,49 @@ jobs:
           path: dist
           retention-days: 7
 
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SYSTEM: linux-${{ matrix.arch }}
+      # the oldest one with clang 19: what is built there runs on whatever is newer
+      DEBIAN_12: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+      UBUNTU_22: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+      UBUNTU_26: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w "$DEBIAN_12" bash tools/linux.sh build
+          bash tools/wgpu-papers.sh "$(uname -m)-unknown-linux-gnu"
+          sh tools/pack.sh "$SYSTEM" blood-papers
+      # clean containers with only what is in the files: the oldest distribution that is promised, and a new one
+      - name: Try them on Ubuntu 22.04
+        run: docker run --rm -v "$PWD:/w" -w /w "$UBUNTU_22" bash tools/linux.sh try dist
+      - name: Try them on Ubuntu 26.04
+        run: docker run --rm -v "$PWD:/w" -w /w "$UBUNTU_26" bash tools/linux.sh try dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-${{ env.SYSTEM }}
+          path: screen-*.png
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ env.SYSTEM }}
+          path: dist
+          retention-days: 7
+
   # the only jobs that can write, and they build nothing
   publish-macos:
     needs: macos
@@ -89,5 +132,30 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           # the tag may come before its release
+          for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber
+
+  publish-linux:
+    needs: linux
+    # one of the two may have failed: the other comes out
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-linux-${{ matrix.arch }}
+          path: dist
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
           for _ in $(seq 60); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
           gh release upload "$TAG" dist/* --clobber
