@@ -1,5 +1,5 @@
 /// The command that speaks the arena's adapter protocol:
-/// sanguina [--profile FILE] FILE.pdf SIDE PREFIX PAGE [PAGE...]
+/// sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]
 namespace sanguina
 
 const VERSION: str = "0.1.6"
@@ -26,13 +26,13 @@ fn unmap(move m: Result<std.ReadMap, std.sys.IoError>) needs { std.sys.Fs } {
 }
 
 /// `profile` is where to write the times of each part, or empty.
-fn run(a: Vec<str>, profile: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("{\"paso\":\"motor\",\"nombre\":\"sanguina\",\"version\":\"$VERSION\"}\n")?
     let side = std.num.parse_u64(a[1]) ?? 0
     let t = std.perf.now_ns()
     let m = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(a[0]))?
     defer std.ReadMap.close(move m) ?? ()
-    let d = sg.Doc.open_timed(m.view_of(), profile.len() > 0)
+    let d = sg.Doc.open_with(m.view_of(), profile.len() > 0, std.bytes.of_str(password))
     let extra = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(sg.INSTALLED))
     defer unmap(move extra)
     if extra is .Ok(x) { d.installed = x.view_of() }
@@ -71,11 +71,16 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
         let profile = sg.profile_flag(mut a)
+        let password = ""
+        if a.len() >= 2 && a[0] == "--password" {
+            password = a[1].clone()
+            a = a.slice(2, a.len())
+        }
         if a.len() < 4 {
-            std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] FILE.pdf SIDE PREFIX PAGE [PAGE...]")
+            std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]")
             return 2
         }
-        try { run(a, profile)? } catch { std.sys.IoError { .. } => {
+        try { run(a, profile, password)? } catch { std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("cannot read or write a file")
             1
         } }

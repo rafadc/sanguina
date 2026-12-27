@@ -28,6 +28,10 @@ with tempfile.TemporaryDirectory() as d:
         look = lambda x, y: tuple(px[(y * 200 + x) * 3:][:3])
         assert (look(50, 50), look(150, 50), look(100, 150)) == ((0, 0, 255), (255, 255, 255), (255, 0, 0))
 
+    # a password that is not needed changes nothing
+    out = subprocess.run([sys.argv[1], "--password", "x", src, "200", os.path.join(d, "open"), "1"], capture_output=True, timeout=30, check=True)
+    assert "parcial" not in out.stdout.decode() and open(os.path.join(d, "open_p1.ppm"), "rb").read().endswith(px)
+
     # with the times of each part: the same page, and a file that says where they went
     def timed(profile):
         out = subprocess.run([sys.argv[1], "--profile", profile, src, "200", os.path.join(d, "timed"), "1"], capture_output=True, timeout=30, check=True)

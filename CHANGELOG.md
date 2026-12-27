@@ -7,7 +7,8 @@ arena's files in another way. The README says what these numbers do not prove.
 
 ## Unreleased
 
-Nothing yet.
+- A document that needs a password opens with it, the user's or the owner's: `--password TEXT` before the file, or
+  `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 
 ## 0.1.6 (2026-12-27)
 

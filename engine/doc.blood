@@ -13,6 +13,7 @@ pub struct Doc {
     pub file: [u8]
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
+    password: Vec<u8> = []
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
     pub batch: u64 = 4000000
     /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.
@@ -98,8 +99,11 @@ fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
 
 pub fn Doc.open(file: [u8]) -> Doc { Doc.open_timed(file, false) }
 
-pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc {
-    let d = Doc { file, installed: file[0..0] }
+pub fn Doc.open_timed(file: [u8], timed: bool) -> Doc { Doc.open_with(file, timed, b"") }
+
+/// `password` is the text as it was typed, in UTF-8; empty is none. If the document needs one and this is not it, `st.crypt.locked` says so.
+pub fn Doc.open_with(file: [u8], timed: bool, password: [u8]) -> Doc {
+    let d = Doc { file, installed: file[0..0], password: password.to_vec() }
     if timed { d.prof = Prof.start() }
     d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
