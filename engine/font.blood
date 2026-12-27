@@ -1222,7 +1222,8 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             w = q.width[code.to_u64()].to_f64()
         }
         // a font of the file that lacks the letter shows its own mark for that, and then nothing is left undrawn
-        if (missing || (q.spare && u > 32)) && seen && mode != 3 && (q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0) {
+        // whoever reads the page looks for it only if its width is not known: without it the word comes apart
+        if (missing || (q.spare && u > 32)) && (seen || (g.reads && w < 0.0)) && mode != 3 && (q.stand_in || q.spare || q.cmap.unknown || gid != 0 || q.face.kind == FACE_NONE || q.paths[d.outline(mut q, 0)].verbs.len() == 0) {
             // one of the file may be empty on purpose: over a scanned page, for example
             if gid == 0 && (q.stand_in || q.spare || q.face.kind == FACE_NONE) {
                 let form = if q.cmap.vertical { standing(u) } else { 0 }
@@ -1238,12 +1239,14 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
                     lying = form != 0 && other != 0
                 }
             }
-            if missing && (other == 0 || q.cmap.unknown) { g.partial = true }
+            if seen && missing && (other == 0 || q.cmap.unknown) { g.partial = true }
         }
         if w < 0.0 && (!q.composite || other != 0) { w = if other == 0 { g.own_width(mut d, mut q, gid) } else if g.fonts.others[other - 1].face.advance(gid) >= 0.0 { g.fonts.others[other - 1].face.advance(gid) * 1000.0 } else {
             let k = d.outline(mut g.fonts.others[other - 1], gid)
             g.fonts.others[other - 1].wides[k]
         } }
+        // no font has it: as wide as `Gen.letters` takes it
+        if w < 0.0 && g.reads { w = if is_mark(u) { 0.0 } else { 500.0 } }
         let place = pos
         let vx: f64 = 0.0
         let vy: f64 = 0.0

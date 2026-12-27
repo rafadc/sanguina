@@ -1376,7 +1376,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.tasks.Tasks, std.sys.Fs, 
         a.locked = false
         a.opened = a.path.clone()
         a.naming = false
-        let _ = sh.set_title(if a.path.len > 0 { "${name_of(a.path)} - sanguina" } else { "sanguina" })
+        let _ = sh.set_title(if a.path.len > 0 { "${title_of(a.path)} - sanguina" } else { "sanguina" })
         more = try {
             let path = full_path(a.path)
             let fonts: [u8] = if extra is .Ok(x) { x.view_of() } else { "" }

@@ -876,6 +876,19 @@ test "what a field without a drawing says is read once" {
     }
 }
 
+test "a note without a drawing keeps its words whole, in letters that its font lacks" {
+    let file = page_of("", "", "").clone()
+    // "Załącznik" and "שלום עולם", which no font of ours has
+    for v in [("005A0061014201050063007A006E0069006B", "Za\u{142}\u{105}cznik"), ("05E905DC05D505DD002005E205D505DC05DD", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}")] {
+        let text = (str.from_utf8(file) ?? "").replace("/MediaBox", "/Annots[<</Subtype/FreeText/Rect[5 5 95 30]/Contents<FEFF${v.0}>/DA(/Helv 10 Tf 0 g)>>]/MediaBox")
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(std.bytes.of_str(text))
+            let t = d.read_page(0, 0)
+            assert t.string(0, t.letters.len()).trim() == v.1
+        }
+    }
+}
+
 test "a page with letters everywhere ends soon" {
     provide { std.tasks.PoolTasks } {
         let s = "BT /F 1 Tf "

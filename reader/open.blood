@@ -39,6 +39,10 @@ fn name_of(path: str) -> str {
     path[i..].clone()
 }
 
+/// The same for the title of the window, that is painted by the system: without the characters that turn the writing round, with
+/// which `exe.pdf` can be read as something else.
+fn title_of(path: str) -> str { sg.clean([c.to_u64().to_u32() for c in name_of(path).chars()], 250) }
+
 /// Bytes of a password: PDF does not look at more than the first 127.
 const MAX_SECRET: u64 = 512
 const DOT: str = "\u{2022}"
@@ -135,4 +139,5 @@ test "reader: a path may come with quotes or from the home folder" {
         assert home.len == 0 || full_path("~/x.pdf") == "$home/x.pdf"
     }
     assert name_of("/a/b c.pdf") == "b c.pdf" && name_of("x") == "x" && name_of("a/") == ""
+    assert title_of("/a/x \u{202e}fdp\n.exe") == "x fdp .exe"
 }

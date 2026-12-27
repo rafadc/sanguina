@@ -14,6 +14,8 @@ The reader is becoming one for every day.
 - Arabic and Hebrew are read from right to left, with the numbers and the Latin words in them as they go, their columns too,
   and with letters instead of shapes of letters. Vowels and points do not matter to find a word. Where the document says what
   a piece of it stands for (`ActualText`), that is what is found and copied.
+- Notes and fields without a drawing are read with their words whole, also in letters that their font lacks: they came with a
+  space between each two.
 - The reader finds words: Ctrl+F (Cmd+F on macOS), Enter or F3 for the next one and with Shift for the one before. Case,
   accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
 - Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a

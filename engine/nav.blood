@@ -504,8 +504,8 @@ fn text_of(b: [u8], max: u64) -> str {
 const PDF_LOW: [u32; 8] = [0x2d8, 0x2c7, 0x2c6, 0x2d9, 0x2dd, 0x2db, 0x2da, 0x2dc]
 const PDF_HIGH: [u32; 33] = [0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x192, 0x2044, 0x2039, 0x203a, 0x2212, 0x2030, 0x201e, 0x201c, 0x201d, 0x2018, 0x2019, 0x201a, 0x2122, 0xfb01, 0xfb02, 0x141, 0x152, 0x160, 0x178, 0x17d, 0x131, 0x142, 0x153, 0x161, 0x17e, 0xfffd, 0x20ac]
 
-/// One space for each run of controls and spaces, and none at the ends. Nor the marks that turn the writing round.
-fn clean(all: [u32], max: u64) -> str {
+/// Text for one line. One space for each run of controls and spaces, and none at the ends. Nor the marks that turn the writing round.
+pub fn clean(all: [u32], max: u64) -> str {
     let out: Vec<u8> = []
     let gap = false
     let n: u64 = 0
