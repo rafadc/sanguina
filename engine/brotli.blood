@@ -289,8 +289,8 @@ fn brotli_word(data: Vec<u8>, len: u64, id: u64, mut out: Vec<u8>) -> bool {
 
 /// The whole stream, up to `limit` bytes.
 ///
-/// `data` is the dictionary, or empty until it is needed; `bad` is set if the stream is damaged.
-pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8> {
+/// `data` is the dictionary, or empty until it is needed; `bad` is set if the stream is damaged, or `until` passes.
+pub fn brotli(src: [u8], limit: u64, until: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8> {
     let z = BrBits { src }
     let out: Vec<u8> = []
     let wide: u64 = 16
@@ -314,7 +314,7 @@ pub fn brotli(src: [u8], limit: u64, mut data: Vec<u8>, mut bad: bool) -> Vec<u8
     let last: [u64; 4] = [4, 11, 15, 16]
     let end = false
     let hurt = false
-    while !end && !z.spent() && out.len() < limit {
+    while !end && !z.spent() && out.len() < limit && !late(until) {
         end = z.take(1) == 1
         if end && z.take(1) == 1 { break }
         let k = z.take(2)
@@ -439,23 +439,23 @@ test "what the reference compressor writes comes back, and a damaged stream give
         let src = ascii_hex(hex)
         let data: Vec<u8> = []
         let bad = false
-        let whole = brotli(src, 100000, mut data, mut bad)
+        let whole = brotli(src, 100000, 0, mut data, mut bad)
         assert !bad && data.len() > 0
         let sum: [u8; 16] = std.crypto.md5(whole)
         assert whole.len() == 1095 && ascii_hex("3cffef5e99ee1234063a3861e2a9ea4f").view_of().eq(sum)
         for i in 0..src.len() / 13 {
             let n = i * 13
             bad = false
-            let some = brotli(src[0..n], 100000, mut data, mut bad)
+            let some = brotli(src[0..n], 100000, 0, mut data, mut bad)
             assert bad
             assert some.view_of().eq(whole[0..some.len()])
             // a bit that is another, anywhere
             let other = src.clone()
             other[n] = other[n] ^ (1u8 << (i % 8).to_u8())
-            assert brotli(other, 5000, mut data, mut bad).len() <= 5000
+            assert brotli(other, 5000, 0, mut data, mut bad).len() <= 5000
         }
         bad = false
-        assert brotli(src, 100, mut data, mut bad).view_of().eq(whole[0..100]) && !bad
+        assert brotli(src, 100, 0, mut data, mut bad).view_of().eq(whole[0..100]) && !bad
     }
 }
 
@@ -463,9 +463,9 @@ test "a stream with a large window" {
     let src = ascii_hex("115a7c1fe17724c6b114de788f508b95a1c9699034b637c9c246d784acb2cf615a053d30c33998f53a35f813ccf60320")
     let data: Vec<u8> = []
     let bad = false
-    let whole = brotli(src, 100000, mut data, mut bad)
+    let whole = brotli(src, 100000, 0, mut data, mut bad)
     let sum: [u8; 16] = std.crypto.md5(whole)
     assert !bad && whole.len() == 18400 && ascii_hex("79575ea763a45c8b258f31df36e80d69").view_of().eq(sum)
     // the limit is the one of what comes out, however large the window is
-    assert brotli(src, 100, mut data, mut bad).len() == 100
+    assert brotli(src, 100, 0, mut data, mut bad).len() == 100
 }
