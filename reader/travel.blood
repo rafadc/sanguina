@@ -45,16 +45,25 @@ fn App.follow(mut a: App, to: sg.Goal) {
     }
 }
 
-/// Letters shown of who an address leads to, and of the whole of it.
-const MAX_HOST: u64 = 60
-const MAX_ADDRESS: u64 = 100
+/// How wide a letter of an address can be at most, in points: they are ASCII, and no other is as wide as these.
+priv fn wide(c: u32) -> f64 { if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 14.0 } else { 10.0 } }
 
-/// A text without what does not fit, and saying so. Of a host the end is what counts.
-fn clipped(s: str, most: u64, end: bool) -> str {
+/// As much of an address as fits in `room` points, whatever its letters are, and saying that there is more. Of a host the end
+/// is what counts: it is always seen.
+fn clipped(s: str, room: f64, end: bool) -> str {
     let all: Vec<u32> = [c.to_u64().to_u32() for c in s.chars()]
-    if all.len() <= most { return s.clone() }
+    let whole = 0.0
+    for c in all { whole += wide(c) }
+    if whole <= room { return s.clone() }
+    let left = room - if end { 20.0 } else { 220.0 }
+    let most: u64 = 0
+    while most < all.len() {
+        left -= wide(all[if end { all.len() - 1 - most } else { most }])
+        if left < 0.0 { break }
+        most += 1
+    }
     let out: Vec<u8> = []
-    if end { out.push_bytes("(${all.len() - most} more characters)...") }
+    if end { out.push_bytes("...") }
     for i in 0..most { sg.push_char(mut out, all[if end { all.len() - most + i } else { i }]) }
     if !end { out.push_bytes("... (${all.len() - most} more characters)") }
     std.text.from_utf8(out) ?? ""
@@ -116,11 +125,12 @@ test "reader: links go to their place and back, and one to the web only asks" {
 }
 
 test "reader: an address that does not fit says so, and of a host the end is seen" {
-    let long = ""
-    for _i in 0..30 { long.push("abc.") }
-    assert clipped("a.b", 3, true) == "a.b"
-    assert clipped("${long}evil.example", 12, true) == "(120 more characters)...evil.example"
-    assert clipped("http://$long", 11, false) == "http://abc.... (116 more characters)"
+    assert clipped("a.b", 30.0, true) == "a.b"
+    assert clipped("${"abc.".repeat(30)}evil.example", 145.0, true) == "...evil.example"
+    assert clipped("http://${"abc.".repeat(30)}", 330.0, false) == "http://abc.... (116 more characters)"
+    // the widest letters take no more room than there is, and push nothing out of sight
+    let host = clipped("accounts.mybank.com.${"m".repeat(60)}.${"w".repeat(50)}.evil.example", 600.0, true)
+    assert host.ends_with("w.evil.example") && host.len < 50 && !host.contains("mybank")
 }
 
 /// Waits until the other thread has nothing to do.

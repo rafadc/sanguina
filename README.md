@@ -60,7 +60,8 @@ The path of a file goes in the box of the bar; on macOS there is also a dialog t
   pages side by side, `R` turns them, Shift+`F` takes the whole screen, and F8 makes the window dark.
 
 F1 lists all the keys. A document with a password asks for it. If a page could not be drawn whole, the reader says so.
-Nothing is remembered about the documents.
+Nothing is remembered about the documents. A file of more than 256 MB is not kept in memory: if another program cuts it
+short while it is open, the reader ends.
 
 It does not print, edit, sign or check signatures, nor fill in forms. Blood's window library sets some limits too: it takes
 no files dropped on the window, does not say whether the system is dark or light, and on Linux has no dialog for files and

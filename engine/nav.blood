@@ -250,7 +250,8 @@ fn Doc.learn_names(mut d: Doc) {
 
 priv fn Doc.learn(mut d: Doc, k: Obj, v: Obj) {
     let word = d.st.bytes(k)
-    if word.len() > MAX_KEY || d.nav.names.len() >= MAX_NAMES { return }
+    // a key may be long: without time not one more is looked at
+    if d.watch.over || word.len() > MAX_KEY || d.nav.names.len() >= MAX_NAMES { return }
     let key = name_key(word)
     if d.spend(word.len() / 16 + 1) { d.nav.names.insert(key, v) }
 }
@@ -617,6 +618,21 @@ test "a link in a hidden layer is hidden whatever time there was before, and is 
         assert d.until == was
     }
     assert d.links(0, 1).len() == 0
+}
+
+test "long names that a whole tree shares do not go past the time" {
+    let key = "k".repeat(MAX_KEY - 1)
+    let all = "($key)0 ".repeat(1000)
+    let kids = ""
+    let nodes = ""
+    for i in 0..1000 {
+        kids.push("${i + 10} 0 R ")
+        nodes.push("${i + 10} 0 obj<</Names 5 0 R>>endobj\n")
+    }
+    let d = Doc.open(std.bytes.of_str("%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R/Names<</Dests 6 0 R>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 9 9]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Annots[<</Subtype/Link/Rect[0 0 9 9]/Dest(x)>>]>>endobj\n5 0 obj[$all]endobj\n6 0 obj<</Kids[$kids]>>endobj\n${nodes}trailer<</Root 1 0 R>>\n"))
+    let t = std.perf.now_ns()
+    let _ = d.links(0, t + 300000000)
+    assert d.hurried() && std.perf.now_ns() - t < 3000000000
 }
 
 test "links and outlines made to take for ever end in time" {

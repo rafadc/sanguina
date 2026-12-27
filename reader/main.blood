@@ -119,7 +119,7 @@ enum Job {
 enum Got {
     Leaf(Leaf)
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
-    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, turn: u32 }
+    Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
     Text { n: u64, text: sg.PageText, links: Vec<sg.PageLink>, turn: u32 }
     /// The places of a page where the words are, or none, with the boxes that cover each one.
     Found { what: str, n: u64, spots: Vec<Vec<[f32; 4]>>, partial: bool, turn: u32 }
@@ -219,8 +219,8 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
         } else if !planned {
             let t = plan_of(mut d, asks, last)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
-            planned = t.2
-            if planned { let _ = done.try_send(.Plan { chapters: t.0, labels: t.1, turn: d.turn }) }
+            planned = t.3
+            if planned { let _ = done.try_send(.Plan { chapters: t.0, labels: t.1, less: t.2, turn: d.turn }) }
         } else if ask.find.len > 0 && hunt.done < hunt.count {
             let n = (hunt.from + hunt.done) % hunt.count
             let whole = hunt.look(mut d, asks, last, n, done)
@@ -270,9 +270,13 @@ fn links_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Opt
 }
 
 /// The outline and the names of the pages, and false if something else has to be done before.
-fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>) -> (Vec<sg.Chapter>, Vec<sg.Label>, bool) needs { std.tasks.Tasks } {
-    let t = listening(asks, last, .Outline, d.turn) { => (d.chapters(std.perf.now_ns() + LINKS_NS), d.labels(std.perf.now_ns() + LINKS_NS)) }
-    (t.0.0, t.0.1, t.1)
+fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>) -> (Vec<sg.Chapter>, Vec<sg.Label>, bool, bool) needs { std.tasks.Tasks } {
+    let t = listening(asks, last, .Outline, d.turn) { =>
+        let chapters = d.chapters(std.perf.now_ns() + LINKS_NS)
+        let less = d.hurried()
+        (chapters, d.labels(std.perf.now_ns() + LINKS_NS), less || d.hurried())
+    }
+    (t.0.0, t.0.1, t.0.2, t.1)
 }
 
 /// Runs a job while another thread listens, and stops it if it is not wanted any more: then it says false.
@@ -731,9 +735,9 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.drawn += 1
                 a.stale = true
             }
-            .Plan { chapters, labels, turn } => {
+            .Plan { chapters, labels, less, turn } => {
                 if turn != a.turn { continue }
-                a.plan = Plan { chapters, labels, shown: a.plan.shown }
+                a.plan = Plan { chapters, labels, less, shown: a.plan.shown }
                 a.plan.fold()
                 a.stale = true
             }
@@ -1068,14 +1072,16 @@ fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         if a.web.len > 0 {
+            // the host has the whole line, and it is cut to what fits there: its end says who it is
+            let room = if a.scale > 0.0 { a.vw / a.scale - 20.0 } else { 0.0 }
+            v.row("where", ui.Box { h: .Hug, pad: ui.Insets.all(6.0) }) { v =>
+                v.text_box("host", clipped(sg.web_host(a.web), room, true), .Fill, .Hug, ui.StyleId.none())
+            }
             v.row("web", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(6.0) }) { v =>
                 v.button("browse", "Open in the browser", .Browse)
                 v.button("copy", "Copy", .CopyAddress)
                 v.button("cancel", "Cancel", .Escape)
-                v.text_box("host", clipped(sg.web_host(a.web), MAX_HOST, true), .Fill, .Hug, ui.StyleId.none())
-            }
-            v.row("whole", ui.Box { h: .Hug, pad: ui.Insets.all(6.0) }) { v =>
-                v.text_box("address", clipped(a.web, MAX_ADDRESS, false), .Fill, .Hug, ui.StyleId.none())
+                v.text_box("address", clipped(a.web, room - 300.0, false), .Fill, .Hug, ui.StyleId.none())
             }
         }
         if a.finds.shown {
