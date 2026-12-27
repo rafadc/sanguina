@@ -115,6 +115,10 @@ priv fn Shrink.squash(mut s: Shrink, src: [u8]) {
             s.line[i] = src[a].to_f32()
             continue
         }
+        if b == a + 2 {
+            s.line[i] = src[a].to_f32() * s.wa[i] + src[a + 1].to_f32() * s.wb[i]
+            continue
+        }
         let t: u32 = 0
         for v in src[a + 1..b - 1] { t += v.to_u32() }
         s.line[i] = src[a].to_f32() * s.wa[i] + src[b - 1].to_f32() * s.wb[i] + t.to_f32() * mid
@@ -519,15 +523,27 @@ struct Reader {
     joined: Joined = Joined {}
 }
 
+/// A byte for each bit.
+@overflow(wrap)
+priv fn spell(src: [u8], off: u8, on: u8, mut line: [u8]) {
+    let whole = line.len() / 8
+    let flip = off ^ on
+    for i in 0..whole {
+        let v = src[i]
+        for k in 0u8..8 { line[i * 8 + k.to_u64()] = off ^ (flip & (0u8 - ((v >> (7 - k)) & 1))) }
+    }
+    for x in whole * 8..line.len() { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == 1 { on } else { off } }
+}
+
 @overflow(wrap)
 priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8]) {
     let w = pic.w
     if r.lut.len() == 2 && pic.bits == 1 {
         let off = r.lut[0]
         let on = r.lut[1]
-        for x in 0..w { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == 1 { on } else { off } }
+        spell(src, off, on, mut line[0..w])
     } else if r.ch == 4 { r.conv.row(s, pic, src, mut line) } else if r.on < 2 {
-        for x in 0..w { line[x] = if (src[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == r.on { 255 } else { 0 } }
+        spell(src, if r.on == 0 { 255 } else { 0 }, if r.on == 0 { 0 } else { 255 }, mut line[0..w])
     } else if r.lut.len() == 0 { for x in 0..w { line[x] = src[x] } } else if pic.bits == 8 {
         for x in 0..w { line[x] = r.lut[src[x].to_u64()] }
     } else if pic.bits == 16 { for x in 0..w { line[x] = r.lut[src[x * 2].to_u64()] } } else {
@@ -725,7 +741,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
     let c = d.cells(mut prof, s, o, mut rows, pic, r, p)
-    im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof)
+    if gray && p.grid && !grow && !p.turned && p.sx > 0.0 && p.sy > 0.0 && sm.k != STREAM && mk.k != STREAM && pic.alpha.len() == 0 { im.grey = c } else { im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof) }
     d.prof = prof
     let total = im.px.len()
     if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
@@ -816,3 +832,12 @@ fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pi
 }
 
 priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }
+
+test "a byte for each bit, whatever the width" {
+    let s: [u8; 3] = [0xa5, 0x0f, 0x81]
+    for w in 1u64..25 { for t in [(0u8, 255u8), (255, 0), (12, 77)] {
+        let line: Vec<u8> = Vec.filled(w, 1)
+        spell(s, t.0, t.1, mut line[0..w])
+        for x in 0..w { assert line[x] == (if (s[x / 8] >> (7 - (x & 7)).to_u8()) & 1 == 1 { t.1 } else { t.0 }) }
+    } }
+}

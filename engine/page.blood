@@ -368,6 +368,32 @@ test "a picture squeezed to nothing does not stop the page" {
     }
 }
 
+test "a grey picture that shrinks is the same as one in colour, also partly out of the page" {
+    let grey = ""
+    let colour = ""
+    for i in 0u64..3600 {
+        let k = i * 7 % 256
+        let two = HEX[k / 16..k / 16 + 1]
+        two.push(HEX[k % 16..k % 16 + 1])
+        grey.push(two)
+        colour.push("$two$two$two")
+    }
+    let kind = "/Type/XObject/Subtype/Image/Width 60/Height 60/BitsPerComponent 8/Filter/ASCIIHexDecode"
+    let more = "5 0 obj<<$kind/ColorSpace/DeviceGray/Length ${grey.len}>>stream\n$grey\nendstream endobj\n6 0 obj<<$kind/ColorSpace/DeviceRGB/Length ${colour.len}>>stream\n$colour\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for m in ["50 0 0 50 20 20", "37 0 0 41 -12.5 -9.3", "37 0 0 41 80.2 77", "-40 0 0 40 60 10", "0 30 -30 0 60 80", "0 30 30 0 60 30", "0 -30 30 0 10 90", "0 -30 -30 0 90 90", "30 0 0 30 200 10"] {
+            let a = drawn("/XObject<</I 5 0 R>>", "0 1 0 rg 0 0 100 100 re f $m cm /I Do", more)
+            let b = drawn("/XObject<</I 6 0 R>>", "0 1 0 rg 0 0 100 100 re f $m cm /I Do", more)
+            // the sums of one channel and of four go in another order
+            for i in 0..10000 { for k in 0u32..4 {
+                let u = (a[i] >> (k * 8)) & 255
+                let v = (b[i] >> (k * 8)) & 255
+                assert u <= v + 1 && v <= u + 1
+            } }
+        }
+    }
+}
+
 const HEX: str = "0123456789abcdef"
 
 test "a picture drawn again is as if it were another one" {

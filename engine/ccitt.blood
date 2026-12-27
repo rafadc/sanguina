@@ -38,6 +38,7 @@ priv fn fax_table(words: str) -> Vec<u16> {
 @inline
 priv fn Fax.peek(f: Fax, n: u64) -> u32 {
     let i = f.at >> 3
+    if i + 4 <= f.s.len() { return (std.bytes.load_u32_be(f.s, i) >> (32 - n - (f.at & 7)).to_u32()) & ((1u32 << n.to_u32()) - 1) }
     let v: u64 = 0
     for k in 0..4 { v = (v << 8) | if i + k < f.s.len() { f.s[i + k].to_u64() } else { 0 } }
     ((v >> (32 - n - (f.at & 7))) & ((1u64 << n) - 1)).to_u32()
@@ -132,14 +133,16 @@ fn paint_runs(line: Vec<u32>, w: u32, mut row: [u8]) {
     while i < line.len() {
         let a = line[i]
         let b = if i + 1 < line.len() { line[i + 1] } else { w }
-        let x = a
-        while x < b {
-            if x & 7 == 0 && x + 8 <= b {
-                row[(x / 8).to_u64()] = 255
-                x += 8
-            } else {
-                row[(x / 8).to_u64()] = row[(x / 8).to_u64()] | (0x80u8 >> (x & 7).to_u8())
-                x += 1
+        if a < b {
+            let p = (a / 8).to_u64()
+            let q = ((b - 1) / 8).to_u64()
+            // the first byte from its bit on, the last one up to its own
+            let head = 255u8 >> (a & 7).to_u8()
+            let tail = (0xff00u32 >> ((b - 1 & 7) + 1)).to_u8()
+            if p == q { row[p] = row[p] | (head & tail) } else {
+                row[p] = row[p] | head
+                for k in p + 1..q { row[k] = 255 }
+                row[q] = row[q] | tail
             }
         }
         i += 2
@@ -169,12 +172,14 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool) -
     let w = cols.to_u32()
     let row = (cols + 7) / 8
     let out: Vec<u8> = []
+    if rows * row < 100000000 { out.reserve(rows * row) }
     let above: Vec<u32> = [w, w, w]
+    let line: Vec<u32> = []
     let y: u64 = 0
     let bad: u64 = 0
     while (rows == 0 || y < rows) && f.at < s.len() * 8 && out.len() < 1000000000 {
         if align { f.at = (f.at + 7) / 8 * 8 }
-        let line: Vec<u32> = []
+        line.clear()
         let ok = false
         if k < 0 {
             if f.peek(24) == 0x001001 { break }
@@ -212,7 +217,7 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool) -
         out.append_move(Vec.filled(row, 0))
         paint_runs(line, w, mut out.slice_mut(at, at + row))
         for _i in 0..3 { line.push(w) }
-        above = line
+        std.mem.swap(mut above, mut line)
         y += 1
         if !ok && k < 0 { break }
     }
@@ -229,4 +234,27 @@ test "group 4: a row like the one above, then a block" {
     let s: [u8; 3] = [0b10010111, 0b10111000, 0]
     let (rows, _n) = mmr(s, 8, 2)
     assert rows[0] == 0 && rows[1] == 0b00111000
+}
+
+test "runs that begin and end at any bit, and codes read up to the last byte" {
+    for w in [1u32, 7, 8, 9, 16, 25] {
+        for a in 0..w + 1 { for b in a..w + 1 {
+            // two runs, the second one touching the end of the row, and one that ends before it begins
+            let row: Vec<u8> = Vec.filled(((w + 7) / 8).to_u64(), 0)
+            let last = if b + 2 < w { b + 2 } else { w }
+            paint_runs([a, b, b, a, last], w, mut row)
+            for x in 0..w {
+                let on = (x >= a && x < b) || x >= last
+                assert ((row[(x / 8).to_u64()] >> (7 - (x & 7)).to_u8()) & 1 == 1) == on
+            }
+        } }
+    }
+    let s: [u8; 6] = [0x5a, 0xc3, 0xff, 0x01, 0x80, 0x37]
+    let f = Fax { s }
+    for at in 0u64..56 { for n in [1u64, 7, 12, 13, 24] {
+        f.at = at
+        let v: u32 = 0
+        for i in at..at + n { v = (v << 1) | if i < 48 { (s[i / 8].to_u32() >> (7 - (i & 7)).to_u32()) & 1 } else { 0 } }
+        assert f.peek(n) == v
+    } }
 }

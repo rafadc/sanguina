@@ -44,6 +44,8 @@ pub struct Image {
     pub x: i32 = 0
     pub y: i32 = 0
     pub px: Vec<u32> = []
+    /// Instead of `px`, opaque greys for `PT_GRID`.
+    grey: Vec<u8> = []
     pub stencil: bool = false
 }
 
@@ -102,6 +104,9 @@ priv fn texel(i: i64, n: i32, tile: bool) -> u64 {
     (if i < 0 { if tile { last } else { 0 } } else if i > last { if tile { 0 } else { last } } else { i }).to_u64()
 }
 
+@overflow(wrap)
+priv fn greys(from: [u8], mut to: [u32]) { for x in 0..std.num.min<u64>(from.len(), to.len()) { to[x] = (from[x].to_u32() * 0x010101) | 0xff000000 } }
+
 /// Premultiplied row of paint `id` in columns x0..x1.
 pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let p = s.paints[id.to_u64()]
@@ -113,6 +118,18 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let iy = y - im.y
         if iy < 0 || iy >= im.h {
             fill(mut row.slice_mut(x0, x1), 0)
+            return
+        }
+        if im.grey.len() > 0 {
+            let w = im.w.to_i64()
+            let a = std.num.clamp<i64>(im.x.to_i64(), x0.to_i64(), x1.to_i64())
+            let b = std.num.clamp<i64>(im.x.to_i64() + w, a, x1.to_i64())
+            fill(mut row.slice_mut(x0, a.to_u64()), 0)
+            fill(mut row.slice_mut(b.to_u64(), x1), 0)
+            if b > a {
+                let at = (iy.to_i64() * w + a - im.x.to_i64()).to_u64()
+                greys(im.grey[at..at + (b - a).to_u64()], mut row.slice_mut(a.to_u64(), b.to_u64()))
+            }
             return
         }
         let at = iy.to_i64() * im.w.to_i64() - im.x.to_i64()
@@ -729,5 +746,26 @@ priv fn coons(mut g: [Vert; 16]) {
     for q in at {
         g[q[0]].x = inner(o[q[1]].x, o[q[2]].x, o[q[3]].x, o[q[4]].x, o[q[5]].x, o[q[6]].x, o[q[7]].x, o[q[8]].x)
         g[q[0]].y = inner(o[q[1]].y, o[q[2]].y, o[q[3]].y, o[q[4]].y, o[q[5]].y, o[q[6]].y, o[q[7]].y, o[q[8]].y)
+    }
+}
+
+test "greys as bytes are painted as whole pixels, also out of the page" {
+    for at in [(-3i32, -2i32), (0, 0), (4, 1), (9, 3), (12, 0), (-8, 0)] {
+        let s = Scene.new(10, 6)
+        let im = Image { w: 5, h: 4, x: at.0, y: at.1 }
+        for i in 0u8..20 { im.grey.push(i * 13) }
+        let whole = Image { w: 5, h: 4, x: at.0, y: at.1 }
+        for c in im.grey { whole.px.push((c.to_u32() * 0x010101) | 0xff000000) }
+        s.images.push(im)
+        s.images.push(whole)
+        s.paints.push(Paint { kind: PT_GRID, image: 0 })
+        s.paints.push(Paint { kind: PT_GRID, image: 1 })
+        for y in 0i32..6 { for x0 in 0u64..10 { for x1 in x0..11 {
+            let a: Vec<u32> = Vec.filled(10, 7)
+            let b: Vec<u32> = Vec.filled(10, 7)
+            s.paint_row(0, y, x0, x1, mut a)
+            s.paint_row(1, y, x0, x1, mut b)
+            assert a == b
+        } } }
     }
 }
