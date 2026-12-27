@@ -37,6 +37,17 @@ A small window over the engine, made with Blood's own `ui` library:
     BLOOD_SRC=/path/to/blood-0.0.23 sh reader/build.sh          # Linux
     ./sanguina-reader FILE.pdf
 
+`sh reader/build.sh app`, on macOS, leaves `sanguina-reader.app` in the folder of the repository instead: a double click opens
+it, and it is offered in "Open with" for PDFs, without becoming the usual program for them. Nothing is installed: move it to
+Applications, or delete it, as you like. A PDF opened while it runs takes the place of the one in its window.
+
+The app is not signed by anybody: it only has the seal that programs need to run on Apple's processors. macOS says nothing of that in the computer where it was built, because it only checks what
+comes from outside: downloaded, or received by AirDrop or by mail. Copied so to another Mac, it will say that it cannot
+check who made it, and it has to be allowed there in System Settings, Privacy & Security. It is better to build it there.
+
+For the menu of a Linux desktop, put `sanguina-reader` in a folder of the `PATH`, `reader/sanguina-reader.desktop` in
+`~/.local/share/applications`, and `reader/icon.svg`, called `sanguina-reader.svg`, in `~/.local/share/icons/hicolor/scalable/apps`.
+
 The path of a file goes in the box of the bar; on macOS there is also a dialog to choose it. With Ctrl, or Cmd on macOS:
 
 - `F` finds words, whatever their case and accents. Enter goes to the next place and Shift+Enter to the one before.

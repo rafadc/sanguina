@@ -9,6 +9,18 @@ fn chosen() -> Option<str> needs { ui.desktop.Host } {
     .Some(list[0].clone())
 }
 
+@target(os: "macos")
+extern service AskedSys { fn path(mut out: [u8]) -> u64 = "sanguina_asked_path" }
+
+/// The file that macOS asks to open, once, or nothing: see `asked.m`. Elsewhere it comes as an argument.
+fn asked() -> str needs { AskedSys } {
+    if !(std.os.target() is .MacOs) { return "" }
+    let b: Vec<u8> = std.Vec.filled(4096, 0)
+    let n = AskedSys.path(mut b)
+    b.truncate(n)
+    std.text.from_utf8(b) ?? ""
+}
+
 /// A path as somebody writes it or pastes it: with quotes, or from the home folder.
 fn full_path(text: str) -> str needs { std.sys.Env } {
     let t = text.trim().clone()
