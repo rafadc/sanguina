@@ -54,7 +54,7 @@ pub struct Font {
     said: Obj = Obj {}
     /// Simple fonts: codes of characters that should be seen and that the font does not have.
     lost: Vec<bool> = []
-    /// And the Unicode of each code.
+    /// And the Unicode of each code; for composite fonts, of each glyph that only has its number.
     chars: Vec<u32> = []
     slant: bool = false
     paths: Vec<Path> = []
@@ -574,6 +574,16 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
         q.family = if near < 12 { near } else { 0 }
         q.stand_in = true
         if q.said.k == STREAM || q.said.k == NAME { q.uni = .Some(d.cmap(q.said, 0)) }
+        // glyph numbers of a font that nobody has: those of the usual ones follow the order of the first Macintosh
+        if mute && q.cmap.identity && d.has(df, "Subtype", "CIDFontType2") {
+            let names: [u8] = MAC_ORDER
+            let at: u64 = 0
+            while at < names.len() {
+                let e = std.bytes.find_byte(names, at, names.len(), ' ')
+                q.chars.push(all.unicode(names[at..e]))
+                at = e + 1
+            }
+        }
     }
     let dw = d.get(df, "DW")
     if dw.is_num() { q.dw = dw.num().to_f32() }
@@ -1142,6 +1152,11 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
             if q.cmap.form != 0 { u = code } else {
                 if q.uni is .Some(t) { u = t.next(s, i - n).2 }
                 if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
+                if u == 0 && cid.to_u64() < q.chars.len() {
+                    u = q.chars[cid.to_u64()]
+                    // very likely, but a guess
+                    if seen && mode != 3 && u > 32 { g.partial = true }
+                }
             }
             missing = missing || !blank(u)
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()

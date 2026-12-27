@@ -31,6 +31,8 @@ arena's files in another way. The README says what these numbers do not prove.
 - Plain greys, colours and inks are the ones that the page says (`DefaultGray`, `DefaultRGB`, `DefaultCMYK`).
 - In an encrypted document, a stream that says how it is ciphered itself (`/Crypt`) is read that way.
 - Type 1 fonts whose letters are asked for by number no longer show the letter next to it.
+- Text of fonts that the document does not carry, written with the numbers of their glyphs, is shown as in the usual fonts. It is
+  a guess, and the page is partial.
 
 ## 0.1.6 (2026-12-27)
 

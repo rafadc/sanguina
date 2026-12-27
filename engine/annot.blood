@@ -452,7 +452,7 @@ fn Gen.styled(mut g: Gen, mut d: Doc, da: Obj, mut st: Store) -> (u32, f64) need
     }
     let id = if f.k == DICT { d.font(f, mut g.fonts) } else { NONE }
     // only the fonts of one byte say which character each code is
-    if id == NONE || g.fonts.list[id.to_u64()].chars.len() < 256 || g.fonts.list[id.to_u64()].type3 {
+    if id == NONE || g.fonts.list[id.to_u64()].composite || g.fonts.list[id.to_u64()].chars.len() < 256 || g.fonts.list[id.to_u64()].type3 {
         let w = st.bytes(name)
         let own = d.get(d.typing, if w.len() > 0 && w[0] == 'C' { "C" } else if w.len() > 0 && w[0] == 'T' { "T" } else { "H" })
         id = d.font(own, mut g.fonts)

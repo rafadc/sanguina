@@ -345,6 +345,22 @@ test "a font of the file that lacks a letter shows its own mark for that; withou
     }
 }
 
+test "glyph numbers of a font that is nowhere are those of the usual ones" {
+    // 36 is the A
+    let file = page_of("/Font<</F<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000>>]>>>>", "BT /F 80 Tf 10 10 Td <0024> Tj ET", "")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let got = d.draw(0, 100, std.perf.now_ns() + 10000000000)
+        assert got is .Some(_)
+        if got is .Some(p) {
+            let ink: u64 = 0
+            for band in p.px { for c in band { if c == 0xff000000 { ink += 1 } } }
+            // and it says that it is a guess
+            assert ink > 300 && ink < 5000 && p.partial
+        }
+    }
+}
+
 test "a page painted in batches is the same page" {
     // a clip that is not a rectangle, transparency and blending, across the batches
     let page = "q 5 5 m 95 10 l 50 95 l h W n 1 0 0 rg 0 0 60 60 re f /G gs 0 1 0 rg 30 20 60 60 re f 0 0 1 rg 20 30 50 9 re f Q 0 1 1 rg 0 40 100 20 re f 1 1 0 RG 3 w 0 0 m 100 90 l S"
