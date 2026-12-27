@@ -73,7 +73,7 @@ fn near(v: f64) -> f32 { if v > FAR { FAR.to_f32() } else if v < -FAR { (-FAR).t
 /// Adds a side given in full precision. Far ends are cut where they leave a window much larger than any page; what is
 /// out to the left or right stays as a vertical side there, which covers the same.
 @inline
-priv fn side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+fn side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
     if std.f64.abs(x0) <= CUT && std.f64.abs(y0) <= CUT && std.f64.abs(x1) <= CUT && std.f64.abs(y1) <= CUT {
         out.push(Edge { x0: x0.to_f32(), y0: y0.to_f32(), x1: x1.to_f32(), y1: y1.to_f32() })
         return
