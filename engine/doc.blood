@@ -14,6 +14,8 @@ pub struct Doc {
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
     password: Vec<u8> = []
+    /// While the stream of a hybrid section is read, one more than where its table is, which its free entries have too.
+    hides: u64 = 0
     /// Fonts for what annotations without a drawing say, once one has been needed.
     typing: Obj = Obj {}
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
@@ -103,7 +105,9 @@ pub fn Doc.forget(mut d: Doc) {
 fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
     if num >= MAX_OBJECTS { return }
     while d.xref.len() <= num { d.xref.push(Xref {}) }
-    if d.xref[num].kind == 255 { d.xref[num] = x }
+    let had = d.xref[num]
+    // free in a table, but in the stream that goes with it: hidden from the readers that know no streams
+    if had.kind == 255 || (d.hides != 0 && had.kind == 0 && had.off == d.hides && x.kind != 0) { d.xref[num] = x }
 }
 
 pub fn Doc.open(file: [u8]) -> Doc { Doc.open_timed(file, false) }
@@ -148,13 +152,17 @@ fn Doc.read_xref_chain(mut d: Doc) -> bool {
         }
         seen.push(x)
         let t = d.read_xref(x)
+        d.hides = 0
         if t.k != DICT { if seen.len() == 1 { return false }
             continue }
         if d.trailer.k != DICT { d.trailer = t }
         let prev = d.st.raw(t, "Prev")
         if prev.is_num() { todo.push(prev.int().to_u64()) }
         let hybrid = d.st.raw(t, "XRefStm")
-        if hybrid.is_num() { todo.push(hybrid.int().to_u64()) }
+        if hybrid.is_num() {
+            todo.push(hybrid.int().to_u64())
+            d.hides = x + 1
+        }
     }
     d.fit_cache()
     true
@@ -183,7 +191,7 @@ fn Doc.read_xref(mut d: Doc, at: u64) -> Obj {
             if p >= d.file.len() { break }
             // tables that say they start at 1 but begin with the free entry of object 0
             if i == 0 && first == 1 && off == 0 && d.file[p] == 'f' { first = 0 }
-            if d.file[p] == 'n' { d.set_xref(first + i, Xref { kind: 1, off }) } else if d.file[p] == 'f' { d.set_xref(first + i, Xref { kind: 0 }) } else { return Obj {} }
+            if d.file[p] == 'n' { d.set_xref(first + i, Xref { kind: 1, off }) } else if d.file[p] == 'f' { d.set_xref(first + i, Xref { kind: 0, off: at + 1 }) } else { return Obj {} }
             p += 1
             i += 1
         }
@@ -1003,4 +1011,19 @@ test "PNG rows undone together are the same as one by one" {
             }
         }
     }
+}
+
+test "an object that a hybrid table hides from old readers is there" {
+    // object 2 is free in the table; the stream says that it is the first one of object stream 3
+    let file = "%PDF-1.5\n1 0 obj<</Type/Catalog/A 2 0 R/Pages<</Type/Pages/Count 1/Kids[<</Type/Page>>]>>>>endobj\n"
+    let kept = file.len()
+    file.push("3 0 obj<</Type/ObjStm/N 1/First 4/Length 6>>stream\n2 0 77\nendstream endobj\n")
+    let list = file.len()
+    file.push("4 0 obj<</Type/XRef/Size 5/W[1 1 1]/Index[2 1]/Filter/ASCIIHexDecode/Length 6>>stream\n020300\nendstream endobj\n")
+    let table = file.len()
+    file.push("xref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000000 00000 f \n${"${kept + 10000000000}".replace("1000", "000")} 00000 n \n${"${list + 10000000000}".replace("1000", "000")} 00000 n \n")
+    file.push("trailer<</Size 5/Root 1 0 R/XRefStm $list>>\nstartxref\n$table\n%%EOF\n")
+    let d = Doc.open(std.bytes.of_str(file))
+    let root = d.trail("Root")
+    assert !d.repaired && d.get(root, "A").int() == 77
 }
