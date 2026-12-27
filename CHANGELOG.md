@@ -28,6 +28,7 @@ arena's files in another way. The README says what these numbers do not prove.
 - A layer that says it is not for the screen is hidden, if the document wants that to count (`AS`).
 - Objects that a file marks as free for old readers and lists in a stream for the others are found.
 - `DeviceN` whose inks are all `/None` paints nothing.
+- Plain greys, colours and inks are the ones that the page says (`DefaultGray`, `DefaultRGB`, `DefaultCMYK`).
 
 ## 0.1.6 (2026-12-27)
 
