@@ -67,15 +67,13 @@ fn Band.settle_all(mut b: Band) {
         if c.all() > 0.0 { b.layers[top].px[i] = settle(c, b.layers[top].px[i]) }
         b.specks.cells[i] = Share {}
     }
-    b.seen.append_copy(b.specks.touched)
     b.specks.touched.clear()
 }
 
 /// Adds a speck to the pixels of `r`. Too many that lie on others, and `true`: the band wants a finer grid.
-fn Band.speck(mut b: Band, s: Scene, id: u32, o: Op, r: Rect) -> bool {
+fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> bool {
     let mask = b.clip_mask(s, o.clip, id)
     let area: f32 = 0.0
-    let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
     let (x0, y0, x1, y1) = (o.box[0], o.box[1], o.box[2], o.box[3])
     if o.kind == O_FILL {
         x0 = 1e30
@@ -212,70 +210,84 @@ pub struct Dots {
     px: Vec<u32> = []
 }
 
-/// Draws the long runs of specks of the list and leaves in it one element for each.
-fn Gen.dot(mut g: Gen, mut out: Vec<Dots>) {
-    let n = g.s.ops.len()
-    if n < RUN || g.old_edges.len() > MAX_COPY { return }
-    let ops: Vec<Op> = []
-    let edges: Vec<Edge> = []
-    let i: u64 = 0
-    while i < n {
-        let j = i
-        let mask = g.s.clips[g.s.ops[i].clip.to_u64()].mask
-        while j < n && g.s.speck(g.s.ops[j]) && g.s.clips[g.s.ops[j].clip.to_u64()].mask == mask { j += 1 }
-        if j - i >= RUN {
-            if g.draw_dots(i, j) is .Some((d, r)) {
-                ops.push(Op { kind: O_DOTS, a: out.len().to_u32(), r })
-                out.push(d)
-                i = j
-                continue
-            }
-        }
-        for k in i..std.num.max<u64>(j, i + 1) {
-            let o = g.s.ops[k]
-            if o.kind == O_FILL {
-                let a = edges.len().to_u32()
-                for e in o.a..o.b { edges.push(g.s.edges[e.to_u64()]) }
-                o.a = a
-                o.b = edges.len().to_u32()
-            }
-            // a group knows where its other end is
-            if o.kind == O_BEGIN || o.kind == O_END { return }
-            ops.push(o)
-        }
-        i = std.num.max<u64>(j, i + 1)
+/// Takes an element in place of the list, if it is one more of a long run of specks: then it is drawn at once.
+fn Gen.hold(mut g: Gen, o: Op) -> bool {
+    let mask = g.s.clips[o.clip.to_u64()].mask
+    let yes = g.s.speck(o)
+    if !yes || mask != g.run_mask {
+        g.end_run()
+        g.run_mask = mask
+        if !yes { return false }
     }
-    g.s.ops = ops
-    g.s.edges = edges
+    if g.live {
+        let edges = g.s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
+        if g.pad.speck(g.s, edges, 0, o, o.r) { g.redo = true
+            g.stop = true }
+        if o.kind == O_FILL { g.s.edges.truncate(o.a.to_u64()) }
+        return true
+    }
+    g.row += 1
+    if g.row < RUN || !g.begin_run() { return false }
+    // those that are in the list since the run began, and this one
+    let from = g.s.ops.len() + 1 - RUN
+    let first = g.s.edges.len()
+    let ok = true
+    g.s.ops.push(o)
+    for i in from..g.s.ops.len() {
+        let x = g.s.ops[i]
+        if x.kind == O_FILL && x.a.to_u64() < first { first = x.a.to_u64() }
+        if ok && g.pad.speck(g.s, g.s.edges.view_of()[x.a.to_u64()..x.b.to_u64()], 0, x, x.r) { ok = false }
+    }
+    if !ok {
+        // they want a finer grid: the list has them all
+        g.may = false
+        let _d = g.harvest()
+        return true
+    }
+    g.s.ops.truncate(from)
+    g.s.edges.truncate(first)
+    g.live = true
+    true
 }
 
-/// Draws the elements from `a` to `b`, all specks. Nothing if they want a finer grid.
-priv fn Gen.draw_dots(mut g: Gen, a: u64, b: u64) -> Option<(Dots, Rect)> {
+/// Where the specks are drawn, ready for a run. False if this page or this clip cannot have one.
+priv fn Gen.begin_run(mut g: Gen) -> bool {
     let w = g.s.w.to_u64()
     let size = w * g.s.h.to_u64()
-    if size > MAX_DOTTED { return .None }
+    g.may = size <= MAX_DOTTED && g.old_edges.len() <= MAX_COPY && g.run_mask.to_u64() < g.old_clips
+    if !g.may { return false }
+    if g.pad.w != w {
+        g.pad.w = w
+        g.pad.y1 = g.s.h
+        g.pad.cov = Vec.filled(w + 64, 0)
+        g.pad.layers.push(Layer { px: Vec.filled(size, 0), r: Rect {}, op: NONE })
+    }
+    g.pad.specks.begin(size)
+    if g.run_mask != 0 {
+        // the sides of a clip of before the piece are not in its list
+        std.mem.swap(mut g.s.edges, mut g.old_edges)
+        let _m = g.pad.clip_mask(g.s, g.run_mask, 0)
+        std.mem.swap(mut g.s.edges, mut g.old_edges)
+    }
+    true
+}
+
+/// One element for all that has been drawn since the run began.
+fn Gen.end_run(mut g: Gen) {
+    g.row = 0
+    if !g.live { return }
+    g.live = false
+    let (d, r) = g.harvest()
+    g.s.ops.push(Op { kind: O_DOTS, a: g.s.dots.len().to_u32(), r, level: g.level })
+    g.s.dots.push(d)
+}
+
+/// Takes the pixels from where they were drawn, which is empty again.
+priv fn Gen.harvest(mut g: Gen) -> (Dots, Rect) {
     let q = std.mem.take(mut g.pad)
-    if q.w != w {
-        q = Band { y0: 0, y1: g.s.h, w, cov: Vec.filled(w + 64, 0) }
-        q.layers.push(Layer { px: Vec.filled(size, 0), r: Rect {}, op: NONE })
-    }
-    q.specks.begin(size)
+    let w = q.w
     q.seen.clear()
-    // the sides of a clip of before the piece are not in its list
-    let node = g.s.clips[g.s.ops[a].clip.to_u64()].mask
-    if node != 0 {
-        if node.to_u64() >= g.old_clips { g.pad = q
-            return .None }
-        std.mem.swap(mut g.s.edges, mut g.old_edges)
-        let _m = q.clip_mask(g.s, node, 0)
-        std.mem.swap(mut g.s.edges, mut g.old_edges)
-    }
-    let ok = true
-    for i in a..b {
-        let o = g.s.ops[i]
-        if !o.r.empty() && q.speck(g.s, 0, o, o.r) { ok = false
-            break }
-    }
+    q.seen.append_copy(q.specks.touched)
     q.settle_all()
     let d = Dots { from: Vec.filled((g.s.h.to_u64() - 1) / BAND + 2, 0) }
     // by bands; a pixel may be more than once in the list, and is only taken the first time
@@ -299,7 +311,58 @@ priv fn Gen.draw_dots(mut g: Gen, a: u64, b: u64) -> Option<(Dots, Rect)> {
         r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
     }
     g.pad = q
-    if ok { .Some((d, r)) } else { .None }
+    (d, r)
+}
+
+/// Fills the path as one more speck of the run that is being drawn. False if it is something else, and nothing is done.
+fn Gen.fill_live(mut g: Gen) -> bool {
+    let n = g.path.verbs.len()
+    if !g.live || n < 3 || n > 24 || g.pend != 0 || g.hide > 0 || g.g.soft != 0 || g.g.blend != 0 || g.g.fz || g.g.fp.k != NULL || g.knock { return false }
+    let edges: [Edge; 32] = [Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }; 32]
+    let k: u64 = 0
+    let b = Bounds {}
+    let m = g.g.m
+    let i: u64 = 2
+    let x = m.x(g.path.pts[0], g.path.pts[1]).to_f32()
+    let y = m.y(g.path.pts[0], g.path.pts[1]).to_f32()
+    // also not a number
+    if !(std.f32.abs(x) < 100000.0 && std.f32.abs(y) < 100000.0) { return false }
+    b.add(x, y)
+    let (sx, sy) = (x, y)
+    for vi in 1..n {
+        let v = g.path.verbs[vi]
+        if v == P_CLOSE && vi + 1 == n { break }
+        if v == P_CURVE {
+            // only those that are a straight line
+            let (ax, ay, bx, by) = (g.path.pts[i - 2], g.path.pts[i - 1], g.path.pts[i + 4], g.path.pts[i + 5])
+            for j in 0..2 {
+                let (cx, cy) = (g.path.pts[i + j * 2], g.path.pts[i + j * 2 + 1])
+                if !(cx == ax && cy == ay || cx == bx && cy == by) { return false }
+            }
+            i += 4
+        } else if v != P_LINE { return false }
+        let px = m.x(g.path.pts[i], g.path.pts[i + 1]).to_f32()
+        let py = m.y(g.path.pts[i], g.path.pts[i + 1]).to_f32()
+        i += 2
+        edges[k] = Edge { x0: x, y0: y, x1: px, y1: py }
+        k += 1
+        b.add(px, py)
+        x = px
+        y = py
+    }
+    if !(b.x1 - b.x0 < SPECK.to_f32() && b.y1 - b.y0 < SPECK.to_f32()) { return false }
+    edges[k] = Edge { x0: x, y0: y, x1: sx, y1: sy }
+    k += 1
+    let c = g.s.clips[g.g.clip.to_u64()]
+    let r = b.rect().meet(c.r)
+    if !r.empty() {
+        let o = Op { r, clip: g.g.clip, b: k.to_u32(), color: g.g.fc, alpha: g.g.fa }
+        if c.mask != g.run_mask || !g.s.speck(o) { return false }
+        if g.pad.speck(g.s, edges[0..k], 0, o, r) { g.redo = true
+            g.stop = true }
+    }
+    g.path.clear()
+    true
 }
 
 /// Puts them over what the band has.

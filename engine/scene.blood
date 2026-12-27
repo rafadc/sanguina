@@ -147,7 +147,7 @@ struct Band {
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
     specks: Specks = Specks {}
-    /// Pixels that have had specks, if somebody wants to know it.
+    /// See `Gen.harvest`.
     seen: Vec<u32> = []
     prof: Prof = Prof {}
 }
@@ -557,7 +557,7 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
         if b.specks.on {
             if s.speck(o) {
                 b.prof.turn(T_SMALL)
-                if b.speck(s, id, o, r) { return false }
+                if b.speck(s, s.edges.view_of()[o.a.to_u64()..o.b.to_u64()], id, o, r) { return false }
                 continue
             }
             b.settle_all()

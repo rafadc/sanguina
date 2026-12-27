@@ -491,7 +491,8 @@ priv fn Gen.same_clips(g: Gen, base: u64, next: Snap) -> Vec<u32> {
 }
 
 /// Runs a piece in a thread.
-priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, line: u64, r: Reach, at: Snap, next: Snap) -> Made needs { std.tasks.Tasks } {
+priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, line: u64, r: Reach, at: Snap, next: Snap, may: bool) -> Made needs { std.tasks.Tasks } {
+    g.may = may
     let m = Made {}
     let base = g.s.clips.len()
     g.back_to(at)
@@ -509,7 +510,22 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     let on = r.lead && r.head == J_ON
     if !on {
         g.steps(mut d, s[from..if r.tail && r.ends != J_NONE { r.tail_from } else { r.to }], res, 0)
-        g.dot(mut m.dots)
+        g.end_run()
+        if g.redo {
+            // it is another thing without that: from the beginning
+            g.redo = false
+            g.partial = false
+            g.stop = false
+            g.s.clips.truncate(base)
+            g.s.ops.clear()
+            g.s.edges.clear()
+            g.s.dots.clear()
+            g.s.softs.clear()
+            g.s.paints.clear()
+            g.s.images.clear()
+            return g.make(mut d, s, res, asked, line, r, at, next, false)
+        }
+        m.dots = std.mem.take(mut g.s.dots)
         m.edges = std.mem.take(mut g.s.edges)
         m.same = g.same_clips(base, next)
         if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
@@ -767,7 +783,7 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             if i >= end { break }
             let r = all[i].r
             let g0 = snaps[i].g
-            let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1]) }
+            let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, g.fonts.asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1], !g.exact) }
             m.n = i
             // what did not fit here is done again by the one that has it all
             if mine.short { m.odd = true }

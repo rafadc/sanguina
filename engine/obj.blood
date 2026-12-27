@@ -135,41 +135,33 @@ priv fn plain_number(s: [u8], mut p: u64) -> Option<Obj> {
     .Some(real_obj(if neg { -f } else { f }))
 }
 
-/// How many digits begin the eight bytes of `v`, and their value.
-@inline(always)
-@overflow(wrap)
-priv fn eight(v: u64) -> (u64, u64) {
-    let t = v ^ 0x3030303030303030
-    let no = ((t + 0x7676767676767676) | t) & 0x8080808080808080
-    let n = if no == 0 { 8u64 } else { no.trailing_zeros() >> 3 }
-    if n == 0 { return (0, 0) }
-    // the digits at the end and zeros before them
-    let a = t << (64 - n * 8)
-    a = a * 10 + (a >> 8)
-    (n, (((a & 0x000000ff000000ff) * 0x000f424000000064 + ((a >> 16) & 0x000000ff000000ff) * 0x0000271000000001) >> 32) & 0xffffffff)
-}
-
-const TENS: [u64; 9] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000]
-
-/// The value that `plain_number` gives, for numbers of up to eight digits on each side of the dot and a space after them.
-/// There must be 20 bytes from `p` on.
+/// The value that `plain_number` gives, for numbers with a space after them. The data must not end just there.
 @inline(always)
 @overflow(wrap)
 fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
     let i = p
     let neg = s[i] == '-'
     if neg { i += 1 }
-    let (n, m) = eight(std.bytes.load_u64_le(s, i))
-    i += n
-    let f = m.to_f64()
-    if s[i] == '.' {
-        let (k, q) = eight(std.bytes.load_u64_le(s, i + 1))
-        i += 1 + k
-        n += k
-        if k > 0 { f = (m * TENS[k] + q).to_f64() / POW10[k] }
+    let from = i
+    let m: u64 = 0
+    while i < s.len() && s[i] - '0' < 10 {
+        m = m * 10 + (s[i] - '0').to_u64()
+        i += 1
     }
-    if n == 0 || !is_space(s[i]) { return .None }
+    let digits = i - from
+    let after: u64 = 0
+    if i < s.len() && s[i] == '.' {
+        i += 1
+        from = i
+        while i < s.len() && s[i] - '0' < 10 {
+            m = m * 10 + (s[i] - '0').to_u64()
+            i += 1
+        }
+        after = i - from
+    }
+    if digits + after == 0 || digits + after > 17 || i >= s.len() || !is_space(s[i]) { return .None }
     p = i
+    let f = m.to_f64() / POW10[after]
     .Some(if neg { -f } else { f })
 }
 
