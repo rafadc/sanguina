@@ -15,6 +15,9 @@ The reader is becoming one for every day.
   accents and words cut at the end of a line do not matter. All that is found is marked, and the window goes on meanwhile.
 - Text is selected with the mouse, across pages too, and copied with Ctrl+C. Two clicks take a word, three a line, Shift and a
   click make the selection longer, and Ctrl+A takes the page. Out of the text, the mouse still moves the pages.
+- The reader follows the links of a document, and Alt+Left and Alt+Right (Cmd+[ and Cmd+]) go back and forward. A link to the
+  web shows its address and only opens it, in the browser, if you say so; only `http`, `https` and `mailto`. Links to programs,
+  scripts and other files do nothing.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
   `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.

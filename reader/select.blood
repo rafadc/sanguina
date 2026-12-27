@@ -56,8 +56,8 @@ fn App.held(a: App) -> u64 {
     sum
 }
 
-/// Keeps the text of a page, and lets go of those that are not in the window nor selected.
-fn App.hold(mut a: App, n: u64, move t: sg.PageText) {
+/// Keeps the text and the links of a page, and lets go of those that are not in the window nor selected.
+fn App.hold(mut a: App, n: u64, move t: sg.PageText, move links: Vec<sg.Link>) {
     if a.held() + t.letters.len() > HOLD || a.texts.len() > 1000 {
         let old: Vec<u64> = []
         for (k, _) in a.texts.entries() {
@@ -66,9 +66,13 @@ fn App.hold(mut a: App, n: u64, move t: sg.PageText) {
             for s in a.seen { used = used || s.n == k }
             if !used { old.push(k) }
         }
-        for k in old { a.texts.remove(k) }
+        for k in old {
+            a.texts.remove(k)
+            a.links.remove(k)
+        }
     }
     a.texts.insert(n, t)
+    a.links.insert(n, links)
 }
 
 /// The page under a place of the window, or the nearest one, and the place in it, in points.
@@ -167,11 +171,7 @@ test "reader: text is selected by letters, words and lines, over two pages, and 
         let done = std.sync.Channel.unbounded<Got>()
         scope {
             let task = fork { work(asks, done, file, "", false) }
-            for _i in 0..2000 {
-                let _ = whole(mut a, mut d, asks, done)
-                if !a.busy() { break }
-                std.tasks.sleep(std.time.millis(5)) ?? ()
-            }
+            calm(mut a, mut d, asks, done)
             assert a.texts.len() == 2
             // far from the text there is nothing to take
             assert !a.pick(60.0, 20.0, 1, false) && !a.picked.some()
