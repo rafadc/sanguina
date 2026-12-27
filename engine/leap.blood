@@ -37,14 +37,28 @@ struct Leg {
 @derive(Copy)
 struct Joint { first: u64, leg: u64, from: u64, off: [i32; 4] }
 
+/// Where the bytes of 255 just before `q` begin.
+@inline
+priv fn fills(s: [u8], q: u64) -> u64 {
+    let i = q
+    while i > 0 && s[i - 1] == 255 { i -= 1 }
+    i
+}
+
+/// What one thread has to go on from: units done, the coefficients of those of a row that is not whole, and the levels.
+/// `Jpeg` has the place.
+struct Rest { units: u64 = 0, coef: Vec<i16> = [], preds: [i32; 4] = [0; 4] }
+
 /// In bits, the place in the file of the next bit to read, the same however many were read ahead.
 @overflow(wrap)
 priv fn Jpeg.place(j: Jpeg) -> u64 {
-    let q = j.at
+    // a 255 is data only with a zero after it, and any others before it are nothing: the place is before them all
+    let q = fills(j.s, j.at)
     // the zeros after the end are not in the file
     for _i in 0..(j.n - 8 * j.dry) / 8 {
         q -= 1
         if q > 0 && j.s[q] == 0 && j.s[q - 1] == 255 { q -= 1 }
+        q = fills(j.s, q)
     }
     q * 8 - j.n % 8
 }
@@ -70,6 +84,7 @@ priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec
             p.coef.append_copy(room)
         }
         let was = preds
+        let from = (k.at, k.acc, k.n, k.dry)
         for i in 0..parts.len() {
             let pred = preds[i & 3]
             for b in 0..parts[i].h * parts[i].v {
@@ -90,9 +105,13 @@ priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec
             preds[i & 3] = pred
         }
         if k.n < 8 * k.dry {
-            // it is past the end: this unit is not whole
+            // it is past the end: this unit is not whole, and whoever goes on begins with it
             p.over = true
             preds = was
+            k.at = from.0
+            k.acc = from.1
+            k.n = from.2
+            k.dry = from.3
             break
         }
         p.marks.push(bit)
@@ -113,9 +132,9 @@ priv fn Leg.levels(p: Leg, u: u64, parts: Vec<Spot>, per: u64, keep: u64) -> [i3
 }
 
 /// Reads the scan that begins at `j.at`, of `mw` x `mh` units of `per` blocks, and leaves its pixels in `w`. False if one
-/// thread has to do it, from the beginning.
+/// thread has to do what is missing: `more` says from where.
 @overflow(wrap)
-fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, mw: u64, mh: u64) -> bool needs { std.tasks.Tasks } {
+fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, mw: u64, mh: u64, mut more: Rest) -> bool needs { std.tasks.Tasks } {
     let width = std.tasks.Tasks.width()
     // numbers in memory at once
     let room = j.whole / 4
@@ -157,8 +176,8 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         let legs: Vec<Leg> = []
         for i in 0..n {
             let a = from + i * each
-            // not between a 255 and its zero
-            if i > 0 && s[a - 1] == 255 { a += 1 }
+            // not between a 255 and its zero, nor among several
+            while i > 0 && a < s.len() && s[a - 1] == 255 { a += 1 }
             if i > 0 { legs[i - 1].stop = a * 8 }
             // after the last one there is nothing to meet
             let stop = if last { std.u64.MAX } else { upto * 8 }
@@ -213,7 +232,9 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
             u = next
             i += 1
         }
-        if have == done || (have < all && legs[i].over) { return false }
+        // the data ended before the picture, or nobody could go on
+        let short = have < all && legs[i].over
+        if have == done { break }
         poor = poor || i * 2 + 1 < n
         first = Leg { stop: 0, at: legs[i].at, acc: legs[i].acc, n: legs[i].n, dry: legs[i].dry, preds: legs[i].preds }
         for c in 0..4 { first.preds[c] += off[c] }
@@ -266,6 +287,25 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         }
         for i in 0..n { stock[i] = std.mem.take(mut many[i]) }
         done = have
+        if short { break }
+    }
+    if done < all && !gone {
+        j.at = first.at
+        j.acc = first.acc
+        j.n = first.n
+        j.dry = first.dry
+        more.units = done
+        more.preds = first.preds
+        more.coef = if keep == 64 { rest } else {
+            // of the others it only matters whether there was any
+            let c: Vec<i16> = Vec.filled(rest.len() / keep * 64, 0)
+            for i in 0..rest.len() / keep {
+                for y in 0..4 { for x in 0..4 { c[i * 64 + y * 8 + x] = rest[i * keep + y * 4 + x] } }
+                c[i * 64 + 63] = rest[i * keep + 16]
+            }
+            c
+        }
+        return false
     }
     j.late = j.late || gone
     j.at = end
@@ -324,6 +364,28 @@ test "threads that never meet give the same" {
             let s = bare_jpeg(0xc1, 1600, 3, 0)
             for _i in 0..300000 { s.push_byte(byte) }
             assert same_leap(s, 0) && same_leap(s, 400)
+        }
+    }
+}
+
+test "255 written several times before its zero counts once, wherever a thread begins" {
+    provide { std.tasks.PoolTasks } {
+        let seed: u32 = 77
+        for round in 0u64..120 {
+            let n = round % 3 + 1
+            // codes of two bits, or like those of a common picture; and data that repeats itself, or not
+            let s = if round % 2 == 0 { bare_jpeg(0xc1, 700, n.to_u8(), 0) } else { sample_jpeg(1201, 400, [(1u64, 1u64); 3][0..n], 0)[0..260].to_vec() }
+            let some: Vec<u8> = []
+            while some.len() < (if round % 4 < 2 { 700 } else { 60000 }) {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                let v = (seed >> 16 & 255).to_u8()
+                if (seed >> 8 & 255) % 3 == 0 {
+                    for _k in 0..1 + (seed >> 25 & 3) { some.push_byte(255) }
+                    some.push_byte(0)
+                } else if v != 255 { some.push_byte(v) }
+            }
+            while s.len() < 60000 { s.append_copy(some) }
+            assert same_leap(s, if round % 5 == 4 { 90 } else { 0 })
         }
     }
 }
