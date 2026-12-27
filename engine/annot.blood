@@ -526,7 +526,11 @@ fn Gen.letters(mut g: Gen, mut d: Doc, text: Vec<u32>, id: u32) -> Vec<Letter> n
         g.g.tc = 0.0
         g.g.tw = 0.0
         g.tm = Mat {}
+        // and whoever reads the page does not hear of it
+        let reads = g.reads
+        g.reads = false
         g.write(mut d, l)
+        g.reads = reads
         l.w = if g.tm.e > 0.0 || v == 32 { g.tm.e } else { 0.5 }
         g.g = save
         codes.insert(v.to_u64(), l)

@@ -13,6 +13,8 @@ struct Plan {
     /// The lines in sight: the ones inside no closed line.
     rows: Vec<u64> = []
     cut: bool = false
+    /// There was no time to read it all.
+    less: bool = false
     shown: bool = false
 }
 
@@ -82,6 +84,7 @@ fn panel(a: App, mut v: ui.View<Msg>) {
             }
         }
         if a.plan.cut { v.text("cut", "There is more: close some of these", ui.StyleId.none()) }
+        if a.plan.less { v.text("less", "There is more, but it took too long to read", ui.StyleId.none()) }
     }
 }
 

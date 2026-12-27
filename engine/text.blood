@@ -848,6 +848,16 @@ test "words, lines and the boxes of a selection" {
     }
 }
 
+test "what a field without a drawing says is read once" {
+    let file = page_of("", "", "").clone()
+    let text = (str.from_utf8(file) ?? "").replace("/MediaBox", "/Annots[<</Subtype/Widget/FT/Tx/Rect[5 5 95 30]/V(Option B)/DA(/Helv 10 Tf 0 g)>>]/MediaBox")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(std.bytes.of_str(text))
+        let t = d.read_page(0, 0)
+        assert t.string(0, t.letters.len()).trim() == "Option B"
+    }
+}
+
 test "a page with letters everywhere ends soon" {
     provide { std.tasks.PoolTasks } {
         let s = "BT /F 1 Tf "
