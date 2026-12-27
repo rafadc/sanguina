@@ -5,6 +5,11 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- On Windows, links to the web open in the browser, as in the other systems.
+- When the browser does not open, the reader says so, and the address stays to be copied. It said nothing, on any system.
+
 ## 0.1.8 (2026-12-27)
 
 The reader becomes one for every day, there are files to download, and pages with much text or large photographs are drawn sooner.
