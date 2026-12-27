@@ -828,9 +828,9 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 a.waiting = but(a.waiting, leaf.n, leaf.side)
                 a.clock += 1
                 leaf.used = a.clock
-                // the one of the file as it was is of no use any more
+                // the one of the file as it was is of no use any more, nor the same one, asked for again while it was on its way
                 let i: u64 = 0
-                while i < a.leaves.len() { if a.leaves[i].n == leaf.n && a.leaves[i].side == 0 { let _ = a.leaves.swap_remove(i) ?? break } else { i += 1 } }
+                while i < a.leaves.len() { if a.leaves[i].n == leaf.n && (a.leaves[i].side == 0 || a.leaves[i].side == leaf.side) { let _ = a.leaves.swap_remove(i) ?? break } else { i += 1 } }
                 a.leaves.push(leaf)
                 a.drawn += 1
                 a.stale = true

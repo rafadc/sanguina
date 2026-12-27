@@ -198,6 +198,10 @@ test "reader: a document that is read again stays in its place, and is seen as i
             asks.close()
             let _ = std.tasks.Task.join_ok(move task)
         }
+        // one that comes twice is kept once
+        for _i in 0..2 { let _ = done.try_send(.Leaf(Leaf { n: 2, side: 400, w: 1, h: 1, px: [[0xffffffff]] })) }
+        a.gather(done, 0)
+        assert a.leaves.len() == 1
         // with fewer pages it is at the last one
         a.renew()
         a.count = 1
