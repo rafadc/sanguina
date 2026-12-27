@@ -152,6 +152,13 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     if oc.k == DICT && d.hidden(oc, 0) { return }
     let ro = d.get(a, "Rect")
     let r = d.rect_of(ro) ?? return
+    let k = std.f64.hypot(g.g.m.a, g.g.m.b)
+    // on a turned page this one stays upright, hanging from its upper left corner
+    if flags & 16 != 0 && k > 0.0 {
+        let x = g.g.m.a / k
+        let y = g.g.m.b / k
+        g.g.m = Mat { a: x, b: y, c: 0.0 - y, d: x, e: r.x0 - r.x0 * x + r.y1 * y, f: r.y1 - r.x0 * y - r.y1 * x }.then(g.g.m)
+    }
     if d.get(d.get(a, "AP"), "N").k == NULL {
         g.invent(mut d, a, r)
         return
@@ -192,6 +199,17 @@ fn pixels(file: [u8], batch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
     }
     assert out.len() == 10000
     out
+}
+
+test "an annotation that does not turn with the page hangs upright from its corner" {
+    // of 20 by 10 at (40, 50): where its upper left corner falls on the turned page, and from there right and down
+    for t in [(0u32, 40u64, 40u64), (90, 60, 40), (180, 60, 60), (270, 40, 60)] {
+        let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Rotate ${t.0}/Annots[<</Type/Annot/Subtype/Stamp/F 20/Rect[40 50 60 60]/AP<</N 4 0 R>>>>]>>endobj\n4 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 20 10]/Length 14>>stream\n0 0 20 10 re f\nendstream endobj\ntrailer<</Root 1 0 R>>\n"
+        provide { std.tasks.PoolTasks } {
+            let px = pixels(file, 4000000)
+            for y in 0u64..100 { for x in 0u64..100 { assert (px[y * 100 + x] == 0xff000000) == (x >= t.1 && x < t.1 + 20 && y >= t.2 && y < t.2 + 10) } }
+        }
+    }
 }
 
 test "turned cells side by side show nothing between them" {
