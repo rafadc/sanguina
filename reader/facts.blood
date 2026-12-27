@@ -1,0 +1,113 @@
+/// What the document says about itself, in a panel at the side.
+namespace sanguina.reader
+
+/// Gathering it may take this long.
+const FACTS_NS: u64 = 5000000000
+
+/// A number with one decimal, or none if it is whole.
+fn short(x: f64) -> str {
+    let n = (x * 10.0 + 0.5).to_u64()
+    if n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" }
+}
+
+/// The size of a page in points as people say it, with its name if it has one.
+fn size_in_words(w: f64, h: f64) -> str {
+    let k = 25.4 / 72.0
+    let a = std.f64.min(w, h)
+    let b = std.f64.max(w, h)
+    let name = ""
+    for p in [("A3", 841.9f64, 1190.6f64), ("A4", 595.3, 841.9), ("A5", 419.5, 595.3), ("Letter", 612.0, 792.0), ("Legal", 612.0, 1008.0)] {
+        if std.f64.abs(a - p.1) < 1.5 && std.f64.abs(b - p.2) < 1.5 { name = " (${p.0}${if w > h { ", on its side" } else { "" }})" }
+    }
+    "${short(w * k)} x ${short(h * k)} mm$name"
+}
+
+fn bytes_in_words(n: u64) -> str {
+    let x = n.to_f64()
+    if n < 1000 { "$n bytes" } else if n < 1000000 { "${short(x / 1e3)} kB" } else if n < 1000000000 { "${short(x / 1e6)} MB" } else { "${short(x / 1e9)} GB" }
+}
+
+/// All that there is to say, line by line: what it is, and what the document or its file say.
+fn App.facts(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("File", name_of(a.opened))]
+    if a.mark is .Some(m) { out.push(("Takes", bytes_in_words(m.len))) }
+    let b = a.about.clone() ?? return out
+    for s in b.said { out.push((s.0.clone(), s.1.clone())) }
+    if b.version.len > 0 { out.push(("Version", "PDF ${b.version}")) }
+    out.push(("Password", if !b.encrypted { "It has none" } else if a.asked { "It needs one to be opened" } else { "It opens without one, but it is encrypted" }))
+    out.push(("Pages", "${a.count}"))
+    for s in b.sizes { out.push(("Size", if b.sizes.len() > 1 || b.less { "${size_in_words(s.0, s.1)}: ${s.2} ${if s.2 == 1 { "page" } else { "pages" }}" } else { size_in_words(s.0, s.1) })) }
+    for f in b.fonts { out.push(("Font", "${if f.name.len > 0 { f.name } else { "(no name)" }}: ${f.kind}, ${if f.inside { "in the file" } else { "not in the file" }}")) }
+    if b.less { out.push(("And", "There may be more sizes and fonts: not all was looked at")) }
+    out
+}
+
+/// Height of a text in a column of `room` points. The library counts lines a little lower than those of some fonts, and does
+/// not paint the last one then.
+fn tall(s: str, room: f64) -> f32 {
+    let lines: u64 = 1
+    // what there is in the line, and in its last word
+    let x: f64 = 0.0
+    let word: f64 = 0.0
+    for ch in s.chars() {
+        let c = ch.to_u64()
+        // those of the widest font that the window may have
+        let w: f64 = if c >= 0x1100 { 14.0 } else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 13.0 } else if c >= 'A' && c <= 'Z' { 10.5 } else if c == ' ' || c == '.' || c == ',' || c == ':' || c == 'i' || c == 'l' { 4.5 } else { 8.5 }
+        x += w
+        word = if c == ' ' { 0.0 } else { word + w }
+        if x > room && c != ' ' {
+            lines += 1
+            // the word goes down, or it is cut if it is longer than a line
+            if word > room { word = w }
+            x = word
+        }
+    }
+    lines.to_f32() * 19.0
+}
+
+fn facts(a: App, mut v: ui.View<Msg>) {
+    v.scroll("facts", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { v =>
+        v.text("title", "Properties", ui.StyleId.none())
+        v.describe_heading()
+        let all = a.facts()
+        for i in 0..all.len() {
+            v.row_at("fact", i, ui.Box { h: .Hug, gap: 8.0 }) { v =>
+                // several of the same go under one name
+                v.text_box("what", if i > 0 && all[i - 1].0 == all[i].0 { "" } else { all[i].0 }, .Fixed { pt: 96.0 }, .Hug, ui.StyleId.none())
+                v.text_box("is", all[i].1, .Fixed { pt: 206.0 }, .Fixed { pt: tall(all[i].1, 206.0) }, ui.StyleId.none())
+            }
+        }
+        if a.about is .None { v.text("soon", "Looking at the pages...", ui.StyleId.none()) }
+    }
+}
+
+test "reader: the properties are said in words, and asked for once" {
+    assert size_in_words(595.28, 841.89) == "210 x 297 mm (A4)" && size_in_words(792.0, 612.0) == "279.4 x 215.9 mm (Letter, on its side)" && size_in_words(72.0, 72.0) == "25.4 x 25.4 mm"
+    assert bytes_in_words(999) == "999 bytes" && bytes_in_words(1500) == "1.5 kB" && bytes_in_words(2000000) == "2 MB"
+    assert tall("", 100.0) == 19.0 && tall("aaaa bbbb", 100.0) == 19.0 && tall("aaaa bbbb cccc", 100.0) == 38.0 && tall("wwww bbbb", 80.0) == 38.0 && tall("a".repeat(100), 100.0) == 190.0
+    let file = written(["one", "two"])
+    let d = sg.Doc.open(file)
+    let a = App { count: 2, vw: 120.0, vh: 100.0, fit: false, opened: "/a/b.pdf", mark: .Some(Mark { len: 1500 }) }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks = std.sync.Channel.unbounded<Ask>()
+        let done = std.sync.Channel.unbounded<Got>()
+        scope {
+            let task = fork { work(asks, done, sg.Doc.open(file), "", []) }
+            calm(mut a, mut d, asks, done)
+            // nobody asked
+            assert a.about is .None
+            let _ = on(mut a, .Facts, ui.Cmds.new<Msg>())
+            calm(mut a, mut d, asks, done)
+            assert a.about is .Some(_) && !a.curious()
+            let f = a.facts()
+            assert f == [("File", "b.pdf"), ("Takes", "1.5 kB"), ("Version", "PDF 1.4"), ("Password", "It has none"), ("Pages", "2"), ("Size", "35.3 x 70.6 mm"), ("Font", "Helvetica: Type1, not in the file")]
+            // the file changes: what there was stays until it is known again
+            a.renew()
+            assert a.about is .Some(_) && a.curious()
+            asks.close()
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move done)
+    }
+}

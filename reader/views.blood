@@ -135,7 +135,7 @@ fn App.news(a: App) -> str {
 }
 
 /// What the keys do. `Ctrl` is said as `Cmd` on macOS.
-const KEYS: [(str, str); 25] = [
+const KEYS: [(str, str); 26] = [
     ("Ctrl+O", "Choose another file, or write its path"),
     ("Page Down, Page Up", "A screen down or up"),
     ("Arrows", "Move a little"),
@@ -152,6 +152,7 @@ const KEYS: [(str, str); 25] = [
     ("Ctrl+Shift+F", "Full screen, with the pages alone"),
     ("F9", "Outline of the document"),
     ("F7", "Small pictures of the pages"),
+    ("Ctrl+I", "Properties of the document"),
     ("F8", "Dark or light window"),
     ("Drag on the text", "Select; two clicks take a word, three a line"),
     ("Shift+click", "Make the selection longer"),

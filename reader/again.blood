@@ -102,6 +102,7 @@ fn App.renew(mut a: App) {
     a.seen.clear()
     a.press = .None
     a.told = ""
+    a.old = true
     let shown = a.finds.shown
     a.look_for(a.finds.what.clone())
     a.finds.shown = shown

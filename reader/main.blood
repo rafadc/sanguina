@@ -82,6 +82,8 @@ pub enum Msg {
     Strip
     Slide { dy: f64 }
     Small { n: u64 }
+    /// Show what the document says about itself, or hide it.
+    Facts
     Fold { i: u64 }
     Chapter { i: u64 }
     Quit
@@ -116,6 +118,8 @@ struct Ask {
     read: Vec<u64> = []
     /// Small pages to draw, with their longer side too.
     small: Vec<(u64, u64)> = []
+    /// What the document says about itself.
+    about: bool = false
     /// What to look for, and the page to start from.
     find: str = ""
     from: u64 = 0
@@ -128,6 +132,7 @@ enum Job {
     Draw { n: u64, side: u64 }
     Read { n: u64 }
     Small { n: u64, side: u64 }
+    About
     Seek { what: str }
     Outline
 }
@@ -138,6 +143,7 @@ enum Got {
     Small(Leaf)
     /// The file has changed and here it is, or there is something to say about it.
     Changed(Fresh)
+    About(sg.About)
     Told { what: str }
     /// The outline of the document and the names of its pages: once, when nothing else is wanted.
     Plan { chapters: Vec<sg.Chapter>, labels: Vec<sg.Label>, less: bool, turn: u32 }
@@ -170,8 +176,9 @@ fn Ask.wants(a: Ask, j: Job, turn: u32) -> bool {
         .Draw { n, side } => has(a.draw, n, side)
         .Read { n } => a.draw.len() == 0 && listed(a.read, n)
         .Small { n, side } => a.draw.len() == 0 && a.read.len() == 0 && has(a.small, n, side)
-        .Seek { what } => !a.first() && a.find == what
-        .Outline => !a.first()
+        .About => !a.first() && a.about
+        .Seek { what } => !a.first() && !a.about && a.find == what
+        .Outline => !a.first() && !a.about
     }
 }
 
@@ -205,7 +212,7 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
     loop {
         // what is left of a search is of no use when the document closes
         if asks.is_closed() { break }
-        if !ask.first() && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
+        if !ask.first() && !ask.about && (planned || !ready) && (ask.find.len == 0 || hunt.done >= hunt.count) {
             ask = asks.recv() ?? break
             ready = true
         }
@@ -254,6 +261,13 @@ fn work(asks: std.sync.Channel<Ask>, done: std.sync.Channel<Got>, move d: sg.Doc
             if !ask.wants(.Small { n, side }, d.turn) { continue }
             ask.small = but(ask.small, n, side)
             let _ = done.try_send(.Small(leaf))
+        } else if ask.about {
+            let t = about_of(mut d, asks, last)
+            if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
+            if t.1 {
+                ask.about = false
+                let _ = done.try_send(.About(t.0))
+            }
         } else if !planned {
             let t = plan_of(mut d, asks, last)
             if std.sync.Mutex.into_inner(move last) is .Some(x) { ask = x }
@@ -315,6 +329,11 @@ fn plan_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Opti
         (chapters, d.labels(std.perf.now_ns() + LINKS_NS), less || d.hurried())
     }
     (t.0.0, t.0.1, t.0.2, t.1)
+}
+
+/// What the document says about itself, and false if something else has to be done before.
+fn about_of(mut d: sg.Doc, asks: std.sync.Channel<Ask>, last: std.sync.Mutex<Option<Ask>>) -> (sg.About, bool) needs { std.tasks.Tasks } {
+    listening(asks, last, .About, d.turn) { => d.about(std.perf.now_ns() + FACTS_NS) }
 }
 
 /// Runs a job while another thread listens, and stops it if it is not wanted any more: then it says false.
@@ -393,7 +412,7 @@ fn Finds.add(mut f: Finds, n: u64, spots: Vec<Vec<[f32; 4]>>) {
 }
 
 /// What there is at the side of the pages.
-enum Side { Nothing, Contents, Pages }
+enum Side { Nothing, Contents, Pages, Facts }
 
 /// What the window shows. Lengths are pixels of the screen, not points.
 pub struct App {
@@ -469,14 +488,17 @@ pub struct App {
     side: Side = Side.Nothing
     plan: Plan = Plan {}
     strip: Strip = Strip {}
+    about: Option<sg.About> = .None
+    old: bool = false
     /// The path of the document that is open: the box may say another by now.
     opened: str = ""
     /// How its file was when it was read, and how it is now if it has changed. What there is to say about that.
     mark: Option<Mark> = .None
     fresh: Option<Fresh> = .None
     told: str = ""
-    /// The document needs a password.
+    /// The document needs a password, and whether it was opened with one.
     locked: bool = false
+    asked: bool = false
     secret: Secret = Secret {}
     /// The longer side of the page at the top, in points.
     long: f64 = 1.0
@@ -561,6 +583,7 @@ fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Strip => {
             a.side = if a.side is .Pages { .Nothing } else { .Pages }
         }
+        .Facts => { a.side = if a.side is .Facts { .Nothing } else { .Facts } }
         .Slide { dy } => {
             a.strip.off += dy
             a.strip.stale = true
@@ -817,6 +840,11 @@ fn App.gather(mut a: App, done: std.sync.Channel<Got>, until: u64) {
                 for p in a.strip.came { twice = twice || (p.n == leaf.n && p.side == leaf.side) }
                 if !twice { a.strip.came.push(leaf) }
             }
+            .About(b) => {
+                a.about = .Some(b)
+                a.old = false
+                a.changed = true
+            }
             .Changed(x) => { a.fresh = .Some(x) }
             .Told { what } => {
                 a.told = what
@@ -865,14 +893,17 @@ fn App.trim(mut a: App, since: u64) {
     }
 }
 
+/// Whether the properties are wanted, and there are none or they are of the file as it was.
+fn App.curious(a: App) -> bool { a.side is .Facts && a.count > 0 && (a.old || a.about is .None) }
+
 /// Whether something is to come from the other thread.
-fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.strip.wanted.len() > 0 || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
+fn App.busy(a: App) -> bool { a.waiting.len() > 0 || a.strip.wanted.len() > 0 || a.curious() || a.lacks().len() > 0 || (a.finds.what.len > 0 && a.finds.done < a.count) }
 
 /// Tells the other thread all that is wanted now.
 fn App.request(mut a: App, asks: std.sync.Channel<Ask>) {
     let read = a.lacks()
     a.due = read.len()
-    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read, small: a.strip.wanted.clone(), find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
+    let _ = asks.try_send(Ask { draw: a.waiting.clone(), read, small: a.strip.wanted.clone(), about: a.curious(), find: a.finds.what.clone(), from: a.finds.from, turn: a.turn })
 }
 
 /// Pixels as RGBA bytes, without what they let through.
@@ -1135,6 +1166,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(.Escape, none, .Escape)
         v.key(.F { n: 9 }, none, .Contents)
         v.key(.F { n: 7 }, none, .Strip)
+        v.key(.Char { ch: 105 }, cmd, .Facts)
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
         v.key(.Char { ch: 91 }, cmd, .Back)
@@ -1210,6 +1242,8 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                         v.button_styled("full", "Full screen", flat, .FullScreen)
                         v.button_styled("dark", "Dark", if a.dark { on } else { flat }, .Dark)
                         v.describe_switch(a.dark)
+                        v.button_styled("facts", "Properties", if a.side is .Facts { on } else { flat }, .Facts)
+                        v.describe(if a.side is .Facts { ui.EXPANDED } else { 0 }, "")
                         v.button_styled("help", "Keys", flat, .Help)
                     }
                 }
@@ -1262,6 +1296,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
                 match a.side {
                     .Contents => { if a.plan.chapters.len() > 0 { panel(a, mut v) } }
                     .Pages => { strip(a, mut v) }
+                    .Facts => { facts(a, mut v) }
                     .Nothing => {}
                 }
             }
@@ -1423,6 +1458,7 @@ fn read(mut a: App, file: [u8], fonts: [u8], mut sh: ui.Window, mut w: ui.Scene<
     let from = a.prof.clock()
     let d = sg.Doc.open_with(file, a.prof.on, move password)
     a.locked = d.st.crypt.locked
+    if !a.renewed { a.asked = given && !a.locked && d.st.crypt.on }
     // nothing of a locked document can be drawn
     a.count = if a.locked { 0 } else { d.page_count() }
     if file.len() > 0 && a.count == 0 { a.note = if !a.locked { "This is not a PDF, or it is too broken to show" } else if given { "That is not the password" } else { "This document needs a password" } }
@@ -1465,6 +1501,8 @@ fn App.start(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     a.picked = Picked {}
     a.forget_text()
     a.plan = Plan {}
+    a.about = .None
+    a.old = false
     a.turn = 0
     a.back.clear()
     a.forth.clear()

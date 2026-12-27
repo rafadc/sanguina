@@ -29,6 +29,8 @@ The reader is becoming one for every day.
   the page that is read, and few are kept.
 - When the file of a document changes on the disk, as when LaTeX or Typst write it again, the reader reads it again and stays
   in the same page and place, with the same zoom. One that is half written is not shown until it is whole.
+- Ctrl+I (Cmd+I, or More and Properties) shows what a document says about itself: title, author, dates, version, sizes of its
+  pages, fonts and whether it has a password.
 - The reader asks for the password of a document that needs one, says why a file cannot be opened, takes paths with quotes or
   from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them: the password is
   overwritten as soon as it is used, and its field has only dots, also to copy from.
