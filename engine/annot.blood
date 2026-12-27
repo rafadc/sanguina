@@ -3,6 +3,8 @@ namespace sg
 
 /// Points, letters and options of one annotation that are looked at.
 const MAX_MARKS: u64 = 20000
+/// Bytes of a text that are written.
+const MAX_TEXT: u64 = 200000
 /// Numbers of all the lines of one annotation, and steps of its waves.
 const MAX_INK: u64 = 200000
 /// Bytes of a default appearance: a font, a size and a colour.
@@ -204,9 +206,7 @@ fn Doc.ink(mut d: Doc, a: Obj, key: str, stroke: bool) -> Option<str> {
 
 fn Doc.numbers(mut d: Doc, a: Obj, key: str) -> Vec<f64> {
     let o = d.get(a, key)
-    let v = d.nums(o)
-    v.truncate(MAX_MARKS)
-    v
+    d.nums(o)
 }
 
 /// The pieces of text that are marked, each as bottom left, bottom right, top left and top right of its letters.
@@ -343,6 +343,7 @@ fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } 
         let v = d.look_up(a, "V")
         let opts = d.look_up(a, "Opt")
         let n = if opts.k == ARR { std.num.min<u64>(opts.a.to_u64(), MAX_MARKS) } else { 0 }
+        if opts.k == ARR && opts.a.to_u64() > n { d.short = true }
         let combo = flags & 0x20000 != 0
         let row = std.f64.max(d.size_of(da), 0.0)
         if row == 0.0 { row = 12.0 }
@@ -396,8 +397,9 @@ const LEAD: f64 = 1.16
 
 /// A text of the document as Unicode.
 fn Doc.words(mut d: Doc, o: Obj) -> Vec<u32> {
-    let raw: Vec<u8> = if o.k == STREAM { d.decode(o).data } else { start_of(d.st.bytes(o), MAX_MARKS * 2) }
-    let n = std.num.min<u64>(raw.len(), MAX_MARKS * 2)
+    let raw: Vec<u8> = if o.k == STREAM { d.decode(o).data } else { start_of(d.st.bytes(o), MAX_TEXT + 1) }
+    if raw.len() > MAX_TEXT { d.short = true }
+    let n = std.num.min<u64>(raw.len(), MAX_TEXT)
     let out: Vec<u32> = []
     if n >= 2 && (raw[0] == 0xfe && raw[1] == 0xff || raw[0] == 0xff && raw[1] == 0xfe) {
         let hi: u64 = if raw[0] == 0xfe { 0 } else { 1 }
@@ -557,7 +559,7 @@ fn Gen.typed(mut g: Gen, mut d: Doc, text: Vec<u32>, da: Obj, b: Box4, q: i64, m
     }
     plain = joined(plain)
     let sides = levels(plain)
-    for i in 0..sides.len() { if sides[i] & 1 == 1 { plain[i] = mirrored(plain[i]) } }
+    for i in 0..if sides.len() > 0 { plain.len() } else { 0 } { if sides[i] & 1 == 1 { plain[i] = mirrored(plain[i]) } }
     let all: Vec<Letter> = []
     // the ends of line are not letters
     let from: u64 = 0
@@ -591,12 +593,13 @@ fn Gen.typed(mut g: Gen, mut d: Doc, text: Vec<u32>, da: Obj, b: Box4, q: i64, m
     g.g.ts = 0.0
     g.g.tr = 0
     let y = if many { b.y1 - size * 0.95 } else { (b.y0 + b.y1) / 2.0 - size * 0.34 }
+    let end: u64 = 0
     for t in lines {
         if y + size < b.y0 || g.stop { break }
         let w: f64 = 0.0
         for i in t.0..t.1 { w += all[i].w * size }
         let x = if q == 1 { (b.x0 + b.x1 - w) / 2.0 } else if q == 2 { b.x1 - pad - w } else { b.x0 + pad }
-        let order = if sides.len() > 0 { seen_order(sides[t.0..t.1]) } else { [] }
+        let order = if sides.len() > 0 { line_order(plain, sides, t.0, t.1, mut end) } else { [] }
         for k in t.0..t.1 {
             let i = if sides.len() > 0 { t.0 + order[k - t.0] } else { k }
             if comb > 0 {
@@ -665,6 +668,23 @@ test "annotations without a drawing are drawn by what they say" {
         for t in all {
             let px = drawn(">>/Annots[<</Subtype${t.0}>>]/X<<", "", "")
             assert px[t.2 * 100 + t.1] == t.3
+        }
+    }
+}
+
+test "what does not fit in the limits of an annotation is said" {
+    provide { std.tasks.PoolTasks } {
+        // the last points of a long line are drawn, and one that is too long says so
+        for t in [(30000u64, false), (100002, true)] {
+            let points = ""
+            for i in 0..t.0 / 2 - 1 { points.push(if i & 1 == 0 { "10 10 " } else { "11 10 " }) }
+            let (px, partial) = told(page_of(">>/Annots[<</Subtype/PolyLine/C[1 0 0]/BS<</W 6>>/Vertices[${points}90 90]/Rect[0 0 99 99]>>]/X<<", "", ""))
+            assert partial == t.1 && (partial || px[5050] == 0xff0000ff)
+        }
+        for t in [(60000u64, false), (200001, true)] {
+            let text = str.from_utf8(Vec.filled(t.0, 'I')) ?? ""
+            let (_px, partial) = told(page_of(">>/Annots[<</Subtype/Widget/FT/Tx/Ff 4096/V($text)/DA(/Helv 12 Tf 0 g)/Rect[0 0 99 99]>>]/X<<", "", ""))
+            assert partial == t.1
         }
     }
 }
