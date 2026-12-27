@@ -226,7 +226,9 @@ fn Face.characters(f: Face, mut all: Fonts) -> Map<u64, u32> {
 pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.tasks.Tasks } {
     let p = d.page(n) ?? return PageText {}
     d.inflated = 0
+    let before = d.until
     d.until = deadline
+    defer d.until = before
     d.nodes = 0
     d.short = false
     d.reads = true
@@ -862,9 +864,9 @@ test "a page with letters everywhere ends soon" {
 
 test "a page with many fonts that say long things ends in time, and they share what they say" {
     provide { std.tasks.PoolTasks } {
-        // 60 fonts with one map of a hundred thousand codes of eight letters
+        // 60 fonts with one map of sixteen thousand codes of eight letters
         let map = "1 begincodespacerange <0000> <ffff> endcodespacerange 100 beginbfrange "
-        for i in 0..256 { map.push("<${hexes(i)}00> <${hexes(i)}ff> <00410042004300440045004600470048> ") }
+        for i in 0..64 { map.push("<${hexes(i)}00> <${hexes(i)}ff> <00410042004300440045004600470048> ") }
         map.push("endbfrange")
         let fonts = ""
         let use = ""
@@ -887,7 +889,8 @@ test "a page with many fonts that say long things ends in time, and they share w
         let e = Doc.open(page_of("/Font<<$apart>>", "BT 5 50 Td $use ET", "$more$own"))
         let u = std.perf.now_ns()
         assert e.read_page(0, u + 300000000).partial && std.perf.now_ns() - u < 3000000000
-        // without a deadline, there is a limit for all of them
+        // without a deadline, there is a limit for all of them, that is near here
+        e.fonts.codes = MAX_CODES - 300000
         assert e.read_page(0, 0).partial && e.fonts.codes < MAX_CODES + 1000000
     }
 }

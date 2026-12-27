@@ -34,6 +34,8 @@ struct Watch {
     /// The scope of who called was cancelled: what was left half done has to be done again.
     dropped: bool = false
     ticks: u64 = 0
+    /// The time that the document had before, of a page that was drawn: it is put back.
+    before: u64 = 0
 }
 
 /// Counts work for the call that is being watched, and looks at the clock and at the scope now and then. False when it is over.
@@ -51,12 +53,12 @@ fn Doc.spend(mut d: Doc, n: u64) -> bool {
 
 /// Starts to watch, until `deadline`; 0 is never.
 fn Doc.start_watch(mut d: Doc, deadline: u64) {
+    d.watch = Watch { on: true, ticks: 1024, before: d.until }
     d.until = deadline
-    d.watch = Watch { on: true, ticks: 1024 }
 }
 
 fn Doc.end_watch(mut d: Doc) {
-    d.until = 0
+    d.until = d.watch.before
     d.watch.on = false
 }
 
@@ -95,7 +97,11 @@ priv fn Doc.links_of(mut d: Doc, p: Page) -> Vec<Link> {
         // hidden, or not for the screen
         if a.k != DICT || !d.has(a, "Subtype", "Link") || d.get(a, "F").int() & 34 != 0 { continue }
         let oc = d.get(a, "OC")
-        if oc.k == DICT && d.hidden(oc) { continue }
+        if oc.k == DICT {
+            if d.hidden(oc) { continue }
+            // without time nothing is hidden: not to be trusted
+            if !d.spare_time() { break }
+        }
         let ro = d.get(a, "Rect")
         let r = d.rect_of(ro) ?? continue
         let to = d.goal(a)
@@ -595,6 +601,22 @@ fn hurry(objects: str) -> (u64, u64) {
     let u = std.perf.now_ns()
     let _ = d.chapters(u + 200000000)
     ((u - t) / 1000000, (std.perf.now_ns() - u) / 1000000)
+}
+
+test "a link in a hidden layer is hidden whatever time there was before, and is not given without time" {
+    let d = Doc.open(std.bytes.of_str("%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[8 0 R 9 0 R]/D<</OFF[9 0 R]>>>>>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 9 9]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R/Annots[<</Subtype/Link/Rect[0 0 9 9]/Dest[3 0 R/Fit]/OC 9 0 R>><</Subtype/Link/Rect[0 0 5 5]/Dest[3 0 R/Fit]/OC 8 0 R>>]>>endobj\n4 0 obj<</Length 12>>stream\n0 0 5 5 re f\nendstream endobj\n8 0 obj<</Type/OCG>>endobj\n9 0 obj<</Type/OCG>>endobj\ntrailer<</Root 1 0 R>>\n"))
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // a page is drawn, or read, and its time passes
+        let _ = d.draw(0, 9, std.perf.now_ns() + 1000)
+        assert d.until > 0 && std.perf.now_ns() > d.until
+        let was = d.until
+        let all = d.links(0, 0)
+        assert all.len() == 1 && all[0].box[2] == 5.0
+        assert d.links(0, std.perf.now_ns() + 10000000000).len() == 1 && d.until == was
+        let _ = d.read_page(0, 1)
+        assert d.until == was
+    }
+    assert d.links(0, 1).len() == 0
 }
 
 test "links and outlines made to take for ever end in time" {
