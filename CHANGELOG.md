@@ -24,6 +24,8 @@ The reader is becoming one for every day.
   from the home folder, and on macOS files are chosen with the dialog of the system (Cmd+O). It remembers nothing of any of them.
 - The reader turns the pages (Ctrl+R), fits a whole one in the window (Ctrl+2), shows two side by side (Ctrl+3) and takes the
   whole screen (Ctrl+Shift+F). F1 has the list of keys.
+- The window of the reader is dark or light (F8), and tells a screen reader the page, its text and what a search finds, where
+  Blood's window library has one to talk to: macOS, not Linux.
 - A document that needs a password opens with it, the user's or the owner's: in the variable `SANGUINA_PASSWORD`, with
   `--password TEXT` before the file, or `Doc.open_with` in the engine. RC4, AES-128 and AES-256.
 - Streams compressed with Brotli (`BrotliDecode`) are read.
