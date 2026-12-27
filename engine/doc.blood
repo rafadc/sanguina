@@ -486,6 +486,7 @@ fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
     if w.eq(b"CCITTFaxDecode") || w.eq(b"CCF") { return F_CCITT }
     if w.eq(b"JBIG2Decode") { return F_JBIG2 }
     if w.eq(b"Crypt") { return 15 }
+    if w.eq(b"BrotliDecode") || w.eq(b"Br") { return 16 }
     255
 }
 
@@ -530,12 +531,14 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         }
         if tag == 255 { return Decoded { data: [], bad: true } }
         if tag == 15 { continue }
+        // ponytail: no dictionaries of the file's own (/D), which no known writer uses yet
+        if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
         let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
-        let out: Vec<u8> = if tag == 10 { inflate_all(cur, limit) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else { run_length(cur, limit) }
+        let out: Vec<u8> = if tag == 10 { inflate_all(cur, limit) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit) } else { run_length(cur, limit) }
         d.prof.leave()
         d.inflated += out.len()
-        if tag <= 11 && pm.k == DICT {
+        if (tag <= 11 || tag == 16) && pm.k == DICT {
             let pr = d.get(pm, "Predictor").int()
             if pr > 1 {
                 let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))

@@ -124,9 +124,6 @@ A better score is not always a better drawing. All or nothing for every shape on
 and took pages of the internet up to 1 level of 255 away from the same pages drawn eight times larger and averaged, by
 PDFium, by MuPDF and by this engine. It is only done where the sides are shared.
 
-What is known to be missing: pictures compressed with Brotli (`issue22486`) are not read, and the page says that it is
-partial.
-
 Memory: the arena notes up to 2.5 GB in the monsters and 3.5 GB in the hostile files. It counts
 resident memory, and macOS compresses part of it when it is short. The slowest monster is gigapixel, 13 to 16 s
 (20 in one run); the others take less than 10.

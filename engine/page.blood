@@ -101,6 +101,7 @@ fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tas
     if c.k != ARR {
         if d.add_huge(c, mut out) { return out }
         let one = d.decode(c)
+        if one.bad { g.partial = true }
         return one.data
     }
     for i in 0..c.a.to_u64() {
@@ -109,6 +110,7 @@ fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tas
         if d.add_huge(s, mut out) { out.push_byte(10)
             continue }
         let one = d.decode(s)
+        if one.bad { g.partial = true }
         if out.len() + one.data.len() > MAX_CONTENT { g.partial = true
             break }
         out.push_bytes(one.data)

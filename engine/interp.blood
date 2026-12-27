@@ -489,6 +489,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
         let got = d.decode(s)
+        if got.bad { g.partial = true }
         at = g.decoded.len()
         g.decoded.push(got.data)
         g.streams.insert(s.b, at)

@@ -1,0 +1,438 @@
+/// Brotli (RFC 7932). A damaged stream gives what it had before the damage.
+namespace sg
+
+/// The input as bits. Past its end there are only zeros, and `spent` says so.
+struct BrBits { src: [u8], at: u64 = 0, bits: u64 = 0, n: u64 = 0, pad: u64 = 0 }
+
+/// The next `k` bits, 24 at most.
+@inline
+fn BrBits.peek(mut z: BrBits, k: u64) -> u64 {
+    while z.n < k {
+        if z.at < z.src.len() {
+            z.bits |= z.src[z.at].to_u64() << z.n
+            z.at += 1
+        } else { z.pad += 8 }
+        z.n += 8
+    }
+    z.bits & ((1u64 << k) - 1)
+}
+@inline
+fn BrBits.take(mut z: BrBits, k: u64) -> u64 {
+    let v = z.peek(k)
+    z.bits >>= k
+    z.n -= k
+    v
+}
+fn BrBits.spent(z: BrBits) -> bool { z.pad > z.n }
+
+/// A prefix code: a table for the codes of up to nine bits, and the first code of each length for the rest.
+struct BrCode {
+    /// The only symbol, which takes no bits, if `root` is 0.
+    one: u32 = 0
+    root: u64 = 0
+    /// Symbol and length in the last four bits; 0 for the long ones.
+    table: Vec<u32> = []
+    first: [u32; 16] = [0; 16]
+    count: [u32; 16] = [0; 16]
+    start: [u32; 16] = [0; 16]
+    /// Symbols by their codes.
+    order: Vec<u32> = []
+}
+
+/// `lens` fill all the codes there can be: the reader has seen to it.
+fn BrCode.new(lens: [u8]) -> BrCode {
+    let c = BrCode {}
+    for l in lens { if l > 0 { c.count[l.to_u64()] += 1 } }
+    let code: u32 = 0
+    let at: u32 = 0
+    for l in 1..16 {
+        code <<= 1
+        c.first[l] = code
+        c.start[l] = at
+        code += c.count[l]
+        at += c.count[l]
+        if c.count[l] > 0 { c.root = std.num.min<u64>(l, 9) }
+    }
+    c.order = Vec.filled(at.to_u64(), 0)
+    c.table = Vec.filled(1u64 << c.root, 0)
+    let next = c.start
+    for s in 0..lens.len() {
+        let l = lens[s].to_u64()
+        if l == 0 { continue }
+        let k = next[l]
+        next[l] += 1
+        c.order[k.to_u64()] = s.to_u32()
+        if l > c.root { continue }
+        let i = ((c.first[l] + k - c.start[l]).reverse_bits() >> (32 - l.to_u32())).to_u64()
+        while i < c.table.len() {
+            c.table[i] = (s.to_u32() << 4) | l.to_u32()
+            i += 1u64 << l
+        }
+    }
+    c
+}
+
+@inline
+fn BrCode.read(c: BrCode, mut z: BrBits) -> u64 {
+    if c.root == 0 { return c.one.to_u64() }
+    let v = z.peek(15)
+    let e = c.table[v & ((1u64 << c.root) - 1)]
+    if e != 0 {
+        let _v = z.take((e & 15).to_u64())
+        return (e >> 4).to_u64()
+    }
+    for l in c.root + 1..16 {
+        let k = ((v & ((1u64 << l) - 1)).to_u32().reverse_bits() >> (32 - l.to_u32())).wrapping_sub(c.first[l])
+        if k < c.count[l] {
+            let _v = z.take(l)
+            return c.order[(c.start[l] + k).to_u64()].to_u64()
+        }
+    }
+    let _v = z.take(15)
+    0
+}
+
+const BR_ORDER: [u8; 18] = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+/// Reads a prefix code for symbols under `size`.
+fn BrBits.code(mut z: BrBits, size: u64) -> Option<BrCode> {
+    let skip = z.take(2)
+    let lens: Vec<u8> = []
+    if skip == 1 {
+        let n = z.take(2) + 1
+        let width = 64 - (size - 1).leading_zeros()
+        let s: [u64; 4] = [0; 4]
+        for i in 0..n {
+            s[i] = z.take(width)
+            if s[i] >= size { return .None }
+            for j in 0..i { if s[j] == s[i] { return .None } }
+        }
+        if n == 1 { return .Some(BrCode { one: s[0].to_u32() }) }
+        let l: [u8; 4] = if n == 2 { [1, 1, 0, 0] } else if n == 3 { [1, 2, 2, 0] } else if z.take(1) == 0 { [2, 2, 2, 2] } else { [1, 2, 3, 3] }
+        lens.resize_u8(size, 0)
+        for i in 0..n { lens[s[i]] = l[i] }
+        return .Some(BrCode.new(lens))
+    }
+    // the lengths of the codes of the lengths
+    let small: Vec<u8> = Vec.filled(18, 0)
+    let left: i64 = 32
+    let some: u64 = 0
+    let only: u32 = 0
+    for i in skip..18 {
+        let v = z.peek(4)
+        let (l, k): (u8, u64) = if v & 3 == 0 { (0u8, 2u64) } else if v & 3 == 2 { (3u8, 2u64) } else if v & 3 == 1 { (4u8, 2u64) } else if v & 7 == 3 { (2u8, 3u64) } else if v == 7 { (1u8, 4u64) } else { (5u8, 4u64) }
+        let _v = z.take(k)
+        if l == 0 { continue }
+        small[BR_ORDER[i].to_u64()] = l
+        only = BR_ORDER[i].to_u32()
+        some += 1
+        left -= 32i64 >> l.to_i64()
+        if left <= 0 { break }
+    }
+    if some == 0 || (some > 1 && left != 0) || left < 0 { return .None }
+    let c = if some == 1 { BrCode { one: only } } else { BrCode.new(small) }
+    let room: i64 = 32768
+    let last: u8 = 8
+    let run: u64 = 0
+    let kind: u64 = 0
+    while lens.len() < size && room > 0 {
+        let v = c.read(mut z)
+        if v < 16 {
+            run = 0
+            lens.push_byte(v.to_u8())
+            if v > 0 {
+                last = v.to_u8()
+                room -= 32768i64 >> v.to_i64()
+            }
+            continue
+        }
+        // a run goes on from the one before, if it was of the same kind
+        if v != kind { run = 0 }
+        kind = v
+        let k = v - 14
+        let old = run
+        run = (if old > 0 { (old - 2) << k } else { 0 }) + 3 + z.take(k)
+        if lens.len() + run - old > size { return .None }
+        let l = if v == 16 { last } else { 0 }
+        for _i in old..run { lens.push_byte(l) }
+        if l > 0 { room -= (run - old).to_i64() * (32768i64 >> l.to_i64()) }
+    }
+    if room != 0 || z.spent() { return .None }
+    .Some(BrCode.new(lens))
+}
+
+/// A number from 1 to 256.
+fn BrBits.few(mut z: BrBits) -> u64 {
+    if z.take(1) == 0 { return 1 }
+    let k = z.take(3)
+    (1u64 << k) + z.take(k) + 1
+}
+
+const BR_COUNT: [u16; 26] = [1, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113, 145, 177, 209, 241, 305, 369, 497, 753, 1265, 2289, 4337, 8433, 16625]
+const BR_COUNT_BITS: [u8; 26] = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24]
+
+/// The blocks of literals, of commands or of distances: of which type the current one is and how much is left of it.
+struct BrBlocks { n: u64 = 1, types: BrCode = BrCode {}, counts: BrCode = BrCode {}, now: u64 = 0, before: u64 = 1, left: u64 = 16777216 }
+
+fn BrBlocks.start(mut b: BrBlocks, mut z: BrBits) -> bool {
+    b = BrBlocks { n: z.few() }
+    if b.n == 1 { return true }
+    b.types = z.code(b.n + 2) ?? return false
+    b.counts = z.code(26) ?? return false
+    b.length(mut z)
+    true
+}
+fn BrBlocks.length(mut b: BrBlocks, mut z: BrBits) {
+    let k = b.counts.read(mut z)
+    b.left = BR_COUNT[k].to_u64() + z.take(BR_COUNT_BITS[k].to_u64())
+}
+/// Counts one more of its kind, and goes on to the next block if this one is over.
+@inline
+fn BrBlocks.step(mut b: BrBlocks, mut z: BrBits) {
+    if b.left == 0 && b.n > 1 {
+        let k = b.types.read(mut z)
+        let t = if k == 0 { b.before } else if k == 1 { (b.now + 1) % b.n } else { k - 2 }
+        b.before = b.now
+        b.now = t
+        b.length(mut z)
+    }
+    if b.left > 0 { b.left -= 1 }
+}
+
+/// Which code each context takes, and the codes.
+fn BrBits.contexts(mut z: BrBits, size: u64, mut map: Vec<u8>) -> u64 {
+    map.clear()
+    let n = z.few()
+    if n == 1 {
+        map.resize_u8(size, 0)
+        return 1
+    }
+    let most = if z.take(1) == 0 { 0 } else { z.take(4) + 1 }
+    let c = z.code(n + most) ?? return 0
+    while map.len() < size {
+        let v = c.read(mut z)
+        if v > most { map.push_byte((v - most).to_u8()) } else {
+            let run = if v == 0 { 1 } else { (1u64 << v) + z.take(v) }
+            if map.len() + run > size { return 0 }
+            map.resize_u8(map.len() + run, 0)
+        }
+    }
+    if z.take(1) == 1 {
+        // each one says how far back in the list of the last used it is
+        let list: [u8; 256] = [0; 256]
+        for i in 0..256 { list[i] = i.to_u8() }
+        for i in 0..size {
+            let k = map[i].to_u64()
+            let v = list[k]
+            let j = k
+            while j > 0 {
+                list[j] = list[j - 1]
+                j -= 1
+            }
+            list[0] = v
+            map[i] = v
+        }
+    }
+    n
+}
+
+const BR_INSERT: [u16; 24] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594]
+const BR_INSERT_BITS: [u8; 24] = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24]
+const BR_COPY: [u16; 24] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118]
+const BR_COPY_BITS: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24]
+/// Eights of lengths, to insert and to copy, by the high bits of a command.
+const BR_CELL: [u8; 22] = [0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 2, 2, 0, 1, 2, 2, 1, 2, 2]
+/// The short distances: which of the last four, and what to add.
+const BR_NEAR: [u8; 16] = [0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+const BR_ADD: [i64; 16] = [0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3]
+/// Bits of the number of a word of the dictionary, by its length.
+const BR_WORDS: [u8; 25] = [0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5]
+/// In BROTLI_DATA: the dictionary, the transformations and the tables of contexts.
+const BR_CHANGES: u64 = 122784
+const BR_LUTS: u64 = 123432
+
+/// Adds the word that a distance past the window stands for. False if there is none.
+fn brotli_word(data: Vec<u8>, len: u64, id: u64, mut out: Vec<u8>) -> bool {
+    if len < 4 || len > 24 { return false }
+    let at: u64 = 0
+    for l in 4..len { at += l << BR_WORDS[l].to_u32() }
+    let bits = BR_WORDS[len].to_u32()
+    let change = id >> bits
+    if change > 120 { return false }
+    at += (id & ((1u64 << bits) - 1)) * len
+    let p = BR_CHANGES
+    for _i in 0..change {
+        p = std.bytes.find_byte(data, p, data.len(), 0) + 2
+        p = std.bytes.find_byte(data, p, data.len(), 0) + 1
+    }
+    let q = std.bytes.find_byte(data, p, data.len(), 0)
+    out.push_bytes(data[p..q])
+    let kind = data[q + 1].to_u64()
+    let from = out.len()
+    let lose = if kind >= 3 && kind < 12 { kind - 2 } else { 0 }
+    let drop = if kind >= 12 { kind - 11 } else { 0 }
+    if lose + drop < len { out.push_bytes(data[at + lose..at + len - drop]) }
+    if kind == 1 || kind == 2 {
+        // capitals, as far as this format goes: the first letter or all of them
+        let i = from
+        while i < out.len() {
+            let c = out[i]
+            let step: u64 = if c < 192 { 1 } else if c < 224 { 2 } else { 3 }
+            if step == 1 { if c >= 'a' && c <= 'z' { out[i] = c ^ 32 } } else if i + step <= out.len() { out[i + step - 1] = out[i + step - 1] ^ (if step == 2 { 32 } else { 5 }) }
+            if kind == 1 { break }
+            i += step
+        }
+    }
+    out.push_bytes(data[q + 2..std.bytes.find_byte(data, q + 2, data.len(), 0)])
+    true
+}
+
+/// The whole stream, up to `limit` bytes.
+pub fn brotli(src: [u8], limit: u64) -> Vec<u8> {
+    let z = BrBits { src }
+    let out: Vec<u8> = []
+    let data: Vec<u8> = []
+    let wide: u64 = 16
+    if z.take(1) == 1 {
+        wide = z.take(3) + 17
+        if wide == 17 {
+            wide = z.take(3) + 8
+            if wide == 9 { return out }
+            if wide == 8 { wide = 17 }
+        }
+    }
+    let window = (1u64 << wide) - 16
+    let last: [u64; 4] = [4, 11, 15, 16]
+    let end = false
+    while !end && !z.spent() && out.len() < limit {
+        end = z.take(1) == 1
+        if end && z.take(1) == 1 { break }
+        let k = z.take(2)
+        if k == 3 {
+            // bytes that are for others
+            let _r = z.take(1)
+            let n = z.take(2) * 8
+            let skip = if n == 0 { 0 } else { z.take(n) + 1 }
+            let _a = z.take(z.n & 7)
+            if z.spent() { break }
+            z.at = std.num.min<u64>(src.len(), z.at - (z.n - z.pad) / 8 + skip)
+            z.bits = 0
+            z.n = 0
+            z.pad = 0
+            continue
+        }
+        let size = z.take(16)
+        size += (z.take(k * 4) << 16) + 1
+        if !end && z.take(1) == 1 {
+            let _a = z.take(z.n & 7)
+            if z.spent() { break }
+            let from = z.at - (z.n - z.pad) / 8
+            let to = std.num.min<u64>(src.len(), from + size)
+            out.push_bytes(src[from..to])
+            z.at = to
+            z.bits = 0
+            z.n = 0
+            z.pad = 0
+            if to - from < size { break }
+            continue
+        }
+        if data.len() == 0 {
+            data = inflate_all(std.enc.base64_decode_vec(BROTLI_DATA, .Standard) ?? [], 200000)
+            if data.len() < BR_LUTS + 768 { return out }
+        }
+        if !z.compressed(data, std.num.min<u64>(limit, out.len() + size), window, mut last, mut out) { break }
+    }
+    out.truncate(std.num.min<u64>(limit, out.len()))
+    out
+}
+
+/// One stretch of compressed data, until there are `upto` bytes. False if it is damaged.
+fn BrBits.compressed(mut z: BrBits, data: Vec<u8>, upto: u64, window: u64, mut last: [u64; 4], mut out: Vec<u8>) -> bool {
+    let lits = BrBlocks {}
+    let cmds = BrBlocks {}
+    let dists = BrBlocks {}
+    if !lits.start(mut z) || !cmds.start(mut z) || !dists.start(mut z) { return false }
+    let post = z.take(2)
+    let direct = z.take(4) << post
+    let modes: Vec<u8> = []
+    for _i in 0..lits.n { modes.push_byte(z.take(2).to_u8()) }
+    let lit_map: Vec<u8> = []
+    let dist_map: Vec<u8> = []
+    let lit_codes: Vec<BrCode> = []
+    let cmd_codes: Vec<BrCode> = []
+    let dist_codes: Vec<BrCode> = []
+    let nl = z.contexts(lits.n * 64, mut lit_map)
+    if nl == 0 { return false }
+    let nd = z.contexts(dists.n * 4, mut dist_map)
+    if nd == 0 { return false }
+    for _i in 0..nl { lit_codes.push(z.code(256) ?? return false) }
+    for _i in 0..cmds.n { cmd_codes.push(z.code(704) ?? return false) }
+    for _i in 0..nd { dist_codes.push(z.code(16 + direct + (48u64 << post)) ?? return false) }
+    while out.len() < upto {
+        cmds.step(mut z)
+        let c = cmd_codes[cmds.now].read(mut z)
+        let cell = (c >> 6) * 2
+        let i = BR_CELL[cell].to_u64() * 8 + ((c >> 3) & 7)
+        let j = BR_CELL[cell + 1].to_u64() * 8 + (c & 7)
+        let insert = BR_INSERT[i].to_u64() + z.take(BR_INSERT_BITS[i].to_u64())
+        let len = BR_COPY[j].to_u64() + z.take(BR_COPY_BITS[j].to_u64())
+        if z.spent() { return false }
+        for _i in 0..std.num.min<u64>(insert, upto - out.len()) {
+            lits.step(mut z)
+            let n = out.len()
+            let p1 = if n > 0 { out[n - 1].to_u64() } else { 0 }
+            let p2 = if n > 1 { out[n - 2].to_u64() } else { 0 }
+            let mode = modes[lits.now]
+            let ctx = if mode == 0 { p1 & 63 } else if mode == 1 { p1 >> 2 } else if mode == 2 { (data[BR_LUTS + p1] | data[BR_LUTS + 256 + p2]).to_u64() } else { data[BR_LUTS + 512 + p1].to_u64() * 8 + data[BR_LUTS + 512 + p2].to_u64() }
+            let v = lit_codes[lit_map[lits.now * 64 + ctx].to_u64()].read(mut z).to_u8()
+            if z.spent() { return false }
+            out.push_byte(v)
+        }
+        if out.len() >= upto { break }
+        let code: u64 = 0
+        if c >= 128 {
+            dists.step(mut z)
+            code = dist_codes[dist_map[dists.now * 4 + std.num.min<u64>(len, 5) - 2].to_u64()].read(mut z)
+        }
+        let back: u64 = 0
+        if code < 16 {
+            let v = last[BR_NEAR[code].to_u64()].to_i64() + BR_ADD[code]
+            if v <= 0 { return false }
+            back = v.to_u64()
+        } else if code < 16 + direct { back = code - 15 } else {
+            let h = code - direct - 16
+            let bits = 1 + (h >> (post + 1))
+            back = ((((2 + ((h >> post) & 1)) << bits) - 4 + z.take(bits)) << post) + (h & ((1u64 << post) - 1)) + direct + 1
+        }
+        if z.spent() { return false }
+        let most = std.num.min<u64>(window, out.len())
+        if back > most {
+            if !brotli_word(data, len, back - most - 1, mut out) { return false }
+            continue
+        }
+        if code != 0 { last = [back, last[0], last[1], last[2]] }
+        let from = out.len() - back
+        for i in from..from + std.num.min<u64>(len, upto - out.len()) { out.push_byte(out[i]) }
+    }
+    out.len() == upto
+}
+
+test "what the reference compressor writes comes back, and a damaged stream gives what it had" {
+    // text with words of the dictionary, tables and noise, by its slowest way and by a quick one
+    for hex in ["c28800c473c0dd5ce26aa3677d4b969ea111574dadad581842a1a9f972887b23dabba7bf981ba2f2334cbcb148cae44a4870dd349a0f8cd3d12126003ecc0471327b7808ec5dc9c2244a38d1329e084c0407e4d3937599f00910cc05ced6130e61599cdbfc633ce633003b7d82268d766e31d8269db0fbdf3484437c1452e82c24064f526af42604b73adcbe60249eca1630781295c1e609257295d660b6393dfe50344e677105629952a337591d6e5f30124f650be551b3d31f4d17ebedbdc393f3abdb87f3dbe7cf3f70bf4ba099b44563b767898433823f100c8521128dc57d6a79804239bf103004cabfff6336006e7307a2a9029eca16290d763f608b35565fbcd89eec9c3f7d110a70c5ca4c99399855da63d5f1c1034502fe024bedcd6afda5e9e64300a19ac499d147dbd3173e1aefe9813adc597e2be03565b8131dec2190223df550ff88b0945490a53c07404e01d9ea5b84a365ab27d61f40eb4bd1d507c55b9bb923ae8f04eef11325b9c7ed9301e71cb52f40f6afa67f98309b3c91231dd331c537a855cf38379bbd313353e91b60670b4f5671bdfd0b99e61b091ea41feccac15c54a3e6df0396ed0988bb0b19add8e554e8355a9e5ca6e4408556a437390dfe48c6e9ee807a7b1bf05d80f0c2b95eb97b8881b64430bf0e455f64e2cd533a3b07f301ca34dd24b24bdc752795ef01bde963417612c96eb9627f84ff03dc2f46e7b3c1f96272bfa3811f1b58fb7247c9e65dcdfad38f62f57508ff87ebf72d2f425bc7a0c39c1930b841a0e3921361ec7bebaf643e3b00", "a1302200204378690af90a3b95fd75b6da1a08373870d8b3698c24f6c71506c1457020df6dec8c8e19985369eeed01760e806b68505420f00c8a968ad100e8ccf330605f9d6750a84758b81c58ea085fea1000a53b188ff7df942204208f4208031b8f90849c8a96819995839b4f50445c4a5641594d13d6333431b7b2757076f3f4f10f0a8d888e4b4c4ecbbc9f935f545a515dd7d8d2ded53b303c363933bfb4bab1bd7778727e75fbf0c9f3576f3f7cfef6f3cf7f642d26d460fd303432bf52d44ee01ee46635b53c10151397900452d232b222732a0420084243c7c0c4c6c527f84c5946c0c1232826ada0061b9adbb9fa0447a390fc8ac6aee1d9f5c3ebe79ffee2520201194d5327ff58a4b47968f1e0c107881488aa99b9472295dd73874f7f100209d82134b37a70fdf60b019bacb137aabc7fe3d16f4a21d835be6c70e7052650b08e28ecdb7e85cba5e196d230ff00022a2e294dcbcf70f9f4830a47ceff000def9cc1b33f6c7060f1d4233c116b54fbfe4f36bdf0daf54f8cdaa135eb5f807e74cbe17f015b64f409855a48fd3e24e25cb0f899c312997cc3629a3efe069823339fb8ed0bd7ff49f8355e90c2a8f10fbcae55c7c470caf477b180f627c0befc84dc287b13572b6d095d15350fa9a016d0d5d3567175b3f7c82dcaaf817bfb5bb1a8697438f798c1b5e3830c6a9dd4a6f1b544e23ab97ddb2745e418f88f6399d6bd91434e39c216c99cfb21e3fa8f6a454fa4904b81a443cee86d10bece14bac618bace1cbec516b3cf833a17b9f748bef81ddcf8c76a90c87b19c49f4b16bed7efc4f55c664f79a8520f39cfb3a63cd668c5f5dd162efc6a3d6deeed0142227cdcfc806b68d07b00"] {
+        let src = ascii_hex(hex)
+        let whole = brotli(src, 100000)
+        let sum: [u8; 16] = std.crypto.md5(whole)
+        assert whole.len() == 1095 && ascii_hex("3cffef5e99ee1234063a3861e2a9ea4f").view_of().eq(sum)
+        for i in 0..src.len() / 13 {
+            let n = i * 13
+            let some = brotli(src[0..n], 100000)
+            assert some.view_of().eq(whole[0..some.len()])
+            // a bit that is another, anywhere
+            let other = src.clone()
+            other[n] = other[n] ^ (1u8 << (i % 8).to_u8())
+            assert brotli(other, 5000).len() <= 5000
+        }
+        assert brotli(src, 100).view_of().eq(whole[0..100])
+    }
+}
