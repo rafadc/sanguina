@@ -36,6 +36,10 @@ const MAX_DEPTH: u32 = 110
 /// Two gigabytes of them, and half as much again while the list grows.
 const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
+/// Lengths of all the dash patterns of a page: each one that is set is kept.
+const MAX_DASHES: u64 = 16000000
+/// A group whose beginning was painted already with what goes below it.
+const GONE: u64 = 0xffffffffffffffff
 
 pub struct Gen {
     pub s: Scene
@@ -84,7 +88,12 @@ pub struct Gen {
     last_font: Vec<u8> = []
     last_res: u64 = 0
     last_id: u32 = 0
-    /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
+    /// What is run is only a part of something: a cell, a letter, a soft mask, or a piece of a content. There nothing is painted and
+    /// forgotten, nor cut in pieces.
+    apart: bool = false
+    /// The groups that are open, by the place of their op in the list, or `GONE`.
+    opens: Vec<u64> = []
+    /// Edges in the list that stay after a batch, those of the clips, and so do not count to ask for one.
     extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
@@ -407,6 +416,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         g.fixed = true
     }
     g.knock = false
+    let apart = g.apart
+    g.apart = true
     let path = std.mem.take(mut g.path)
     let j = j0
     while j <= j1 {
@@ -428,6 +439,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     g.base = base
     g.fixed = fixed
     g.knock = knock
+    g.apart = apart
     if group { g.end(open) }
 }
 
@@ -473,6 +485,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.busy = g.busy.clone()
     c.depth = g.depth + 1
     c.hide = 0
+    c.apart = true
     c.page_res = g.page_res
     c.near = g.near
     c.spare = g.spare
@@ -502,11 +515,40 @@ fn Gen.begin(mut g: Gen, alpha: f32, blend: u8, isolated: bool, clip: u32, r: Re
     let c = g.s.clips[clip.to_u64()]
     if c.soft != 0 { q.clip = clip }
     g.s.ops.push(q)
+    g.opens.push(at)
     at
+}
+
+/// A group that is painted as if its elements were straight on the page, whatever they are.
+@inline
+priv fn Op.loose(o: Op) -> bool { o.alpha >= 1.0 && o.blend == 0 && o.clip == 0 && !o.replace && !o.isolated }
+
+/// Whether what is in the list can be painted now: nothing that is being run needs it any more.
+fn Gen.may_forget(g: Gen) -> bool {
+    if g.apart || g.knock || g.s.softs.len() > 0 { return false }
+    for at in g.opens { if at != GONE && !g.s.ops[at].loose() { return false } }
+    true
+}
+
+/// Paints the list and forgets it, if `may_forget`.
+fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    g.fetch(mut d)
+    // what comes next in these groups goes straight on the page
+    for i in 0..g.opens.len() {
+        if g.opens[i] == GONE { continue }
+        g.s.ops[g.opens[i]].r = Rect {}
+        g.opens[i] = GONE
+    }
+    g.s.batch(mut d.prof)
+    // the sides of the clips stay: they do not ask for another batch, or once they are many there would be one after each operator
+    g.extra = g.s.edges.len()
+    // it may have taken long
+    let _t = g.tick(2048)
 }
 
 fn Gen.end(mut g: Gen, at: u64) {
     g.end_run()
+    if (g.opens.try_pop() ?? at) == GONE { return }
     let n = g.s.ops.len()
     let all = Bounds {}
     let mixes = false
@@ -548,7 +590,8 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
     if s.k != STREAM { return }
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
-        let got = d.decode(s)
+        // a piece has its threads already
+        let got = if g.apart { d.decode(s) } else { Decoded { data: d.contents(s, mut g) } }
         if got.bad { g.partial = true }
         at = g.decoded.len()
         g.decoded.push(got.data)
@@ -573,6 +616,8 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
 pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH { g.partial = true
         return }
+    // blanks are no operators, but going over many of them takes its time
+    if !g.tick(data.len() / 4096) { return }
     d.prof.enter(P_CONTENT)
     g.depth += 1
     let floor = g.stack.len()
@@ -580,7 +625,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     let hide = g.hide
     let near = g.near
     g.near = res
-    g.steps(mut d, data, res, floor)
+    if !g.run_pieces(mut d, data, res) { g.steps(mut d, data, res, floor) }
     g.near = near
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
@@ -733,10 +778,7 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
 /// Looks at the clock after `n` operators, and at whether the list is long enough to be painted and forgotten.
 priv fn Gen.after(mut g: Gen, mut d: Doc, n: u64) -> bool needs { std.tasks.Tasks } {
     if !g.tick(n) { return false }
-    if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) {
-        g.fetch(mut d)
-        g.s.batch(mut d.prof)
-    }
+    if (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) && g.may_forget() { g.forget(mut d) }
     true
 }
 
@@ -899,6 +941,8 @@ priv fn matters(a: u8, b: u8, c: u8) -> bool {
 
 fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
     if o.k != ARR { return }
+    if g.dashes.len() > MAX_DASHES { g.give_up()
+        return }
     g.g.dash0 = g.dashes.len().to_u32()
     for i in 0..std.num.min<u64>(o.a.to_u64(), 1000) {
         let v = t.items[o.b + i].num()
@@ -1191,8 +1235,10 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     let knock = g.knock
     let fixed = g.fixed
     let hide = g.hide
+    let apart = g.apart
     let path = std.mem.take(mut g.path)
     g.level += 1
+    g.apart = true
     g.knock = false
     g.fixed = false
     g.hide = 0
@@ -1200,6 +1246,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.form(mut d, form, res, true)
     g.end_run()
     g.level -= 1
+    g.apart = apart
     g.g = save
     g.knock = knock
     g.fixed = fixed

@@ -17,7 +17,7 @@ These do not wait, and are read in their turn:
 - Turned pictures, and those that are in the scene already (`Gen.put_off`).
 - CCITT and JBIG2, because their memory cannot be known before; JPEG 2000 counts six times its size; and any picture of more
   than half of `PICTURES_ROOM` (`Doc.extent`).
-- All of them, if the content was cut in pieces (`Doc.draw` sets `waits` after `run_pieces`).
+- All of them, if the content was cut in pieces (`run_pieces` puts `waits` off while it lasts).
 
 What follows from it:
 

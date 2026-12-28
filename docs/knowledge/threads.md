@@ -9,7 +9,9 @@ description: What each thread copies, what is shared, and what is forgotten when
 ## Where they are
 
 - Painting: `Scene.render` gives out bands of 32 rows. The scene is only read, and each worker has its own buffers.
-- Reading a huge content: `Gen.run_pieces`. The header of `pieces.blood` tells the three steps.
+- Reading a huge content: `Gen.run_pieces`, that of the page or of a form alike, for it is `Gen.run` that calls it. The header of
+  `pieces.blood` tells the three steps. A piece is not cut again (`Doc.piece` is out of reach meanwhile), nor is what is `Gen.apart`: cells,
+  letters and soft masks. So a form inside another, or drawn a hundred times, never has more threads than one.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 
@@ -23,6 +25,10 @@ it.
 What each thread has:
 
 - Copied: the objects read so far, the table of references and the cache. In `pieces.blood` also the fonts of the system.
+- For each form that is cut they are copied again. So `Gen.run_pieces` wants a content as long as a part of the copy (`COPIED`), and after
+  `MAX_VAIN` contents that could not be cut it tries no more in that page.
+- What that costs: a form that is one huge path cannot be cut, and drawn 5 times it is read 4 times for nothing (9.1 s in 0.2.0, 14.6 now). A
+  huge form that is clipped away, drawn 400 times, ends sooner (51 s, now 35) with 1.7 times the processor time.
 - That copy costs. From `MAX_COPY` objects, or if the work saved is less than the copy (`WORTH`), there are no threads. So a
   document with a million objects can be slower in a page that looks simple.
 - In `pieces.blood` also the sides of the clips of before the piece (`Gen.old_edges`), and a page of 48 bytes a pixel for the
