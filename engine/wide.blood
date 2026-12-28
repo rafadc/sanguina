@@ -7,7 +7,7 @@ namespace sg
 /// Bytes from which it is worth it, bytes for each strand to begin with, and how many of those are in memory at once.
 const WIDE: u64 = 2000000
 const STRAND: u64 = 262144
-const STRANDS: u64 = 64
+const STRANDS: u64 = 32
 /// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
 /// false blocks it may meet.
 const MAX_STRAND: u64 = 6400000
@@ -353,6 +353,13 @@ fn Wide.more(mut w: Wide, strands: u64) {
     }
 }
 
+/// Goes on where another one ended.
+priv fn Wide.after(mut w: Wide, x: Wide) {
+    w.at = x.at
+    w.begun = x.begun
+    w.window = x.window.clone()
+}
+
 /// For one thread to go on, with the last 32 KB in its buffer.
 fn Wide.rest(w: Wide, src: [u8]) -> Inflate {
     let z = Inflate { src, at: w.at / 8, buf: w.window.clone(), n: WINDOW, done: w.done }
@@ -411,7 +418,7 @@ fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks
         if n > WINDOW { meaning(now, mut w.tables[t]) }
         if w.strands[t].size() < WINDOW { break }
         if w.strands[t].m > 0 { now.copy_from_slice(0, w.strands[t].tail, w.strands[t].m - WINDOW, WINDOW) } else {
-            for j in 0..WINDOW { now[j] = w.tables[t][w.strands[t].sym[n - WINDOW + j].to_u64()] }
+            translate(w.strands[t].sym.view_of()[n - WINDOW..n], w.tables[t], mut now.slice_mut(0, WINDOW))
         }
     }
     w.window = now
@@ -449,14 +456,18 @@ fn Wide.put(w: Wide, mut out: [u8]) needs { std.tasks.Tasks } {
 }
 
 /// Adds to `out` a whole zlib stream, up to `limit` bytes. False, and `out` as it was, if it has to be done by one thread.
-fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
-    let w = Wide.open(src, STRANDS, STRAND, MAX_STRAND) ?? return false
+fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } { inflate_by(STRANDS, STRAND, src, limit, mut out) }
+
+/// The same with batches of so many strands, that begin with `each` bytes.
+priv fn inflate_by(strands: u64, each: u64, src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    let w = Wide.open(src, strands, each, MAX_STRAND) ?? return false
     let start = out.len()
     // `out` is longer than what is in it, which is `n`
     let n = start
-    while !w.done {
-        if !w.batch(src, limit - (n - start)) || n - start + w.sum > limit { out.truncate(start)
-            return false }
+    let ok = w.batch(src, limit) && w.sum <= limit
+    // a batch is written while the next one is inflated
+    let next = Wide.open(src, strands, each, MAX_STRAND) ?? return false
+    while ok {
         let sum = w.sum
         if out.len() < n + sum {
             // about what the rest will take, if it is like this
@@ -466,8 +477,23 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
             bigger.copy_from_slice(0, out, 0, n)
             out = bigger
         }
-        w.put(mut out.slice_mut(n, n + sum))
+        let more = !w.done
+        next.after(w)
+        let need = limit - (n - start) - sum
+        let other = std.sync.Mutex.new(next)
+        scope {
+            let task = fork { other.with() { mut x => !more || x.batch(src, need) && x.sum <= need } }
+            w.put(mut out.slice_mut(n, n + sum))
+            ok = std.tasks.Task.join_ok(move task)
+        }
         n += sum
+        next = std.sync.Mutex.into_inner(move other)
+        if !more { break }
+        std.mem.swap(mut w, mut next)
+    }
+    if !ok {
+        out.truncate(start)
+        return false
     }
     out.truncate(n)
     true
@@ -507,6 +533,14 @@ test "a stream inflated by many threads is the same" {
         let did = inflate_wide(src, 1000000000, mut out)
         assert did || std.tasks.Tasks.width() < 3
         if did { assert out[3..out.len()].eq(plain) }
+        // in many batches, with little in each one, and out of room in any of them
+        out = [1, 2, 3]
+        assert inflate_by(3, STRAND / 2, src, 1000000000, mut out) == did
+        if did { assert out[3..out.len()].eq(plain) }
+        for limit in [500000u64, 3000000, 6999999] {
+            out = [1]
+            assert !inflate_by(3, STRAND / 2, src, limit, mut out) && out.len() == 1
+        }
         // cut short, or with not enough room: the other way
         out = [1]
         assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
