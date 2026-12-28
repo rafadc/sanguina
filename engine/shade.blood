@@ -111,14 +111,10 @@ priv fn texel(i: i64, n: i32, tile: bool) -> u64 {
 priv fn greys(from: [u8], mut to: [u32]) { for x in 0..std.num.min<u64>(from.len(), to.len()) { to[x] = (from[x].to_u32() * 0x010101) | 0xff000000 } }
 
 /// Premultiplied row of paint `id` in columns x0..x1.
-pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) { s.paint_fine(id, y, x0, x1, 1.0, mut row) }
-
-/// The same with rows and columns of a grid `zoom` times finer than the page, for pictures through a matrix.
-fn Scene.paint_fine(s: Scene, id: u32, y: i32, x0: u64, x1: u64, zoom: f64, mut row: Vec<u32>) {
+pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let p = s.paints[id.to_u64()]
-    if p.under != 0 { s.paint_fine(p.under - 1, y, x0, x1, zoom, mut row) }
+    if p.under != 0 { s.paint_row(p.under - 1, y, x0, x1, mut row) }
     let m = p.inv
-    if zoom != 1.0 { m = Mat { a: 1.0 / zoom, d: 1.0 / zoom }.then(m) }
     let py = y.to_f64() + 0.5
     if p.kind == PT_GRID {
         let im = s.images[p.image.to_u64()]

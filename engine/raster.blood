@@ -110,8 +110,6 @@ pub struct Acc {
     hi: Vec<i32> = []
     stride: i32 = 0
     r: Rect = Rect {}
-    /// What is added before cutting a coverage to its byte.
-    half: f32 = 0.5
 }
 
 pub fn Acc.begin(mut a: Acc, r: Rect) {
@@ -269,17 +267,17 @@ priv fn covered(sum: f32, eo: bool) -> f32 {
 }
 
 @inline(always)
-priv fn shade_of(sum: f32, eo: bool, half: f32) -> u8 { (covered(sum, eo) * 255.0 + half).to_u8() }
+priv fn shade_of(sum: f32, eo: bool) -> u8 { (covered(sum, eo) * 255.0 + 0.5).to_u8() }
 
 /// Running sums of signed areas as coverage, clearing them.
-priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool, half: f32) {
+priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool) {
     let sum: f32 = 0.0
     let n = std.num.min<u64>(line.len(), dst.len())
     let x: u64 = 0
     while x < n {
         // most rows are long runs without a side
         if x + 16 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).bitmask() == 255 {
-            let v = shade_of(sum, eo, half)
+            let v = shade_of(sum, eo)
             std.simd.u8x16.store(std.simd.u8x16.splat(v), mut dst, x)
             x += 16
             while x + 32 <= n && (std.simd.f32x8.load_slice(line, x) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 8) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 16) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(line, x + 24) == std.simd.f32x8.splat(0.0)).bitmask() == 255 {
@@ -292,7 +290,7 @@ priv fn add_up(mut line: [f32], mut dst: [u8], eo: bool, half: f32) {
         while x < k {
             sum += line[x]
             line[x] = 0.0
-            dst[x] = shade_of(sum, eo, half)
+            dst[x] = shade_of(sum, eo)
             x += 1
         }
     }
@@ -310,7 +308,7 @@ pub fn Acc.row(mut a: Acc, y: u64, eo: bool, mut out: [u8]) -> (u64, u64) {
     let from = lo.to_u64()
     let to = std.num.min<i32>(a.hi[y], w).to_u64()
     let base = y * a.stride.to_u64()
-    if to > from { add_up(mut a.cells.slice_mut(base + from, base + to), mut out[from..to], eo, a.half) }
+    if to > from { add_up(mut a.cells.slice_mut(base + from, base + to), mut out[from..to], eo) }
     let end = a.stride.to_u64()
     let x = to
     while x < end && x <= a.hi[y].to_u64() {
