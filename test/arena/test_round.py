@@ -74,21 +74,23 @@ with tempfile.TemporaryDirectory() as t:
     def script(arena, name, *args):
         if name in bad:
             raise SystemExit(name)
-        ran.append(name)
+        ran.append(name + (':' + args[0] if name == 'medir/referencia' else ''))
     T.written, T.seed_of, T.script, T.ROOM = lambda a: key[0], lambda a: 1, script, 0
     os.mkdir(os.path.join(t, 'out'))
+    put(t, 'medir/referencia.py', "[('babel_p1', f), ('babel_p2', f), *[(f'infinito_p{n}', f) for n in (1, 9)], ('babel_tono', f)]")
     try:
         T.prepare([t])
         assert False
     except SystemExit:
         bad.clear()
     T.prepare([t])
-    every = [w[0] for w in T.WRITERS]
+    every = ['hostil', 'conforme', 'corrientes', 'generar', 'medir/referencia:babel', 'medir/referencia:infinito', 'medir/versiones']
+    ran[4:6] = sorted(ran[4:6])
     assert ran == every
     T.prepare([t])
     assert ran == every
     key[0] = 'other'
     T.prepare([t])
-    assert ran == every * 2
+    assert sorted(ran) == sorted(every * 2)
     T.written, T.seed_of, T.script, T.ROOM = kept
 print('round.py decides well')

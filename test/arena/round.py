@@ -185,7 +185,10 @@ def prepare(arenas):
             raise SystemExit('%s: %d GB free, and the files from here on may need %d' % (a, free, need))
         print('%s: the files of the seed %d are written again' % (a, seed_of(a)), flush=True)
         for name, *args in left:
-            script(a, name, *args, *([] if name.startswith('medir/') else ['--semilla', str(seed_of(a))]))
+            if name == 'medir/referencia':
+                answers(a)
+            else:
+                script(a, name, *args, *([] if name.startswith('medir/') else ['--semilla', str(seed_of(a))]))
             done.append(name)     # one by one: they take long, and the next time it goes on from here
             with open(mark, 'w') as f:
                 f.write('\n'.join(done))
@@ -270,6 +273,15 @@ def watch(exes, stop, peak):
                 if info[9] > CAP:
                     os.kill(pid, signal.SIGKILL)
                     print('KILLED: a process of the engine over %d GB' % (CAP >> 30), flush=True)
+
+
+def answers(arena):
+    """The computed answers of the monsters, four at a time: most use a single thread."""
+    names = sorted(set(re.findall(r"\(f?'([a-z]+)_p[\d{]", read(arena, 'medir/referencia.py'))))
+    if not names:
+        return script(arena, 'medir/referencia')
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda n: script(arena, 'medir/referencia', n), names))
 
 
 def script(arena, name, *args):
