@@ -1460,8 +1460,9 @@ priv fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
     let q = lum(r)
     let n = low(r)
     let x = high(r)
-    if n < 0.0 { for i in 0..3 { r[i] = q + (r[i] - q) * q / (q - n) } }
-    if x > 1.0 { for i in 0..3 { r[i] = q + (r[i] - q) * (1.0 - q) / (x - q) } }
+    // three equal ones may be a little out by the rounding, and there would be 0 / 0
+    if n < 0.0 && n < q { for i in 0..3 { r[i] = q + (r[i] - q) * q / (q - n) } }
+    if x > 1.0 && x > q { for i in 0..3 { r[i] = q + (r[i] - q) * (1.0 - q) / (x - q) } }
     r
 }
 priv fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
@@ -1493,6 +1494,15 @@ test "groups as large as the page do not go on after the time is over" {
         let _px = s.paint(true, mut prof)
         assert s.late && std.perf.now_ns() - from < 3 * GRACE_NS
     }
+}
+
+test "a grey blended with a grey is a grey" {
+    for i in 0u32..256 { for back in [0.0f32, 0.35, 1.0] { for mode in 12u8..16 {
+        let g = i.to_f32() / 255.0
+        let want = if mode == 15 { g } else { back }
+        // not a number is neither
+        for v in blended(mode, [back; 3], [g; 3]) { assert v > want - 0.001 && v < want + 0.001 }
+    } } }
 }
 
 /// Triangles over a page of 200 x 200, one inside another, as the clips from 1 on.
