@@ -342,6 +342,17 @@ struct Convert {
     step: [f64; 32] = [0.0; 32]
     memo_key: Vec<u64> = []
     memo: Vec<u32> = []
+    seen: u64 = 0
+    over: bool = false
+}
+
+/// The colour of a sample that is not in the memo: a function may have to say it. After the time, none.
+priv fn Convert.ask(mut c: Convert, s: Scene, space: u32, q: [f64; 32]) -> u32 {
+    if c.over || s.look(mut c.seen) {
+        c.over = true
+        return 0
+    }
+    to_rgb(s.spaces, s.fns, space, q).pack()
 }
 
 priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
@@ -414,7 +425,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
             if c.memo_key[slot] != k {
                 let q: [f64; 32] = [0.0; 32]
                 for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
-                c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+                c.memo[slot] = c.ask(s, pic.space, q)
                 c.memo_key[slot] = k
             }
             put(mut out, x * 4, c.memo[slot])
@@ -449,7 +460,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         if c.memo_key[slot] != h || n * pic.bits > 64 {
             let q: [f64; 32] = [0.0; 32]
             for i in 0..std.num.min<u64>(n, 32) { q[i] = c.lo[i] + v[i].to_f64() * c.step[i] }
-            c.memo[slot] = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+            c.memo[slot] = c.ask(s, pic.space, q)
             c.memo_key[slot] = h
         }
         put(mut out, x * 4, c.memo[slot])

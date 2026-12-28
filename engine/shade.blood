@@ -354,7 +354,13 @@ pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u
 
 fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let py = y.to_f64() + 0.5
+    let seen: u64 = 0
     for x in x0..x1 {
+        // a function may have a million steps
+        if s.look(mut seen) {
+            fill(mut row.slice_mut(x, x1), p.back)
+            return
+        }
         let u = p.inv.x(x.to_f64() + 0.5, py)
         let v = p.inv.y(x.to_f64() + 0.5, py)
         row[x] = if u < p.box[0] || u > p.box[1] || v < p.box[2] || v > p.box[3] { p.back } else { s.shade_color(p.fun, p.space, [u, v]) }
@@ -680,6 +686,8 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     if p.fun.len() > 0 { q.lut = s.ramp(p) }
     let b = Bits { s: data.view_of() }
     let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func: p.fun.len() > 0, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space }
+    // looked at for each triangle, as large as the page, and for each colour, that a function may have to say
+    let seen: u64 = 0
     if kind == 4 {
         let va = Vert {}
         let vb = Vert {}
@@ -704,7 +712,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
                 vb = vc
                 vc = v
             }
-            if b.over() { break }
+            if b.over() || s.look(mut seen) { break }
             q.tri(va, vb, vc)
         }
     } else if kind == 5 {
@@ -714,7 +722,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
         while b.at < data.len() {
             let line: Vec<Vert> = []
             for _i in 0..per {
-                if b.at >= data.len() { break }
+                if b.at >= data.len() || s.look(mut seen) { break }
                 let v = f.point(mut b)
                 v.c = f.color(s, mut b)
                 b.align()
@@ -723,6 +731,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
             if line.len() < per.to_u64() { break }
             if prev.len() > 0 {
                 for i in 0..per.to_u64() - 1 {
+                    if s.look(mut seen) { break }
                     q.tri(prev[i], prev[i + 1], line[i])
                     q.tri(prev[i + 1], line[i + 1], line[i])
                 }
@@ -751,11 +760,12 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
             for k in from..total { g[ORDER[k].to_u64()] = f.point(mut b) }
             for k in cf..4 { c[k] = f.color(s, mut b) }
             b.align()
-            if b.over() { break }
+            if b.over() || s.look(mut seen) { break }
             if kind == 6 { coons(mut g) }
             q.patch(g, c)
         }
     }
+    if s.tired() { s.late = true }
     let back = p.back
     let image = s.store(q.cut())
     s.paints.push(Paint { kind: PT_GRID, image, back })
@@ -792,5 +802,19 @@ test "greys as bytes are painted as whole pixels, also out of the page" {
             s.paint_row(1, y, x0, x1, mut b)
             assert a == b
         } } }
+    }
+}
+
+test "a function that is asked for each pixel looks at the clock" {
+    let s = Scene.new(1000, 1)
+    s.fns.push(Func { kind: 4, nin: 2, nout: 1, domain: [0.0, 1000.0, 0.0, 1000.0], range: [0.0, 1.0] })
+    assert compile_ps("{ add 2000 div }", mut s.fns[0].code)
+    base_spaces(mut s.spaces)
+    let p = Paint { kind: PT_FUNC, fun: [0], box: [0.0, 1000.0, 0.0, 1000.0], back: 7 }
+    for until in [0u64, 1] {
+        s.until = until
+        let row: Vec<u32> = Vec.filled(1000, 0)
+        s.func_row(p, 0, 0, 1000, mut row)
+        assert row[10] != 7 && (row[999] == 7) == (until != 0)
     }
 }

@@ -292,6 +292,19 @@ const GRACE_NS: u64 = 3000000000
 /// Work between two looks at the clock, and at whether the drawing is still wanted.
 const LOOK: u64 = 65536
 
+/// Whether the time is over, for what may take long by itself.
+fn Scene.tired(s: Scene) -> bool {
+    let t = std.num.max<u64>(s.until, s.deadline)
+    t != 0 && late(t)
+}
+
+/// The same, but it only looks one time of each 64.
+@inline
+fn Scene.look(s: Scene, mut n: u64) -> bool {
+    n += 1
+    n & 63 == 0 && s.tired()
+}
+
 /// Sorts and paints the list. It says in `late` if there was no time for all.
 pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     prof.enter(P_PAINT)
@@ -623,7 +636,14 @@ fn Band.clip_mask(mut b: Band, s: Scene, clip: u32, op: u32) -> Option<u64> {
     }
     let m = b.spare.try_pop() ?? Vec.filled(size, 0)
     if from is .Some(j) { m.copy_from_slice(0, b.masks[j].m, 0, size) } else { fill(mut m.slice_mut(0, size), 255) }
+    let seen: u64 = 0
     while todo.try_pop() is .Some(k) {
+        if s.look(mut seen) {
+            // a chain may have a hundred thousand clips: nothing shows through one that is not finished
+            fill(mut m.slice_mut(0, size), 0)
+            b.over = true
+            break
+        }
         b.apply_clip(s, k, mut m)
         // others hang from this one and will come later
         if k != node && s.clips[k.to_u64()].last > op && b.masks.len() < 24 {
@@ -1091,5 +1111,33 @@ test "groups as large as the page do not go on after the time is over" {
         let prof = Prof {}
         let _px = s.paint(true, mut prof)
         assert s.late && std.perf.now_ns() - from < 3 * GRACE_NS
+    }
+}
+
+/// Triangles over a page of 200 x 200, one inside another, as the clips from 1 on.
+fn clip_chain(mut s: Scene, n: u32) {
+    let r = Rect { x0: 0, y0: 0, x1: 200, y1: 200 }
+    for i in 0..n {
+        let a = s.edges.len().to_u32()
+        let x = 100.0 + (i % 50).to_f32() / 50.0
+        s.edges.push(Edge { x0: x, y0: 0.0, x1: 200.0, y1: 200.0 })
+        s.edges.push(Edge { x0: 0.0, y0: 200.0, x1: x, y1: 0.0 })
+        s.clips.push(Clip { parent: i, mask: i + 1, a, b: a + 2, r })
+    }
+}
+
+test "the clock is looked at inside a chain of clips, and nothing shows through the one that is cut" {
+    let s = Scene.new(200, 200)
+    clip_chain(mut s, 20000)
+    for (until, n) in [(0u64, 100u32), (1, 100), (1, 20000)] {
+        s.until = until
+        let b = Band { y0: 0, y1: 32, w: 200, prof: Prof {} }
+        b.cov = Vec.filled(264, 0)
+        let from = std.perf.now_ns()
+        let m = b.clip_mask(s, n, 0) ?? return assert false
+        assert b.over == (until != 0)
+        let seen = false
+        for c in b.masks[m].m { if c != 0 { seen = true } }
+        assert seen != b.over && std.perf.now_ns() - from < 1000000000
     }
 }

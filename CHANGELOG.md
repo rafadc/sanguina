@@ -15,6 +15,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   needs it is not drawn. The steps of all the calculators of a page have a limit too.
 - A content that unpacks into more than a thousand million blanks took up to 30 s, and now 1. ASCII85 has the limit of size of the other
   filters, and a page says that it is partial if one of its streams was cut there.
+- A chain of 20,000 clips, a function with a hundred thousand nested conditions, and pictures or meshes whose colours a long function
+  says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most.
 
 ## 0.1.9 (2026-12-27)
 
