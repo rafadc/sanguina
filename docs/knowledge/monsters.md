@@ -15,7 +15,7 @@ small differences are noise.
 | Page | What it has | What draws it | s |
 |---|---|---|---|
 | firmamento | a sky computed by calculator functions | `batch.blood`, tiles of 16 × 16 | 7.2 |
-| cebolla | 100,000 clips, one inside another | chains of clips, `scene.blood` | 4.3 |
+| cebolla | 100,000 clips, one inside another | chains of clips, `nest.blood` | 4.3 |
 | gigapixel | a picture of 46341 × 46341, in Flate | `wide_rows`, `image.blood`: never whole in memory | 4.2 |
 | malla | 36 million shaded triangles | `shade.blood` | 2.9 |
 | enigma | whole numbers of 32 bits in functions | `batch.blood` | 2.5 |
@@ -60,23 +60,24 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   everything was done again by a single thread (a096418).
 - firmamento cannot go to 32 bits: its sines need 64. At most 1.4 times is left there (PR 14).
 - helipuerto took 8.1 GB before the batches of b09dbf2. gigapixel takes up to 2.5 GB, the pages of the file included.
-- Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in cebolla, ovillo,
-  babel and fractal: the seconds are in [results.md](../results.md).
+- Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in ovillo and
+  babel: the seconds are in [results.md](../results.md).
 
 ## Where they differ from the computed answer
 
-Levels of 255 with the seed 344430630, on Linux, found by comparing pixel by pixel with `referencia.py`, 0.1.9 → 0.2.0.
-The page is the first one unless it says another.
+Levels of 255 with the seed 344430630, on Linux, found by comparing pixel by pixel with `referencia.py`.
+The page is the first one unless it says another. The last column is of the seed 525608750.
 
-| Page | 0.1.9 | 0.2.0 |
-|---|---|---|
-| oraculo | 1.136 | 0.500 |
-| fractal | 0.835 | 0.911 |
-| infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.539 |
-| guiones | 0.408 | 0.251 |
-| babel, page and enlarged | 0.643, 0.452 | the same |
-| ovillo, cebolla | 0.416, 0.407 | the same |
-| helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same |
+| Page | 0.1.9 | 0.2.0 | after it | the other seed, 0.2.0 → after it |
+|---|---|---|---|---|
+| oraculo | 1.136 | 0.500 | the same | |
+| fractal | 0.835 | 0.911 | 0.165 | 0.824 → 0.189 |
+| infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.340, 0.240, 0.334 | 0.485, 0.423, 0.377 → 0.246, 0.301, 0.268 |
+| guiones | 0.408 | 0.251 | 0.129 | 0.276 → 0.124 |
+| babel, page and enlarged | 0.643, 0.452 | the same | the same | 0.629, 0.427 |
+| ovillo | 0.416 | the same | 0.339 | 0.483 → 0.397 |
+| cebolla | 0.407 | the same | 0.137 | 0.301 → 0.111 |
+| helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same | not measured | |
 
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
   exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself (`Mat.back`) is a
@@ -94,14 +95,38 @@ The page is the first one unless it says another.
   | 929882226 | 1.058 → 0.698 | 0.400 → 0.394 |
   | 840069937 | 1.194 → 0.635 | 0.375 → 0.373 |
 
-- **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them. They were
-  rounded to a byte in each layer, and now they are added up in 16 bits (`Layer.deep`), in 0.20 s where it took 0.14. What is left is the colour of each line, in bytes.
-- **infinito and fractal**: blends that are not a sum (`mix`), computed once in each pixel of the page. A finer blending brings them
-  nearer, and was left out for its time. The arena's answer is not exact there: see [ideas left out](left-out.md).
-  fractal goes away from it (0.835 → 0.911) and not from an answer with more detail (0.674 → 0.669).
-- **babel**: the 16 samples of each pixel of a cell. **cebolla**: the 4 × 4 grid of its clips. **ovillo**: its needles are 0.004
-  pixels wide and the points that `Dense` counts are 0.008 apart, so what is left is the noise of counting. Moving the points of each
-  row changed nothing. The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
+- **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them, added up in 16 bits
+  (`Layer.deep`). What was left was the colour of each line, in bytes: `Op.rest` has what the byte lacks (0.251 → 0.129).
+- **fractal and infinito**: see "Copies of a group" below. What is left of infinito is the noise of its small stars, whose shading is asked once for
+  each point of the picture, and the first copies, which are drawn one by one until the group is known to take long.
+- **cebolla**: see "Clips one inside another" below. Its curves were half of what was left after the 64 points (0.262 → 0.137).
+- **ovillo**: its needles are 0.004 pixels wide and what is left is the noise of counting (`Dense`). The points of a row were 0.008 apart, and are
+  0.002, in half as many rows: 0.416 → 0.339, in a quarter less time. With 32 rows 0.273, and half as long again. A strip of tiny marks one row
+  high can be up to 12 levels off, for its height is seen worse.
+  The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
+- **babel**: the 16 samples of each pixel of a cell.
+
+## Copies of a group
+
+- `Gen.group_picture`: once the copies of an isolated group have cost `DEAR`, the next come from a picture of it. It has four points or more
+  across each pixel of the page, in 16 bits, and the copies are blended point by point (`Band.lay_copy`), on a grid that is chosen for the whole
+  page by what there is to paint (`COPY_WORK`).
+- **What was wrong was not the detail.** Drawn 2 and 4 times larger the old fractal was as far away as before (0.911, 0.866, 0.873). Three things were:
+  the copies were cut by the box of the group, and so was their picture, so their edge was faint twice, and that adds up in each level (0.40 → 0.19); a
+  picture of a few points was drawn with those few, and not as the mean of a larger one (`SHORTEST`: 0.92 → 0.42); and blends were of means.
+- To look for this, cut the fractal at each depth (`gen_fractal(out, profundidad=n)`) and draw it 16 pixels wide: an error that
+  grows with the depth is in how a level is joined to the next, and is seen in a second.
+- Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512.
+- It is quicker than before from some hundreds of copies on, above all in large pages: 3000 of 130 points at 2000 pixels end in 32 s, and did not in 80.
+  With 60 copies it is 1.5 times the processor time.
+
+## Clips one inside another
+
+- `Scene.nest`: 64 bits for each pixel, one for each point, and a clip is an *and*. A colour painted under a whole clip is only noted, and a point
+  takes it when a later clip leaves it out. So the work goes with the sides of the clips and not with what they let through: cebolla goes from 96 s
+  of processor to 34 on the server, with four times the points.
+- It is for the first elements of a crowded band, while they are opaque, of one colour and without soft masks. The rest is painted over it as
+  always. A clip or shape thinner than a point is not for it: points would miss it.
 
 ## Translucent layers in 16 bits
 

@@ -5,6 +5,20 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+Pages of groups inside groups, and of clips inside clips, are drawn much nearer to what they say, and most of them sooner.
+
+- A group that is copied many times is drawn once, larger and in 16 bits, and its copies are blended at 16 points of each pixel. Before, it was
+  blended once in each pixel, with colours in bytes, and the edge of each copy came out a little too faint.
+- Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
+  page of 100,000 clips takes about a third of the processor time.
+- The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
+- Thousands of hairs in one path, far thinner than a pixel, are counted at closer points.
+
+What gets worse: a page of 100,000 clips takes 560 MB, and took 330. A page with a few dozen blended copies of a heavy group may take half as
+long again in processor time.
+
 ## 0.2.1 (2026-12-28)
 
 Three faults, corrected: one that 0.2.0 brought, and two older ones.
