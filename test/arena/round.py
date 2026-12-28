@@ -27,7 +27,7 @@ KEYS = ('scripts', 'seed', 'machine', 'macos', 'judges', 'consensus')
 JUDGES = ('mupdf', 'pdfium', 'poppler', 'pdfkit')
 ADAPTERS = ['medir/adaptadores/' + n for n in ('mupdf.c', 'pdfium.c', 'poppler.cpp', 'pdfkit.swift', 'comun.h')]
 CORPORA = ('reales_corpus.json', 'internet_corpus.json')
-ROOM = 60               # GB that the files of a checkout may take: see `prepare`
+ROOM = 20               # GB that the files of a checkout may take: 13 of monsters, in their four writings, and the answers
 CAP = 8 << 30           # bytes that one process of the engine may use
 PASSES = 4              # of the check of the clock
 SLOWER = 1.45           # what a page takes on the arena's M1 Pro, against this machine: for the estimate, not measured here
@@ -170,7 +170,7 @@ def written(arena):
 
 def prepare(arenas):
     """Writes the files of each checkout with its seed, and the computed answers, if what writes them is not what it was."""
-    for a in arenas:
+    for i, a in enumerate(arenas):
         mark, now = os.path.join(a, 'out/round/written'), written(a)
         done = read(mark).split('\n') if os.path.exists(mark) else []
         if done[:1] != [now]:
@@ -180,8 +180,9 @@ def prepare(arenas):
             continue
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         free = shutil.disk_usage(os.path.join(a, 'out')).free >> 30
-        if free < ROOM:
-            raise SystemExit('%s: %d GB free, and its files may need %d' % (a, free, ROOM))
+        need = ROOM * (len(arenas) - i)     # said at the beginning, and not after hours
+        if free < need:
+            raise SystemExit('%s: %d GB free, and the files from here on may need %d' % (a, free, need))
         print('%s: the files of the seed %d are written again' % (a, seed_of(a)), flush=True)
         for name, *args in left:
             script(a, name, *args, *([] if name.startswith('medir/') else ['--semilla', str(seed_of(a))]))
