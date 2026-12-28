@@ -27,6 +27,9 @@ pub struct Paint {
     pub fun: Vec<u32> = []
     pub space: u32 = 0
     pub box: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
+    /// For a function of two numbers, from its space to that of the shading, and from there to the device.
+    first: Mat = Mat {}
+    then: Mat = Mat {}
     /// Pictures: size, place on the grid, pixels.
     pub image: u32 = 0
     /// For `PT_GROW`, where the picture begins: the same pixels may be in many places.
@@ -352,11 +355,18 @@ pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u
     to_rgb(s.spaces, s.fns, space, c).pack()
 }
 
+/// What a function of two numbers is asked at a point of the device. It goes back through each matrix by itself: a function may
+/// be so steep that the last bit is seen.
+@inline(always)
+priv fn Paint.point(p: Paint, x: f64, y: f64) -> (f64, f64) {
+    let (u, v) = p.then.back(x, y)
+    p.first.back(u, v)
+}
+
 fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let py = y.to_f64() + 0.5
     for x in x0..x1 {
-        let u = p.inv.x(x.to_f64() + 0.5, py)
-        let v = p.inv.y(x.to_f64() + 0.5, py)
+        let (u, v) = p.point(x.to_f64() + 0.5, py)
         row[x] = if u < p.box[0] || u > p.box[1] || v < p.box[2] || v > p.box[3] { p.back } else { s.shade_color(p.fun, p.space, [u, v]) }
     }
 }
@@ -380,8 +390,9 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
             for k in 0..TILE {
                 let dx = r.x0.to_f64() + (x0 + (k % TILE_SIDE)).to_f64() + 0.5
                 let dy = r.y0.to_f64() + (i * TILE_SIDE + (k / TILE_SIDE)).to_f64() + 0.5
-                xs[k] = p.inv.x(dx, dy)
-                ys[k] = p.inv.y(dx, dy)
+                let (u, v) = p.point(dx, dy)
+                xs[k] = u
+                ys[k] = v
             }
             b.eval(f, mut regs, xs, ys, mut out)
             for k in 0..TILE {
@@ -450,7 +461,11 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         if p.fun.len() == 0 { return .None }
         if dv.len() == 4 { for i in 0..4 { p.box[i] = dv[i] } }
         let mo = d.get(sh, "Matrix")
-        if d.matrix(mo) is .Some(q) { p.inv = q.then(m).inverse() ?? return .None }
+        p.then = m
+        if d.matrix(mo) is .Some(q) {
+            p.inv = q.then(m).inverse() ?? return .None
+            p.first = q
+        }
         if p.fun.len() == 1 && !r.empty() {
             if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
                 // only where it is defined

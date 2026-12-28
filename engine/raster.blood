@@ -54,6 +54,17 @@ pub fn Mat.inverse(m: Mat) -> Option<Mat> {
     .Some(Mat { a: m.d * k, b: -m.b * k, c: -m.c * k, d: m.a * k, e: (m.c * m.f - m.d * m.e) * k, f: (m.b * m.e - m.a * m.f) * k })
 }
 
+/// The point that `m` takes to (x, y). Taking away where the matrix goes before anything else keeps a bit or two that the
+/// inverse as a matrix loses, where most of the product is taken away again.
+@inline(always)
+pub fn Mat.back(m: Mat, x: f64, y: f64) -> (f64, f64) {
+    let u = x - m.e
+    let v = y - m.f
+    if m.b == 0.0 && m.c == 0.0 { return (u / m.a, v / m.d) }
+    let det = m.det()
+    ((u * m.d - v * m.c) / det, (v * m.a - u * m.b) / det)
+}
+
 @derive(Copy)
 pub struct Box4 { pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64 }
 
@@ -540,4 +551,28 @@ test "the smaller and the larger of two, also if one is not a number" {
     let none = std.f32.from_bits(0x7fc00000)
     assert min32(1.0, 2.0) == 1.0 && min32(2.0, 1.0) == 1.0 && min32(none, 1.0) == 1.0 && min32(1.0, none) == 1.0
     assert max32(1.0, 2.0) == 2.0 && max32(2.0, 1.0) == 2.0 && max32(none, 1.0) == 1.0 && max32(1.0, none) == 1.0
+}
+
+/// How far from (x, y) `n` takes (u, v), with each product rounded only once.
+priv fn off(n: Mat, u: f64, v: f64, x: f64, y: f64) -> f64 {
+    std.f64.abs(std.f64.fma(n.a, u, std.f64.fma(n.c, v, n.e - x))) + std.f64.abs(std.f64.fma(n.b, u, std.f64.fma(n.d, v, n.f - y)))
+}
+
+test "going back through a matrix loses less than its inverse" {
+    // a function as wide as a page: most of the product with the inverse is taken away again
+    let m = Mat { a: 377.2019161857, d: 377.2019161857, e: 621.0063747124, f: 517.01180642 }
+    let turned = Mat { a: 300.5, b: 120.25, c: -120.25, d: 300.5, e: 621.0063747124, f: 517.01180642 }
+    for n in [m, turned] {
+        let inv = n.inverse() ?? return assert false
+        let mine: f64 = 0.0
+        let other: f64 = 0.0
+        for i in 0..1000 {
+            let x = i.to_f64() + 0.5
+            let y = 1000.0 - x * 0.7
+            let (u, v) = n.back(x, y)
+            mine += off(n, u, v, x, y)
+            other += off(n, inv.x(x, y), inv.y(x, y), x, y)
+        }
+        assert mine < other
+    }
 }
