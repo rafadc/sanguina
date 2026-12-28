@@ -713,6 +713,18 @@ test "many clips do not make the page be painted at each operator" {
     }
 }
 
+test "dash patterns without end do not fill the memory" {
+    let g = Gen.new(9, 9, 0)
+    let d = Doc.open(page_of("", "", ""))
+    provide { std.tasks.PoolTasks } {
+        g.run(mut d, b"[1 2] 0 d", Obj {})
+        assert g.dashes.len() == 2 && !g.stop
+        g.dashes = Vec.filled(MAX_DASHES + 1, 1.0)
+        g.run(mut d, b"[1 2] 0 d", Obj {})
+        assert g.dashes.len() == MAX_DASHES + 1 && g.stop && g.partial
+    }
+}
+
 test "a form of blanks drawn many times ends with the time of the page" {
     let blanks = ""
     for _i in 0..200000 { blanks.push("                                                  ") }

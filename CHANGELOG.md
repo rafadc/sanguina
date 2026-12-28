@@ -13,6 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   usual size are drawn as before.
 - A page with more than ten million clips, made to hang the reader, went far past the 80 s of a page, and so did a form of a hundred
   million blanks drawn many times. The first is drawn now, in 12 s where 0.2.1 did not end, and the second stops in time and says that it is partial.
+- A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 
 What gets worse: where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page
