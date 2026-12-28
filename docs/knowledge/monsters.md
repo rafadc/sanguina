@@ -167,6 +167,12 @@ The page is the first one unless it says another. The last column is of the seed
 - `Band.paint` is given the pixels of the *page* that an element touches. On a finer grid a rectangle takes its own first and last columns:
   only those two are not whole, and the ones between them were filled up to the pixel. Crowds of specks came out up to 6 times too dark, and a thin
   rule as wide as half a pixel. It is seen in ordinary files: `issue1905` of pdf.js went from 58 to 3.5 levels off in what changed.
+- A side that two rectangles share is the exception (`Band.join_sides`): each would cover its part of the point, and the paper would be seen
+  through both. Strips of 0.2 pixels that touch came out half as dark, and many programs write gradients so. A side is shared if at one of
+  its ends another rectangle has the *opposite* side, and then both go to the same line of the grid. A rule drawn twice has the same sides, not
+  opposite ones, and stays exact. All or nothing for each rectangle that touches others was not enough: strips thinner than a point were left.
+- The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
+  average, against 83 before. A speck with both ends in one place is near itself, so those are never joined.
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.
@@ -181,6 +187,10 @@ with other work, so they are approximate.
   0.1.9 each run made it whole: a page that adds one slanted clip in each piece of 1 MB was 3 to 5 times slower than in 0.1.8.
 - A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9 of 0.1.8.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
+- The cost of a group (`Gen.spent`) counts sides and elements, not the pixels they paint. A copy of 160 to 260 pixels of a group of 68,000
+  sides and 30 blended sheets seems dearer than its picture, and is not: if each has other proportions, no picture is used twice, and the page
+  takes 1.7 to 2.5 times the processor time. To wait until a picture is asked for a second time was not tried: the first copy would be
+  drawn in another way than the rest, and the hard pages would have to be measured again.
 - A chain of thousands of clips under many shapes uses up the time of the page, and ends partial.
 - The arena writes its pages in other ways too, with the content in a Form or in a group. Up to 0.2.0 one thread ran it and nothing was
   painted before the end; now it goes the way of the page ([threads](threads.md)). What is still run by one thread: a huge content in a

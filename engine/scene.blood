@@ -173,6 +173,8 @@ struct Band {
     last: Vec<u16> = []
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
+    /// In each of those places, of which sides of rectangles it is an end: left, right, top and bottom, a bit for each.
+    ends: Vec<u8> = []
     specks: Specks = Specks {}
     prof: Prof = Prof {}
 }
@@ -1057,6 +1059,7 @@ fn Band.meet_corners(mut b: Band, s: Scene, list: [u32]) {
     let size: u64 = 64
     while size < n * 2 && size < CORNERS { size *= 2 }
     b.corners = Vec.filled(size, 0)
+    b.ends = Vec.filled(size, 0)
     for id in list {
         let o = s.ops[id.to_u64()]
         for i in 0..corners_of(o) {
@@ -1067,6 +1070,7 @@ fn Band.meet_corners(mut b: Band, s: Scene, list: [u32]) {
                 if c == 0 { b.corners[at] = (h << 32) | id.to_u64() }
                 if c == 0 || c >> 32 == h {
                     if c != 0 && c & MANY != id.to_u64() { b.corners[at] = (h << 32) | MANY }
+                    if o.kind == O_RECT { b.ends[at] |= ((1u32 << (i % 2)) | (4u32 << (i / 2))).to_u8() }
                     break
                 }
             }
@@ -1091,6 +1095,30 @@ fn Band.touches(b: Band, s: Scene, id: u32) -> bool {
         if !shared { return false }
     }
     true
+}
+
+/// Puts on a line of the grid the sides that a rectangle shares with others: those where, at an end, another has the opposite side. Both
+/// go to the same line, so nothing is seen between them however thin they are. The other sides stay where they are: a rule drawn twice has
+/// the same sides, not opposite ones. Neither do those too near to tell one end from the other, nor specks so small that all are near.
+fn Band.join_sides(b: Band, s: Scene, id: u32, mut box: [f32; 4]) {
+    if b.corners.len() == 0 { return }
+    let o = s.ops[id.to_u64()]
+    // the places as they are noted, which are the same for both
+    let at: [f32; 4] = [0.0; 4]
+    for i in 0..4 { at[i] = std.f32.floor(o.box[i] * 32.0 + 0.5) }
+    if (o.box[2] - o.box[0]) * 32.0 < 1.0 && (o.box[3] - o.box[1]) * 32.0 < 1.0 { return }
+    let k = b.k.to_f32() / 32.0
+    for i in 0u32..4 {
+        let h = s.corner(o, i)
+        for j in 0u64..8 {
+            let n = (h / 2 + j) & (b.corners.len() - 1)
+            let c = b.corners[n]
+            if c >> 32 == h { for (both, side) in [(3u8, (i % 2 * 2).to_u64()), (12, (i / 2 * 2 + 1).to_u64())] {
+                if b.ends[n] & both == both && at[side] != at[side ^ 2] { box[side] = std.f32.floor(at[side] * k + 0.5) }
+            } }
+            if c == 0 || c >> 32 == h { break }
+        }
+    }
 }
 
 /// Whether a shape is on average at least a point of the grid thick: its area against the length of its sides.
@@ -1124,6 +1152,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     let k = b.k.to_f32()
     let r = all
     for i in 0..4 { o.box[i] *= k }
+    if o.kind == O_RECT && b.k > 1 { b.join_sides(s, id, mut o.box) }
     // its first and last columns are the only ones not whole, and `all` is of pixels of the page
     if o.kind == O_RECT && b.k > 1 {
         r.x0 = std.num.clamp<i32>(o.box[0].floor().to_i32(), r.x0, r.x1)
@@ -1581,6 +1610,24 @@ test "on a finer grid a rectangle is as wide as it says" {
             assert v >= 150 && v <= 156
         }
         assert px[7960] & 255 >= 126 && px[7960] & 255 <= 142
+    }
+}
+
+test "on a finer grid nothing is seen between rectangles that touch, and a rule drawn twice is as wide as it says" {
+    let text = ""
+    for i in 0..4000 { text.push("${i % 100} ${i / 100 % 40} m ${i % 100 + 1} ${i / 100 % 40} l ${i % 100} ${i / 100 % 40 + 3} l f ") }
+    text.push("1 g 0 0 100 100 re f 0 g ")
+    // upright strips of 0.2, flat ones, cells of 1.4, and a rule of 0.1 that is there twice
+    for i in 0..100 { text.push("${(100 + i * 2).to_f64() / 10.0} 50 .2 40 re f 40 ${(500 + i * 2).to_f64() / 10.0} 20 .2 re f ") }
+    for i in 0..400 { text.push("${70.3 + (i % 20).to_f64() * 1.4} ${50.3 + (i / 20).to_f64() * 1.4} 1.4 1.4 re f ") }
+    text.push("5.3 0 .1 100 re f 5.3 0 .1 100 re f ")
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("", text, "")
+        for y in 32u64..48 { for from in [12u64, 42, 72] { for x in from..from + 16 { assert px[y * 100 + x] & 255 <= 2 } } }
+        for y in 0u64..100 {
+            let v = px[y * 100 + 5] & 255
+            assert v >= 206 && v <= 216
+        }
     }
 }
 
