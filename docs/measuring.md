@@ -56,7 +56,7 @@ is the whole round of v0.2.0:
 
 - What was changed in a checkout, which are results and lists, stays in its `out/round/before-COMMIT`, and our own results also go on.
 - If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is
-  noted in `out/round/written`, so it is only once. A checkout that was prepared by hand is also written once.
+  noted in `out/round/written`, step by step, so it is only once. A checkout that was prepared by hand is also written once.
 - The logs are in `out/round`. If it stops, give the same command again: the files that were written, and an engine that was measured whole, are not
   done again.
 - It stops, and says so, if the programs of the judges have changed: then they have to be built again by hand.

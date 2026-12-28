@@ -172,17 +172,22 @@ def prepare(arenas):
     """Writes the files of each checkout with its seed, and the computed answers, if what writes them is not what it was."""
     for a in arenas:
         mark, now = os.path.join(a, 'out/round/written'), written(a)
-        if os.path.exists(mark) and read(mark) == now:
+        done = read(mark).split('\n') if os.path.exists(mark) else []
+        if done[:1] != [now]:
+            done = [now]
+        left = [w for w in WRITERS if w[0] not in done]
+        if not left:
             continue
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         free = shutil.disk_usage(os.path.join(a, 'out')).free >> 30
         if free < ROOM:
             raise SystemExit('%s: %d GB free, and its files may need %d' % (a, free, ROOM))
         print('%s: the files of the seed %d are written again' % (a, seed_of(a)), flush=True)
-        for name, *args in WRITERS:
+        for name, *args in left:
             script(a, name, *args, *([] if name.startswith('medir/') else ['--semilla', str(seed_of(a))]))
-        with open(mark, 'w') as f:
-            f.write(now)
+            done.append(name)     # one by one: they take long, and the next time it goes on from here
+            with open(mark, 'w') as f:
+                f.write('\n'.join(done))
 
 
 # ------------------------------------------------------------------------------------------ the clock

@@ -67,4 +67,28 @@ with tempfile.TemporaryDirectory() as t:
     assert T.read(near, 'medir/r.jsonl') == line('other', 1) + line('other', 2) + line('sanguina', 3)
     assert T.read(near, 'medir/contrincantes/sanguina.json') == 'theirs'
     assert line('mine', 4) in T.read(near, 'out/round/before-' + old, 'medir/r.jsonl')
+
+# The writing of the files goes on from the step that failed, and starts again with other scripts.
+with tempfile.TemporaryDirectory() as t:
+    ran, key, bad, kept = [], ['k'], ['corrientes'], (T.written, T.seed_of, T.script, T.ROOM)
+    def script(arena, name, *args):
+        if name in bad:
+            raise SystemExit(name)
+        ran.append(name)
+    T.written, T.seed_of, T.script, T.ROOM = lambda a: key[0], lambda a: 1, script, 0
+    os.mkdir(os.path.join(t, 'out'))
+    try:
+        T.prepare([t])
+        assert False
+    except SystemExit:
+        bad.clear()
+    T.prepare([t])
+    every = [w[0] for w in T.WRITERS]
+    assert ran == every
+    T.prepare([t])
+    assert ran == every
+    key[0] = 'other'
+    T.prepare([t])
+    assert ran == every * 2
+    T.written, T.seed_of, T.script, T.ROOM = kept
 print('round.py decides well')
