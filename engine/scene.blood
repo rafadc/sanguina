@@ -135,6 +135,8 @@ struct Band {
     dense: Dense = Dense {}
     cov: Vec<u8> = []
     row: Vec<u32> = []
+    /// What is added before cutting a number to its byte, of 256, for this row and element: see `uneven`.
+    half: u32 = 128
     /// A row of a paint, whose colours are by pixel of the page, on the finer grid.
     wide: Vec<u32> = []
     stretch: Stretch = Stretch {}
@@ -436,6 +438,19 @@ priv fn around(r: Rect) -> (u64, u64) {
     (w * h, std.num.min<u64>(w * h, 2 * (w + h)))
 }
 
+/// On a finer grid, whose pixels are averaged later, each row of them rounds from another place, and each element begins with another row.
+/// Rounding all alike would put the same error in the mean, and it grows with each layer: here it is lost in it.
+@inline(always)
+fn Band.uneven(mut b: Band, y: i32, turn: u32) {
+    if b.k > 1 { b.half = if b.k == 2 { TWO[((y.to_u32() + turn) & 1).to_u64()] } else { FOUR[((y.to_u32() + turn) & 3).to_u64()] } }
+}
+const TWO: [u32; 2] = [64, 192]
+const FOUR: [u32; 4] = [32, 160, 96, 224]
+
+/// `v` of 1 as a byte.
+@inline(always)
+fn Band.byte(b: Band, v: f32) -> u32 { if !(v > 0.0) { 0 } else if v >= 1.0 { 255 } else { (v * 255.0 + b.half.to_f32() / 256.0).to_u32() } }
+
 fn Band.grid(mut b: Band, k: i32, r: Rect) {
     b.y0 = r.y0 * k
     b.y1 = r.y1 * k
@@ -493,9 +508,14 @@ fn over(s: u32, d: u32) -> u32 {
 /// The four bytes of `c` times k / 255, rounded.
 @inline(always)
 @overflow(wrap)
-fn mul8(c: u32, k: u32) -> u32 {
-    let a = (c & 0xff00ff) * k + 0x800080
-    let b = ((c >> 8) & 0xff00ff) * k + 0x800080
+fn mul8(c: u32, k: u32) -> u32 { mul8_from(c, k, 0x800080) }
+
+/// The same, but what is left over goes up from `h` (twice, for the two halves) and not from the middle: see `Band.uneven`.
+@inline(always)
+@overflow(wrap)
+fn mul8_from(c: u32, k: u32, h: u32) -> u32 {
+    let a = (c & 0xff00ff) * k + h
+    let b = ((c >> 8) & 0xff00ff) * k + h
     (((a + ((a >> 8) & 0xff00ff)) >> 8) & 0xff00ff) | ((b + ((b >> 8) & 0xff00ff)) & 0xff00ff00)
 }
 
@@ -574,8 +594,9 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
     let o = s.ops[l.op.to_u64()]
     let m = b.clip_mask(s, o.clip, l.op)
     b.prof.turn(T_GROUP)
-    let a = Rgb.byte(o.alpha)
     for y in l.r.y0..l.r.y1 {
+        b.uneven(y, id)
+        let a = b.byte(o.alpha)
         let x0 = l.r.x0.to_u64()
         let x1 = l.r.x1.to_u64()
         fill(mut b.cov.slice_mut(x0, x1), 255)
@@ -874,12 +895,13 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     if deep { b.dense.begin(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
-    let a = Rgb.byte(o.alpha)
     let wide: i32 = -1
     for y in r.y0..r.y1 {
+        b.uneven(y, id)
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
         if deep { b.dense.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) } else if o.kind == O_FILL {
+            b.acc.half = b.half.to_f32() / 256.0
             let (lo, hi) = b.acc.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1))
             if hi <= lo { continue }
             x1 = x0 + hi
@@ -896,6 +918,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
         }
         if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
         b.clip_row(s, o.clip, m, y, x0, x1)
+        let a = b.byte(o.alpha)
+        b.uneven(y, id + 1)
         if o.paint == 0 {
             if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, a)
                 continue }
@@ -926,7 +950,8 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
     let at = (y - b.y0).to_u64() * b.w
     let dst = b.layers[top].px.slice_mut(at + x0, at + x1)
     let cov = b.cov.view_of()[x0..x1]
-    let c = mul8(color, alpha)
+    let h = b.half * 0x10001
+    let c = mul8_from(color, alpha, h)
     let n = std.num.min<u64>(dst.len(), cov.len())
     let none = std.simd.u8x32.splat(0)
     let all = std.simd.u8x32.splat(255)
@@ -948,8 +973,8 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
         }
         while i < to {
             // the same for 0 and for 255
-            let q = mul8(c, cov[i].to_u32())
-            dst[i] = q + mul8(dst[i], 255 - (q >> 24))
+            let q = mul8_from(c, cov[i].to_u32(), h)
+            dst[i] = q + mul8_from(dst[i], 255 - (q >> 24), h)
             i += 1
         }
     }
@@ -959,20 +984,21 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
 @overflow(wrap)
 fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, alpha: u32, replace: bool) {
     let top = b.layers.len() - 1
+    let h = b.half * 0x10001
     let at = (y - b.y0).to_u64() * b.w
     if mode != 0 {
         for x in x0..x1 {
             let k = mul255(b.cov[x], alpha.to_u8()).to_u32()
             if k == 0 || src[x] >> 24 == 0 { continue }
             let back = b.backdrop(s, top, at + x, replace)
-            let q = mix(mode, src[x], back)
+            let q = mix(mode, src[x], back, b.half.to_f32() / 256.0)
             let d = b.layers[top].px[at + x]
             if replace {
                 let c = b.cov[x].to_u32()
-                b.layers[top].px[at + x] = mul8(mul8(q, alpha), c) + mul8(d, 255 - c)
+                b.layers[top].px[at + x] = mul8_from(mul8_from(q, alpha, h), c, h) + mul8_from(d, 255 - c, h)
             } else {
-                let p = mul8(q, k)
-                b.layers[top].px[at + x] = p + mul8(d, 255 - (p >> 24))
+                let p = mul8_from(q, k, h)
+                b.layers[top].px[at + x] = p + mul8_from(d, 255 - (p >> 24), h)
             }
         }
         return
@@ -984,13 +1010,13 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
     if replace {
         for x in 0..n {
             let c = cov[x].to_u32()
-            dst[x] = mul8(mul8(from[x], alpha), c) + mul8(dst[x], 255 - c)
+            dst[x] = mul8_from(mul8_from(from[x], alpha, h), c, h) + mul8_from(dst[x], 255 - c, h)
         }
         return
     }
     for x in 0..n {
-        let p = mul8(from[x], mul255(cov[x], alpha.to_u8()).to_u32())
-        dst[x] = p + mul8(dst[x], 255 - (p >> 24))
+        let p = mul8_from(from[x], mul255(cov[x], alpha.to_u8()).to_u32(), h)
+        dst[x] = p + mul8_from(dst[x], 255 - (p >> 24), h)
     }
 }
 
@@ -1008,7 +1034,7 @@ fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64, fresh: bool) -> u32 {
 }
 
 /// Source colour once blended with the backdrop, still with the alpha of the source, premultiplied.
-priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
+priv fn mix(mode: u8, s: u32, d: u32, h: f32) -> u32 {
     let sa = (s >> 24).to_f32()
     let da = (d >> 24).to_f32() / 255.0
     if da == 0.0 { return s }
@@ -1023,7 +1049,7 @@ priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
     let out = s & 0xff000000
     for i in 0u32..3 {
         let v = cs[i.to_u64()] + da * (r[i.to_u64()] - cs[i.to_u64()])
-        out |= (std.f32.clamp(v, 0.0, 1.0) * sa + 0.5).to_u32() << (i * 8)
+        out |= (std.f32.clamp(v, 0.0, 1.0) * sa + h).to_u32() << (i * 8)
     }
     out
 }

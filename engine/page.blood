@@ -448,6 +448,19 @@ test "a soft mask on a crowded page" {
     }
 }
 
+test "many faint layers on a crowded page add up to what they are" {
+    // so many sides that the page is painted on the finer grid, and then forty layers that are not a whole number of 255ths
+    let lines = ""
+    for i in 0..200 { lines.push("0 ${i / 2}.${i % 2 * 5} 100 .5 re f ") }
+    let faint = ""
+    for _i in 0..40 { faint.push("0 0 100 100 re f ") }
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/ExtGState<</G<</ca .01>>>>", "1 g $lines /G gs 0 g $faint", "")
+        // 255 * 0.99 ^ 40 is 170.6; with the opacity in one byte alike in all, 159
+        for c in px { assert (c & 255) >= 168 && (c & 255) <= 174 }
+    }
+}
+
 test "dashes far below a pixel are a fainter line, the same all along" {
     provide { std.tasks.PoolTasks } {
         // the second one, dash and gap by turns, is half and half
