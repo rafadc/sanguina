@@ -50,9 +50,9 @@ Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds
 is not stored, adds it to the file and prints the table of before and after.
 
 When the arena has changed, one more option takes the three checkouts to the commit that is asked for, and all the rest is the same. This
-is the whole round of v0.2.0:
+is the whole round of v0.2.0, which is still to be done:
 
-    caffeinate -i python3 test/arena/round.py HEAD --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
+    caffeinate -i python3 test/arena/round.py v0.2.0 --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
 
 - What was changed in a checkout, which are results and lists, stays in its `out/round/before-COMMIT`, and our own results also go on.
 - If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is

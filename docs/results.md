@@ -6,7 +6,8 @@ scripts, not by the arena. How to repeat them is in [measuring.md](measuring.md)
 
 ## macOS
 
-These are of v0.1.9 and before, with the arena as it was at 3377830. v0.2.0 has not been measured yet.
+These are of v0.1.9 and before, with the arena as it was at 3377830. v0.2.0 has not been measured
+on macOS yet: nothing on this page is of it, and its figures will be added when it is.
 
 Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 (4 fast cores and 6 efficient ones) and
 16 GB, macOS 27.2.1, on mains power and in use by its owner. The arena measures on an M1 Pro with 32 GB. No process
@@ -34,10 +35,10 @@ Poppler 26.12.0 and PDFKit.
 | The same, before the work on fidelity (v0.1.1) | 0.972 | not measured | not measured | 0.972 | 0.972 | not measured |
 | The same, before the work on text (dd64f1f) | 0.966 | not measured | not measured | 0.966 | 0.966 | not measured |
 
-The first seed is the published one. The second was drawn when this engine (v0.1.9) was finished, and run once with it and once
+The first seed is the published one. The second was drawn when v0.1.9 was finished, and run once with it and once
 with v0.1.8, one after the other: a new one is drawn for each release. The third was the new one of v0.1.8 and the last one that of
 v0.1.7, and both had the same suites full. The other two were drawn at random to measure v0.1.1, and nothing was adjusted to them.
-This engine, v0.1.8, v0.1.7, v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before. v0.1.7 opened
+v0.1.9, v0.1.8, v0.1.7, v0.1.6 and v0.1.5 were measured on 27 December 2026, and the others the day before. v0.1.7 opened
 pages slower in its run with the third seed than in the others, and part of that difference is noise.
 
 The engine of v0.1.9 was measured at aeccfb3 with the first seed and at f781af3 with the second: between them only the number of the

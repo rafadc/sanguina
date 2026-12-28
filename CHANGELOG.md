@@ -5,7 +5,7 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-28)
 
 Translucent layers keep their colours, and files made to hang the reader or to fill the memory no longer do.
 
@@ -40,10 +40,14 @@ What gets worse: pages with many translucent layers take longer, up to a quarter
 take almost twice as long, which is a few milliseconds, and it is up to three times when they are under a soft mask of thousands of
 shapes and drawn very large. A layer in 16 bits takes more memory while its rows are painted. Some damaged pages that ended whole now
 say that they are partial, with the same pixels: what a limit cuts is no longer kept quiet. A calculator of more than a million steps
-is refused, where 0.1.9 took four million. A chain of thousands of clips under many shapes still uses the 80 s of a page.
+is refused, where 0.1.9 took four million. A chain of thousands of clips under many shapes still uses the 80 s of a page. Rarely, on a
+page with other translucent things, a pile of groups that are opaque as a whole, with faint things inside, may show a line between one
+band of rows and the next.
 
-Still to be measured on macOS: the figures of this version. Since 0.1.9 the arena writes each of its hard pages in three other ways too,
-and has 57 more hostile files, so 0.1.9 is measured again with it.
+This version has not been measured on macOS yet: its figures will be added here when it is, and the last ones are those of 0.1.9. On
+Linux, with the arena's files of today (f390635b), it held out against its 199 hostile files and 150 damaged ones, with two seeds, and
+drew its 101 pages of conformance. Of 1358 pages of public files, 24 are not as in 0.1.9, nearly all of them with translucent things:
+by four levels of 255 at most, but in one page of blend modes, where a few hundred pixels change more.
 
 ## 0.1.9 (2026-12-27)
 
