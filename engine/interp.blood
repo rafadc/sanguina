@@ -91,7 +91,7 @@ pub struct Gen {
     apart: bool = false
     /// The groups that are open, by the place of their op in the list, or `GONE`.
     opens: Vec<u64> = []
-    /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
+    /// Edges in the list that stay after a batch, those of the clips, and so do not count to ask for one.
     extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
@@ -538,6 +538,10 @@ fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
         g.opens[i] = GONE
     }
     g.s.batch(mut d.prof)
+    // the sides of the clips stay: they do not ask for another batch, or once they are many there would be one after each operator
+    g.extra = g.s.edges.len()
+    // it may have taken long
+    let _t = g.tick(2048)
 }
 
 fn Gen.end(mut g: Gen, at: u64) {
@@ -610,6 +614,8 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
 pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH { g.partial = true
         return }
+    // blanks are no operators, but going over many of them takes its time
+    if !g.tick(data.len() / 4096) { return }
     d.prof.enter(P_CONTENT)
     g.depth += 1
     let floor = g.stack.len()

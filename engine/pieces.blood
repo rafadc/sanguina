@@ -679,6 +679,8 @@ priv fn Doc.copied(d: Doc) -> u64 {
 fn Gen.run_pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
     if s.len() / 4 < d.piece || g.apart || g.reads || g.hide > 0 || g.pend != 0 || g.path.verbs.len() > 0 { return false }
     if std.tasks.Tasks.width() < 2 || d.xref.len() > MAX_COPY || d.st.items.len() > MAX_COPY * 8 || d.vain >= MAX_VAIN { return false }
+    // the clips and dashes of before are copied too, and each time that a form is drawn there are more
+    if g.s.clips.len() > MAX_COPY || g.dashes.len() > MAX_COPY { return false }
     if d.copied() > std.num.min<u64>(MAX_COPIED, 1000000 + s.len() * COPIED) { return false }
     let samples = d.samples
     let nodes = d.nodes
@@ -980,6 +982,21 @@ test "a form run in pieces is the same form" {
             }
         }
         assert cuts > 60 || std.tasks.Tasks.width() < 2
+    }
+}
+
+test "a content over a million clips is not cut, as each thread would copy them" {
+    let page = "0 0 9 9 re f 20 0 9 9 re f 40 0 9 9 re f 60 0 9 9 re f 80 0 9 9 re f"
+    provide { std.tasks.PoolTasks } {
+        for many in [10u64, MAX_COPY + 1] {
+            let d = Doc.open(page_of("", page, ""))
+            d.piece = 9
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            while g.s.clips.len() < many { g.s.clips.push(g.s.clips[0]) }
+            g.run(mut d, std.bytes.of_str(page), Obj {})
+            assert g.s.ops.len() == 5 && d.vain == 0 && d.cut == (many == 10 && std.tasks.Tasks.width() > 1)
+        }
     }
 }
 

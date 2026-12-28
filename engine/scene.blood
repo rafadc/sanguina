@@ -301,9 +301,36 @@ pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
     s.room = 0
     s.parts.clear()
     s.part_of = Map.new()
-    let kept = sides_of(mut s.clips, s.edges)
-    s.edges.clear()
-    for e in kept { s.edges.push(e) }
+    // in their place, if those of each clip go after those of the ones before, as nearly always: there may be a gigabyte of them
+    let n: u64 = 0
+    let apart = true
+    for c in s.clips {
+        if c.a == c.b { continue }
+        if c.a.to_u64() < n { apart = false }
+        n += (c.b - c.a).to_u64()
+    }
+    if !apart {
+        s.edges = sides_of(mut s.clips, s.edges)
+        return
+    }
+    n = 0
+    for i in 0..s.clips.len() {
+        let c = s.clips[i]
+        for k in c.a.to_u64()..c.b.to_u64() { s.edges[n + k - c.a.to_u64()] = s.edges[k] }
+        s.clips[i].unused(n)
+        n = s.clips[i].b.to_u64()
+    }
+    s.edges.truncate(n)
+}
+
+/// As if no list had used it yet, with its sides from `a` on.
+@inline
+priv fn Clip.unused(mut c: Clip, a: u64) {
+    c.b = a.to_u32() + c.b - c.a
+    c.a = a.to_u32()
+    c.last = 0
+    c.used = 0
+    c.kids = 0
 }
 
 /// Only the sides of the clips, which are left as if they had not been used yet.
@@ -311,13 +338,8 @@ fn sides_of(mut clips: Vec<Clip>, edges: [Edge]) -> Vec<Edge> {
     let kept: Vec<Edge> = []
     for i in 0..clips.len() {
         let c = clips[i]
-        let a = kept.len().to_u32()
+        clips[i].unused(kept.len())
         for e in c.a..c.b { kept.push(edges[e.to_u64()]) }
-        clips[i].a = a
-        clips[i].b = kept.len().to_u32()
-        clips[i].last = 0
-        clips[i].used = 0
-        clips[i].kids = 0
     }
     kept
 }
@@ -1376,6 +1398,24 @@ pub fn serial(mut s: Scene, mut prof: Prof) -> Vec<u32> {
     let out: Vec<u32> = []
     provide { std.tasks.Tasks.Deterministic } { for p in s.paint(false, mut prof) { out.append_copy(p) } }
     out
+}
+
+test "a batch keeps the sides of the clips, also if two have the same" {
+    provide { std.tasks.PoolTasks } {
+        // where the sides of each clip are among ten
+        for t in [[(1u32, 3u32), (3, 3), (5, 9)], [(4, 8), (2, 6), (4, 8)], [(0, 5), (0, 5), (9, 10)]] {
+            let s = Scene.new(9, 9)
+            for i in 0..10 { s.edges.push(Edge { x0: i.to_f32(), y0: 0.0, x1: 0.0, y1: 0.0 }) }
+            for c in t { s.clips.push(Clip { a: c.0, b: c.1, last: 7 }) }
+            let prof = Prof {}
+            s.batch(mut prof)
+            for i in 0..t.len() {
+                let c = s.clips[i + 1]
+                assert c.b - c.a == t[i].1 - t[i].0 && c.last == 0
+                for k in c.a..c.b { assert s.edges[k.to_u64()].x0 == (t[i].0 + k - c.a).to_f32() }
+            }
+        }
+    }
 }
 
 test "groups as large as the page do not go on after the time is over" {

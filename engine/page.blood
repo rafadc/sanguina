@@ -688,6 +688,40 @@ test "a page painted in batches is the same page" {
     }
 }
 
+test "many clips do not make the page be painted at each operator" {
+    let clips = ""
+    for _i in 0..60 { clips.push("0 0 m 100 0 l 50 100 l h W n ") }
+    let fills = ""
+    for i in 0..9 { fills.push("${i * 10} 0 9 90 re f ") }
+    let file = page_of("", "$clips$fills", "")
+    provide { std.tasks.PoolTasks } {
+        assert pixels(file, 4) == pixels(file, 4000000)
+        // 180 sides that stay, and a batch at each 4 elements or 32 sides more
+        let d = Doc.open(file)
+        d.batch = 4
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, std.bytes.of_str(clips), p.res)
+        assert g.s.edges.len() == 180 && g.extra > 180 - 32
+        g.run(mut d, std.bytes.of_str(fills), p.res)
+        assert g.s.edges.len() == 180 && g.extra == 180 && g.s.ops.len() == 1
+        // and after painting, which may take long, the clock is looked at
+        g.deadline = 1
+        g.run(mut d, b"0 0 9 9 re f 0 0 9 9 re f 0 0 9 9 re f 0 0 9 9 re f", p.res)
+        assert g.stop
+    }
+}
+
+test "a form of blanks drawn many times ends with the time of the page" {
+    let blanks = ""
+    for _i in 0..200000 { blanks.push("                                                  ") }
+    let page = ""
+    for _i in 0..2000 { page.push("/X Do ") }
+    let file = page_of("/XObject<</X 5 0 R>>", page, "5 0 obj<</Subtype/Form/BBox[0 0 9 9]/Length ${blanks.len}>>stream\n$blanks\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } { assert gives_up(file) }
+}
+
 test "a picture shrunk to the page keeps its mean" {
     provide { std.tasks.PoolTasks } {
         // 400 by 400 grey pixels, black and white by columns, in hexadecimal
