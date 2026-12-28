@@ -153,6 +153,8 @@ with other work, so they are approximate.
 
   The same pages as the page's own content take 2.8 to 3.2 s and 14 to 18 s in both. The drawing in a Form is now that of the page: abismo is
   0.09 levels from it, which is what two of its writings differ, and was 0.52.
+- cebolla in a form that is one Flate stream takes 454 MB, and in 0.2.0 325: `inflate_wide` needs about 120 MB to work in, and now forms
+  use it too. Without it, 202 MB and not 326 at 100 pixels; the drawing itself takes the same.
 - **The same engine draws abismo with small differences from one run to the next** (0.002 to 0.026 levels, seen in 0.2.0 too): which
   thread has which piece decides where a run begins. Draw it twice with the old engine before looking for a fault in the new one.
 - One in ASCII85 over Flate, as some of those writings, is unpacked by one thread ([ideas left out](left-out.md)).
