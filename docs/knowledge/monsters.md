@@ -71,27 +71,37 @@ The page is the first one unless it says another.
 | Page | 0.1.9 | 0.2.0 |
 |---|---|---|
 | oraculo | 1.136 | 0.500 |
-| fractal | 0.835 | 0.626 |
-| infinito, pages 1, 982335 and 999999 | 0.580, 0.404, 0.570 | 0.459, 0.350, 0.491 |
-| guiones | 0.408 | 0.303 |
+| fractal | 0.835 | 0.911 |
+| infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.539 |
+| guiones | 0.408 | 0.251 |
 | babel, page and enlarged | 0.643, 0.452 | the same |
-| ovillo | 0.416 | the same |
-| cebolla | 0.407 | 0.406 |
-| helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | not touched |
+| ovillo, cebolla | 0.416, 0.407 | the same |
+| helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same |
 
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
   exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself (`Mat.back`) is a
   little more exact, and is what most who write it by hand do, so more bits are the same: most of what is gained is that agreement,
-  not a better drawing.
-- **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), rounded to 1/255 in each of three
-  layers. On the finer grid each row rounds from another place (`Band.uneven`). What is left is the colour of each line, in bytes.
-- **infinito and fractal**: blends that are not a sum (`mix`), computed once in each pixel of the page. Now a picture seen through a
-  matrix that is blended is sampled in each point of the finer grid (`MIXED`), and only copies of up to 90 pixels come from a picture
-  (`SMALL`). With 80 or 100 pixels it is the same. With `MIXED` 2 and 60 pixels infinito is at 0.41, but fractal takes 2.3 times longer
-  than in 0.1.9, and now 1.3. The arena's answer is not exact there: see [ideas left out](left-out.md).
+  not a better drawing. It holds with other keys of the file and with other seeds: 0.968 → 0.318 with 525608750, 1.058 → 0.698 with
+  929882226, 1.194 → 0.635 with 840069937.
+- **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them. They were
+  rounded to a byte in each layer, and now they are added up in 16 bits (`Layer.deep`), in 0.20 s where it took 0.14. What is left is the colour of each line, in bytes.
+- **infinito and fractal**: blends that are not a sum (`mix`), computed once in each pixel of the page. A finer blending brings them
+  nearer, and was left out for its time. The arena's answer is not exact there: see [ideas left out](left-out.md).
+  fractal goes away from it (0.835 → 0.911) and not from an answer with more detail (0.674 → 0.669).
 - **babel**: the 16 samples of each pixel of a cell. **cebolla**: the 4 × 4 grid of its clips. **ovillo**: its needles are 0.004
   pixels wide and the points that `Dense` counts are 0.008 apart, so what is left is the noise of counting. Moving the points of each
   row changed nothing. The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
+
+## Translucent layers in 16 bits
+
+- A byte for each colour drifts: every layer rounds the same way, and forty of an opacity of 0.01 are 11 levels too dark. `Layer.deep` keeps
+  four numbers of 16 bits for each pixel, in 256ths of a level, and `flatten` gives the bytes back.
+- **It is chosen for the whole page, or the whole group, never for a band** (`Scene.pile`: some square of 64 pixels with four
+  translucent elements). A choice made band by band left a straight line between a crowded band and the next.
+- Its time is in the memory: a deep layer is twice as large. A band with much over it is painted a few rows at a time (`Scene.slices`),
+  so that it fits in the cache. Without that, and without the product of 16 bits by 16 (`high_half`), it was 3 to 6 times slower.
+- What a band keeps from one call to the next has a size: with few rows it is smaller, and a whole band must not use it (`Band.rows`).
+- `Paint.point` must stay out of line. Inlined, the loops of every other paint took 10% more processor time.
 
 ## Known limits of 0.1.9
 
