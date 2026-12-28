@@ -472,7 +472,8 @@ fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, 
     let ok = b.run(s, list)
     b.settle_all()
     b.specks.on = false
-    if !s.fine || b.k > 1 { b.flatten(0) }
+    // what goes over the specks begins from these pixels
+    if !s.fine || b.k > 1 || specks { b.flatten(0) }
     while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
     let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
     b.last = l.deep

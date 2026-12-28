@@ -868,10 +868,16 @@ test "a pile of translucent layers has their colour finer than a byte" {
 priv fn dear_group(whole: bool) -> str {
     let s = if whole { "0 g 0 0 64 64 re " } else { "0 g " }
     for x in 0..64 { s.push("$x 0 .5 64 re ") }
+    dear(move s)
+}
+
+/// The same with this content, that ends in the middle of a path.
+priv fn dear(move content: str) -> str {
+    let s = content
     // many sides that cover next to nothing
     for _i in 0..17000 { s.push("0 0 1 .001 re ") }
     s.push("f")
-    "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Length ${s.len}>>stream\n$s\nendstream endobj\n"
+    "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Resources<</ExtGState<</H<</ca .5>>/N<</ca 1>>>>>>/Length ${s.len}>>stream\n$s\nendstream endobj\n"
 }
 
 test "copies of a group that takes long are blended point by point, and their edges fade only once" {
@@ -885,6 +891,21 @@ test "copies of a group that takes long are blended point by point, and their ed
         }
         let px = drawn("/XObject<</F 5 0 R>>", "$first 1 0 0 1 10.125 20 cm /F Do", dear_group(true))
         assert px[5011] & 255 == 0 && px[5010] & 255 >= 29 && px[5010] & 255 <= 35
+    }
+}
+
+test "the picture of a group keeps what is under a crowd of specks" {
+    let s = "/H gs 0 1 0 rg 0 0 64 64 re f /N gs 1 0 0 rg "
+    for y in 0..200 { for x in 0..200 { s.push("${x.to_f64() * 0.32} ${y.to_f64() * 0.32} .256 .256 re f ") } }
+    s.push("0 0 1 rg 0 0 8 64 re ")
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q .3 0 0 .3 40 40 cm /F Do", dear(move s))
+        // red in 0.64 of it, and half of the green and the paper in the rest
+        for (i, want) in [(0u32, 209u32), (8, 92), (16, 46)] {
+            let sum: u32 = 0
+            for y in 45u64..55 { for x in 46u64..56 { sum += (px[y * 100 + x] >> i) & 255 } }
+            assert sum / 100 >= want - 8 && sum / 100 <= want + 8
+        }
     }
 }
 
