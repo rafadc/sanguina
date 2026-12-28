@@ -84,7 +84,7 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
     out
 }
 
-/// Samples of all the functions of a page.
+/// Samples of all the functions of a page, and steps of its calculators.
 const MAX_SAMPLES: u64 = 64000000
 
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
@@ -187,6 +187,11 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         if o.k != STREAM || f.nout == 0 { return .None }
         let data = d.decode(o).data
         if !compile_ps(data, mut f.code) { return .None }
+        if d.samples + f.code.len() > MAX_SAMPLES {
+            d.short = true
+            return .None
+        }
+        d.samples += f.code.len()
     } else { return .None }
     fns.push(f)
     .Some((fns.len() - 1).to_u32())
@@ -210,24 +215,26 @@ pub fn Bits.over(b: Bits) -> bool { b.at > b.s.len() + 8 }
 
 fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
     let p: u64 = 0
-    // where each open brace started, and the last two closed ones
-    let open: Vec<u64> = []
+    // where each open brace started, and how many closed ones were waiting for their `if` then
+    let open: Vec<(u64, u64)> = []
     let a0: Vec<u64> = []
     let words: [u8] = WORDS
     while true {
         skip_ws(s, mut p)
-        if p >= s.len() { break }
+        if p >= s.len() || code.len() > 4000000 { break }
         let c = s[p]
         if c == '{' {
             p += 1
-            open.push(code.len())
+            open.push((code.len(), a0.len()))
             // room for the jump that `if` or `ifelse` will need
             if open.len() > 1 { code.push(Ins { op: I_JMP }) }
             continue
         }
         if c == '}' {
             p += 1
-            if open.try_pop() is .Some(at) {
+            if open.try_pop() is .Some((at, before)) {
+                // one inside that no `if` took is not a thing to run, and its jump would go nowhere
+                if a0.len() != before { return false }
                 if open.len() == 0 { return true }
                 a0.push(at)
                 code.push(Ins { op: I_JMP, to: code.len().to_u32() + 1 })
@@ -243,11 +250,14 @@ fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
         while p < s.len() && is_regular(s[p]) && s[p] != '{' && s[p] != '}' { p += 1 }
         if p == from { return false }
         let w = s[from..p]
+        let mine = a0.len() - if open.len() > 0 { open[open.len() - 1].1 } else { 0 }
         if w.eq(b"if") {
+            if mine < 1 { return false }
             if a0.try_pop() is .Some(b) { code[b] = Ins { op: I_JZ, to: code.len().to_u32() } } else { return false }
             continue
         }
         if w.eq(b"ifelse") {
+            if mine < 2 { return false }
             let y = a0.try_pop() ?? 0
             if a0.try_pop() is .Some(x) {
                 code[x] = Ins { op: I_JZ, to: y.to_u32() + 1 }
@@ -268,7 +278,6 @@ fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
         }
         if !hit { return false }
         code.push(Ins { op: k })
-        if code.len() > 4000000 { return false }
     }
     false
 }
@@ -523,4 +532,20 @@ test "calculator functions branch and roll" {
     let out: [f64; 3] = [0.0; 3]
     eval(fns, 0, [1.0, 2.0, 7.0, 4.0], mut out)
     assert out == [4.0, 1.0, 4.0]
+}
+
+test "calculator functions with braces that do not match are refused, and never run for ever" {
+    for bad in ["", "   ", "}", "}}}", "{", "{ 1", "{ dup 0.5 gt { pop 1 ", "{{", "{ {1} }", "{ {1} {2} pop }", "{ {{1}} if }", "{ {1} ifelse }", "{ if }", "{ {1} { if } }", "{ {1} {2} { ifelse } }", "{{{{}}}}"] {
+        let code: Vec<Ins> = []
+        assert !compile_ps(bad, mut code)
+    }
+    for good in ["{}", "{ true {} if }", "{ 1 {2} {3} ifelse } } }", "{ dup 0 gt { dup 1 gt {pop 1} if } { dup 2 gt {pop 3} {pop 4} ifelse } ifelse }"] {
+        let code: Vec<Ins> = []
+        assert compile_ps(good, mut code)
+        // every jump goes on
+        for i in 0..code.len() { if code[i].op == I_JMP || code[i].op == I_JZ { assert code[i].to.to_u64() > i } }
+    }
+    let deep: Vec<u8> = Vec.filled(9000000, '{')
+    let code: Vec<Ins> = []
+    assert !compile_ps(deep, mut code) && code.len() < 4000002
 }

@@ -11,6 +11,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   24 GB or never finished. Now each symbol is there once, all that such a picture may ask for has a limit, and it looks at the clock.
 - A fax of a few bytes that says it is 80,000 x 80,000, and is shown larger than its size, asked for more than 9 GB. Of a picture so
   large only the part that is seen is kept, now in 0.8 GB. CCITT also looks at the clock.
+- A calculator function with braces that no `if` or `ifelse` uses left the engine running for ever. Now it is no function, and what
+  needs it is not drawn. The steps of all the calculators of a page have a limit too.
 
 ## 0.1.9 (2026-12-27)
 
