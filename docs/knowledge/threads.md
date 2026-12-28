@@ -18,6 +18,15 @@ description: What each thread copies, what is shared, and what is forgotten when
 - For that the threads see the document while the main thread changes it. `Parts` has the fields of `Doc` without the bytes of the file, and `Doc.trade`
   changes them for those of a `Doc`: a view of `d.file` would forbid any change of `d`. **A new field of `Doc` goes there too.**
 - In `wide.blood` two batches (`Wide`) take turns: one is written while the next is inflated. The last 32 KB of each go on to the next before the rest is written.
+- **A strand of `wide.blood` that began in a false block costs only itself.** The first of a batch knows where it begins, so it is right; each one
+  that is used begins where a right one ended, so it is right too. One that does not fit had begun where no block does: it is skipped, and
+  the one before does its part. Before, that threw away the batch, and 88% of gigapixel was left to one thread. After stored data a block begins
+  in a whole byte, and a strand may begin there.
+- When the first strand of a batch of a huge picture cannot go on, one thread goes on for `AGAIN` bytes and they try again (`long_rows`).
+- `Doc.decode_together` inflates in many threads what is read whole, from `MIDDLE` bytes. Pictures that are read together do it only while they
+  are at most half as many as the threads (`Doc.share`).
+- A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
+  their order (`Canvas.lattice`).
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 

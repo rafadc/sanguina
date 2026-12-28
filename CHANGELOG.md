@@ -31,6 +31,11 @@ are read by many threads.
 - A page with one huge content is drawn sooner: the giant page of the arena takes 0.45 s where it took 0.53, with the same pixels. Two other pages
   made for this, a map and a plan, take 9% and 7% less.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
+- A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
+  soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.
+- A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole. Before, the first place where they
+  could not go on left all the rest to one.
+- Pictures, fonts and contents of 200 KB to 2 MB in Flate are unpacked by many threads too, and not only the longer ones.
 - `--profile` says why a page takes that long, and not only where: the three parts that hold it up most in words, what each thread worked and
   waited, and where memory grew. The last line is the same in JSON.
 
