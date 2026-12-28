@@ -133,6 +133,8 @@ struct Band {
     y0: i32 = 0
     y1: i32 = 0
     w: u64 = 0
+    /// Rows that what is spare has room for.
+    rows: i32 = 0
     /// How many times finer than the page its grid is: all its rows and columns are of that grid.
     k: i32 = 1
     acc: Acc = Acc {}
@@ -481,7 +483,8 @@ fn Band.grid(mut b: Band, k: i32, r: Rect) {
     b.y0 = r.y0 * k
     b.y1 = r.y1 * k
     let w = (r.x1 * k).to_u64()
-    if w == b.w { return }
+    if w == b.w && b.y1 - b.y0 <= b.rows { return }
+    b.rows = b.y1 - b.y0
     b.k = k
     b.w = w
     b.spare.clear()

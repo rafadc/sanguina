@@ -464,6 +464,23 @@ test "many faint layers add up to what they are, on crowded rows and on the othe
     }
 }
 
+test "a band painted a few rows at a time leaves nothing too small for the next ones" {
+    // under a round clip, many wide layers in the first rows, and only one in the others
+    let faint = ""
+    for _i in 0..8 { faint.push("0 60 100 40 re f ") }
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/ExtGState<</G<</ca .1>>>>", "0 50 m 0 120 100 120 100 50 c 100 -20 0 -20 0 50 c W n /G gs $faint 0 0 100 60 re f", ""))
+        let p = d.draw(0, 5000, std.perf.now_ns() + 20000000000) ?? return assert false
+        let at: u64 = 0
+        for strip in p.px {
+            // 255 * 0.9 ^ 8, and 255 * 0.9
+            let c = strip[2500] & 255
+            assert c == (if at < 2000 { 110 } else { 230 }) || at == 1984
+            at += strip.len() / 5000
+        }
+    }
+}
+
 test "dashes far below a pixel are a fainter line, the same all along" {
     provide { std.tasks.PoolTasks } {
         // the second one, dash and gap by turns, is half and half
