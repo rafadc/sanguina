@@ -100,7 +100,9 @@ The page is the first one unless it says another.
   translucent elements). A choice made band by band left a straight line between a crowded band and the next.
 - Its time is in the memory: a deep layer is twice as large. A band with much over it is painted a few rows at a time (`Scene.slices`),
   so that it fits in the cache. Without that, and without the product of 16 bits by 16 (`high_half`), it was 3 to 6 times slower.
-- What a band keeps from one call to the next has a size: with few rows it is smaller, and a whole band must not use it (`Band.rows`).
+- What a band keeps from one call to the next has a size: with few rows it is smaller, and a whole band must not use it (`Band.rows`,
+  `Band.spare_mask`). It is only seen in pages over some 3000 pixels high, where a thread has several bands one after another.
+- A soft mask is made again for each part of a band: one of 60,000 shapes under 30 faint layers takes 2.1 s at 5000 pixels, and 0.7 before.
 - `Paint.point` must stay out of line. Inlined, the loops of every other paint took 10% more processor time.
 
 ## Known limits
