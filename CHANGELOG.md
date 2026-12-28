@@ -38,12 +38,16 @@ are read by many threads.
 - Pictures, fonts and contents of 200 KB to 2 MB in Flate are unpacked by many threads too, and not only the longer ones.
 - Files ciphered with AES are deciphered with fewer sums, and calculator functions that compare numbers run faster. The pixels are the same.
 - Paths of very many sides over the same pixels are painted in about two thirds of the processor time. The pixels are the same.
+  On a server with 3 threads a mesh of 36 million triangles took 9 s where it took 38, one page of calculator functions 14 where it took 25, and
+  a path of a million sides 43 where it took 63.
 - `--profile` says why a page takes that long, and not only where: the three parts that hold it up most in words, what each thread worked and
   waited, and where memory grew. The last line is the same in JSON.
 
 What gets worse:
 
 - A page of 100,000 clips takes 560 MB, and took 330.
+- To unpack a huge picture from many places at once takes more work in all: with only 3 threads one of 46341 × 46341 takes 40 to 50% more processor
+  time and 7% more memory, and ends no sooner (61 s and 62). It needs more threads to gain.
 - Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
   drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
   other proportions, take up to three times the processor time.

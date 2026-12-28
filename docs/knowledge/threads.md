@@ -23,6 +23,9 @@ description: What each thread copies, what is shared, and what is forgotten when
   the one before does its part. Before, that threw away the batch, and 88% of gigapixel was left to one thread. After stored data a block begins
   in a whole byte, and a strand may begin there.
 - When the first strand of a batch of a huge picture cannot go on, one thread goes on for `AGAIN` bytes and they try again (`long_rows`).
+- **A strand from the middle costs about 1.7 times what the same bytes cost in order**: gigapixel whole, with 3 threads on a shared x86-64, 59.6 s of
+  inflating added up over the threads where one took 35.5, so 22.4 s on the clock, and the other parts of the page, that shared the processors, ate that gain
+  (62 → 61 s in all). What it gives with more threads has not been measured.
 - `Doc.decode_together` inflates in many threads what is read whole, from `MIDDLE` bytes. Pictures that are read together do it only while they
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
