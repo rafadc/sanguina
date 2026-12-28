@@ -128,7 +128,7 @@ priv fn plain_number(s: [u8], mut p: u64) -> Option<Obj> {
     let i = p
     let end = s.len()
     let neg = i < end && s[i] == '-'
-    if neg { i += 1 }
+    if neg || i < end && s[i] == '+' { i += 1 }
     let from = i
     let m: u64 = 0
     while i < end && s[i] - '0' < 10 {
@@ -161,7 +161,7 @@ priv fn plain_number(s: [u8], mut p: u64) -> Option<Obj> {
 fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
     let i = p
     let neg = s[i] == '-'
-    if neg { i += 1 }
+    if neg || s[i] == '+' { i += 1 }
     let from = i
     let m: u64 = 0
     while i < s.len() && s[i] - '0' < 10 {
@@ -519,11 +519,13 @@ test "dictionaries inside dictionaries without end" {
 }
 
 test "plain numbers are read as the others" {
-    let cases: [(str, f64); 11] = [("12", 12.0), ("-7 ", -7.0), ("0.5000]", 0.5), ("-.25/", -0.25), ("12345678901234567.", 12345678901234567.0), ("3.", 3.0), ("--4", -4.0), ("1e2", 100.0), ("12-34", 12.0), ("+6", 6.0), (".", 0.0)]
+    let cases: [(str, f64); 15] = [("12", 12.0), ("-7 ", -7.0), ("0.5000]", 0.5), ("-.25/", -0.25), ("12345678901234567.", 12345678901234567.0), ("3.", 3.0), ("--4", -4.0), ("1e2", 100.0), ("12-34", 12.0), ("+6", 6.0), (".", 0.0), ("+0.5 ", 0.5), ("+-7 ", -7.0), ("-+7 ", -7.0), ("+", 0.0)]
     for (t, v) in cases {
         let p: u64 = 0
         let o = read_number(std.bytes.of_str(t), mut p)
         assert(o.num() == v)
+        p = 0
+        if plain_real(std.bytes.of_str(t), mut p) is .Some(x) { assert x == v }
     }
 }
 
