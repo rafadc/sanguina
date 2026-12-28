@@ -49,6 +49,9 @@ pub struct Doc {
     room: u64 = 1099511627776
     /// Whether many threads may unpack a picture: not if others are being read, as each takes that memory.
     alone: bool = true
+    /// How many threads may be unpacking a large picture at the same time, with the memory among them. What does not fit in its part is
+    /// read again by the thread that has it all.
+    share: u64 = 1
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
