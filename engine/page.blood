@@ -464,6 +464,23 @@ test "many faint layers add up to what they are, on crowded rows and on the othe
     }
 }
 
+test "pictures and shapes seen through a soft mask add up alike in all the rows" {
+    // a white veil of 3/255, thirty times over grey: 217 * (252/255) ^ 30 and the rest white. In bytes it stays in 217
+    let veil = "/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode"
+    let objects = "5 0 obj<<$veil/SMask 6 0 R/Length 3>>stream\nff>\nendstream endobj\n6 0 obj<<$veil/Length 3>>stream\n03>\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Resources<</ExtGState<</V<</ca .01176>>>>>>/Length 27>>stream\n/V gs 0 0 100 100 re f     \nendstream endobj\n"
+    // at the top, something with an opacity of its own
+    let start = ".85 g 0 0 100 100 re f /F gs 70 90 5 5 re f 70 90 5 5 re f 70 90 5 5 re f 70 90 5 5 re f /O gs 1 g "
+    for t in ["q 100 0 0 100 0 0 cm /I Do Q ", "/M gs 0 0 100 100 re f "] {
+        let over = ""
+        for _i in 0..30 { over.push(t) }
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(page_of("/ExtGState<</F<</ca .5>>/O<</ca 1>>/M<</SMask<</S/Alpha/G 7 0 R>>>>>>/XObject<</I 5 0 R>>", "$start$over", objects))
+            let p = d.draw(0, 200, 0) ?? return assert false
+            for strip in p.px { for y in 0..strip.len() / 200 { assert strip[y * 200 + 20] & 255 == 228 } }
+        }
+    }
+}
+
 test "a band painted a few rows at a time leaves nothing too small for the next ones" {
     // under a round clip, many wide layers in the first rows, and only one in the others
     let faint = ""
