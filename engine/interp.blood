@@ -1291,9 +1291,10 @@ fn Gen.group_key(g: Gen, x: Obj) -> u64 {
     h | 2
 }
 
-/// Work on a group from which its next small copies come from a picture, and the longest side they can have.
+/// Work on a group from which its next small copies come from a picture, and the longest side they can have. Larger ones are drawn each by itself:
+/// what is blended inside is then on the finer grid of the page, which is nearer to the truth than the picture.
 const DEAR: u64 = 100000
-const SMALL: f64 = 160.0
+const SMALL: f64 = 90.0
 
 /// Paints a small copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
 /// Such a group does not depend on what is below, so the picture, with some three times the detail, is all there is to know.
