@@ -356,6 +356,13 @@ pub fn Acc.faint(mut a: Acc) -> bool {
 const DOWN: u64 = 16
 /// A multiple of 32, as a finer grid takes a quarter of them and they are read by sixteens.
 const ACROSS: u64 = 512
+/// Sides that are put in order across the row before they are counted, and the points of a column of that order.
+const NOTED: u64 = 131072
+const COLUMN: u64 = 2048
+
+/// A side in a row of pixels: `x + k * row` is where it crosses, in the rows of points `a..b` of that row.
+@derive(Copy)
+struct Crossing { x: f32 = 0.0, k: f32 = 0.0, a: u8 = 0, b: u8 = 0, dir: i16 = 0 }
 
 /// Coverage of outlines that pile up many times over each pixel, where adding areas would count twice what is painted
 /// twice: it follows the turns along lines finer than a pixel.
@@ -368,6 +375,11 @@ pub struct Dense {
     dir: Vec<i16> = []
     /// They go round at 65536: only so many shapes on one point would look like none.
     turns: Vec<i16> = []
+    /// From one row of points to the next in `turns`.
+    apart: u64 = 0
+    /// Some of the sides of a row of pixels, by columns, and where each column begins.
+    near: Vec<Crossing> = []
+    columns: Vec<u32> = []
     hits: Vec<u32> = []
     // the sides that reach each row of pixels: `sides[from[y]..from[y + 1]]`
     from: Vec<u32> = []
@@ -407,9 +419,6 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
     q.a.clear()
     q.b.clear()
     q.dir.clear()
-    // each row leaves them at zero
-    let n = (q.w * q.across + 1) * q.down
-    if q.turns.len() < n { q.turns = Vec.filled(n, 0) }
     q.hits = Vec.filled(q.w, 0)
     let rows = (r.y1 - r.y0).to_f32() * q.down.to_f32()
     for e in edges {
@@ -439,6 +448,14 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
             q.from[y + 1] += 1
         }
     }
+    let most: u64 = 0
+    for y in 0..h { most = std.num.max<u64>(most, (q.from[y + 1] - q.from[y]).to_u64()) }
+    // Each row leaves them at zero. Rows a whole number of memory pages apart would push one another out of the cache.
+    q.apart = q.w * q.across + 273
+    if q.turns.len() < q.apart * q.down { q.turns = Vec.filled(q.apart * q.down, 0) }
+    let noted = std.num.min<u64>(most, NOTED)
+    if q.near.len() < noted { q.near = Vec.filled(noted, Crossing {}) }
+    q.columns = Vec.filled(q.w * q.across / COLUMN + 3, 0)
 }
 
 @overflow(wrap)
@@ -448,47 +465,107 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
     for i in 0..q.w { q.hits[i] = 0 }
     let first = q.from[y].to_u64()
     let last = q.from[y + 1].to_u64()
-    // each side in the rows of points that it crosses, and in no other
     let start = (y * q.down).to_u32()
     let end = start + q.down.to_u32()
-    for l in first..last {
-        let i = q.sides[l].to_u64()
-        let (x0, k, dir) = (q.x[i], q.k[i], q.dir[i])
-        let from = std.num.max<u32>(q.a[i], start)
-        let at = (from - start).to_u64() * (n + 1)
-        for row in from..std.num.min<u32>(q.b[i], end) {
-            q.turns[at + std.f32.clamp(x0 + k * row.to_f32(), 0.0, top).to_u64()] += dir
-            at += n + 1
+    let done = first
+    // A row of points is a megabyte: sides taken as they come would find none of it in the cache. So many of them are put in
+    // order, by where they enter the row, and then those that follow one another write near one another.
+    while done < last {
+        let to = std.num.min<u64>(done + NOTED, last)
+        for c in 0..q.columns.len() { q.columns[c] = 0 }
+        for l in done..to {
+            let i = q.sides[l].to_u64()
+            q.columns[column(q.x[i], q.k[i], start, top) + 2] += 1
         }
-    }
-    for s in 0..q.down {
-        let base = s * (n + 1)
-        let t: i16 = 0
-        for i in 0..q.w {
-            let c: u32 = 0
-            let j = base + i * q.across
-            let end = j + q.across
-            while j < end {
-                // most of the points have no side
-                if (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).all() {
-                    if (if eo { t & 1 } else { t }) != 0 { c += 16 }
-                    j += 16
-                    continue
+        for c in 2..q.columns.len() { q.columns[c] += q.columns[c - 1] }
+        for l in done..to {
+            let i = q.sides[l].to_u64()
+            let (x, k) = (q.x[i], q.k[i])
+            let c = column(x, k, start, top) + 1
+            // in the rows of points that it crosses, and in no other
+            let from = std.num.max<u32>(q.a[i], start) - start
+            let upto = std.num.min<u32>(q.b[i], end) - start
+            q.near[q.columns[c].to_u64()] = Crossing { x: x, k: k, a: from.to_u8(), b: upto.to_u8(), dir: q.dir[i] }
+            q.columns[c] += 1
+        }
+        let turns = q.turns.slice_mut(0, q.apart * q.down)
+        for c in q.near.view_of()[0..to - done] {
+            let at = c.a.to_u64() * q.apart
+            if top < 8388608.0 {
+                let from = c.a.to_u64()
+                let upto = c.b.to_u64()
+                if from < 8 {
+                    let p = eight_places(c.x, c.k, start.to_f32(), top)
+                    for s in from..std.num.min<u64>(upto, 8) {
+                        turns[at + (std.f32.to_bits(p[s]) & 0x7fffff).to_u64()] += c.dir
+                        at += q.apart
+                    }
                 }
-                let to = j + 16
-                while j < to {
-                    t += q.turns[j]
-                    q.turns[j] = 0
-                    if (if eo { t & 1 } else { t }) != 0 { c += 1 }
-                    j += 1
+                if upto > 8 {
+                    let p = eight_places(c.x, c.k, start.to_f32() + 8.0, top)
+                    for s in std.num.max<u64>(from, 8)..upto {
+                        turns[at + (std.f32.to_bits(p[s - 8]) & 0x7fffff).to_u64()] += c.dir
+                        at += q.apart
+                    }
                 }
+                continue
             }
-            q.hits[i] += c
+            for row in start + c.a.to_u32()..start + c.b.to_u32() {
+                turns[at + min32(max32(c.x + c.k * row.to_f32(), 0.0), top).to_u32().to_u64()] += c.dir
+                at += q.apart
+            }
         }
-        q.turns[base + n] = 0
+        done = to
     }
+    for s in 0..q.down { q.count(s * q.apart, eo) }
     let all = (q.down * q.across).to_u32()
     for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
+}
+
+/// Where a side crosses eight rows of points, as whole numbers in the low 23 bits: a number plus 2^23 has no room for a fraction.
+@inline(always)
+priv fn eight_places(x: f32, k: f32, row: f32, top: f32) -> [f32; 8] {
+    let rows = std.simd.f32x8.splat(row) + std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    let zero = std.simd.f32x8.splat(0.0)
+    let end = std.simd.f32x8.splat(top)
+    let big = std.simd.f32x8.splat(8388608.0)
+    let v = std.simd.f32x8.splat(x) + std.simd.f32x8.splat(k) * rows
+    v = std.simd.f32x8.select(v > zero, v, zero)
+    v = std.simd.f32x8.select(v < end, v, end)
+    // the nearest one, and the one before if that is past it
+    let near = v + big
+    std.simd.f32x8.to_array(std.simd.f32x8.select(near - big > v, near - std.simd.f32x8.splat(1.0), near))
+}
+
+@inline(always)
+priv fn column(x: f32, k: f32, row: u32, top: f32) -> u64 { min32(max32(x + k * row.to_f32(), 0.0), top).to_u32().to_u64() / COLUMN }
+
+/// Adds to each pixel the points of a row that are inside, and leaves the row at zero.
+@overflow(wrap)
+priv fn Dense.count(mut q: Dense, base: u64, eo: bool) {
+    let t: i16 = 0
+    for i in 0..q.w {
+        let c: u32 = 0
+        let j = base + i * q.across
+        let end = j + q.across
+        while j < end {
+            // most of the points have no side
+            if (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).all() {
+                if (if eo { t & 1 } else { t }) != 0 { c += 16 }
+                j += 16
+                continue
+            }
+            let to = j + 16
+            while j < to {
+                t += q.turns[j]
+                q.turns[j] = 0
+                if (if eo { t & 1 } else { t }) != 0 { c += 1 }
+                j += 1
+            }
+        }
+        q.hits[i] += c
+    }
+    q.turns[base + q.w * q.across] = 0
 }
 
 /// Coverage of a whole small shape, for glyph and cell masks and tests.
@@ -577,6 +654,15 @@ test "going back through a matrix loses less than its inverse" {
     }
 }
 
+test "places eight at a time are those one by one" {
+    for (x, k) in [(0.0f32, 0.0f32), (12.5, 0.37), (-3.0, 0.9), (700.0, -91.3), (511990.0, 3.7), (1.0, -0.125), (99.99, 1000000.0)] {
+        for row in [0u32, 8, 16000] {
+            let p = eight_places(x, k, row.to_f32(), 512000.0)
+            for s in 0u32..8 { assert std.f32.to_bits(p[s.to_u64()]) & 0x7fffff == min32(max32(x + k * (row + s).to_f32(), 0.0), 512000.0).to_u32() }
+        }
+    }
+}
+
 test "hairs far thinner than a pixel, many in each, cover what they have" {
     let e: Vec<Edge> = []
     let r = Rect { x0: 0, y0: 0, x1: 40, y1: 2 }
@@ -593,4 +679,16 @@ test "hairs far thinner than a pixel, many in each, cover what they have" {
     q.row(0, false, mut out)
     // 0.004 of each 0.0157, but for the ends of the row
     for i in 1..39 { assert out[i] >= 63 && out[i] <= 67 }
+    // thirty times over, more sides than are put in order at once: the same points are inside
+    let more: Vec<Edge> = []
+    for _i in 0..30 { for one in e { more.push(one) } }
+    let many = Dense {}
+    many.begin(more, r, 1.0)
+    assert more.len() > NOTED
+    let again: Vec<u8> = Vec.filled(40, 0)
+    for y in 0..2 {
+        q.row(y, false, mut out)
+        many.row(y, false, mut again)
+        assert out == again
+    }
 }

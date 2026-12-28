@@ -37,6 +37,7 @@ are read by many threads.
   could not go on left all the rest to one.
 - Pictures, fonts and contents of 200 KB to 2 MB in Flate are unpacked by many threads too, and not only the longer ones.
 - Files ciphered with AES are deciphered with fewer sums, and calculator functions that compare numbers run faster. The pixels are the same.
+- Paths of very many sides over the same pixels are painted in about two thirds of the processor time. The pixels are the same.
 - `--profile` says why a page takes that long, and not only where: the three parts that hold it up most in words, what each thread worked and
   waited, and where memory grew. The last line is the same in JSON.
 

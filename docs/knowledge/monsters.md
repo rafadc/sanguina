@@ -115,6 +115,9 @@ The page is the first one unless it says another. The last column is of the seed
   0.002, in half as many rows: 0.416 → 0.339, in a quarter less time. With 32 rows 0.273, and half as long again. A strip of tiny marks one row
   high can be up to 12 levels off, for its height is seen worse.
   The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
+  Its time went in waiting for memory: a side writes in the 16 rows of points of a pixel, each a megabyte long. The sides are put in order by
+  columns first (`Dense.row`), and their places come out eight at a time: 174 → 113 s of processor on a shared x86-64. Noting the places and adding them
+  up row after row was slower (+23%): there may be a million sides in a row, and they still fell all over the megabyte.
 - **babel**: the 16 samples of each pixel of a cell.
 
 ## Copies of a group
