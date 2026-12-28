@@ -18,6 +18,7 @@ It needs macOS, blood and node in the PATH, and the Python that runs the arena's
 import argparse, ast, collections, ctypes, datetime, glob, hashlib, json, math, os, re, shutil, signal, statistics
 import subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
+import traps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -426,6 +427,7 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
         with ThreadPoolExecutor(3) as ex:
             list(ex.map(run, ([(a, 'estabilidad') for a in arenas], [(a, 'conformidad') for a in arenas],
                               [(first, 'reales')] + [(a, 'paginas_corrientes') for a in arenas])))
+        traps.look(os.path.join(first, 'lectores/bin/sanguina'), [os.path.join(a, 'out/hostil') for a in arenas])     # the arena does not count them
         run([(first, 'internet')])      # from here on there is a clock: nothing else may run
         for a in arenas[1:]:            # the real pages do not depend on the seed
             for r in ('reales.jsonl', 'internet.jsonl'):

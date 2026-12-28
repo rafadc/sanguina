@@ -7,11 +7,13 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## 0.2.1 (2026-12-28)
 
-One fault of 0.2.0, corrected.
+Two faults, corrected: one that 0.2.0 brought, and an old one.
 
 - A page whose drawing needs a calculator function of more than a million steps is drawn again. 0.2.0 left the drawing out, and said that
   the page was partial. One of the hard pages of PDF Arena, enigma, is like that; ordinary files rarely are. The limit is again the
   four million steps of 0.1.9, and such a function still looks at the clock.
+- A colour profile that names an empty list as its other colour space stopped the engine, in 0.1.9 too. Now its colours are drawn. It is one
+  of the 199 hostile files of the arena, which counts only what the system stops: 0.2.0 held out against 198 of them.
 
 As 0.2.0, this version has not been measured on macOS yet.
 
@@ -57,9 +59,10 @@ page with other translucent things, a pile of groups that are opaque as a whole,
 band of rows and the next.
 
 This version has not been measured on macOS yet: its figures will be added here when it is, and the last ones are those of 0.1.9. On
-Linux, with the arena's files of today (f390635b), it held out against its 199 hostile files and 150 damaged ones, with two seeds, and
-drew its 101 pages of conformance. Of 1358 pages of public files, 24 are not as in 0.1.9, nearly all of them with translucent things:
-by four levels of 255 at most, but in one page of blend modes, where a few hundred pixels change more.
+Linux, with the arena's files of today (f390635b), it held out against 198 of its 199 hostile files (0.2.1 corrects the other) and 150
+damaged ones, with two seeds, and drew its 101 pages of conformance. Of 1358 pages of public files, 24 are not as in 0.1.9, nearly all
+of them with translucent things: by four levels of 255 at most, but in one page of blend modes, where a few hundred pixels change
+more.
 
 ## 0.1.9 (2026-12-27)
 

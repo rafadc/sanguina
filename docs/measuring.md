@@ -70,6 +70,13 @@ Before a release, whatever has changed, draw all the hard pages in their four wr
 It ends with 1 if one is blank, partial or late and was not before. v0.2.0 went out with enigma blank because only two of them had been
 drawn. It needs no judges: with the files written, it can be done on Linux too, under a limit of memory (`systemd-run`).
 
+The arena counts as holding out whatever does not end by a signal, and a trap of Blood (an index out of bounds, an overflow) ends with the
+code 101. So its 199 of 199 may hide one, as it did up to v0.2.0. This says them, in the hostile files and the mutations, and `round.py` also does:
+
+    python3 test/arena/traps.py ENGINE ARENA/out/hostil ARENA_B/out/hostil
+
+There must be none.
+
 With `--table` and without arenas it only prints the table. Commit the new lines with the change that they measure.
 
 The engine of before is measured again, by itself, when:
