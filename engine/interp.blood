@@ -207,7 +207,8 @@ fn Gen.clip_path(mut g: Gen, eo: bool) {
     if g.path.as_box(g.g.m) is .Some(b) { g.clip_box(b)
         return }
     let a = g.s.edges.len()
-    let b = g.path.fill(g.g.m, mut g.s.edges)
+    // of clips one inside another each leaves a sliver to be seen, and there the straying shows
+    let b = g.path.fill(g.g.m, mut g.s.edges, g.s.clips[g.g.clip.to_u64()].mask != 0)
     g.clip_edges(a, b, eo)
 }
 

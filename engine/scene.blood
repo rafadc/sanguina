@@ -404,6 +404,21 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
             let r = Rect { x0: 0, y0, x1: s.w, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h) }
             let list = lists[i * run + j].view_of()
             let (k, n) = s.detail(list, r)
+            if k > 1 && !s.fine && s.w <= WIDEST_NEST && s.nested(list) {
+                b.prof.turn(T_CLIP)
+                let paper: Vec<u32> = if s.below.len() > 0 { s.below[i * run + j].clone() } else { Vec.filled(w * (r.y1 - r.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }
+                let (px, done) = s.nest(list, r, paper)
+                if done < list.len() {
+                    let rest = list[done..list.len()]
+                    let part = b.part(s, px, rest, s.detail(rest, r).0, r, i * run + j, bare, false)
+                    b.prof.turn(T_PAPER)
+                    px = coarser(part, b.w, b.k.to_u64())
+                }
+                b.prof.turn(T_PAPER)
+                if white && bare { for k in 0..px.len() { px[k] = over(px[k], 0xffffffff) } }
+                out[j].px = px
+                continue
+            }
             // the specks and what goes before them, and then the rest over it. If they do not lie apart, all of it again
             let step = if !s.fine && n == 0 && s.below.len() == 0 { s.slices(list, r, k) } else { 0 }
             if step > 0 {
