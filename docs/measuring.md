@@ -50,9 +50,9 @@ Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds
 is not stored, adds it to the file and prints the table of before and after.
 
 When the arena has changed, one more option takes the three checkouts to the commit that is asked for, and all the rest is the same. This
-is the whole round of v0.2.0, which is still to be done:
+is the whole round of v0.2.1, which is still to be done:
 
-    caffeinate -i python3 test/arena/round.py v0.2.0 --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
+    caffeinate -i python3 test/arena/round.py v0.2.1 --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
 
 - What was changed in a checkout, which are results and lists, stays in its `out/round/before-COMMIT`, and our own results also go on.
 - If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is
@@ -62,6 +62,13 @@ is the whole round of v0.2.0, which is still to be done:
 - The logs are in `out/round`. If it stops, give the same command again: the files that were written, and an engine that was measured whole, are not
   done again.
 - It stops, and says so, if the programs of the judges have changed: then they have to be built again by hand.
+
+Before a release, whatever has changed, draw all the hard pages in their four writings with the engine of before and the new one:
+
+    python3 test/arena/monsters.py OLD NEW ARENA ARENA_B
+
+It ends with 1 if one is blank, partial or late and was not before. v0.2.0 went out with enigma blank because only two of them had been
+drawn. It needs no judges: with the files written, it can be done on Linux too, under a limit of memory (`systemd-run`).
 
 With `--table` and without arenas it only prints the table. Commit the new lines with the change that they measure.
 

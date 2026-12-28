@@ -5,7 +5,19 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## 0.2.1 (2026-12-28)
+
+One fault of 0.2.0, corrected.
+
+- A page whose drawing needs a calculator function of more than a million steps is drawn again. 0.2.0 left the drawing out, and said that
+  the page was partial. One of the hard pages of PDF Arena, enigma, is like that; ordinary files rarely are. The limit is again the
+  four million steps of 0.1.9, and such a function still looks at the clock.
+
+As 0.2.0, this version has not been measured on macOS yet.
+
 ## 0.2.0 (2026-12-28)
+
+**Fault, corrected in 0.2.1:** a calculator function of more than a million steps is refused, and what it draws is missing.
 
 Translucent layers keep their colours, and files made to hang the reader or to fill the memory no longer do.
 

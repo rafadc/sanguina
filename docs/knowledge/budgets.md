@@ -56,6 +56,9 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
   ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
   ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).
+- **Before lowering a limit, look at how near the largest valid files come to it**, the hard pages of the arena too. The one of steps of a
+  calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
+  long calculator, not that limit.
 - A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Scene.batch`), but not inside a group
   or under a soft mask: there the whole list stays in memory up to `MAX_EDGES`.
 - The peak of the hostile files, 3.1 to 3.5 GB, moves from round to round with the same engine. It is not a regression by

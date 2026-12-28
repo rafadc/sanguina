@@ -27,8 +27,8 @@ If it touches what reads a file, also `mix.py` and `extremes.py`; if it touches 
 
 **Before a merge**, `compare.py` with `--all`.
 
-**Before a release**, all of the above, whatever has changed, and a round of the arena with a new seed
-([measuring.md](measuring.md#measure-a-round)).
+**Before a release**, all of the above, whatever has changed, all the hard pages of the arena with `test/arena/monsters.py`, and a round
+of the arena with a new seed ([measuring.md](measuring.md#measure-a-round)). If the round has to wait, the hard pages do not.
 
 ## What each one looks for
 
@@ -40,6 +40,7 @@ If it touches what reads a file, also `mix.py` and `extremes.py`; if it touches 
 | `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
 | `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
+| `test/arena/monsters.py OLD NEW ARENA...` | A hard page that is blank, partial or late and was not before, in its four writings | some minutes for each checkout |
 | `test/arena/round.py --check` | Figures in CHANGELOG.md that are not those stored | Under 1 s |
 | `test/arena/round.py` | The score, and whether it is faster: the only one that decides about times | see [measuring.md](measuring.md) |
 

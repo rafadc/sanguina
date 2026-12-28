@@ -87,8 +87,8 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
 /// Samples of all the functions of a page, and steps of its calculators.
 const MAX_SAMPLES: u64 = 64000000
 
-/// Of one calculator.
-const MAX_STEPS: u64 = 1000000
+/// Of one calculator. There are valid ones of more than a million.
+const MAX_STEPS: u64 = 4000000
 
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
 pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
@@ -554,15 +554,18 @@ test "calculator functions with braces that do not match are refused, and never 
     }
     let deep: Vec<u8> = Vec.filled(9000000, '{')
     let code: Vec<Ins> = []
-    assert !compile_ps(deep, mut code) && code.len() < 1000002
+    assert !compile_ps(deep, mut code) && code.len() < MAX_STEPS + 2
 }
 
 test "a page that loses a colour for a calculator that is too long, or makes no sense, is partial" {
     let long = "{ "
     for _i in 0..600000 { long.push("dup pop ") }
+    let longer = long.clone()
+    for _i in 0..1500000 { longer.push("dup pop ") }
     long.push("}")
+    longer.push("}")
     provide { std.tasks.PoolTasks } {
-        for t in [("{ dup pop }", false), (long.clone(), true), ("{ if }", true)] {
+        for t in [("{ dup pop }", false), (long.clone(), false), (longer.clone(), true), ("{ if }", true)] {
             let file = page_of("/ColorSpace<</S[/Separation/A/DeviceGray 5 0 R]>>", "/S cs 1 scn 0 0 100 100 re f", "5 0 obj<</FunctionType 4/Domain[0 1]/Range[0 1]/Length ${t.0.len()}>>stream\n${t.0}\nendstream endobj\n")
             let d = Doc.open(file)
             let got = d.draw(0, 100, 0)
