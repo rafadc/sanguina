@@ -2,10 +2,12 @@
 namespace sg
 
 const OOB: i64 = -0x7fffffffffffffff
-/// Bytes that one image may have at a time in its bitmaps and lists, a pixel is one: these, or if it is larger, the page and a region
-/// as large as it, up to an A0 at 600 dots per inch.
+/// Bytes that one image may have at a time in its bitmaps and lists, a pixel is one: these, or if it is larger, `JB_TIMES` its pixels, up to
+/// `JB_MOST`, which is the page and a region as large as it in an A0 at 600 dots per inch. A halftone has the page, the region and 7 bytes
+/// for each cell of its grid: 3.75 times the page with cells of 2 by 2.
 const JB_PIXELS: u64 = 400000000
 const JB_MOST: u64 = 1300000000
+const JB_TIMES: u64 = 4
 /// Work that one image may take for each of its pixels, in pixels laid: to decode it three times, or lay it 48. And for a small and for a
 /// large one. A small file can lay a large symbol millions of times.
 const JB_WORK: u64 = 48
@@ -978,7 +980,7 @@ priv fn Jb2.obey(mut j: Jb2, g: Segment, s: [u8]) {
 /// Rows of one bit per pixel where 0 is black, as PDF wants them. `short` is set if it had to stop before its end, for lack of time or of room.
 /// `share` is how many threads may be doing the same, which have the memory among them.
 pub fn jbig2(globals: [u8], data: [u8], w: u64, h: u64, share: u64, until: u64, mut short: bool) -> Vec<u8> {
-    let j = Jb2 { rows: h, room: Room { left: std.num.clamp<u64>(w * h / 4 * 9, JB_PIXELS, JB_MOST) / std.num.max<u64>(share, 1), most: std.num.clamp<u64>(w * h * JB_WORK, JB_LEAST_WORK, JB_MOST_WORK), until } }
+    let j = Jb2 { rows: h, room: Room { left: std.num.clamp<u64>(w * h * JB_TIMES, JB_PIXELS, JB_MOST) / std.num.max<u64>(share, 1), most: std.num.clamp<u64>(w * h * JB_WORK, JB_LEAST_WORK, JB_MOST_WORK), until } }
     for part in 0..2 {
         let s = if part == 0 { globals } else { data }
         let p: u64 = 0
@@ -1123,7 +1125,7 @@ test "what a region of JBIG2 takes is given back when it is on the page" {
     for v in [1600u32, 1000, 0, 0] { info.push_u32_be(v) }
     info.push_bytes([0, 0, 0])
     let start = piece(0, 48, 0, info)
-    // ten times the page, with room for two and a half
+    // ten times the page, with room for two and a half: 400 million among 100 threads
     let file = start.clone()
     for i in 0u32..20 { file.append_move(white_fax((i & 1) * 500)) }
     let short = false
@@ -1132,6 +1134,34 @@ test "what a region of JBIG2 takes is given back when it is on the page" {
     // and one that does not fit is not there
     let _less = jbig2([], file, 1600, 1000, 200, 0, mut short)
     assert short
+}
+
+test "a halftone of JBIG2 with cells of 2 by 2 fits in what a large picture may have" {
+    // a page of 1400 by 1400, and five patterns: a white one and four black ones
+    let page: Vec<u8> = []
+    for v in [1400u32, 1400, 0, 0] { page.push_u32_be(v) }
+    let r = page.clone()
+    page.push_bytes([0, 0, 0])
+    let file = piece(0, 48, 0, page)
+    let pats: Vec<u8> = [1, 2, 2, 0, 0, 0, 4]
+    pats.append_move(bytes_of("001011100010111000000000"))
+    file.append_move(piece(1, 16, 0, pats))
+    // a grid of 700 by 700 in three planes of fax: two white ones and a black one, which is the pattern 1
+    r.push_bytes([0, 1])
+    for v in [700u32, 700, 0, 0] { r.push_u32_be(v) }
+    r.push_bytes([2, 0, 0, 0])
+    for k in 0..3 {
+        let bits = if k < 2 { "1" } else { "001001101010000001001010000000101100" }
+        for _i in 1..700 { bits.push(if k < 2 { "1" } else { "11" }) }
+        bits.push("000000000001000000000001")
+        while bits.len % 8 != 0 { bits.push("0") }
+        r.append_move(bytes_of(bits))
+    }
+    file.append_move(piece(2, 22, 1, r))
+    // the part of one of a hundred threads, if the picture says 14000 by 14000: a hundred times this page
+    let short = false
+    let rows = jbig2([], file, 14000, 14000, 100, 0, mut short)
+    assert !short && rows[0] == 0 && rows[1399 * 1750 + 174] == 0 && rows[1399 * 1750 + 175] == 255
 }
 
 test "a text of JBIG2 without symbols, whose first number says that there is none, leaves nothing" {
