@@ -35,6 +35,11 @@ Before trying one of these again, see whether its reason is still true.
 | Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
 | Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |
 | Curves with four times less straying everywhere, and not only in clips inside others | 0.002 levels in fractal, 0.007 in infinito. It doubles the sides of all the curves | the same |
+| One line for abismo, from the stream to the pieces, without ever holding its 562 MB | Not built. Pieces that were brought to the cache just before were read and made in the same time as the others (three runs, 3 threads, x86-64), and touching the 562 MB for the first time is about 1% of the thread time. At best some 0.43 s where it takes 0.445 | [monsters](monsters.md) |
+| Going over each speck once, on the grid of sixteenths, and taking its whole pixels from there | Not faster, with vectors or without, and it changed 822 of 3 million values | the same |
+| Adding up the bar of a tiny text as a rectangle, and not by its four sides | Under 1% of making a page of labels (eight turns), with the same drawing | [monsters](monsters.md) |
+| Reading the numbers of a content eight digits at once | On x86-64 nothing that can be told from the noise, and 3% more in long paths: a loop over some ten digits is already quick. Not measured on the M4 | `rafadc/giant-numbers` |
+| Copying at once the groups of 32 bytes without marks when a batch is written (`translate`) | Not built. 46% of what a strand leaves are marks, and only 6% of the groups have none | [monsters](monsters.md) |
 | Obeying a CropBox that does not meet the MediaBox | The four readers looked at do four different things. The MediaBox is shown | [PR 18](https://github.com/rafadc/sanguina/pull/18) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
