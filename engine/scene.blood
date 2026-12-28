@@ -96,6 +96,8 @@ pub struct Scene {
     /// Gradients already prepared: which one, the resources it was used with, and its paint.
     pub ready: Map<u64, (u64, u32)> = Map.new()
     parts: Vec<Part> = []
+    /// Translucent elements so far.
+    faint: u64 = 0
     /// The first part of a big fill and how many it has.
     part_of: Map<u64, (u32, u32)> = Map.new()
     /// What earlier batches painted, with their own alpha; nothing if there were none.
@@ -116,7 +118,9 @@ pub fn Scene.new(w: i32, h: i32) -> Scene {
 
 const BAND: u64 = 32
 
-struct Layer { px: Vec<u32>, r: Rect, op: u32 }
+/// From its first translucent element on, its colours are in `deep`, four numbers for each pixel, in 256ths of a level, and `px` is old.
+/// In bytes, a layer of an opacity of 0.01 is rounded to a whole level, all the page alike, and many of them drift.
+struct Layer { px: Vec<u32>, deep: Vec<u16> = [], r: Rect, op: u32 }
 
 /// The pixels of a band, and in the first band of each task the times that it noted.
 struct Strip { px: Vec<u32> = [], prof: Prof = Prof {} }
@@ -137,6 +141,8 @@ struct Band {
     row: Vec<u32> = []
     /// A row of a paint, whose colours are by pixel of the page, on the finer grid.
     wide: Vec<u32> = []
+    /// A row of colours blended already with what is below.
+    mixed: Vec<u32> = []
     stretch: Stretch = Stretch {}
     /// Work since the last look at the clock, and whether it was too late.
     work: u64 = 0
@@ -145,6 +151,7 @@ struct Band {
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
     spare_px: Vec<Vec<u32>> = []
+    spare_deep: Vec<Vec<u16>> = []
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
     specks: Specks = Specks {}
@@ -239,6 +246,7 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     let parts = std.tasks.par_map_dynamic(some, 1) { i => split(edges[big[i].1..big[i].2], ops[big[i].0].r, counts[i].0) }
     s.parts = parts
     for i in 0..s.ops.len() {
+        if s.ops[i].alpha > 0.0 && s.ops[i].alpha < 1.0 { s.faint += 1 }
         let c = s.ops[i].clip.to_u64()
         s.clips[c].last = std.num.max<u32>(s.clips[c].last, i.to_u32())
         let m = s.clips[c].mask.to_u64()
@@ -335,6 +343,19 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
             let list = lists[i * run + j].view_of()
             let (k, n) = s.detail(list, r)
             // the specks and what goes before them, and then the rest over it. If they do not lie apart, all of it again
+            let step = if n == 0 && s.below.len() == 0 { s.slices(list, r, k) } else { 0 }
+            if step > 0 {
+                let y = r.y0
+                while y < r.y1 {
+                    let some = Rect { x0: 0, y0: y, x1: s.w, y1: std.num.min<i32>(y + step, r.y1) }
+                    let px = b.part(s, [], list, k, some, i * run + j, bare, false)
+                    b.prof.turn(T_PAPER)
+                    out[j].px.append_copy(coarser(px, b.w, b.k.to_u64()))
+                    y += step
+                }
+                if white && bare { for k in 0..out[j].px.len() { out[j].px[k] = over(out[j].px[k], 0xffffffff) } }
+                continue
+            }
             let first = if n > 0 { b.part(s, [], list[0..n], 1, r, i * run + j, bare, true) } else { [] }
             let px = if first.len() == 0 { b.part(s, [], list, k, r, i * run + j, bare, false) } else if n < list.len() { b.part(s, first, list[n..list.len()], k, r, i * run + j, bare, false) } else { first }
             b.prof.turn(T_PAPER)
@@ -369,6 +390,7 @@ fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, 
     let ok = b.run(s, list)
     b.settle_all()
     b.specks.on = false
+    b.flatten(0)
     while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
     let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
     if ok { l.px } else { [] }
@@ -428,6 +450,25 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { (4, calm) } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { (2, calm) } else { (1, calm) }
 }
 
+/// Rows of the page to paint at once in a band with a deep layer and much over it: a deep layer has to fit in the cache of a processor, as
+/// they go over it again and again. 0 is all of them.
+priv fn Scene.slices(s: Scene, list: [u32], band: Rect, k: i32) -> i32 {
+    if s.faint < DRIFT { return 0 }
+    let sum: u64 = 0
+    let deep = false
+    let area = around(band).0
+    for id in list {
+        let o = s.ops[id.to_u64()]
+        if o.kind == O_DOTS || o.kind == O_SUMS { return 0 }
+        if o.alpha > 0.0 && o.alpha < 1.0 { deep = true }
+        if deep { sum += around(o.r.meet(band)).0 }
+    }
+    // small shapes would be begun again in each slice
+    if sum < area * 3 || sum < list.len() * 6000 { return 0 }
+    let fit: i32 = 16384 / std.num.max<i32>(s.w * k * k, 1)
+    std.num.max<i32>(1, fit)
+}
+
 /// The pixels of a rectangle, and about how many a shape of that size has on its sides.
 priv fn around(r: Rect) -> (u64, u64) {
     if r.empty() { return (0, 0) }
@@ -445,6 +486,7 @@ fn Band.grid(mut b: Band, k: i32, r: Rect) {
     b.w = w
     b.spare.clear()
     b.spare_px.clear()
+    b.spare_deep.clear()
     b.cov = Vec.filled(w + 64, 0)
     b.wide = Vec.filled(w + 64, 0)
 }
@@ -497,6 +539,76 @@ fn mul8(c: u32, k: u32) -> u32 {
     let a = (c & 0xff00ff) * k + 0x800080
     let b = ((c >> 8) & 0xff00ff) * k + 0x800080
     (((a + ((a >> 8) & 0xff00ff)) >> 8) & 0xff00ff) | ((b + ((b >> 8) & 0xff00ff)) & 0xff00ff00)
+}
+
+/// Translucent elements from which a layer keeps more than bytes. Fewer do not drift.
+const DRIFT: u64 = 4
+
+/// From here on the top layer keeps more than bytes, if an element lets something through and there are more of them. It is counted in
+/// the whole page, or the whole group, and not in the band, so that all of it is rounded alike.
+fn Band.deepen(mut b: Band, s: Scene, alpha: f32) {
+    let top = b.layers.len() - 1
+    if !(alpha > 0.0 && alpha < 1.0) || b.layers[top].deep.len() > 0 || s.faint < DRIFT { return }
+    let group = b.layers[top].op
+    if group != NONE && (s.ops[group.to_u64()].b - group).to_u64() <= DRIFT { return }
+    let n = b.layers[top].px.len()
+    let deep = b.spare_deep.try_pop() ?? []
+    if deep.len() < n * 4 { deep = Vec.filled(n * 4, 0) }
+    let r = b.layers[top].r
+    for y in (r.y0 - b.y0).to_u64()..(r.y1 - b.y0).to_u64() {
+        let from = b.layers[top].px.view_of()[y * b.w + r.x0.to_u64()..y * b.w + r.x1.to_u64()]
+        let to = deep.slice_mut((y * b.w + r.x0.to_u64()) * 4, (y * b.w + r.x1.to_u64()) * 4)
+        let x: u64 = 0
+        while x + 4 <= from.len() {
+            let w: [u16; 16] = [0; 16]
+            for i in 0u64..16 { w[i] = (((from[x + i / 4] >> (i % 4 * 8).to_u32()) & 255) << 8).to_u16() }
+            std.simd.u16x16.store_slice(std.simd.u16x16.from_array(w), mut to, x * 4)
+            x += 4
+        }
+        while x < from.len() {
+            for i in 0u64..4 { to[x * 4 + i] = (((from[x] >> (i * 8).to_u32()) & 255) << 8).to_u16() }
+            x += 1
+        }
+    }
+    b.layers[top].deep = deep
+}
+
+/// Layer `i` in bytes again.
+@overflow(wrap)
+fn Band.flatten(mut b: Band, i: u64) {
+    if b.layers[i].deep.len() == 0 { return }
+    let deep = std.mem.take(mut b.layers[i].deep)
+    let r = b.layers[i].r
+    for y in (r.y0 - b.y0).to_u64()..(r.y1 - b.y0).to_u64() {
+        let from = deep.view_of()[(y * b.w + r.x0.to_u64()) * 4..(y * b.w + r.x1.to_u64()) * 4]
+        let to = b.layers[i].px.slice_mut(y * b.w + r.x0.to_u64(), y * b.w + r.x1.to_u64())
+        let x: u64 = 0
+        while x + 4 <= to.len() {
+            let w = ((std.simd.u16x16.load_slice(from, x * 4) + std.simd.u16x16.splat(128)) >> std.simd.u16x16.splat(8)).to_array()
+            for i in 0u64..4 { to[x + i] = w[i * 4].to_u32() | (w[i * 4 + 1].to_u32() << 8) | (w[i * 4 + 2].to_u32() << 16) | (w[i * 4 + 3].to_u32() << 24) }
+            x += 4
+        }
+        while x < to.len() {
+            to[x] = bytes_of(from, x)
+            x += 1
+        }
+    }
+    b.spare_deep.push(deep)
+}
+
+/// The pixel `at` of a deep layer, rounded.
+@inline(always)
+priv fn bytes_of(deep: [u16], at: u64) -> u32 {
+    let q = deep[at * 4..at * 4 + 4]
+    ((q[0].to_u32() + 128) >> 8) | (((q[1].to_u32() + 128) >> 8) << 8) | (((q[2].to_u32() + 128) >> 8) << 16) | (((q[3].to_u32() + 128) >> 8) << 24)
+}
+
+@inline(always)
+fn Layer.get(l: Layer, at: u64) -> u32 { if l.deep.len() == 0 { l.px[at] } else { bytes_of(l.deep, at) } }
+
+@inline(always)
+fn Layer.set(mut l: Layer, at: u64, c: u32) {
+    if l.deep.len() == 0 { l.px[at] = c } else { for i in 0u64..4 { l.deep[at * 4 + i] = (((c >> (i * 8).to_u32()) & 255) << 8).to_u16() } }
 }
 
 fn Band.push_layer(mut b: Band, r: Rect, op: u32) {
@@ -570,11 +682,12 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
 
 /// Composites the top layer on the one below.
 fn Band.close(mut b: Band, s: Scene, id: u32) {
+    b.flatten(b.layers.len() - 1)
     let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: 0 }
     let o = s.ops[l.op.to_u64()]
     let m = b.clip_mask(s, o.clip, l.op)
     b.prof.turn(T_GROUP)
-    let a = Rgb.byte(o.alpha)
+    b.deepen(s, o.alpha)
     for y in l.r.y0..l.r.y1 {
         let x0 = l.r.x0.to_u64()
         let x1 = l.r.x1.to_u64()
@@ -583,7 +696,7 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
         let at = (y - b.y0).to_u64() * b.w
         // ponytail: a group takes the place of others only where it painted; its shape is not kept apart from its alpha
         if o.replace { for x in x0..x1 { if l.px[at + x] == 0 { b.cov[x] = 0 } } }
-        b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, a, o.replace)
+        b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, o.alpha, o.replace)
     }
     b.spare_px.push(l.px)
 }
@@ -715,6 +828,7 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
     }
     sub.prof = std.mem.replace(mut b.prof, Prof {})
     let _ok = sub.run(s, list)
+    sub.flatten(0)
     b.prof = std.mem.replace(mut sub.prof, Prof {})
     b.prof.turn(T_CLIP)
     let back = q.backdrop.pack()
@@ -874,7 +988,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     if deep { b.dense.begin(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
-    let a = Rgb.byte(o.alpha)
+    b.deepen(s, o.alpha)
     let wide: i32 = -1
     for y in r.y0..r.y1 {
         let x0 = r.x0.to_u64()
@@ -897,7 +1011,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
         if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
         b.clip_row(s, o.clip, m, y, x0, x1)
         if o.paint == 0 {
-            if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, a)
+            if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.alpha)
                 continue }
             if b.k == 1 { fill(mut b.row.slice_mut(x0, x1), o.color) } else { fill(mut b.wide.slice_mut(x0, x1), o.color) }
         } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if wide != y / b.k {
@@ -909,7 +1023,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
             for x in from..to { b.wide[x] = b.row[x / n] }
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
-        b.blend(s, y, x0, x1, row, o.blend, a, o.replace)
+        b.blend(s, y, x0, x1, row, o.blend, o.alpha, o.replace)
         if b.k == 1 { b.row = row } else { b.wide = row }
     }
 }
@@ -921,12 +1035,16 @@ fn Band.colours(mut b: Band, s: Scene, paint: u32, y: i32, x0: u64, x1: u64) {
 }
 
 @overflow(wrap)
-fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
+fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: f32) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
+    if b.layers[top].deep.len() > 0 {
+        lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], [color], alpha, false)
+        return
+    }
     let dst = b.layers[top].px.slice_mut(at + x0, at + x1)
     let cov = b.cov.view_of()[x0..x1]
-    let c = mul8(color, alpha)
+    let c = mul8(color, Rgb.byte(alpha))
     let n = std.num.min<u64>(dst.len(), cov.len())
     let none = std.simd.u8x32.splat(0)
     let all = std.simd.u8x32.splat(255)
@@ -955,11 +1073,121 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, alpha: u32) {
     }
 }
 
+/// The upper half of each product.
+@inline(always)
+@overflow(wrap)
+priv fn high_half(a: simd<u16, 16>, b: simd<u16, 16>) -> simd<u16, 16> {
+    let x = a.to_array()
+    let y = b.to_array()
+    let r: [u16; 16] = [0; 16]
+    for i in 0..16 { r[i] = ((x[i].to_u32() * y[i].to_u32()) >> 16).to_u16() }
+    std.simd.u16x16.from_array(r)
+}
+
+/// 32 pixels under a colour that lets something through. A function of its own: in the loop of `lay` the compiler takes a part of
+/// the products out of it, and they take four times longer.
+@inline(never)
+@overflow(wrap)
+priv fn fade(mut deep: [u16], t: simd<u16, 16>, ink: simd<u16, 16>) {
+    for k in 0u64..8 {
+        let d = std.simd.u16x16.load_slice(deep, k * 16)
+        std.simd.u16x16.store_slice(d - high_half(d, t) + ink, mut deep, k * 16)
+    }
+}
+
+/// A row of premultiplied colours, or one for all, over a row of a deep layer. What each pixel hides is in 65536ths, rounded up,
+/// and both products down: so a colour is never above its own alpha, nor that above 255.
+@overflow(wrap)
+fn lay(mut deep: [u16], cov: [u8], from: [u32], alpha: f32, replace: bool) {
+    let n = cov.len()
+    let one = from.len() == 1
+    let a = std.num.min<u32>((std.f32.clamp(alpha, 0.0, 1.0) * 65536.0 + 0.5).to_u32(), 65535)
+    // of the coverage, and of the colours
+    let t = if replace { 65535 } else { a }
+    let all = std.simd.u8x32.splat(255)
+    let plain = one && !replace && from[0] >> 24 == 255 && n >= 32
+    let c: [u16; 16] = [0; 16]
+    if plain { for i in 0u64..16 { c[i] = (((from[0] >> (i % 4 * 8).to_u32()) & 255) << 8).to_u16() } }
+    let color = std.simd.u16x16.from_array(c)
+    let every = std.simd.u16x16.splat(t.to_u16())
+    let ink = high_half(color, every)
+    let part = std.simd.u16x16.splat(a.to_u16())
+    let px: [u32; 4] = [from[0]; 4]
+    let i: u64 = 0
+    while i < n {
+        if i + 32 <= n {
+            let v = std.simd.u8x32.load_slice(cov, i)
+            if (v == std.simd.u8x32.splat(0)).bitmask() == ONES {
+                i += 32
+                continue
+            }
+            if plain && (v == all).bitmask() == ONES {
+                if alpha >= 1.0 { for k in 0u64..8 { std.simd.u16x16.store_slice(color, mut deep, (i + k * 4) * 4) } } else { fade(mut deep[i * 4..i * 4 + 128], every, ink) }
+                i += 32
+                continue
+            }
+        }
+        let k4 = std.num.min<u64>(4, n - i)
+        let cs: [u32; 4] = if k4 == 4 { [cov[i].to_u32(), cov[i + 1].to_u32(), cov[i + 2].to_u32(), cov[i + 3].to_u32()] } else { [0; 4] }
+        if k4 < 4 { for k in 0..k4 { cs[k] = cov[i + k].to_u32() } }
+        if (cs[0] | cs[1] | cs[2] | cs[3]) == 0 {
+            i += 4
+            continue
+        }
+        if !one {
+            for k in 0..k4 { px[k] = from[i + k] }
+            if k4 < 4 { for k in k4..4 { px[k] = 0 } }
+            if !replace && (px[0] | px[1] | px[2] | px[3]) == 0 {
+                i += 4
+                continue
+            }
+        }
+        if k4 == 4 { std.simd.u16x16.store_slice(four(std.simd.u16x16.load_slice(deep, i * 4), px, cs, every, part, replace), mut deep, i * 4) } else {
+            let some: [u16; 16] = [0; 16]
+            for k in 0..k4 * 4 { some[k] = deep[i * 4 + k] }
+            some = four(std.simd.u16x16.from_array(some), px, cs, every, part, replace).to_array()
+            for k in 0..k4 * 4 { deep[i * 4 + k] = some[k] }
+        }
+        i += 4
+    }
+}
+
+/// Four pixels of `lay`: what is there, less what is hidden, and the colours. A colour that hides nothing takes 1 of 65536.
+@inline(always)
+@overflow(wrap)
+priv fn four(d: simd<u16, 16>, px: [u32; 4], cov: [u32; 4], every: simd<u16, 16>, part: simd<u16, 16>, replace: bool) -> simd<u16, 16> {
+    let c: [u16; 16] = [0; 16]
+    let s: [u16; 16] = [0; 16]
+    let a: [u16; 16] = [0; 16]
+    for k in 0u64..4 { for j in 0u64..4 {
+        c[k * 4 + j] = (cov[k] * 257).to_u16()
+        s[k * 4 + j] = (((px[k] >> (j * 8).to_u32()) & 255) << 8).to_u16()
+        a[k * 4 + j] = ((px[k] >> 24) * 257).to_u16()
+    } }
+    let t = high_half(every, std.simd.u16x16.from_array(c))
+    let ink = std.simd.u16x16.from_array(s)
+    if replace { return d - high_half(d, t) + high_half(high_half(ink, part), t) }
+    d - high_half(d, high_half(t, std.simd.u16x16.from_array(a)) + std.simd.u16x16.splat(1)) + high_half(ink, t)
+}
+
 /// A row of premultiplied colours over the top layer.
 @overflow(wrap)
-fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, alpha: u32, replace: bool) {
+fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, opacity: f32, replace: bool) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
+    if b.layers[top].deep.len() > 0 {
+        if mode != 0 {
+            if b.mixed.len() < b.w { b.mixed = Vec.filled(b.w, 0) }
+            for x in x0..x1 {
+                // nothing here, and it does not replace what there is
+                if src[x] >> 24 == 0 { b.cov[x] = 0 }
+                if b.cov[x] != 0 { b.mixed[x] = mix(mode, src[x], b.backdrop(s, top, at + x, replace)) }
+            }
+        }
+        lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], if mode != 0 { b.mixed.view_of()[x0..x1] } else { src[x0..x1] }, opacity, replace)
+        return
+    }
+    let alpha = Rgb.byte(opacity)
     if mode != 0 {
         for x in x0..x1 {
             let k = mul255(b.cov[x], alpha.to_u8()).to_u32()
@@ -997,12 +1225,12 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
 /// What an element of the top group is blended with: the group so far, and below it whatever non-isolated groups let show.
 /// An element that replaces the others of its group (`fresh`), or that is in a group that does, does not see them.
 fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64, fresh: bool) -> u32 {
-    let c = if fresh { 0 } else { b.layers[top].px[at] }
+    let c = if fresh { 0 } else { b.layers[top].get(at) }
     let i = top
     while i > 0 && c >> 24 != 255 && b.layers[i].op != NONE && !s.ops[b.layers[i].op.to_u64()].isolated {
         let alone = s.ops[b.layers[i].op.to_u64()].replace
         i -= 1
-        if !alone { c = over(c, b.layers[i].px[at]) }
+        if !alone { c = over(c, b.layers[i].get(at)) }
     }
     c
 }
