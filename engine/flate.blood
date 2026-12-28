@@ -126,6 +126,34 @@ priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
     true
 }
 
+/// Bytes left in the stream from which it pays to put two letters in one entry.
+const TWO_LETTERS: u64 = 4096
+
+/// Whether half of what comes are letters with codes of 5 bits or less, as their lengths say: only then are there many pairs in an entry.
+@overflow(wrap)
+priv fn short_letters(lens: [u8]) -> bool {
+    let sum: u32 = 0
+    for l in lens { if l > 0 && l <= 5 { sum += 32u32 >> l.to_u32() } }
+    sum >= 16
+}
+
+/// Where the bits of an entry have room for another letter, it has both: the second in the high byte, and 1 as its extra bits.
+@overflow(wrap)
+priv fn two_letters(mut t: Vec<u32>) {
+    let n: u64 = 1u64 << LIT_BITS
+    if t.len() < n { return }
+    // what follows a letter is in an entry before its own, that is still as it was
+    let i = n
+    while i > 0 {
+        i -= 1
+        let a = t[i]
+        if a & 0xe000 != 0 { continue }
+        let b = t[i >> (a & 31).to_u64()]
+        let l = (a & 255) + (b & 255)
+        if b & 0xe000 == 0 && l <= LIT_BITS { t[i] = (((b >> 16) << 8 | (a >> 16)) << 16) | 256 | l }
+    }
+}
+
 @inline
 fn Inflate.need(mut z: Inflate, k: u64) -> bool {
     while z.nbits < k {
@@ -224,6 +252,7 @@ fn Inflate.block(mut z: Inflate) {
     let ok = build(lens[0..nl], LIT_BITS, false, mut z.lit) && build(lens[nl..nl + nd], DIST_BITS, true, mut z.dist)
     if !ok { z.fail()
         return }
+    if z.src.len() - z.at > TWO_LETTERS && short_letters(lens[0..256]) { two_letters(mut z.lit) }
     z.mode = 2
 }
 
@@ -288,6 +317,42 @@ pub fn Inflate.fill(mut z: Inflate, want: u64) {
     }
 }
 
+/// For a distance under 8, the shortest one from there on with the same bytes.
+const FARTHER: [u8; 8] = [0, 8, 8, 9, 8, 10, 12, 14]
+
+/// Copies `len` bytes from `back` before `n`, and up to 31 more that do not matter: there is room for them.
+@inline(always)
+@overflow(wrap)
+priv fn repeat(mut out: [u8], n: u64, back: u64, len: u64) {
+    let k: u64 = 0
+    if back >= 32 {
+        while k < len {
+            std.simd.u8x32.store(std.simd.u8x32.load(out, n - back + k), mut out, n + k)
+            k += 32
+        }
+        return
+    }
+    if back == 1 {
+        let v = std.simd.u8x32.splat(out[n - 1])
+        while k < len {
+            std.simd.u8x32.store(v, mut out, n + k)
+            k += 32
+        }
+        return
+    }
+    let far = back
+    if back < 8 {
+        // the first ones by one, and then the distance is enough to go by words
+        far = FARTHER[back & 7].to_u64()
+        for i in 0..8 { out[n + i] = out[n - back + i] }
+        k = 8
+    }
+    while k < len {
+        std.bytes.store_u64_le_slice(mut out, n + k, std.bytes.load_u64_le(out, n - far + k))
+        k += 8
+    }
+}
+
 /// What the inner loop changes.
 @derive(Copy)
 struct Regs { n: u64, at: u64, bits: u64, nbits: u64, state: u8 }
@@ -302,7 +367,81 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
     let lmask: u64 = (1u64 << LIT_BITS) - 1
     let dmask: u64 = (1u64 << DIST_BITS) - 1
     let state: u8 = 2
-    while n < stop {
+    // said here, it is not asked again for each byte
+    if lit.len() < 1u64 << LIT_BITS || dist.len() < 1u64 << DIST_BITS || out.len() < SLACK || stop > out.len() - SLACK { z.state = 3
+        return }
+    // while there is input to spare: 56 bits are always there after a load, and up to four entries of letters and a copy go between two looks
+    let far = if src.len() >= 24 { src.len() - 24 } else { 0 }
+    while n < stop && at < far {
+        bits |= std.bytes.load_u64_le(src, at) << nb
+        at += (63 - nb) >> 3
+        nb |= 56
+        let e = lit[bits & lmask]
+        if e & 0xe000 == 0 {
+            bits >>= (e & 255).to_u64()
+            nb -= (e & 255).to_u64()
+            std.bytes.store_u16_le_slice(mut out, n, (e >> 16).to_u16())
+            n += 1 + ((e >> 8) & 1).to_u64()
+            e = lit[bits & lmask]
+            if e & 0xe000 == 0 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                std.bytes.store_u16_le_slice(mut out, n, (e >> 16).to_u16())
+                n += 1 + ((e >> 8) & 1).to_u64()
+                e = lit[bits & lmask]
+                if e & 0xe000 == 0 {
+                    bits >>= (e & 255).to_u64()
+                    nb -= (e & 255).to_u64()
+                    std.bytes.store_u16_le_slice(mut out, n, (e >> 16).to_u16())
+                    n += 1 + ((e >> 8) & 1).to_u64()
+                    continue
+                }
+            }
+            bits |= std.bytes.load_u64_le(src, at) << nb
+            at += (63 - nb) >> 3
+            nb |= 56
+        }
+        if (e >> 13) & 7 == K_SUB {
+            e = lit[(e >> 16).to_u64() + ((bits >> LIT_BITS.to_u64()) & 15)]
+            if e & 0xe000 == 0 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                out[n] = (e >> 16).to_u8()
+                n += 1
+                continue
+            }
+        }
+        let l = (e & 255).to_u64()
+        if (e >> 13) & 7 != K_BASE {
+            if (e >> 13) & 7 == K_END {
+                bits >>= l
+                nb -= l
+                state = 0
+            } else { state = 3 }
+            break
+        }
+        bits >>= l
+        let x = ((e >> 8) & 31).to_u64()
+        let len = (e >> 16).to_u64() + (bits & ((1u64 << x) - 1))
+        bits >>= x
+        let d = dist[bits & dmask]
+        if (d >> 13) & 7 != K_BASE {
+            if (d >> 13) & 7 == K_SUB { d = dist[(d >> 16).to_u64() + ((bits >> DIST_BITS.to_u64()) & 63)] }
+            if (d >> 13) & 7 != K_BASE { state = 3
+                break }
+        }
+        let dl = (d & 255).to_u64()
+        let dx = ((d >> 8) & 31).to_u64()
+        bits >>= dl
+        let back = (d >> 16).to_u64() + (bits & ((1u64 << dx) - 1))
+        bits >>= dx
+        nb -= l + x + dl + dx
+        if back > n { state = 3
+            break }
+        repeat(mut out, n, back, len)
+        n += len
+    }
+    while n < stop && state == 2 {
         if at < safe {
             bits |= std.bytes.load_u64_le(src, at) << nb
             at += (63 - nb) >> 3
@@ -319,17 +458,9 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
             // literals: up to three per refill
             bits >>= (e & 255).to_u64()
             nb -= (e & 255).to_u64()
-            out[n] = (e >> 16).to_u8()
-            n += 1
-            e = lit[bits & lmask]
-            if e & 0xe000 == 0 && nb >= 15 {
-                bits >>= (e & 255).to_u64()
-                nb -= (e & 255).to_u64()
-                out[n] = (e >> 16).to_u8()
-                n += 1
-                e = lit[bits & lmask]
-            }
-            if nb < 48 { continue }
+            std.bytes.store_u16_le_slice(mut out, n, (e >> 16).to_u16())
+            n += 1 + ((e >> 8) & 1).to_u64()
+            continue
         }
         let kind = (e >> 13) & 7
         if kind == K_SUB {
@@ -342,8 +473,8 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
         bits >>= l
         nb -= l
         if kind == K_LIT {
-            out[n] = (e >> 16).to_u8()
-            n += 1
+            std.bytes.store_u16_le_slice(mut out, n, (e >> 16).to_u16())
+            n += 1 + ((e >> 8) & 1).to_u64()
             continue
         }
         if kind == K_END { state = 0
@@ -368,22 +499,7 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
         nb -= dl + dx
         if back > n { state = 3
             break }
-        if back >= 32 {
-            let k: u64 = 0
-            while k < len {
-                std.simd.u8x32.store(std.simd.u8x32.load(out, n - back + k), mut out, n + k)
-                k += 32
-            }
-        } else if back == 1 {
-            let v = std.simd.u8x32.splat(out[n - 1])
-            let k: u64 = 0
-            while k < len {
-                std.simd.u8x32.store(v, mut out, n + k)
-                k += 32
-            }
-        } else {
-            for k in 0..len { out[n + k] = out[n - back + k] }
-        }
+        repeat(mut out, n, back, len)
         n += len
     }
     // the refill leaves whole bytes above `nb` in the register: drop them
@@ -440,4 +556,32 @@ test "a stream handed over piece by piece is the same" {
         z.fill(at + 40000)
     }
     assert got == plain
+}
+
+test "letters two at a time and copies from near are as they were written" {
+    let v: u32 = 1
+    for kind in 0u32..3 {
+        // few letters with short codes and hardly a copy; copies from 1 to 40 bytes before; both
+        let plain: Vec<u8> = []
+        while plain.len() < 120000 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            if kind == 1 || (kind == 2 && (v >> 28) == 3) {
+                let back = 1 + ((v >> 16) % 40).to_u64()
+                for _i in 0..back { v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                    plain.push((v >> 26).to_u8()) }
+                for _i in 0..3 + ((v >> 12) % 90).to_u64() { plain.push(plain[plain.len() - back]) }
+            } else {
+                let x = v >> 16
+                plain.push(if x & 1 == 0 { 7 } else if x & 2 == 0 { 9 } else { ((x >> 2) & 63).to_u8() })
+            }
+        }
+        let packed = std.compress.gzip.compress(plain)
+        let src = packed[10..packed.len()]
+        assert inflate_all(src, 1000000).eq(plain)
+        // cut anywhere it gives what there was until there
+        for cut in [1u64, 5, 9, 14, 30, 200, 5000] {
+            let some = inflate_all(src[0..src.len() - 8 - cut], 1000000)
+            assert some.len() <= plain.len() && some.len() + cut * 8 * 258 >= plain.len() && plain[0..some.len()].eq(some)
+        }
+    }
 }

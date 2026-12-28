@@ -225,6 +225,9 @@ priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, 
     let lmask: u64 = (1u64 << LIT_BITS) - 1
     let dmask: u64 = (1u64 << DIST_BITS) - 1
     let state: u8 = 2
+    // said here, it is not asked again for each one
+    if lit.len() < 1u64 << LIT_BITS || dist.len() < 1u64 << DIST_BITS || out.len() < SLACK || stop > out.len() - SLACK { z.state = 3
+        return }
     while n < stop {
         if at < safe {
             bits |= std.bytes.load_u64_le(src, at) << nb
@@ -241,14 +244,17 @@ priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, 
         if e & 0xe000 == 0 && nb >= 15 {
             bits >>= (e & 255).to_u64()
             nb -= (e & 255).to_u64()
-            out[n] = (e >> 16).to_u16()
-            n += 1
+            // one letter or two
+            out[n] = ((e >> 16) & 255).to_u16()
+            out[n + 1] = (e >> 24).to_u16()
+            n += 1 + ((e >> 8) & 1).to_u64()
             e = lit[bits & lmask]
             if e & 0xe000 == 0 && nb >= 15 {
                 bits >>= (e & 255).to_u64()
                 nb -= (e & 255).to_u64()
-                out[n] = (e >> 16).to_u16()
-                n += 1
+                out[n] = ((e >> 16) & 255).to_u16()
+                out[n + 1] = (e >> 24).to_u16()
+                n += 1 + ((e >> 8) & 1).to_u64()
                 e = lit[bits & lmask]
             }
             if nb < 48 { continue }
@@ -264,8 +270,9 @@ priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, 
         bits >>= l
         nb -= l
         if kind == K_LIT {
-            out[n] = (e >> 16).to_u16()
-            n += 1
+            out[n] = ((e >> 16) & 255).to_u16()
+            out[n + 1] = (e >> 24).to_u16()
+            n += 1 + ((e >> 8) & 1).to_u64()
             continue
         }
         if kind == K_END { state = 0
