@@ -1110,18 +1110,38 @@ fn Band.join_sides(b: Band, s: Scene, id: u32, mut box: [f32; 4]) {
     for i in 0..4 { at[i] = std.f32.floor(o.box[i] * 32.0 + 0.5) }
     if (o.box[2] - o.box[0]) * 32.0 < 1.0 && (o.box[3] - o.box[1]) * 32.0 < 1.0 { return }
     let k = b.k.to_f32() / 32.0
+    let was = box
+    let on: [bool; 4] = [false; 4]
     for i in 0u32..4 {
         let h = s.corner(o, i)
         for j in 0u64..8 {
             let n = (h / 2 + j) & (b.corners.len() - 1)
             let c = b.corners[n]
             if c >> 32 == h { for (both, side) in [(3u8, (i % 2 * 2).to_u64()), (12, (i / 2 * 2 + 1).to_u64())] {
-                if b.ends[n] & both == both && at[side] != at[side ^ 2] { box[side] = std.f32.floor(at[side] * k + 0.5) }
+                if b.ends[n] & both == both && at[side] != at[side ^ 2] {
+                    box[side] = std.f32.floor(at[side] * k + 0.5)
+                    on[side] = true
+                }
             } }
             if c == 0 || c >> 32 == h { break }
         }
     }
+    // a thin one that touches at one side only, as a rule does the cell that it borders, moves whole: if not, it would vanish or be twice as
+    // wide. Out of the pixels that it was noted for nothing is painted, so there it stays where it was
+    let r = o.r.times(b.k)
+    let ends: [f32; 4] = [r.x0.to_f32(), r.y0.to_f32(), r.x1.to_f32(), r.y1.to_f32()]
+    // what touches it at the border of the band may be in the next one, and is not known here
+    let cut = was[1] <= b.y0.to_f32() + k || was[3] >= b.y1.to_f32() - k
+    for i in 0u64..2 { if on[i] != on[i + 2] && was[i + 2] - was[i] < THIN_RULE && !(i == 1 && cut) {
+        let by = if on[i] { box[i] - was[i] } else { box[i + 2] - was[i + 2] }
+        if was[i] + by < ends[i] || was[i + 2] + by > ends[i + 2] { by = 0.0 }
+        box[i] = was[i] + by
+        box[i + 2] = was[i + 2] + by
+    } }
 }
+
+/// Points of the grid under which a rectangle keeps its width before the place of its free side.
+const THIN_RULE: f32 = 2.0
 
 /// Whether a shape is on average at least a point of the grid thick: its area against the length of its sides.
 priv fn thick(edges: [Edge], zoom: f32) -> bool {
@@ -1632,6 +1652,27 @@ test "on a finer grid nothing is seen between rectangles that touch, and a rule 
             let v = px[y * 100 + 5] & 255
             assert v >= 206 && v <= 216
         }
+    }
+}
+
+test "on a finer grid a thin rule beside a fill keeps its ink, whichever side it touches" {
+    let text = ""
+    for i in 0..4000 { text.push("${i % 100} ${i / 100 % 40} m ${i % 100 + 1} ${i / 100 % 40} l ${i % 100} ${i / 100 % 40 + 3} l f ") }
+    text.push("1 g 0 0 100 100 re f ")
+    // cells almost as white as the paper, each with a rule on its left, at every place of the grid
+    let x: [f64; 8] = [0.0; 8]
+    for i in 0u64..8 {
+        x[i] = 5.0 + i.to_f64() * 11.07
+        text.push(".99 g ${x[i] + 0.1} 0 4 100 re f 0 g ${x[i]} 0 .1 100 re f ")
+    }
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("", text, "")
+        for y in 0u64..100 { for i in 0u64..8 {
+            let ink: u32 = 0
+            for k in 0u64..3 { ink += 255 - (px[y * 100 + x[i].to_u64() - 1 + k] & 255) }
+            // a tenth of 255, and what the cell has of its own
+            assert ink >= 20 && ink <= 36
+        } }
     }
 }
 
