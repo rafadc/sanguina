@@ -172,7 +172,7 @@ The page is the first one unless it says another. The last column is of the seed
   its ends another rectangle has the *opposite* side, and then both go to the same line of the grid. A rule drawn twice has the same sides, not
   opposite ones, and stays exact. All or nothing for each rectangle that touches others was not enough: strips thinner than a point were left.
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
-  average, against 83 before. A speck with both ends in one place is near itself, so those are never joined.
+  average, against 83 before; and upright hairs of 0.001 to 0.005 at random, up to 54, against 106 to 120. A speck with both ends in one place is near itself, so those are never joined.
 - Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
@@ -189,13 +189,17 @@ with other work, so they are approximate.
   The decision looks only at the piece: it begins with a credit of one speck for each 32 bytes, and counts the clips since its own last
   run. In 0.2.0 and 0.2.1 it looked at what the thread had from other pieces, which are others each time, so the giant page had some
   4% of its pixels one level away from one run to the next. What it costs: under many clips that are the same for the whole page, a mask
-  dearer than that credit is never made in a piece where the thread would have had it. With 60 slanted clips over 114 MB of specks, 0.18 → 0.24 s.
+  dearer than that credit is never made in a piece where the thread would have had it. With 60 slanted clips over 114 MB of specks, 0.18 → 0.24 s,
+  but it is about twice under 30 to 60 clips as wide as the page with short specks: 10 → 18 s of processor time with 60 clips and 57 MB, and
+  421 → 721 MB of memory with 30.
+  The same page is the same each time *for one number of threads*. `dotted` (`pieces.blood`) still counts them, so a page near its limit
+  is drawn one way with 3 and another with 8.
   Without the credit abismo took 12% more time and 16% more memory.
 - A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9 of 0.1.8.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
 - The cost of a group (`Gen.spent`) counts sides and elements, not the pixels they paint. A copy of 160 to 260 pixels of a group of 68,000
   sides and 30 blended sheets seems dearer than its picture, and is not: if each has other proportions, no picture is used twice, and the page
-  takes 1.7 to 2.5 times the processor time. To wait until a picture is asked for a second time was not tried: the first copy would be
+  takes up to three times the processor time (4 copies at 600 pixels, 8.3 → 25.3 s). To wait until a picture is asked for a second time was not tried: the first copy would be
   drawn in another way than the rest, and the hard pages would have to be measured again.
 - A chain of thousands of clips under many shapes uses up the time of the page, and ends partial.
 - The arena writes its pages in other ways too, with the content in a Form or in a group. Up to 0.2.0 one thread ran it and nothing was
