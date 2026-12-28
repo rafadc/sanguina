@@ -65,7 +65,7 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   calculation and not waiting. What gave it:
   the blocks of Flate are looked for at 45 places at once (`next_block`); most operators are found by masks of 64 bytes (`Kinds`); the pieces are joined
   while others are made; and a batch is written while the next is inflated ([threads](threads.md)). What gave nothing is in [ideas left out](left-out.md).
-- **`Gen.quick` has to take what is common, in all the ways it is written.** Three of each four buildings of abismo left it once or more, for `/DeviceRGB cs` or
+- **`Gen.quick` has to take what is common, in all the ways it is written.** Two of each three buildings of abismo left it once or more, for `/DeviceRGB cs` or
   `scn`, and nearly all the labels, for `+0`, `BT/F` or `Tm(a)Tj` with nothing in between. Each time the operand is read again by the lexer, and the name
   looked for in the resources. Taking them there (`Gen.tint`, `Gen.same_space`), and in `next_op` too, making the pieces costs 11% less for the buildings and 18% less
   for the labels, whose scan costs 18% less too: one thread, by turns with a fixed work, on x86-64. The long strokes stay the same. Not measured on the M4 yet.
