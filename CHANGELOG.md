@@ -13,6 +13,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   large only the part that is seen is kept, now in 0.8 GB. CCITT also looks at the clock.
 - A calculator function with braces that no `if` or `ifelse` uses left the engine running for ever. Now it is no function, and what
   needs it is not drawn. The steps of all the calculators of a page have a limit too.
+- A content that unpacks into more than a thousand million blanks took up to 30 s, and now 1. ASCII85 has the limit of size of the other
+  filters, and a page says that it is partial if one of its streams was cut there.
 
 ## 0.1.9 (2026-12-27)
 

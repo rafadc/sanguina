@@ -68,10 +68,30 @@ pub fn skip_ws(s: [u8], mut p: u64) {
             while p < s.len() && s[p] != 10 && s[p] != 13 { p += 1 }
         } else if is_space(c) {
             p += 1
+            if p < s.len() && s[p] == c { p = run_end(s, p, c) }
         } else {
             return
         }
     }
+}
+
+/// Where a run of `c` ends. A small file can unpack into more than a thousand million of the same space.
+fn run_end(s: [u8], at: u64, c: u8) -> u64 {
+    let p = at
+    let eight = c.to_u64() * 0x0101010101010101
+    while p + 8 <= s.len() && std.bytes.load_u64_le(s, p) == eight { p += 8 }
+    while p < s.len() && s[p] == c { p += 1 }
+    p
+}
+
+test "white space is skipped, however it is" {
+    for c in [0u8, 9, 10, 12, 13, 32] { for n in 0u64..40 { for end in ["", "a", " \nb", "%c\r\n(", "\0\0\0"] {
+        let s: Vec<u8> = Vec.filled(n, c)
+        s.push_bytes(end)
+        let p: u64 = 0
+        skip_ws(s, mut p)
+        assert p == n + end.len() - if end == "" || end == "\0\0\0" { 0 } else { 1 }
+    } } }
 }
 
 pub fn has_at(s: [u8], p: u64, word: [u8]) -> bool {

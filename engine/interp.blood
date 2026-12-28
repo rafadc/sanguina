@@ -707,7 +707,8 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
         if p == at { p += 1 }
         if o.k == UNSET { break }
         if o.k != OP {
-            if args.len() < 4096 { args.push(o) }
+            // no operator takes so many: what comes is not a content, and may be very long
+            if args.len() < 4096 { args.push(o) } else if !g.tick(1) { break }
             continue
         }
         if o.a == 2 && o.b == op_code(b"BI") { g.inline_image(mut d, data, mut p, res) } else { g.exec(mut d, o.b, args, tokens, res, floor) }

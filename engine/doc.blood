@@ -621,9 +621,10 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
         let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
-        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
+        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur, limit) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
         d.prof.leave()
         d.inflated += out.len()
+        if out.len() >= limit { bad = true }
         if (tag <= 11 || tag == 16) && pm.k == DICT {
             let pr = d.get(pm, "Predictor").int()
             if pr > 1 {
@@ -826,14 +827,23 @@ pub fn ascii_hex(s: [u8]) -> Vec<u8> {
     out
 }
 
-pub fn ascii85(s: [u8]) -> Vec<u8> {
+pub fn ascii85(s: [u8], limit: u64) -> Vec<u8> {
     let out: Vec<u8> = []
+    out.reserve(std.num.min<u64>(s.len() / 5 * 4 + 8, limit + 8))
     let v: u64 = 0
     let n: u64 = 0
-    for c in s {
+    let i: u64 = 0
+    while i < s.len() && out.len() < limit {
+        let c = s[i]
+        i += 1
         if c == '~' { break }
-        if c == 'z' && n == 0 { out.push_u32_be(0)
-            continue }
+        if c == 'z' && n == 0 {
+            // four bytes for one: a run of them can be very long
+            let to = std.num.min<u64>(run_end(s, i, c), i + (limit - out.len()) / 4)
+            out.resize_u8(out.len() + (to - i + 1) * 4, 0)
+            i = to
+            continue
+        }
         if c < '!' || c > 'u' { continue }
         v = v * 85 + (c - '!').to_u64()
         n += 1
@@ -1211,4 +1221,12 @@ test "an object that a hybrid table hides from old readers is there" {
     let d = Doc.open(std.bytes.of_str(file))
     let root = d.trail("Root")
     assert !d.repaired && d.get(root, "A").int() == 77
+}
+
+test "ASCII85 stops at its limit, and has the zeros of each z" {
+    assert ascii85("87cURzz!!!!!zzz5l~>", 1000).eq(b"Hell\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0A")
+    let zs: Vec<u8> = Vec.filled(1000, 'z')
+    assert ascii85(zs, 4000).len() == 4000 && ascii85(zs, 1000).len() < 1008 && ascii85(zs, 0).len() == 0
+    let words: Vec<u8> = Vec.filled(1000, '5')
+    assert ascii85(words, 100).len() == 100
 }

@@ -128,7 +128,7 @@ priv fn cut_near(s: [u8], at: u64, size: u64) -> u64 {
     let p = at
     while p < s.len() && p < at + size / 2 + 100 {
         while p < s.len() && !is_space(s[p]) { p += 1 }
-        while p < s.len() && is_space(s[p]) { p += 1 }
+        while p < s.len() && is_space(s[p]) { p = run_end(s, p, s[p]) }
         let from = p
         while p < s.len() && is_regular(s[p]) { p += 1 }
         if p >= s.len() || !is_space(s[p]) { continue }
