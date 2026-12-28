@@ -569,7 +569,7 @@ priv fn Scene.slices(s: Scene, list: [u32], band: Rect, k: i32) -> i32 {
 }
 
 /// The pixels of a rectangle, and about how many a shape of that size has on its sides.
-priv fn around(r: Rect) -> (u64, u64) {
+fn around(r: Rect) -> (u64, u64) {
     if r.empty() { return (0, 0) }
     let w = (r.x1 - r.x0).to_u64()
     let h = (r.y1 - r.y0).to_u64()

@@ -918,6 +918,14 @@ test "the picture of a group keeps what is under a crowd of specks" {
     }
 }
 
+test "a large copy is drawn again and not taken from a picture, if that is less work" {
+    provide { std.tasks.PoolTasks } {
+        // a line of a tenth of a pixel, that a picture would spread to the next one
+        let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 10 0 0 10 0 0 cm /F Do", dear("0 g 2.002 0 .01 64 re "))
+        assert px[5019] == 0xffffffff && px[5021] == 0xffffffff && px[5020] & 255 >= 227 && px[5020] & 255 <= 231
+    }
+}
+
 test "tiles through a stencil, and a soft mask on both" {
     // the mask lets the left half through, the stencil its upper half; few cells and many go different ways
     let half = "0 0 50 100 re f"

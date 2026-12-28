@@ -99,8 +99,10 @@ pub struct Gen {
     /// What the pictures of groups take, in words.
     grouped: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
-    /// Edges and ops spent so far on each group.
-    spent: Map<u64, u64> = Map.new()
+    /// Pixels under the copies of groups that come from a picture: each is as much work as an edge.
+    laid: u64 = 0
+    /// What was spent so far on each group, in edges, ops and those pixels, and what its last copy took.
+    spent: Map<u64, (u64, u64)> = Map.new()
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
@@ -1280,7 +1282,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                     g.base = base
                     return
                 }
-                before = g.s.edges.len() + g.s.ops.len()
+                before = g.s.edges.len() + g.s.ops.len() + g.laid
             }
             open = g.begin(g.g.fa, g.g.blend, d.get(grp, "I").truth(), c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
@@ -1296,8 +1298,9 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.knock = knock
         if group { g.end(open) }
         if key != 0 {
-            let now = g.s.edges.len() + g.s.ops.len()
-            g.spent.insert(key, (g.spent.get_cloned(key) ?? 0) + (if now > before { now - before } else { 0 }) + 1)
+            let now = g.s.edges.len() + g.s.ops.len() + g.laid
+            let cost = (if now > before { now - before } else { 0 }) + 1
+            g.spent.insert(key, ((g.spent.get_cloned(key) ?? (0, 0)).0 + cost, cost))
         }
     }
     g.path = path
@@ -1324,6 +1327,8 @@ const DEAR: u64 = 100000
 /// The longest side of such a picture, and the shortest from which a smaller one is made.
 const LARGEST: f64 = 2048.0
 const SHORTEST: f64 = 64.0
+/// Pixels of the page across a copy from which laying it may take longer than drawing the group again, which is more exact.
+const SMALL: f64 = 160.0
 /// Words that these pictures take from which the next are small, `MODEST` pixels across.
 const GROUP_ROOM: u64 = 32000000
 const MODEST: f64 = 512.0
@@ -1332,7 +1337,8 @@ const MODEST: f64 = 512.0
 /// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
 /// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
 fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
-    if (g.spent.get_cloned(group) ?? 0) < DEAR { return false }
+    let (spent, last) = g.spent.get_cloned(group) ?? (0, 0)
+    if spent < DEAR { return false }
     let m = g.g.m
     let lx = std.f64.hypot(m.a, m.b) * (box.x1 - box.x0)
     let ly = std.f64.hypot(m.c, m.d) * (box.y1 - box.y0)
@@ -1343,6 +1349,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
     let inv = m.inverse() ?? return false
     let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { return true }
+    if !g.s.fine && long > SMALL && last.to_f64() < lx * ly { return false }
     // sizes go by powers of two, and there is an empty cell all around
     let side = 1.0
     while side < long * points * 0.999 && side < most { side *= 2.0 }
@@ -1385,6 +1392,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         g.pic_ids.insert(key, made)
     }
     let image = g.pic(made)
+    g.laid += around(r).0
     g.s.paints.push(Paint { kind: PT_COPY, inv: inv.then(cm), image })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
