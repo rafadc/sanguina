@@ -9,6 +9,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 - A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
   24 GB or never finished. Now each symbol is there once, all that such a picture may ask for has a limit, and it looks at the clock.
+- A fax of a few bytes that says it is 80,000 x 80,000, and is shown larger than its size, asked for more than 9 GB. Of a picture so
+  large only the part that is seen is kept, now in 0.8 GB. CCITT also looks at the clock.
 
 ## 0.1.9 (2026-12-27)
 

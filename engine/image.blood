@@ -162,6 +162,8 @@ struct Place {
     /// Straight: the cells are device pixels. Otherwise they are samples of a smaller copy.
     grid: bool
     turned: bool = false
+    /// The cells are the samples of the picture themselves, all or those that are seen.
+    own: bool = false
     x: i32 = 0
     y: i32 = 0
     dw: u64
@@ -298,7 +300,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         rows.data = j.data
     } else if got.rest == F_CCITT {
         d.prof.enter(P_CCITT)
-        rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth())
+        rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth(), d.until, mut d.short)
         d.prof.leave()
         pic.bits = 1
         if pic.space == NONE { pic.space = 0 }
@@ -398,6 +400,11 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
     }
     if !key && c.lut.len() > 0 && pic.bits == 8 {
         for x in 0..w { put(mut out, x * 4, c.lut[src[x].to_u64()]) }
+        return
+    }
+    if !key && c.lut.len() == 2 {
+        let two = [c.lut[0], c.lut[1]]
+        for x in 0..w { put(mut out, x * 4, two[((src[x / 8] >> (7 - (x & 7)).to_u8()) & 1).to_u64()]) }
         return
     }
     if !key && n == 4 && pic.bits == 8 && c.lut.len() == 0 {
@@ -832,7 +839,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
             let t = busy.begin()
             let q = r.clone()
             for j in 0..to.len() / n {
-                if !q.at(s, pic, rows, i * lines + j, mut to[j * n..(j + 1) * n]) { break }
+                if late(d.until) || !q.at(s, pic, rows, i * lines + j, mut to[j * n..(j + 1) * n]) { break }
             }
             busy.end(t)
         }
@@ -854,7 +861,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let first = std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64()
         let last = std.f64.clamp(std.f64.ceil(k.y0 + k.dh.to_f64() * sy) + 1.0, 0.0, pic.h.to_f64()).to_u64()
         for y in first..last {
-            if !q.at(s, pic, rows, y, mut line) { break }
+            if late(d.until) || !q.at(s, pic, rows, y, mut line) { break }
             k.add(y, line)
         }
         to_bytes(k.out, mut to)
@@ -915,6 +922,9 @@ priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
     for i in 0..r.dw { p.lut.push(pair(r.x0, r.sx, i, w)) }
 }
 
+/// Samples of the largest picture that is kept whole to be stretched. Of a larger one there is only what is seen: a fax of a few bytes
+/// can say that it is 80,000 x 80,000.
+const MAX_WHOLE: u64 = 64000000
 /// Columns and paints of stretched pictures that a list may hold, in words: a picture that is already there costs a page
 /// almost nothing to draw again, and each time leaves another paint.
 const MAX_HELD: u64 = 64000000
@@ -947,6 +957,18 @@ priv fn Scene.again(mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32
 
 priv fn Place.grows(p: Place) -> bool { p.grid && !p.turned && std.f64.abs(p.sx) <= 1.0 && std.f64.abs(p.sy) <= 1.0 }
 
+/// The samples that are seen of a picture that grows, one in each cell, and two more on each side for what is between them.
+priv fn Place.seen(p: Place, w: u64, h: u64) -> Place {
+    let (x0, dw) = seen_side(p.x0, p.dw.to_f64() * p.sx, w.to_f64())
+    let (y0, dh) = seen_side(p.y0, p.dh.to_f64() * p.sy, h.to_f64())
+    Place { grid: true, own: true, dw, dh, x0, y0, sx: 1.0, sy: 1.0 }
+}
+priv fn seen_side(at: f64, size: f64, n: f64) -> (f64, u64) {
+    let a = std.f64.clamp(std.f64.floor(std.f64.min(at, at + size)) - 2.0, 0.0, n - 1.0)
+    let b = std.f64.clamp(std.f64.ceil(std.f64.max(at, at + size)) + 2.0, a + 1.0, n)
+    (a, (b - a).to_u64())
+}
+
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
@@ -964,7 +986,8 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64())
     let grow = fits && p.grows() && !rows.flow && under == 0
     let real = p
-    if grow { p = Place { grid: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } }
+    let whole = pic.w * pic.h <= MAX_WHOLE
+    if grow { p = if whole { Place { grid: true, own: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } } else { real.seen(pic.w, pic.h) } }
     let im = Image { stencil, x: p.x, y: p.y }
     im.w = (if p.turned { p.dh } else { p.dw }).to_i32()
     im.h = (if p.turned { p.dw } else { p.dh }).to_i32()
@@ -984,7 +1007,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let prof = std.mem.replace(mut d.prof, Prof {})
     let c = d.cells(mut prof, s, o, mut rows, pic, r, p)
     // its rows end when the time does
-    if rows.flow && late(d.until) { d.short = true }
+    if late(d.until) { d.short = true }
     if gray && p.grid && !grow && !p.turned && p.sx > 0.0 && p.sy > 0.0 && sm.k != STREAM && mk.k != STREAM && pic.alpha.len() == 0 { im.grey = c } else { im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof) }
     d.prof = prof
     let total = im.px.len()
@@ -1019,9 +1042,13 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     if grow {
         if stencil { for i in 0..total { im.px[i] = mul8(tint, im.px[i]) } }
         im.stencil = false
-        paint.stretch(real, pic.w, mut s.held)
+        if !whole {
+            real.x0 -= p.x0
+            real.y0 -= p.y0
+        }
+        paint.stretch(real, p.dw, mut s.held)
         // one read at less detail would not do for a larger place
-        if kept && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
+        if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
     if !p.grid {
         // device to unit square to cells, with row 0 on top
@@ -1060,14 +1087,14 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
     let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, p, m, im, vis)
-    if rows.flow && late(d.until) { d.short = true }
+    if late(d.until) { d.short = true }
     d.prof = prof
     k
 }
 
 fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let q = p
-    if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
+    if p.own {} else if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
         q.sx = pic.w.to_f64() / p.dw.to_f64()
         q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
@@ -1198,5 +1225,31 @@ test "a stream with much more than its picture needs is not kept whole" {
             seen.push(g.s.images[0].px.clone())
         }
         assert seen[0] == seen[1]
+    }
+}
+
+test "of a picture too large to be kept whole there is only what is seen" {
+    // a fax of 9000 x 9000, each row as the first one: white but for 8 black samples from the 64th on
+    let data = "3B3517"
+    for _i in 0..3400 { data.push("FF") }
+    let file = page_of("/XObject<</A 5 0 R>>", "", "5 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 1/ColorSpace/DeviceGray/Width 9000/Height 9000/Filter[/ASCIIHexDecode/CCITTFaxDecode]/DecodeParms[null<</K -1/Columns 9000/Rows 9000>>]/Length ${data.len()}>>stream\n$data\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        // ten pixels for each sample, from the 60th on; and mirrored
+        for flip in [false, true] {
+            let d = Doc.open(file.clone())
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(5)
+            let m = if flip { Mat { a: -90000.0, d: -90000.0, e: 700.0, f: 90000.0 } } else { Mat { a: 90000.0, d: -90000.0, e: -600.0, f: 90000.0 } }
+            assert d.picture(mut g.s, o, Obj {}, m, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+            assert g.s.stored < 1000 && !d.short
+            let row: Vec<u32> = Vec.filled(100, 0)
+            let q = Stretch {}
+            q.row(g.s.paints[g.s.paints.len() - 1], 1, g.s.images[0], 5, 0, 100, mut row)
+            let black: u64 = 0
+            for c in row { if c & 255 < 128 { black += 1 } }
+            // from the 64th to the 70th sample, whichever way they go
+            assert black > 54 && black < 66 && (row[2] & 255 == 255) != flip && (row[97] & 255 == 0) != flip
+        }
     }
 }

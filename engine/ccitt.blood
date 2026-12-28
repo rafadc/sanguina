@@ -166,8 +166,9 @@ fn mmr(s: [u8], w: u64, h: u64) -> (Vec<u8>, u64) {
     (out, (f.at + 7) / 8)
 }
 
-/// Rows of one bit per pixel, 0 for black unless `black1`. `rows` may be 0 if it is not known.
-pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool) -> Vec<u8> {
+/// Rows of one bit per pixel, 0 for black unless `black1`. `rows` may be 0 if it is not known. At `until` it
+/// leaves the rest without marks, and sets `short`.
+pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, until: u64, mut short: bool) -> Vec<u8> {
     let f = Fax { s, white: fax_table(WHITE), black: fax_table(BLACK) }
     let w = cols.to_u32()
     let row = (cols + 7) / 8
@@ -178,6 +179,10 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool) -
     let y: u64 = 0
     let bad: u64 = 0
     while (rows == 0 || y < rows) && f.at < s.len() * 8 && out.len() < 1000000000 {
+        if y & 15 == 0 && late(until) {
+            short = true
+            break
+        }
         if align { f.at = (f.at + 7) / 8 * 8 }
         line.clear()
         let ok = false
@@ -257,4 +262,12 @@ test "runs that begin and end at any bit, and codes read up to the last byte" {
         for i in at..at + n { v = (v << 1) | if i < 48 { (s[i / 8].to_u32() >> (7 - (i & 7)).to_u32()) & 1 } else { 0 } }
         assert f.peek(n) == v
     } }
+}
+
+test "a fax looks at the clock" {
+    // group 4, each row as the one above: a bit for each
+    let s: Vec<u8> = Vec.filled(1000, 255)
+    let short = false
+    assert ccitt(s, -1, 64, 8000, true, false, 0, mut short).len() == 64000 && !short
+    assert ccitt(s, -1, 64, 8000, true, false, 1, mut short).len() == 64000 && short
 }
