@@ -189,7 +189,11 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
     } else if f.kind == 4 {
         if o.k != STREAM || f.nout == 0 { return .None }
         let data = d.decode(o).data
-        if !compile_ps(data, mut f.code) { return .None }
+        if !compile_ps(data, mut f.code) {
+            // whoever asked for a colour gets another
+            d.short = true
+            return .None
+        }
         if d.samples + f.code.len() > MAX_SAMPLES {
             d.short = true
             return .None
@@ -551,4 +555,18 @@ test "calculator functions with braces that do not match are refused, and never 
     let deep: Vec<u8> = Vec.filled(9000000, '{')
     let code: Vec<Ins> = []
     assert !compile_ps(deep, mut code) && code.len() < 1000002
+}
+
+test "a page that loses a colour for a calculator that is too long, or makes no sense, is partial" {
+    let long = "{ "
+    for _i in 0..600000 { long.push("dup pop ") }
+    long.push("}")
+    provide { std.tasks.PoolTasks } {
+        for t in [("{ dup pop }", false), (long.clone(), true), ("{ if }", true)] {
+            let file = page_of("/ColorSpace<</S[/Separation/A/DeviceGray 5 0 R]>>", "/S cs 1 scn 0 0 100 100 re f", "5 0 obj<</FunctionType 4/Domain[0 1]/Range[0 1]/Length ${t.0.len()}>>stream\n${t.0}\nendstream endobj\n")
+            let d = Doc.open(file)
+            let got = d.draw(0, 100, 0)
+            assert got is .Some(p) && p.partial == t.1
+        }
+    }
 }
