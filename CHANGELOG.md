@@ -17,7 +17,22 @@ Three faults, corrected: one that 0.2.0 brought, and two older ones.
 - A colour profile that names an empty list as its other colour space stopped the engine, in 0.1.9 too. Now its colours are drawn. It is one
   of the 199 hostile files of the arena, which counts only what the system stops: 0.2.0 held out against 198 of them.
 
-As 0.2.0, this version has not been measured on macOS yet.
+What gets worse against 0.1.9: a page of millions of shaded triangles takes about 16% longer (2.7 → 3.1 s).
+
+With the arena's files of 28 December 2026 (f390635b), which are not those of the figures below, and against 0.1.9:
+
+<!-- figures 4cf4baa f781af3 2026-12-28 -->
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Stability, hostile files | 195 / 199 → 199 / 199 | 195 / 199 → 199 / 199 | 195 / 199 → 199 / 199 |
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Fidelity | 0.974 → 0.978 | 0.969 → 0.972 | 0.968 → 0.972 |
+| Interactivity | 0.988 → 0.989 | 0.987 → 0.988 | 0.989 |
+| **Overall, as the arena computes it** | 0.988 → 0.993 | 0.987 → 0.992 | 0.987 → 0.992 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
+| Overall, estimate for the arena's M1 Pro | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
+
+Full before and after: everyday pages, conformance, monsters, the monsters in other writings, mutations, internet.
 
 ## 0.2.0 (2026-12-28)
 
@@ -60,7 +75,7 @@ is refused, where 0.1.9 took four million. A chain of thousands of clips under m
 page with other translucent things, a pile of groups that are opaque as a whole, with faint things inside, may show a line between one
 band of rows and the next.
 
-This version has not been measured on macOS yet: its figures will be added here when it is, and the last ones are those of 0.1.9. On
+This version was not measured on macOS: 0.2.1, which corrects it, was, and its figures are above. On
 Linux, with the arena's files of today (f390635b), it held out against 198 of its 199 hostile files (0.2.1 corrects the other) and 150
 damaged ones, with two seeds, and drew its 101 pages of conformance. Of 1358 pages of public files, 24 are not as in 0.1.9, nearly all
 of them with translucent things: by four levels of 255 at most, but in one page of blend modes, where a few hundred pixels change

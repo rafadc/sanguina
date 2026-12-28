@@ -32,14 +32,14 @@ results.
 
 ## Where the margin is
 
-With v0.1.9 and seed 525608750, notes for the arena's M1 Pro, as `round.py` estimates them:
+With v0.2.1 and seed 525608750, notes for the arena's M1 Pro, as `round.py` estimates them:
 
 | Part | Note | What the overall score gains if it were 1 |
 |---|---|---|
-| Fidelity | 0.974 | 0.005 |
-| Giant page | 0.771 | 0.003 |
+| Fidelity | 0.978 | 0.004 |
+| Giant page | 0.739 | 0.003 |
 | Turning pages | 0.987 | 0.0007 |
-| Enlarging | 0.994 | 0.0003 |
+| Enlarging | 0.990 | 0.0005 |
 | Opening, scroll, jump, zoom | 1.0 | nothing |
 | Everything else | 1, but for one real page | under 0.001 |
 

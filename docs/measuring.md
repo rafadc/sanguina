@@ -50,7 +50,7 @@ Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds
 is not stored, adds it to the file and prints the table of before and after.
 
 When the arena has changed, one more option takes the three checkouts to the commit that is asked for, and all the rest is the same. This
-is the whole round of v0.2.1, which is still to be done:
+was the whole round of v0.2.1:
 
     caffeinate -i python3 test/arena/round.py v0.2.1 --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
 
@@ -58,7 +58,9 @@ is the whole round of v0.2.1, which is still to be done:
 - If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is
   noted in `out/round/written`, step by step, so it is only once. A checkout that was prepared by hand is also written once.
   A checkout takes 16 GB with the PDFs of the internet, and the command asks for 20 free for each one left. With five processors of a
-  Linux server it took 75 minutes, most of them in `corrientes.py`, the computed answers and the other writings.
+  Linux server it took 75 minutes, most of them in `corrientes.py`, the computed answers and the other writings. On the M4, 23 minutes
+  for each checkout, 8 more for the judges the first time, and 18 to measure two engines. Without much room, prepare and measure one seed at
+  a time: a new checkout only needs the links and `out/hostil/semilla.json` with its seed, `{"semilla": 929882226}`.
 - The logs are in `out/round`. If it stops, give the same command again: the files that were written, and an engine that was measured whole, are not
   done again.
 - It stops, and says so, if the programs of the judges have changed: then they have to be built again by hand.

@@ -9,24 +9,24 @@ description: What each hard page of the arena is, which part of the engine draws
 The arena makes these files with a seed. The engine must not recognise them (AGENTS.md, "Rules"): each way here checks its own
 conditions, and serves any file that meets them.
 
-Seconds with v0.1.9 on an M4, seed 525608750 ([results.jsonl](../../test/arena/results.jsonl)). Each is measured once, so
+Seconds with v0.2.1 on an M4, seed 525608750 and the arena at f390635b ([results.jsonl](../../test/arena/results.jsonl)). Each is measured once, so
 small differences are noise.
 
 | Page | What it has | What draws it | s |
 |---|---|---|---|
-| firmamento | a sky computed by calculator functions | `batch.blood`, tiles of 16 × 16 | 7.2 |
-| cebolla | 100,000 clips, one inside another | chains of clips, `scene.blood` | 4.3 |
-| gigapixel | a picture of 46341 × 46341, in Flate | `wide_rows`, `image.blood`: never whole in memory | 4.2 |
-| malla | 36 million shaded triangles | `shade.blood` | 2.9 |
-| enigma | whole numbers of 32 bits in functions | `batch.blood` | 2.5 |
-| ovillo | a path of a million sides | `raster.blood` | 2.1 |
+| firmamento | a sky computed by calculator functions | `batch.blood`, tiles of 16 × 16 | 7.1 |
+| cebolla | 100,000 clips, one inside another | chains of clips, `scene.blood` | 4.5 |
+| gigapixel | a picture of 46341 × 46341, in Flate | `wide_rows`, `image.blood`: never whole in memory | 13, and 4 with the file of before |
+| malla | 36 million shaded triangles | `shade.blood` | 3.3, and 2.9 with v0.1.9 |
+| enigma | whole numbers of 32 bits in functions | `batch.blood` | 2.4 |
+| ovillo | a path of a million sides | `raster.blood` | 2.0 |
 | helipuerto | 22 million lines without length | batches, then `pieces.blood` | 1.9 |
-| infinito | a million pages, in a very deep tree | `doc.blood`, page tree | 0.2 to 1.8 |
-| oraculo | calculator functions | `batch.blood` | 1.5 |
-| **abismo, the giant page** | 1.4 million blocks, a million buildings and as many labels | `pieces`, `wide`, `speck`, `Gen.smear` | 0.7 |
+| infinito | a million pages, in a very deep tree | `doc.blood`, page tree | 0.2 to 1.9 |
+| oraculo | calculator functions | `batch.blood` | 1.4 |
+| **abismo, the giant page** | 1.4 million blocks, a million buildings and as many labels | `pieces`, `wide`, `speck`, `Gen.smear` | 0.8 |
 | fractal | forms, groups and blends, nested | `Gen.group_picture`, `interp.blood` | 0.5 |
-| babel | 42 patterns, nested | cells drawn once, larger | 0.05, enlarged 0.4 |
-| guiones | 10^13 dashes | `Stroker.dashes`, `path.blood` | 0.05 |
+| babel | 42 patterns, nested | cells drawn once, larger | 0.04, enlarged 0.4 |
+| guiones | 10^13 dashes | `Stroker.dashes`, `path.blood` | 0.06 |
 
 With another seed the same page may take longer: with 759649128 cebolla took 7.4 s and babel, enlarged, 2.8.
 
@@ -85,7 +85,7 @@ The page is the first one unless it says another.
   **It is only seen with the arena's scripts from 26 December 2026 on** (e4924dd). Since then its own sum multiplies in the order that the file
   writes, (xy)k, and the same formula is used for all seeds. Before, it did (kx)y: the last bits were others whatever the engine did, and
   almost nothing is gained. With 525608750, whose drawing is the same in both, changing only that order in the old sum gives the new figures. The
-  lines of `results.jsonl` up to 0.1.9 are of 3377830, from before. The key of the file changes nothing.
+  lines of `results.jsonl` that say 3377830 are from before. The key of the file changes nothing.
 
   | Seed | From e4924dd | Before it |
   |---|---|---|

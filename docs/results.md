@@ -6,13 +6,57 @@ scripts, not by the arena. How to repeat them is in [measuring.md](measuring.md)
 
 ## macOS
 
-These are of v0.1.9 and before, with the arena as it was at 3377830. v0.2.0 and v0.2.1 have not been
-measured on macOS yet: nothing on this page is of them. The figures of v0.2.1 will be added when it is measured.
-
 Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 (4 fast cores and 6 efficient ones) and
 16 GB, macOS 27.2.1, on mains power and in use by its owner. The arena measures on an M1 Pro with 32 GB. No process
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
+
+### v0.2.1
+
+Measured on 28 December 2026 with the arena at f390635b, beside v0.1.9 (v0.1.9 → v0.2.1). Since 3377830 the arena has more hostile
+files, two more pages of conformance, other hard pages and three other writings of each, so v0.1.9 has not the figures here that it has
+further down. v0.2.0 was not measured on macOS.
+
+| Suite | 525608750 | 929882226 | 840069937 |
+|---|---|---|---|
+| Everyday pages | 320 / 320 | 320 / 320 | 320 / 320 |
+| Conformance | 101 / 101 | 101 / 101 | 101 / 101 |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 | 16 / 16 |
+| The monsters in other writings | 48 / 48 | 48 / 48 | 48 / 48 |
+| Stability, hostile files | 195 / 199 → 199 / 199 | 195 / 199 → 199 / 199 | 195 / 199 → 199 / 199 |
+| Stability, mutations | 150 / 150 | 150 / 150 | 150 / 150 |
+| Real pages, pdf.js | 791 / 792 | 791 / 792 | 791 / 792 |
+| Real pages, internet | 2433 / 2433 | 2433 / 2433 | 2433 / 2433 |
+| Fidelity | 0.974 → 0.978 | 0.969 → 0.972 | 0.968 → 0.972 |
+| Interactivity | 0.988 → 0.989 | 0.987 → 0.988 | 0.989 |
+| **Overall, as the arena computes it** | 0.988 → 0.993 | 0.987 → 0.992 | 0.987 → 0.992 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
+| Overall, estimate for the arena's M1 Pro | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
+| Estimate, turn a page | 0.988 → 0.987 | 0.980 → 0.986 | 0.985 → 0.988 |
+| Estimate, zoom | 0.992 → 0.990 | 0.979 → 0.991 | 0.994 → 0.992 |
+| Estimate, giant page | 0.725 → 0.739 | 0.741 → 0.729 | 0.742 → 0.744 |
+| Internet: turn a page / open / zoom, ms | 1.7 / 2.7 / 5.0 → 1.8 / 2.7 / 5.0 | 2.0 / 3.6 / 5.3 → 1.8 / 2.7 / 5.0 | 1.9 / 2.7 / 4.9 → 1.7 / 2.7 / 5.0 |
+| Slowest monster, s | 12.8 gigapixel → 12.9 gigapixel | 13.9 gigapixel → 13.8 gigapixel | 13.6 gigapixel → 13.5 gigapixel |
+| All the monsters, s | 40.6 → 41.0 | 42.7 → 43.8 | 43.5 → 44.1 |
+
+- v0.1.9 fails four hostile files: two pass 8 GB and two do not end. It also stops by a trap in three that the arena does not count. v0.2.1
+  does none of that.
+- Fidelity goes up in oraculo, from 1.19 to 0.64 levels of 255 with 840069937, and in guiones, from 0.36 to 0.21. fractal is a little further,
+  0.79 → 0.83 ([monsters](knowledge/monsters.md)).
+- **Slower:** malla, the page of shaded triangles, about 16% in all its writings and seeds: 2.71 → 3.14 s, by turns, five times each.
+  cebolla seems to take 4 to 7% more, but the noise is as large.
+- The giant page takes the same: 0.52 s (0.51 to 0.54) → 0.53 (0.52 to 0.53), by turns, five times each. But v0.2.1 does not draw exactly the
+  same pixels each time, and v0.1.9 did.
+- Pages of the internet take the same: by turns, four times each, 0.4% more to turn and to open, and 3% less to enlarge. In the round
+  with 929882226, v0.1.9 opened pages in 3.6 ms and not in 2.7: that is noise, and most of what interactivity gains there is that.
+- gigapixel takes 13 to 14 s with both, and 4 before: the arena's file is another.
+- helipuerto, written inside a form, takes 7.1 to 7.9 GB with what macOS compresses, just under the limit of 8 GB that is set here.
+- What is left, in the estimate for the arena's M1 Pro with 525608750 (0.9910): fidelity takes away 0.0044, the giant page 0.0033, turning
+  pages 0.0007 and enlarging 0.0005.
+
+### v0.1.9 and before
+
+With the arena as it was at 3377830.
 
 | Suite | 525608750 | 935381044 | 759649128 | 929882226 | 840069937 | 301844034 |
 |---|---|---|---|---|---|---|
