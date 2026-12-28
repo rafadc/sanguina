@@ -10,6 +10,7 @@ pub struct Xref {
 }
 
 pub struct Doc {
+    // what is added here goes in `Parts` too
     pub file: [u8]
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
@@ -85,6 +86,101 @@ pub struct Doc {
     scanned: u64 = 0
     /// Off unless `open_timed` is told otherwise.
     pub prof: Prof = Prof {}
+}
+
+/// All that a document has but the file and the fonts brought with it: what is added to `Doc` goes here and in `trade` too.
+struct Parts {
+    password: Vec<u8> = []
+    hides: u64 = 0
+    typing: Obj = Obj {}
+    batch: u64 = 4000000
+    piece: u64 = 1000000
+    dotted: u64 = 16
+    cut: bool = false
+    vain: u64 = 0
+    st: Store = Store {}
+    xref: Vec<Xref> = []
+    cache: Vec<Obj> = []
+    trailer: Obj = Obj {}
+    repaired: bool = false
+    strict: bool = false
+    pages: Pages = Pages {}
+    inflated: u64 = 0
+    until: u64 = 0
+    samples: u64 = 0
+    nodes: u64 = 0
+    laid: u64 = 0
+    short: bool = false
+    words: Vec<u8> = []
+    room: u64 = 1099511627776
+    alone: bool = true
+    share: u64 = 1
+    fonts: Fonts = Fonts {}
+    shelf: Map<u64, Vec<u8>> = Map.new()
+    folders: Vec<str> = []
+    files: Vec<str> = []
+    listed: bool = false
+    sought: Map<u64, bool> = Map.new()
+    brought_letters: u64 = 0
+    turn: u32 = 0
+    shown: Map<u64, bool> = Map.new()
+    nav: Nav = Nav {}
+    watch: Watch = Watch {}
+    reads: bool = false
+    tables: Vec<Vec<u8>> = []
+    end_from: u64 = 0
+    end_at: u64 = 0
+    depth: u32 = 0
+    scanned: u64 = 0
+    prof: Prof = Prof {}
+}
+
+/// Trades with `b` all but the file and the fonts brought with it. While its parts are in another document of the same file, threads
+/// can look at the file and the other one change.
+fn Doc.trade(mut d: Doc, mut b: Parts) {
+    std.mem.swap(mut d.password, mut b.password)
+    std.mem.swap(mut d.hides, mut b.hides)
+    std.mem.swap(mut d.typing, mut b.typing)
+    std.mem.swap(mut d.batch, mut b.batch)
+    std.mem.swap(mut d.piece, mut b.piece)
+    std.mem.swap(mut d.dotted, mut b.dotted)
+    std.mem.swap(mut d.cut, mut b.cut)
+    std.mem.swap(mut d.vain, mut b.vain)
+    std.mem.swap(mut d.st, mut b.st)
+    std.mem.swap(mut d.xref, mut b.xref)
+    std.mem.swap(mut d.cache, mut b.cache)
+    std.mem.swap(mut d.trailer, mut b.trailer)
+    std.mem.swap(mut d.repaired, mut b.repaired)
+    std.mem.swap(mut d.strict, mut b.strict)
+    std.mem.swap(mut d.pages, mut b.pages)
+    std.mem.swap(mut d.inflated, mut b.inflated)
+    std.mem.swap(mut d.until, mut b.until)
+    std.mem.swap(mut d.samples, mut b.samples)
+    std.mem.swap(mut d.nodes, mut b.nodes)
+    std.mem.swap(mut d.laid, mut b.laid)
+    std.mem.swap(mut d.short, mut b.short)
+    std.mem.swap(mut d.words, mut b.words)
+    std.mem.swap(mut d.room, mut b.room)
+    std.mem.swap(mut d.alone, mut b.alone)
+    std.mem.swap(mut d.share, mut b.share)
+    std.mem.swap(mut d.fonts, mut b.fonts)
+    std.mem.swap(mut d.shelf, mut b.shelf)
+    std.mem.swap(mut d.folders, mut b.folders)
+    std.mem.swap(mut d.files, mut b.files)
+    std.mem.swap(mut d.listed, mut b.listed)
+    std.mem.swap(mut d.sought, mut b.sought)
+    std.mem.swap(mut d.brought_letters, mut b.brought_letters)
+    std.mem.swap(mut d.turn, mut b.turn)
+    std.mem.swap(mut d.shown, mut b.shown)
+    std.mem.swap(mut d.nav, mut b.nav)
+    std.mem.swap(mut d.watch, mut b.watch)
+    std.mem.swap(mut d.reads, mut b.reads)
+    std.mem.swap(mut d.tables, mut b.tables)
+    std.mem.swap(mut d.end_from, mut b.end_from)
+    std.mem.swap(mut d.end_at, mut b.end_at)
+    std.mem.swap(mut d.depth, mut b.depth)
+    std.mem.swap(mut d.scanned, mut b.scanned)
+    std.mem.swap(mut d.prof, mut b.prof)
 }
 
 const MAX_OBJECTS: u64 = 12000000
