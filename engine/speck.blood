@@ -601,7 +601,7 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
         b.acc.hi[y] = b.acc.stride - 1
     }
     let m = b.clip_mask(s, o.clip, id)
-    b.deepen(s, o.alpha)
+    b.deepen(s, o.sheer)
     let n = k.to_u64()
     let line: Vec<u8> = Vec.filled(b.w / n + 64, 0)
     for y in page.y0..page.y1 {

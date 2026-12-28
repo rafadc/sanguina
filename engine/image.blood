@@ -1037,7 +1037,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let real = p
     let whole = pic.w * pic.h <= MAX_WHOLE
     if grow { p = if whole { Place { grid: true, own: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } } else { real.seen(pic.w, pic.h) } }
-    let im = Image { stencil, x: p.x, y: p.y }
+    let im = Image { stencil, x: p.x, y: p.y, sheer: sm.k == STREAM || pic.alpha.len() > 0 }
     im.w = (if p.turned { p.dh } else { p.dw }).to_i32()
     im.h = (if p.turned { p.dw } else { p.dh }).to_i32()
     let r = Reader {}

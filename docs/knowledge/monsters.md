@@ -81,8 +81,19 @@ The page is the first one unless it says another.
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
   exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself (`Mat.back`) is a
   little more exact, and is what most who write it by hand do, so more bits are the same: most of what is gained is that agreement,
-  not a better drawing. It holds with other keys of the file and with other seeds: 0.968 → 0.318 with 525608750, 1.058 → 0.698 with
-  929882226, 1.194 → 0.635 with 840069937.
+  not a better drawing.
+  **It is only seen with the arena's scripts from 26 December 2026 on** (e4924dd). Since then its own sum multiplies in the order that the file
+  writes, (xy)k, and the same formula is used for all seeds. Before, it did (kx)y: the last bits were others whatever the engine did, and
+  almost nothing is gained. With 525608750, whose drawing is the same in both, changing only that order in the old sum gives the new figures. The
+  lines of `results.jsonl` up to 0.1.9 are of 3377830, from before. The key of the file changes nothing.
+
+  | Seed | From e4924dd | Before it |
+  |---|---|---|
+  | 344430630 | 1.136 → 0.500 | 0.408 → 0.403 |
+  | 525608750 | 0.968 → 0.318 | 0.975 → 0.950 |
+  | 929882226 | 1.058 → 0.698 | 0.400 → 0.394 |
+  | 840069937 | 1.194 → 0.635 | 0.375 → 0.373 |
+
 - **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them. They were
   rounded to a byte in each layer, and now they are added up in 16 bits (`Layer.deep`), in 0.20 s where it took 0.14. What is left is the colour of each line, in bytes.
 - **infinito and fractal**: blends that are not a sum (`mix`), computed once in each pixel of the page. A finer blending brings them
@@ -98,6 +109,12 @@ The page is the first one unless it says another.
   four numbers of 16 bits for each pixel, in 256ths of a level, and `flatten` gives the bytes back.
 - **It is chosen for the whole page, or the whole group, never for a band** (`Scene.pile`: some square of 64 pixels with four
   translucent elements). A choice made band by band left a straight line between a crowded band and the next.
+- Translucent is what has an opacity, a soft mask, or a picture with an SMask (`Op.sheer`). **Known:** a group of full opacity with faint things
+  inside does not count, if it is painted apart (knockout, or with a blend inside). On a page with a pile, thirty of them leave a line between the
+  rows that have something else translucent and the rest: 228 and 217, where 0.1.9 has 217 in all. Counting them is right, but
+  `perf_transparency_alpha` takes 1.6 times longer.
+- Small pages pay most: some made for it, with little more than four translucent elements, take 1.3 to 1.9 times longer, from 2 to 4 ms and from
+  10 to 17.
 - Its time is in the memory: a deep layer is twice as large. A band with much over it is painted a few rows at a time (`Scene.slices`),
   so that it fits in the cache. Without that, and without the product of 16 bits by 16 (`high_half`), it was 3 to 6 times slower.
 - What a band keeps from one call to the next has a size: with few rows it is smaller, and a whole band must not use it (`Band.rows`,

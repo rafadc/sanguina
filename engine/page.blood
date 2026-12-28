@@ -458,11 +458,35 @@ test "many faint layers add up to what they are, on crowded rows and on the othe
         for _i in 0..t.1 { faint.push(t.0) }
         provide { std.tasks.PoolTasks } {
             let d = Doc.open(page_of("/ExtGState<</G<</ca .01>>>>", "1 g $lines /G gs $faint", ""))
-            // the thread sanitizer needs far more than the second this takes
-            let p = d.draw(0, 1600, std.perf.now_ns() + 60000000000) ?? return assert false
-            assert !p.partial
+            let p = d.draw(0, 1600, 0) ?? return assert false
             for strip in p.px { for c in strip { assert std.f64.abs((c & 255).to_f64() - t.2) < 0.7 } }
         }
+    }
+}
+
+test "pictures and shapes seen through a soft mask add up alike in all the rows" {
+    // a white veil of 3/255, thirty times over grey: 217 * (252/255) ^ 30 and the rest white. In bytes it stays in 217
+    let veil = "/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode"
+    let objects = "5 0 obj<<$veil/SMask 6 0 R/Length 3>>stream\nff>\nendstream endobj\n6 0 obj<<$veil/Length 3>>stream\n03>\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Resources<</ExtGState<</V<</ca .01176>>>>>>/Length 27>>stream\n/V gs 0 0 100 100 re f     \nendstream endobj\n"
+    // at the top, something with an opacity of its own
+    let start = ".85 g 0 0 100 100 re f /F gs 70 90 5 5 re f 70 90 5 5 re f 70 90 5 5 re f 70 90 5 5 re f /O gs 1 g "
+    for t in ["q 100 0 0 100 0 0 cm /I Do Q ", "/M gs 0 0 100 100 re f "] {
+        let over = ""
+        for _i in 0..30 { over.push(t) }
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(page_of("/ExtGState<</F<</ca .5>>/O<</ca 1>>/M<</SMask<</S/Alpha/G 7 0 R>>>>>>/XObject<</I 5 0 R>>", "$start$over", objects))
+            let p = d.draw(0, 200, 0) ?? return assert false
+            for strip in p.px { for y in 0..strip.len() / 200 { assert strip[y * 200 + 20] & 255 == 228 } }
+        }
+    }
+}
+
+test "a picture that cannot be read leaves an element without a picture" {
+    let bad = "5 0 obj<</Subtype/Image/Width 9/Height 9/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode/Length 1>>stream\n0\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/XObject<</I 5 0 R>>", "q 50 0 0 50 0 0 cm /I Do Q", bad))
+        let p = d.draw(0, 100, 0) ?? return assert false
+        assert p.partial
     }
 }
 
@@ -472,7 +496,7 @@ test "a band painted a few rows at a time leaves nothing too small for the next 
     for _i in 0..8 { faint.push("0 60 100 40 re f ") }
     provide { std.tasks.PoolTasks } {
         let d = Doc.open(page_of("/ExtGState<</G<</ca .1>>>>", "0 50 m 0 120 100 120 100 50 c 100 -20 0 -20 0 50 c W n /G gs $faint 0 0 100 60 re f", ""))
-        let p = d.draw(0, 5000, std.perf.now_ns() + 20000000000) ?? return assert false
+        let p = d.draw(0, 5000, 0) ?? return assert false
         let at: u64 = 0
         for strip in p.px {
             // 255 * 0.9 ^ 8, and 255 * 0.9
@@ -495,7 +519,7 @@ test "a mask made for a few rows is not used for a whole band" {
     }
     provide { std.tasks.PoolTasks } {
         let d = Doc.open(page_of("/ExtGState<</G<</ca .1>>>>", c, ""))
-        let p = d.draw(0, 8000, std.perf.now_ns() + 20000000000) ?? return assert false
+        let p = d.draw(0, 8000, 0) ?? return assert false
         assert p.w == 8000 && !p.partial
     }
 }

@@ -50,6 +50,8 @@ pub struct Image {
     /// Instead of `px`, opaque greys for `PT_GRID`.
     grey: Vec<u8> = []
     pub stencil: bool = false
+    /// A picture with a soft mask.
+    sheer: bool = false
 }
 
 const LUT: u64 = 1024
