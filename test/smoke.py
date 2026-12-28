@@ -63,7 +63,10 @@ with tempfile.TemporaryDirectory() as d:
         return out.stderr.decode()
     prof = os.path.join(d, "prof.txt")
     assert timed(prof) == "" and timed(prof) == ""     # a second one takes the place of the first
-    assert "Summary" in open(prof).read() and src not in open(prof).read()
+    why = open(prof).read()
+    assert "Summary" in why and "What holds it up most" in why and src not in why
+    why = json.loads(why.splitlines()[-1])
+    assert abs(sum(p["held"] for p in why["parts"].values()) - why["wall_ms"]) < 0.1
     # the page is drawn too when there is nowhere to write, and nothing else is written over
     assert "could not be written" in timed(os.path.join(d, "nowhere", "prof.txt"))
     assert "not a profile" in timed(src) and open(src, "rb").read() == data

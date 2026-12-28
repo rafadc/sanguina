@@ -917,6 +917,7 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
                 made[n] = .Some(m)
             }
             waited += d.prof.clock() - clock
+            d.prof.waits(clock, W_OTHERS)
             if i + AT_ONCE < all.len() { let _r = todo.try_send(i + AT_ONCE) }
             let m = std.mem.replace(mut made[i], .None) ?? Made { odd: true }
             let r = all[i].r
@@ -966,6 +967,7 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
         let clock = d.prof.clock()
         std.tasks.Task.join_ok(move task)
         waited += d.prof.clock() - clock
+        d.prof.waits(clock, W_OTHERS)
     }
     hands = std.sync.Mutex.into_inner(move theirs)
     std.sync.Channel.release(move todo)
@@ -1029,7 +1031,7 @@ priv fn Prof.take_in(mut p: Prof, mut hands: Vec<Hand>, clock: u64) {
         sum.add(hands[i].prof)
         hands[i].prof = p.twin()
     }
-    p.join(sum, clock)
+    p.mix(sum, clock)
 }
 
 /// Makes the pieces of `todo` until it is closed, each one by the first thread that is free, and puts them in `ready`.
@@ -1047,7 +1049,9 @@ priv fn make_all(mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, asked: Vec<Obj
         mine.prof = std.mem.take(mut out[0].prof)
         mine.prof.enter(P_CONTENT)
         while true {
+            let clock = mine.prof.clock()
             let i = try { todo.recv()? } catch { std.sync.ChannelClosed => break }
+            mine.prof.starved(clock)
             let r = all[i].r
             let g0 = snaps[i].g
             let m = if (r.odd || g0.fp.k != NULL || g0.sp.k != NULL || g0.soft != 0) && !r.lead { Made { odd: true } } else { out[0].g.make(mut mine, s, res, asked, if i > 0 { all[i - 1].r.line } else { 0 }, r, snaps[i], snaps[i + 1], dotted) }

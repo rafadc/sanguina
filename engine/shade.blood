@@ -439,7 +439,7 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
     let px: Vec<u32> = Vec.filled(w * h, 0)
     let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut px, w * TILE_SIDE) { i, mut part =>
-        let t = busy.begin()
+        let t = std.perf.now_ns()
         let regs = Bank {}
         let out: Vec<f64> = Vec.filled(TILE * std.num.max<u64>(b.outs.len(), 1), 0.0)
         let f = q.fns[p.fun[0].to_u64()]
@@ -467,9 +467,9 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
             }
             x0 += TILE_SIDE
         }
-        busy.end(t)
+        worked(busy, t)
     }
-    prof.shared(busy)
+    prof.shared(move busy)
     px
 }
 

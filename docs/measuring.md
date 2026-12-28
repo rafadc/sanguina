@@ -113,7 +113,7 @@ stays there. The command and the reader take it alike:
 
 The file is plain text. First comes what was asked for and how long it took: opening and each page, or in the reader
 each scroll, zoom and jump. Then a table of the parts in the order of the work, and the same table as a summary, the
-slowest first. The last line says how much of the time the named parts cover.
+slowest first. The line after it says how much of the time the named parts cover.
 
               own      %       total     slowest     threads      passes  part
            14.316   46.2      14.316      14.316      14.316           1  JPEG
@@ -130,6 +130,34 @@ slowest first. The last line says how much of the time the named parts cover.
 - In the reader, pages are drawn while the window works, so the parts may cover more than the whole time.
 - `output` is writing the image file, which the arena does not count in the time of a page.
 
+After the tables comes why it takes that long:
+
+    What holds it up most (output apart)
+    1. inflate: 78.660 of 139.900 ms (56.2%). For 51.700 ms one thread worked and the others had nothing to do.
+    2. pictures: samples to pixels: 29.116 of 139.900 ms (20.8%). 2.0 threads worked in it on average. It took 12 MB of new memory.
+
+- Each thread keeps a log of what it did, in stints of 20 microseconds or more. At the end they are put side by side, and each moment is shared
+  among the threads that work in it. What a part gets, `held`, is about what the page would win if that part took nothing: when a
+  thread works alone all of the moment is its part's, and with ten at work each has a tenth. All of them add up to the whole time.
+- `alone`: one thread worked in that part and nobody else did anything. It is what could be shared out.
+- `new MB` is what the memory grew while the main thread was in the part, and `peak MB` the most there was. They are looked at every half
+  millisecond. Memory that was given back and is taken again counts again.
+- Then a line for each thread: what it worked, what it waited for others, and how long it had nothing to do. No engine lock is waited for. A
+  thread that the system stops, for its own locks or for another program, counts as working: compare with the processor time that `slowest.py` gives.
+- **What is not seen:** JPEG, JPEG 2000 and a long stream inflated in many threads are timed from outside, so with one thread seen there may be more. That time
+  is said apart (`perhaps alone`).
+- The last line is the same in JSON, for a script. `began` and `ended` are the clock of the system, to know what the process took before and after.
+
 It holds names of parts, page numbers and times: nothing from the document, not even its name. If it cannot be
 written, the program says so and draws the page all the same. It replaces an earlier profile, but never a file of
 another kind. On or off, it makes no difference that can be told from the noise (under 1% on the pages it was tried on).
+
+### Which pages to work on
+
+    python3 test/arena/slowest.py ENGINE ARENA                  # a table: what each page takes from the score, its time, and what holds it up
+    python3 test/arena/slowest.py ENGINE ARENA --only hard      # or turn, open, enlarge
+    python3 test/arena/slowest.py NEW ARENA --before OLD        # by turns, and which parts changed
+
+It draws the pages that the arena times, without `--profile`, and once more with it. The loss is that of the arena's own sums, for a computer `--slower`
+times slower than this one. It also gives what a process takes outside its pages, its processor time, and `--json` for the rest. A page of `turn` is
+profiled by itself, with its fonts not read yet. Where other programs run, only the processor time says something.

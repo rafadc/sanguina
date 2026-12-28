@@ -54,7 +54,7 @@ What each thread has:
 ## Rules that are not written elsewhere
 
 - Threads inside threads: only the first picture, the longest one, may use many threads for itself (`Doc.alone`).
-- No atomic inside `Doc`, nor in what it holds: it made everything a tenth slower. The reason is in the comment of `Busy`,
+- No atomic inside `Doc`, nor in what it holds: it made everything a tenth slower. The reason is in the comment of `Tasks`,
   `prof.blood`.
 - `Prof` cannot be shared. Each thread takes a `twin` and they are joined at the end.
 - A font is out of the list while its letters are shown, because it is too large to move. A glyph that uses its own font finds

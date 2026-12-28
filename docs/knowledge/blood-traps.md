@@ -24,7 +24,7 @@ found.
   3%, and so tell which commit it was. Then compare which functions are called in two builds with `--symbols` (`otool -tvV`).
 - To time pages of 1 ms, write the drawings to a disk in memory: on the SSD two copies of one engine differed by up to 4%, and on it by
   0.3% after 40 rounds.
-- An atomic inside `Doc` made everything a tenth slower (`Busy`, `prof.blood`).
+- An atomic inside `Doc` made everything a tenth slower (`Tasks`, `prof.blood`).
 - Arithmetic is checked, also in release. The loops of pixels and bits have `@overflow(wrap)`, and there nobody checks the
   sums: look at their bounds.
 

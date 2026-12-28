@@ -570,14 +570,21 @@ priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: 
         let more = y + n < pic.h && !b.w.done
         let need = (pic.h - y - n) * full
         let next = std.sync.Mutex.new(b)
+        let busy = prof.busy()
         scope {
-            let task = fork { if more { next.with() { mut p => p.next(src, need) } } }
+            let task = fork {
+                let t = std.perf.now_ns()
+                if more { next.with() { mut p => p.next(src, need) } }
+                worked(busy, t)
+            }
             rows_in(raw.view_of()[0..n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
+            prof.helped(busy)
             prof.leave()
         }
         b = std.sync.Mutex.into_inner(move next)
+        let _t = std.sync.Mutex.into_inner(move busy)
         y += n
         if !more { break }
     }
@@ -603,10 +610,10 @@ priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Re
         let from = raw[i * full..(i + m) * full]
         if rows.pred >= 10 {
             prof.enter(P_PREDICT)
-            undo_rows(from, rows, m, mut above, mut px)
+            undo_rows(from, rows, m, mut above, mut px, mut prof)
             prof.leave()
-            squeeze_rows(px, s, rows, pic, r, y + i, m, mut k)
-        } else { squeeze_rows(from, s, rows, pic, r, y + i, m, mut k) }
+            squeeze_rows(px, s, rows, pic, r, y + i, m, mut k, mut prof)
+        } else { squeeze_rows(from, s, rows, pic, r, y + i, m, mut k, mut prof) }
         i += m
     }
 }
@@ -631,18 +638,25 @@ priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, p
         let want = at + batch
         let more = y + n < pic.h
         let next = std.sync.Mutex.new(z.pause())
+        let busy = prof.busy()
         scope {
-            let task = fork { if more { next.with() { mut p =>
-                let q = p.go_on(src)
-                q.fill(want)
-                p = q.pause()
-            } } }
+            let task = fork {
+                let t = std.perf.now_ns()
+                if more { next.with() { mut p =>
+                    let q = p.go_on(src)
+                    q.fill(want)
+                    p = q.pause()
+                } }
+                worked(busy, t)
+            }
             rows_in(ready[from..from + n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
+            prof.helped(busy)
             prof.leave()
         }
         let p = std.sync.Mutex.into_inner(move next)
+        let _t = std.sync.Mutex.into_inner(move busy)
         z = p.go_on(src)
         y += n
     }
@@ -650,7 +664,7 @@ priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, p
 
 /// Undoes the predictor of `m` rows. A row that does not look at the one above can be begun with, so each block of rows goes
 /// from the first such row in it; those before wait for the block above.
-priv fn undo_rows(src: [u8], rows: Rows, m: u64, mut above: Vec<u8>, mut px: Vec<u8>) needs { std.tasks.Tasks } {
+priv fn undo_rows(src: [u8], rows: Rows, m: u64, mut above: Vec<u8>, mut px: Vec<u8>, mut prof: Prof) needs { std.tasks.Tasks } {
     let row = rows.row
     let full = row + 1
     let size = block_of(row)
@@ -666,7 +680,13 @@ priv fn undo_rows(src: [u8], rows: Rows, m: u64, mut above: Vec<u8>, mut px: Vec
         wait.push(k)
         whole.push(k < n)
     }
-    std.tasks.par_for_chunks_mut(mut px.slice_mut(0, m * row), size * row) { b, mut to => undo_some(src, rows, b * size, wait[b], to.len() / row, [], mut to) }
+    let busy = prof.busy()
+    std.tasks.par_for_chunks_mut(mut px.slice_mut(0, m * row), size * row) { b, mut to =>
+        let t = std.perf.now_ns()
+        undo_some(src, rows, b * size, wait[b], to.len() / row, [], mut to)
+        worked(busy, t)
+    }
+    prof.shared(move busy)
     let tops: Vec<u8> = Vec.filled(blocks * row, 0)
     for b in 1..blocks { if whole[b - 1] { tops.copy_from_slice(b * row, px, (b * size - 1) * row, row) } }
     std.tasks.par_for_chunks_mut(mut px.slice_mut(0, m * row), size * row) { b, mut to => if b > 0 && whole[b - 1] { undo_some(src, rows, b * size, 0, wait[b], tops[b * row..(b + 1) * row], mut to) } }
@@ -694,7 +714,7 @@ priv fn undo_some(src: [u8], rows: Rows, first: u64, a: u64, b: u64, top: [u8], 
 }
 
 /// `m` rows of samples from row `y` on, into the grid.
-priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, m: u64, mut k: Shrink) needs { std.tasks.Tasks } {
+priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, m: u64, mut k: Shrink, mut prof: Prof) needs { std.tasks.Tasks } {
     let wide = k.dw * k.ch
     if wide == 0 { return }
     let lines: Vec<f32> = Vec.filled(m * wide, 0.0)
@@ -702,7 +722,9 @@ priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64
     // without the result, that would be copied for each thread
     let out = std.mem.take(mut k.out)
     let all = k.clone()
+    let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut lines, size * wide) { b, mut to =>
+        let t = std.perf.now_ns()
         let q = r.clone()
         let own = all.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
@@ -713,7 +735,9 @@ priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64
             own.squeeze(line)
             for x in 0..wide { to[j * wide + x] = own.line[x] }
         }
+        worked(busy, t)
     }
+    prof.shared(move busy)
     k.out = out
     for i in 0..m { if k.sees(y + i) { k.pile(y + i, lines[i * wide..(i + 1) * wide]) } }
 }
@@ -749,18 +773,18 @@ fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, until: 
         let undone = std.sync.Mutex.new(spare)
         scope {
             let task = fork {
-                let t = busy.begin()
+                let t = std.perf.now_ns()
                 next.with() { mut p =>
                     let k = p.go_on(src)
                     if more { k.fill(want) }
                     p = k.pause()
                 }
-                busy.end(t)
+                worked(busy, t)
             }
             let two = fork {
-                let t = busy2.begin()
+                let t = std.perf.now_ns()
                 if pred && n > 0 { undone.with() { mut q => png_rows(ready[from..from + n * full], rows.row, rows.bpp, n, mut q.px.slice_mut(0, (n + 1) * rows.row)) } }
-                busy2.end(t)
+                worked(busy2, t)
             }
             if pred { for i in 0..seen.n { f(seen.y + i, seen.px[(i + 1) * rows.row..(i + 2) * rows.row]) } } else { for i in 0..n { f(y + i, ready[from + i * full..from + (i + 1) * full]) } }
             prof.enter(P_PREDICT)
@@ -773,8 +797,10 @@ fn each_row(src: [u8], mut prof: Prof, move g: Flow, rows: Rows, h: u64, until: 
             prof.leave()
         }
         let p = std.sync.Mutex.into_inner(move next)
+        let _t = std.sync.Mutex.into_inner(move busy)
         z = p.go_on(src)
         spare = std.sync.Mutex.into_inner(move undone)
+        let _t = std.sync.Mutex.into_inner(move busy2)
         std.mem.swap(mut seen, mut spare)
         y += n
     }
@@ -885,14 +911,14 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         // the same samples
         let busy = prof.busy()
         std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
-            let t = busy.begin()
+            let t = std.perf.now_ns()
             let q = r.clone()
             for j in 0..to.len() / n {
                 if late(d.until) || !q.at(s, pic, rows, i * lines + j, mut to[j * n..(j + 1) * n]) { break }
             }
-            busy.end(t)
+            worked(busy, t)
         }
-        prof.shared(busy)
+        prof.shared(move busy)
         return out
     }
     let all = shrinker(Place { dh: 0, ..p }, pic.w, pic.h, r.ch)
@@ -900,7 +926,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
     let sy = std.f64.abs(p.sy)
     let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
-        let t = busy.begin()
+        let t = std.perf.now_ns()
         let k = all.clone()
         k.y0 = top + (i * lines).to_f64() * sy
         k.dh = to.len() / n
@@ -914,9 +940,9 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
             k.add(y, line)
         }
         to_bytes(k.out, mut to)
-        busy.end(t)
+        worked(busy, t)
     }
-    prof.shared(busy)
+    prof.shared(move busy)
     out
 }
 
@@ -929,11 +955,11 @@ priv fn upright(c: Vec<u8>, p: Place, w: u64, ch: u64, gray: bool, mut prof: Pro
     let lines = if c.len() > HELP { CHUNK } else { out.len() / w }
     let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut out, w * lines) { i, mut to =>
-        let t = busy.begin()
+        let t = std.perf.now_ns()
         for j in 0..to.len() / w { upright_row(c, p, i * lines + j, ch, gray, mut to[j * w..(j + 1) * w]) }
-        busy.end(t)
+        worked(busy, t)
     }
-    prof.shared(busy)
+    prof.shared(move busy)
     out
 }
 

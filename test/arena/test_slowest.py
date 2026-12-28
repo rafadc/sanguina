@@ -1,0 +1,30 @@
+"""The sums of slowest.py: python3 test/arena/test_slowest.py [ENGINE]     (with an engine, it also draws a page with it)"""
+import os, subprocess, sys, tempfile
+import slowest as T
+
+# the losses of the pages of a kind add up to what the kind loses, with half of it from the worst tenth
+notes = {i: 1.0 for i in range(30)}
+notes[3], notes[7] = 0.5, 0.8
+lost = T.losses(notes)
+mean, worst = sum(notes.values()) / 30, (0.5 + 0.8 + 1) / 3
+assert abs(sum(lost.values()) - (1 - (mean + worst) / 2)) < 1e-12
+assert max(lost, key=lost.get) == 3 and lost[0] == 0 and T.losses({}) == {}
+assert T.note(8, 4) == 1 and T.note(20, 60) == 1 and abs(T.note(160, 4)) < 1e-12 and 0 < T.note(30, 4) < 1
+assert T.giant_note(200) == 1 and T.giant_note(20000) == 0
+
+if len(sys.argv) > 1:
+    page = b'0 0 m 90 9 l 50 90 l f'
+    pdf = (b'%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
+           b'3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R>>endobj\n4 0 obj<</Length %d>>stream\n%s\nendstream endobj\n' % (len(page), page))
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'a.pdf')
+        with open(path, 'wb') as f:
+            f.write(pdf)
+        steps, facts, why = T.draw(sys.argv[1], path, [1], 200, d, os.path.join(d, 'profile'))
+        assert steps[1] > 0 and steps['open'] > 0 and facts['start'] > 0 and facts['end'] > 0 and facts['faults'] > 0
+        held = sum(v['held'] for v in why['parts'].values())
+        assert abs(held - why['wall_ms']) < 0.1, (held, why['wall_ms'])
+        assert why['work_ms'] <= why['wall_ms'] * why['threads'] + 0.1 and why['workers']
+        out = subprocess.run([sys.executable, T.__file__, sys.argv[1], '--pages', path + ':1@300', '--rounds', '1'], capture_output=True, text=True, check=True).stdout
+        assert 'own a:1' in out and '%' in out, out
+print('slowest.py: ok')

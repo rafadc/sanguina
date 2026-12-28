@@ -42,6 +42,7 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
 | `test/arena/monsters.py OLD NEW ARENA...` | A hard page that is blank, partial or late and was not before, in its four writings | some minutes for each checkout |
 | `test/arena/traps.py ENGINE FOLDER...` | A hostile file that stops the engine by a trap, which the arena does not count | 1 minute for each seed |
+| `test/arena/test_slowest.py [ENGINE]` | Whether the sums of `slowest.py` are those of the arena, and `--profile` can be read by it | Under 1 s |
 | `test/arena/round.py --check` | Figures in CHANGELOG.md that are not those stored | Under 1 s |
 | `test/arena/round.py` | The score, and whether it is faster: the only one that decides about times | see [measuring.md](measuring.md) |
 

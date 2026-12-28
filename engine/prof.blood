@@ -3,7 +3,10 @@
 ///
 /// The thread that draws opens and closes parts, one inside another. The threads that paint bands say instead which part
 /// they are in now, each in a `Prof` of its own, and `join` adds them to the main one. Other loops shared among threads
-/// only count how long they worked, with a `Busy`.
+/// only count how long they worked, with a `Tasks`.
+///
+/// Besides the sums, each one keeps a log of what its thread did (`Stint`). `Sway.of` puts them side by side at the end: each moment
+/// is shared among the threads that work in it, so what a part gets is how much it holds the page up.
 namespace sg
 
 pub const P_OPEN: u64 = 0
@@ -41,6 +44,11 @@ pub const T_IMAGE: u64 = 30
 pub const T_BLEND: u64 = 31
 pub const T_GROUP: u64 = 32
 const PARTS: u64 = 33
+/// In the log only: a thread that waits for others, one that waits for something to do, and the main one in no part.
+const W_OTHERS: u64 = 33
+const W_WORK: u64 = 34
+const P_NONE: u64 = 35
+const LOGGED: u64 = 36
 
 const NAMES: [str; 33] = [
     "open, cross-references", "repair of a broken file", "page tree", "objects: read and parse", "decryption",
@@ -75,8 +83,30 @@ struct Visit {
     waited: u64 = 0
 }
 
+/// What a thread did for a while. The log is a sample: what lasts less than `Prof.grain` goes with what comes after it, and all of it
+/// counts as the part that the thread was in when that time was up.
+@derive(Copy)
+struct Stint { thread: u64, part: u64, from: u64, to: u64 }
+
+/// Nanoseconds of the shortest stint, and how many stints make it twice as long.
+const GRAIN: u64 = 20000
+const MANY_STINTS: u64 = 50000
+/// Nanoseconds between two looks at the memory, that asks the system.
+const LOOK_AT_MEMORY: u64 = 500000
+
 pub struct Prof {
     pub on: bool = false
+    log: Vec<Stint> = []
+    grain: u64 = GRAIN
+    /// Where the stint that is not in the log yet begins, and whose it is.
+    mark: u64 = 0
+    thread: u64 = 0
+    /// Only for the main one: bytes of memory when it looked last, when that was, and for each part what it grew and the most there was.
+    first: bool = false
+    memory: u64 = 0
+    looked: u64 = 0
+    grown: Vec<u64> = []
+    peak: Vec<u64> = []
     from: u64 = 0
     tally: Vec<Tally> = []
     stack: Vec<Visit> = []
@@ -89,10 +119,57 @@ pub struct Prof {
 /// Notes of a long session that are kept.
 const MAX_NOTES: u64 = 5000
 
-pub fn Prof.start() -> Prof { Prof { on: true, from: std.perf.now_ns(), tally: Vec.filled(PARTS, Tally {}) } }
+pub fn Prof.start() -> Prof {
+    let from = std.perf.now_ns()
+    Prof { on: true, from, mark: from, thread: std.perf.thread_id(), tally: Vec.filled(PARTS, Tally {}), first: true, memory: std.perf.rss_bytes() ?? 0, grown: Vec.filled(PARTS, 0), peak: Vec.filled(PARTS, 0) }
+}
 
 /// Another one for a thread, as busy as this one.
-fn Prof.twin(p: Prof) -> Prof { if p.on { Prof.start() } else { Prof {} } }
+fn Prof.twin(p: Prof) -> Prof { if p.on { Prof { on: true, from: p.from, tally: Vec.filled(PARTS, Tally {}) } } else { Prof {} } }
+
+/// The thread was in `part` until `now`. A short while waits for more, unless something else begins that has to be exact.
+fn Prof.cut(mut p: Prof, part: u64, now: u64, exact: bool) {
+    if now <= p.mark || (!exact && now - p.mark < p.grain) { return }
+    p.log.push(Stint { thread: p.thread, part, from: p.mark, to: now })
+    p.mark = now
+    if p.log.len() % MANY_STINTS == 0 { p.grain *= 2 }
+    if p.first && part < PARTS && now - p.looked > LOOK_AT_MEMORY {
+        let b = std.perf.rss_bytes() ?? 0
+        p.grown[part] += b.saturating_sub(p.memory)
+        p.peak[part] = std.num.max<u64>(p.peak[part], b)
+        p.memory = b
+        p.looked = std.perf.now_ns()
+    }
+}
+
+/// Nothing is open: what comes is of this thread, that may not be the one that made it.
+fn Prof.begin(mut p: Prof, now: u64) {
+    if p.first { p.cut(P_NONE, now, false) } else {
+        p.mark = now
+        p.thread = std.perf.thread_id()
+    }
+}
+
+/// It waited since `from`, and for what.
+fn Prof.waits(mut p: Prof, from: u64, what: u64) {
+    if !p.on { return }
+    let now = std.perf.now_ns()
+    if now < from + 2000 { return }
+    let n = p.stack.len()
+    let part = if n > 0 { p.stack[n - 1].part } else { P_NONE }
+    p.cut(part, from, true)
+    p.cut(what, now, true)
+    // what the others took meanwhile is of the part that waits
+    p.cut(part, std.perf.now_ns(), true)
+}
+
+/// A thread had nothing to do since `from`: that is not work of the part that is open.
+fn Prof.starved(mut p: Prof, from: u64) {
+    if !p.on { return }
+    p.waits(from, W_WORK)
+    let n = p.stack.len()
+    if n > 0 { p.stack[n - 1].waited += std.perf.now_ns() - from }
+}
 
 @inline
 pub fn Prof.enter(mut p: Prof, part: u64) { if p.on { p.push(part) } }
@@ -103,13 +180,17 @@ pub fn Prof.leave(mut p: Prof) { if p.on { p.pop() } }
 @inline(never)
 fn Prof.push(mut p: Prof, part: u64) {
     p.tally[part].open += 1
-    p.stack.push(Visit { part, from: std.perf.now_ns() })
+    let now = std.perf.now_ns()
+    let n = p.stack.len()
+    if n > 0 { p.cut(p.stack[n - 1].part, now, false) } else { p.begin(now) }
+    p.stack.push(Visit { part, from: now })
 }
 
 @inline(never)
 fn Prof.pop(mut p: Prof) {
     let now = std.perf.now_ns()
     let v = p.stack.try_pop() ?? return
+    p.cut(v.part, now, !p.first && p.stack.len() == 0)
     let all = now - v.from
     let own = all.saturating_sub(v.inner)
     let t = p.tally[v.part]
@@ -126,32 +207,52 @@ fn Prof.pop(mut p: Prof) {
 
 /// How long the tasks of one loop work. It lives beside the loop and not in `Prof`: an atomic inside `Doc` makes the
 /// compiler read everything of the document again and again, one part in ten slower.
-struct Busy { on: bool, from: u64 = 0, ns: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
+///
+/// It is a lock and not a struct with one, because tasks cannot share that. It is taken once for each task, and a task is long.
+@derive(std.Default)
+struct Tasks { on: bool = false, from: u64 = 0, list: Vec<Stint> = [] }
 
-@inline
-fn Prof.busy(p: Prof) -> Busy { if p.on { Busy { on: true, from: std.perf.now_ns() } } else { Busy { on: false } } }
-
-@inline
-fn Busy.begin(b: Busy) -> u64 { if b.on { std.perf.now_ns() } else { 0 } }
+fn Prof.busy(p: Prof) -> std.sync.Mutex<Tasks> { std.sync.Mutex.new(Tasks { on: p.on, from: p.clock() }) }
 
 /// A task that began at `from` ends.
-@inline
-fn Busy.end(b: Busy, from: u64) { if b.on { let _ = b.ns.fetch_add(std.perf.now_ns() - from, .Relaxed) } }
+@inline(never)
+fn worked(b: std.sync.Mutex<Tasks>, from: u64) {
+    b.with() { mut v => if v.on { v.list.push(Stint { thread: std.perf.thread_id(), part: P_NONE, from, to: std.perf.now_ns() }) } }
+}
+
+/// What its tasks did goes to the log, as work of the part that is open. How long they worked.
+fn Prof.took(mut p: Prof, b: Tasks) -> u64 {
+    let n = p.stack.len()
+    let sum: u64 = 0
+    if !b.on || n == 0 { return 0 }
+    for s in b.list {
+        sum += s.to - s.from
+        p.log.push(Stint { part: p.stack[n - 1].part, ..s })
+    }
+    sum
+}
 
 /// The loop is over: its work belongs to the part that is open.
-fn Prof.shared(mut p: Prof, b: Busy) {
-    let n = p.stack.len()
-    if !b.on || n == 0 { return }
-    p.stack[n - 1].task += b.ns.load(.Relaxed)
-    p.stack[n - 1].waited += std.perf.now_ns() - b.from
+fn Prof.shared(mut p: Prof, move b: std.sync.Mutex<Tasks>) {
+    let t = std.sync.Mutex.into_inner(move b)
+    p.after(t.from, t)
 }
 
 /// Another thread worked for the part that is open, which only waited for it.
-fn Prof.helped(mut p: Prof, b: Busy) {
+fn Prof.helped(mut p: Prof, b: std.sync.Mutex<Tasks>) {
+    let t = b.with() { mut v => std.mem.take(mut v) }
     let n = p.stack.len()
-    if !b.on || n == 0 { return }
-    p.stack[n - 1].task += b.ns.load(.Relaxed)
-    p.stack[n - 1].waited += std.perf.now_ns() - p.stack[n - 1].from
+    p.after(if n > 0 { p.stack[n - 1].from } else { t.from }, t)
+}
+
+/// This thread waited since `from` for what `b` counted.
+fn Prof.after(mut p: Prof, from: u64, b: Tasks) {
+    p.waits(from, W_OTHERS)
+    let sum = p.took(b)
+    let n = p.stack.len()
+    if !p.on || n == 0 { return }
+    p.stack[n - 1].task += sum
+    p.stack[n - 1].waited += std.perf.now_ns() - from
 }
 
 /// The time, if anybody wants it.
@@ -174,7 +275,8 @@ fn Prof.lap(mut p: Prof, part: u64) {
         p.tally[v.part].work += t
         p.tally[v.part].slow = std.num.max<u64>(p.tally[v.part].slow, t)
         p.stack.clear()
-    }
+        p.cut(v.part, now, part >= PARTS)
+    } else { p.begin(now) }
     if part < PARTS { p.stack.push(Visit { part, from: now }) }
 }
 
@@ -185,11 +287,19 @@ fn Prof.add(mut p: Prof, q: Prof) {
         p.tally[i].work += q.tally[i].work
         p.tally[i].slow = std.num.max<u64>(p.tally[i].slow, q.tally[i].slow)
     }
+    p.log.append_copy(q.log)
 }
 
 /// Takes in what the threads did while the main one was with them since `from`. That stretch is shared among their parts
 /// by the work of each.
 fn Prof.join(mut p: Prof, all: Prof, from: u64) {
+    if !p.on { return }
+    p.waits(from, W_OTHERS)
+    p.mix(all, from)
+}
+
+/// The same, once the waits are in the log.
+fn Prof.mix(mut p: Prof, all: Prof, from: u64) {
     if !p.on { return }
     let wall = std.perf.now_ns() - from
     let sum: u64 = 0
@@ -266,7 +376,142 @@ pub fn Prof.report(p: Prof, threads: u64) -> str {
     out.push("\nWall time ${ms(wall)}; the parts cover ${ms(sum)}, ${share(sum, wall)}%.")
     if p.idle > 0 { out.push(" Another ${ms(p.idle)} went by waiting for the user.") }
     out.push("\n")
+    p.why(threads, mut out)
     out
+}
+
+/// Parts that call for many threads, or may, and that see them from outside: while only one is seen in them there may be more.
+const VEILED: [u64; 4] = [P_FLATE, P_JPEG, P_JPX, P_CONTENT]
+
+/// What a thread did in all, in nanoseconds.
+@derive(Copy)
+struct Worker { thread: u64 = 0, work: u64 = 0, others: u64 = 0, none: u64 = 0 }
+
+/// The logs of all the threads side by side.
+struct Sway {
+    /// For each part, how much it held the page up: of each moment, what falls to its threads among all those that worked. Together they
+    /// are the whole time, so it is about what would be won if the part took none.
+    held: Vec<u64> = Vec.filled(LOGGED, 0)
+    /// For each part, how long one thread worked in it while no other did anything.
+    alone: Vec<u64> = Vec.filled(LOGGED, 0)
+    /// Working threads, added up over the time.
+    work: u64 = 0
+    /// While it was one, and while there may have been more that are not seen.
+    one: u64 = 0
+    veiled: u64 = 0
+    workers: Vec<Worker> = []
+}
+
+fn Sway.of(log: Vec<Stint>, from: u64, to: u64) -> Sway {
+    let w = Sway {}
+    let at: Map<u64, u64> = Map.new()
+    // where each one begins and ends: the time, and which one, with the ends in even numbers so that they come first
+    let turns: Vec<(u64, u64)> = []
+    for i in 0..log.len() {
+        let a = std.num.max<u64>(log[i].from, from)
+        let b = std.num.min<u64>(log[i].to, to)
+        if b <= a { continue }
+        let k = at.get_cloned(log[i].thread) ?? w.workers.len()
+        if k == w.workers.len() {
+            at.insert(log[i].thread, k)
+            w.workers.push(Worker { thread: log[i].thread })
+        }
+        if log[i].part == W_OTHERS { w.workers[k].others += b - a
+            continue }
+        if log[i].part == W_WORK { w.workers[k].none += b - a
+            continue }
+        w.workers[k].work += b - a
+        turns.push((a, i * 2 + 1))
+        turns.push((b, i * 2))
+    }
+    turns.sort_by() { a, b => if a.0 == b.0 { (a.1 & 1).cmp(b.1 & 1) } else { a.0.cmp(b.0) } }
+    let now: Vec<u64> = Vec.filled(LOGGED, 0)
+    let n: u64 = 0
+    let last = from
+    for (t, k) in turns {
+        let d = t - last
+        last = t
+        if d > 0 && n == 0 { w.held[P_NONE] += d }
+        if d > 0 && n > 0 {
+            w.work += d * n
+            for i in 0..LOGGED {
+                if now[i] == 0 { continue }
+                w.held[i] += d * now[i] / n
+                if n == 1 {
+                    let veil = false
+                    for v in VEILED { if v == i { veil = true } }
+                    // content is veiled only while its pieces are looked for, and that is little
+                    if veil && i != P_CONTENT { w.veiled += d } else {
+                        w.one += d
+                        w.alone[i] += d
+                    }
+                }
+            }
+        }
+        let part = log[k / 2].part
+        if k & 1 == 1 { now[part] += 1
+            n += 1 } else { now[part] -= 1
+            n -= 1 }
+    }
+    if to > last { w.held[P_NONE] += to - last }
+    // a thread that is in no loop has nothing to do
+    for i in 0..w.workers.len() {
+        let o = w.workers[i]
+        w.workers[i].none = (to - from).saturating_sub(o.work + o.others)
+    }
+    w
+}
+
+priv fn mega(b: u64) -> str { "${(b + 500000) / 1000000}" }
+
+fn part_name(i: u64) -> str { if i < PARTS { NAMES[i].replace("* ", "") } else { "no part of these" } }
+
+/// Why the page takes what it takes: the three largest things in words, and a line for `test/arena/slowest.py`.
+fn Prof.why(p: Prof, threads: u64, mut out: str) {
+    let to = std.perf.now_ns()
+    let w = Sway.of(p.log, p.from, to)
+    let wall = std.num.max<u64>(to - p.from, 1)
+    // the file that is written at the end is not in the time of a page
+    let order: Vec<u64> = []
+    for i in 0..LOGGED { if w.held[i] > 0 { order.push(i) } }
+    order.sort_by() { a, b => w.held[b].cmp(w.held[a]) }
+    let said: u64 = 0
+    out.push("\nWhat holds it up most (output apart)\n")
+    for i in order {
+        if i == P_OUT || i == P_SHOW || said == 3 { continue }
+        said += 1
+        out.push("$said. ${part_name(i)}: ${ms(w.held[i])} of ${ms(wall)} ms (${share(w.held[i], wall)}%).")
+        let t = if i < PARTS { p.tally[i] } else { Tally {} }
+        if t.own > 0 && t.work > t.own / 10 * 15 { out.push(" ${t.work * 10 / t.own / 10}.${t.work * 10 / t.own % 10} threads worked in it on average.") }
+        if w.alone[i] > w.held[i] / 5 { out.push(" For ${ms(w.alone[i])} ms one thread worked and the others had nothing to do.") }
+        if i < PARTS && p.grown[i] > 8000000 { out.push(" It took ${mega(p.grown[i])} MB of new memory.") }
+        out.push("\n")
+    }
+    out.push("\nOne thread alone ${ms(w.one)} ms; perhaps alone, in parts that do not tell their threads, ${ms(w.veiled)}; ${w.work * 10 / wall / 10}.${w.work * 10 / wall % 10} threads on average.\n")
+    out.push("\nHow much each part holds the page up: each moment is shared among the threads that work in it.\n")
+    out.push("        held      %       alone   new MB  peak MB  part\n")
+    for i in order {
+        let grown = if i < PARTS { p.grown[i] } else { 0 }
+        let peak = if i < PARTS { p.peak[i] } else { 0 }
+        out.push("${pad(ms(w.held[i]), 12)}${pad(share(w.held[i], wall), 7)}${pad(ms(w.alone[i]), 12)}${pad(mega(grown), 9)}${pad(mega(peak), 9)}  ${part_name(i)}\n")
+    }
+    out.push("\nThreads. No engine lock is waited for: they only hand things over. A thread stopped by the system counts as working.\n")
+    out.push("       works  waits for others  has nothing to do\n")
+    for o in w.workers { out.push("${pad(ms(o.work), 12)}${pad(ms(o.others), 18)}${pad(ms(o.none), 19)}\n") }
+    out.push("\n{\"profile\":1,\"began\":${p.from},\"ended\":$to,\"wall_ms\":${ms(wall)},\"threads\":$threads,\"one_ms\":${ms(w.one)},\"veiled_ms\":${ms(w.veiled)},\"work_ms\":${ms(w.work)},\"peak_mb\":${mega(std.perf.peak_rss_bytes() ?? 0)},\"parts\":{")
+    for k in 0..order.len() {
+        let i = order[k]
+        let t = if i < PARTS { p.tally[i] } else { Tally {} }
+        let grown = if i < PARTS { p.grown[i] } else { 0 }
+        let peak = if i < PARTS { p.peak[i] } else { 0 }
+        out.push("${if k > 0 { "," } else { "" }}\"${part_name(i)}\":{\"held\":${ms(w.held[i])},\"alone\":${ms(w.alone[i])},\"own\":${ms(t.own)},\"threads\":${ms(t.work)},\"passes\":${t.passes},\"new_mb\":${mega(grown)},\"peak_mb\":${mega(peak)}}")
+    }
+    out.push("},\"workers\":[")
+    for k in 0..w.workers.len() {
+        let o = w.workers[k]
+        out.push("${if k > 0 { "," } else { "" }}{\"work\":${ms(o.work)},\"others\":${ms(o.others)},\"none\":${ms(o.none)}}")
+    }
+    out.push("]}\n")
 }
 
 fn share(a: u64, b: u64) -> str {
@@ -348,4 +593,48 @@ test "own time leaves out what is inside" {
     // a part inside itself is not counted twice
     assert t.passes == 2 && t.total >= 2000000 && t.own <= t.total && t.slow == t.total
     assert ms(1234567) == "1.235" && ms(999) == "0.001"
+}
+
+test "each moment is shared among the threads that work in it" {
+    // one thread reads for 10, then waits for two that paint, of which one takes twice as long
+    let log: Vec<Stint> = [
+        Stint { thread: 1, part: P_CONTENT, from: 100, to: 110 }, Stint { thread: 1, part: W_OTHERS, from: 110, to: 130 },
+        Stint { thread: 2, part: T_EDGES, from: 110, to: 120 }, Stint { thread: 3, part: T_PLAIN, from: 110, to: 130 },
+        Stint { thread: 1, part: P_JPEG, from: 130, to: 137 },
+    ]
+    let w = Sway.of(log, 100, 140)
+    assert w.held[P_CONTENT] == 10 && w.held[T_EDGES] == 5 && w.held[T_PLAIN] == 15 && w.held[P_JPEG] == 7 && w.held[P_NONE] == 3
+    assert w.alone[P_CONTENT] == 10 && w.alone[T_PLAIN] == 10 && w.alone[T_EDGES] == 0
+    // a JPEG does not say how many threads it has
+    assert w.one == 20 && w.veiled == 7 && w.work == 47
+    assert w.workers.len() == 3 && w.workers[0].work == 17 && w.workers[0].others == 20 && w.workers[0].none == 3
+    assert w.workers[1].none == 30 && w.workers[2].none == 20
+}
+
+test "the log has all the time of a page, and few lines" {
+    let p = Prof.start()
+    for _i in 0..20000 {
+        p.enter(P_CONTENT)
+        p.enter(P_GLYPH)
+        p.leave()
+        p.leave()
+    }
+    let b = p.busy()
+    p.enter(P_PICTURE)
+    let t = std.perf.now_ns()
+    while std.perf.now_ns() - t < 1000000 {}
+    worked(b, t)
+    p.helped(b)
+    let _t = std.sync.Mutex.into_inner(move b)
+    p.leave()
+    let end = std.perf.now_ns()
+    let w = Sway.of(p.log, p.from, end)
+    let sum: u64 = 0
+    for v in w.held { sum += v }
+    // what is rounded away is less than one for each line
+    assert sum <= end - p.from && sum + p.log.len() * LOGGED >= end - p.from
+    assert w.held[P_PICTURE] >= 1000000
+    assert p.log.len() <= (end - p.from) / GRAIN + 10
+    let text = p.report(4)
+    assert text.contains("What holds it up most") && text.contains("{\"profile\":1,")
 }
