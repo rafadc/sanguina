@@ -9,6 +9,9 @@ struct Gs {
     scs: u32 = 0
     fc: u32 = 0xff000000
     sc: u32 = 0xff000000
+    /// What these two have beyond their bytes: see `Rgb.rest`.
+    fc_rest: u32 = 0
+    sc_rest: u32 = 0
     /// Pattern of the fill and of the stroke; null for plain colours.
     fp: Obj = Obj {}
     sp: Obj = Obj {}
@@ -229,6 +232,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     let pat = if stroke { g.g.sp } else { g.g.fp }
     if pat.k == NULL {
         q.color = if stroke { g.g.sc } else { g.g.fc }
+        q.rest = if stroke { g.g.sc_rest } else { g.g.fc_rest }
         g.push(q)
         return
     }
@@ -997,14 +1001,17 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
 // ---------------------------------------------------------------- colour
 
 fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
-    let v = to_rgb(g.s.spaces, g.s.fns, id, c).pack()
+    let rgb = to_rgb(g.s.spaces, g.s.fns, id, c)
+    let v = rgb.pack()
     let none = g.s.spaces[id.to_u64()].nothing
     if stroke {
         g.g.sc = v
+        g.g.sc_rest = rgb.rest()
         g.g.sz = none
         g.g.sp = Obj {}
     } else {
         g.g.fc = v
+        g.g.fc_rest = rgb.rest()
         g.g.fz = none
         g.g.fp = Obj {}
     }
@@ -1303,7 +1310,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
 fn Gen.group_key(g: Gen, x: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
-    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.dash0.to_u64(), s.dash1.to_u64(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.dash0.to_u64(), s.dash1.to_u64(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
@@ -1411,6 +1418,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
             let a = g.s.ops.len().to_u32()
             g.g.fp = Obj {}
             g.g.fc = 0xffffffff
+            g.g.fc_rest = 0
             g.g.fz = false
             g.g.soft = 0
             g.g.fa = 1.0
