@@ -481,6 +481,15 @@ test "pictures and shapes seen through a soft mask add up alike in all the rows"
     }
 }
 
+test "a picture that cannot be read leaves an element without a picture" {
+    let bad = "5 0 obj<</Subtype/Image/Width 9/Height 9/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode/Length 1>>stream\n0\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/XObject<</I 5 0 R>>", "q 50 0 0 50 0 0 cm /I Do Q", bad))
+        let p = d.draw(0, 100, 0) ?? return assert false
+        assert p.partial
+    }
+}
+
 test "a band painted a few rows at a time leaves nothing too small for the next ones" {
     // under a round clip, many wide layers in the first rows, and only one in the others
     let faint = ""

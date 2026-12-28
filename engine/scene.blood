@@ -256,7 +256,8 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     for i in 1..s.clips.len() { s.clips[i].sheer = s.clips[i].soft != 0 || s.clips[s.clips[i].parent.to_u64()].sheer }
     for i in 0..s.ops.len() {
         let o = s.ops[i]
-        if o.alpha > 0.0 && (o.alpha < 1.0 || s.clips[o.clip.to_u64()].sheer || (o.paint != 0 && s.sheer_paint(o.paint - 1))) {
+        // an empty one may be a picture that could not be read
+        if !o.r.empty() && o.alpha > 0.0 && (o.alpha < 1.0 || s.clips[o.clip.to_u64()].sheer || (o.paint != 0 && s.sheer_paint(o.paint - 1))) {
             s.ops[i].sheer = true
             if !s.piled { s.pile(o.r) }
         }
