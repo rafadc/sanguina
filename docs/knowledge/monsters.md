@@ -54,6 +54,11 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   the finer grid specks that lie side by side one over another, and in a run they are added.
 - Of a stroke whose pieces cover some pixel too much when they are together, only the list knows more: the page is drawn again
   whole (`Scene.again`), and that is seen when the stroke ends, before anything of it is painted.
+- **Where its processor time goes** (0.2.0 and after, 563 MB of content, x86-64): the paths and their specks about half; inflating, a fifth to a
+  quarter; the million labels, a tenth; reading the pieces to know what they leave (`Piece.scan`), 8 to 12%; painting the bands, a tenth. Running what
+  the pieces leave takes 1 to 2 ms, and putting the lists together 0.1 to 0.2 s. Nobody has looked inside the first with a sampling
+  profiler: the server had none. Pieces of 1 MB are the right size there: with 0.25 MB it takes 1.3 to 1.5 times longer and 1.48 GB, not 1.22, and with
+  4 MB nothing is won.
 - To try this code on the small pages of the samples, build an engine with `piece` 1000 and `dotted` 0 (`doc.blood`) and `RUN` 16
   (`speck.blood`): 12 of 8032 pages change, and none is worse by more than 0.001 levels. With the usual numbers no page of the samples is large enough.
 - It is one long Flate stream too. A thread that inflated from the middle could take a false end for the real one, and then
@@ -133,9 +138,24 @@ with other work, so they are approximate.
 - A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9 of 0.1.8.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
 - A chain of thousands of clips under many shapes uses up the time of the page, and ends partial.
-- A huge content inside a Form is run by one thread: only the content of the page itself goes to `Gen.run_pieces`. The arena writes its
-  pages in other ways, and with abismo in a Form or a group it takes 5.4 to 7.1 s and 2.5 GB, against 2.0 s and 1.2 GB (5 threads, on
-  a server). helipuerto, 30 to 33 s and 4.3 GB against 13 s and 1.9 GB. The same in 0.1.9.
+- The arena writes its pages in other ways too, with the content in a Form or in a group. Up to 0.2.0 one thread ran it and nothing was
+  painted before the end; now it goes the way of the page ([threads](threads.md)). What is still run by one thread: a huge content in a
+  cell of a pattern, in a letter of Type 3 or in a soft mask, and one named by another content that is in pieces already.
+
+  By turns with 0.2.0, 5 threads, on a server with much other work (1000 pixels, seed 525608750):
+
+  | Page | 0.2.0 | Now |
+  |---|---|---|
+  | abismo in a Form | 6.5 s, 2.45 GB | 2.8 s, 1.19 GB |
+  | abismo in a group, in ASCII85 | 6.2 s, 2.51 GB | 3.8 s, 1.57 GB |
+  | helipuerto in a Form, in ASCII85 | 41.5 s, 4.16 GB | 15.1 s, 1.96 GB |
+  | helipuerto in a group | 37.9 s, 4.13 GB | 17.5 s, 1.89 GB |
+
+  The same pages as the page's own content take 2.8 to 3.2 s and 14 to 18 s in both. The drawing in a Form is now that of the page: abismo is
+  0.09 levels from it, which is what two of its writings differ, and was 0.52.
+- **The same engine draws abismo with small differences from one run to the next** (0.002 to 0.026 levels, seen in 0.2.0 too): which
+  thread has which piece decides where a run begins. Draw it twice with the old engine before looking for a fault in the new one.
+- One in ASCII85 over Flate, as some of those writings, is unpacked by one thread ([ideas left out](left-out.md)).
 - gigapixel is one Flate stream with a predictor: a single thread inflates it, and that is 88% of its time.
 
 **Change this card when** the way of one of these pages changes, or after a round whose times are far from the table.

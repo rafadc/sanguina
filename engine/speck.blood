@@ -907,6 +907,30 @@ test "runs of specks with soft masks, clips and groups between them" {
     }
 }
 
+test "runs of specks in a form, under the clips and over the shapes of before it" {
+    let some = scattered(12000)
+    let line = "0 0 1 RG .005 w\n"
+    for i in 0u64..12000 { line.push("${i % 30 * 3} ${10 + i % 7 * 10} m ${i % 30 * 3 + 3} ${10 + i % 7 * 10} l h\n") }
+    line.push("S\n")
+    let around = "0 .4 0 rg 0 0 m 30 90 l 90 40 l h f 9 80 m 30 95 l 99 60 l h f q 0 0 m 95 20 l 20 95 l h W n /Z Do Q 1 0 0 rg 0 0 5 5 re f"
+    provide { std.tasks.PoolTasks } {
+        for kind in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>", "/Group<</S/Transparency/K true>>"] {
+            for form in [some.clone(), line.clone()] {
+                let file = page_of("/XObject<</Z 5 0 R>>", around, "5 0 obj<</Subtype/Form/BBox[0 0 100 100]$kind/Length ${form.len}>>stream\n$form\nendstream endobj\n")
+                if form.len() == line.len() {
+                    // it has to come from the list
+                    assert in_pieces(file, 4000000, 40000).0 == in_pieces(file, 4000000, 1 << 40).0
+                    continue
+                }
+                for batch in [4000000u64, 300] {
+                    let (ours, list) = errors(file, batch, 90000)
+                    assert ours < list + 0.2
+                }
+            }
+        }
+    }
+}
+
 test "the mask of a run is made when there are specks for it, and goes on from the last one" {
     let g = Gen.new(200, 200, 0)
     clip_chain(mut g.s, 100)

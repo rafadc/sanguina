@@ -7,7 +7,15 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- A huge drawing that a page keeps inside a form or a group, as the programs that put a page inside another do, is read by many threads,
+  as if it were the page's own content. On a server with 5 threads a page of 1.4 million blocks written so takes 2.8 s where it took 6.5,
+  and 1.2 GB where it took 2.5; one of 22 million lines, 15 to 18 s where it took 38 to 42, and 1.9 GB where it took 4.1. Pages of the
+  usual size are drawn as before.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
+
+What gets worse: where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page
+already were, and where two parts meet some pixels change a little. A long form that is one Flate stream is unpacked by many threads,
+as the content of a page already was, and that needs room to work in: 100,000 nested clips in a form take 454 MB and not 325.
 
 ## 0.2.1 (2026-12-28)
 

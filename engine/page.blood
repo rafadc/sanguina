@@ -71,6 +71,8 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     d.nodes = 0
     d.laid = 0
     d.short = false
+    d.cut = false
+    d.vain = 0
     let (b, turn, unit) = d.page_box(p)
     let (pw, ph) = turned(b, turn, unit)
     let k = side.to_f64() / std.f64.max(pw, ph)
@@ -92,10 +94,9 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
-    let cut = g.run_pieces(mut d, data, p.res)
     // a page that is only read has no pictures: nothing waits there
     g.waits = true
-    if !cut { g.run(mut d, data, p.res) }
+    g.run(mut d, data, p.res)
     g.annotations(mut d, p, m)
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)

@@ -301,19 +301,25 @@ pub fn Scene.batch(mut s: Scene, mut prof: Prof) needs { std.tasks.Tasks } {
     s.room = 0
     s.parts.clear()
     s.part_of = Map.new()
-    let kept: Vec<Edge> = []
-    for i in 0..s.clips.len() {
-        let c = s.clips[i]
-        let a = kept.len().to_u32()
-        for e in c.a..c.b { kept.push(s.edges[e.to_u64()]) }
-        s.clips[i].a = a
-        s.clips[i].b = kept.len().to_u32()
-        s.clips[i].last = 0
-        s.clips[i].used = 0
-        s.clips[i].kids = 0
-    }
+    let kept = sides_of(mut s.clips, s.edges)
     s.edges.clear()
     for e in kept { s.edges.push(e) }
+}
+
+/// Only the sides of the clips, which are left as if they had not been used yet.
+fn sides_of(mut clips: Vec<Clip>, edges: [Edge]) -> Vec<Edge> {
+    let kept: Vec<Edge> = []
+    for i in 0..clips.len() {
+        let c = clips[i]
+        let a = kept.len().to_u32()
+        for e in c.a..c.b { kept.push(edges[e.to_u64()]) }
+        clips[i].a = a
+        clips[i].b = kept.len().to_u32()
+        clips[i].last = 0
+        clips[i].used = 0
+        clips[i].kids = 0
+    }
+    kept
 }
 
 /// Time to paint a list, at least.
