@@ -41,6 +41,8 @@ const S_COPY: u8 = 20
 const S_SIN: u8 = 21
 /// Run `to` of links.
 const S_RUN: u8 = 22
+/// 1 where the comparison `to` of a with b holds, or with v if there is no b; 0 elsewhere.
+const S_IS: u8 = 23
 
 @derive(Copy)
 struct Step {
@@ -103,6 +105,9 @@ priv fn Maker.solid(mut m: Maker, k: Known) -> Option<Known> {
 const LIGHT: f64 = 16777216.0
 priv fn Known.light(k: Known) -> bool { k.whole && k.lo >= 0.0 && k.hi < LIGHT }
 
+/// Nothing but 0 or 1.
+priv fn Known.logic(k: Known) -> bool { k.whole && k.lo >= 0.0 && k.hi <= 1.0 }
+
 priv fn constant(v: f64, whole: bool) -> Known { Known { v, whole, lo: v, hi: v } }
 
 /// Pushes the result of a step whose operands `x` and `y` are given back first, so that it can reuse their registers.
@@ -124,6 +129,7 @@ priv fn Maker.one(mut m: Maker, op: u8) -> bool {
         m.st.push(constant(if op == I_NOT { ps_not(a.v) } else { ps_one(op, a.v) }, a.whole || op == I_CVI || op == I_TRUNC || op == I_ROUND || op == I_FLOOR || op == I_CEIL))
         return true
     }
+    if op == I_NOT && a.logic() { return m.emit(Step { op: S_FROM, a: a.reg, v: 1.0 }, a, Known {}, true, 0.0, 1.0) }
     let small = a.lo > -2e9 && a.hi < 2e9
     if op == I_CVR || (a.whole && (op == I_CVI || op == I_TRUNC || op == I_ROUND || op == I_FLOOR || op == I_CEIL)) || (op == I_ABS && a.lo >= 0.0) {
         m.st.push(a)
@@ -186,9 +192,16 @@ priv fn Maker.two(mut m: Maker, op: u8) -> bool {
         if b.reg == NOWHERE { return m.emit(Step { op: if op == I_LT { S_GTV } else { S_LTV }, a: a.reg, v: b.v }, a, b, true, 0.0, 1.0) }
         return m.emit(if op == I_LT { Step { op: S_LT, a: b.reg, b: a.reg } } else { Step { op: S_LT, a: a.reg, b: b.reg } }, a, b, true, 0.0, 1.0)
     }
+    if (op == I_AND || op == I_OR) && a.reg != NOWHERE && b.reg != NOWHERE && a.logic() && b.logic() {
+        if op == I_AND { return m.emit(Step { op: S_MUL, a: b.reg, b: a.reg }, a, b, true, 0.0, 1.0) }
+        if !m.emit(Step { op: S_ADD, a: b.reg, b: a.reg }, a, b, true, 0.0, 2.0) { return false }
+        let sum = m.st.try_pop() ?? return false
+        return m.emit(Step { op: S_GTV, a: sum.reg, v: 0.0 }, sum, Known {}, true, 0.0, 1.0)
+    }
+    let truth = op == I_EQ || op == I_NE || op == I_GE || op == I_LE
+    if truth && b.reg != NOWHERE { return m.emit(Step { op: S_IS, a: b.reg, b: a.reg, to: op.to_u32(), v: a.v }, a, b, true, 0.0, 1.0) }
     let x = m.solid(b) ?? return false
     let y = m.solid(a) ?? return false
-    let truth = op >= I_EQ && op <= I_NE
     m.emit(Step { op: S_TWO, a: x.reg, b: y.reg, to: op.to_u32() }, x, y, truth || (whole && op != I_DIV && op != I_EXP && op != I_ATAN), if truth { 0.0 } else { -1e300 }, if truth { 1.0 } else { 1e300 })
 }
 
@@ -569,7 +582,7 @@ priv fn Batch.leaps(mut b: Batch) {
         for i in from..jumps[k] + 1 {
             let x = b.steps[i]
             if x.op != S_SET && !wrote[x.a.to_u64()] { read[x.a.to_u64()] = true }
-            if (x.op == S_ADD || x.op == S_SUB || x.op == S_MUL || x.op == S_XOR || x.op == S_LT || x.op == S_TWO || x.op == S_PICK) && !wrote[x.b.to_u64()] { read[x.b.to_u64()] = true }
+            if (x.op == S_ADD || x.op == S_SUB || x.op == S_MUL || x.op == S_XOR || x.op == S_LT || x.op == S_TWO || x.op == S_PICK || (x.op == S_IS && x.b != NOWHERE)) && !wrote[x.b.to_u64()] { read[x.b.to_u64()] = true }
             if x.op == S_PICK && !wrote[x.to.to_u64()] { read[x.to.to_u64()] = true }
             if x.op == S_KEEP || x.op == S_ELSE { same = false }
             if x.op != S_NONE {
@@ -703,6 +716,14 @@ fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8
                     r[at(k, i * 2 + 1)] = std.simd.f64x4.from_array([g[4].to_f64(), g[5].to_f64(), g[6].to_f64(), g[7].to_f64()])
                 } }
             }
+            23u8 => {
+                let op = s.to.to_u8()
+                for i in 0..ROWS {
+                    let p = r[at(x, i)]
+                    let q = if y == NOWHERE { v } else { r[at(y, i)] }
+                    r[at(d, i)] = if op == I_GE { std.simd.f64x4.select(p >= q, one, zero) } else if op == I_LE { std.simd.f64x4.select(p <= q, one, zero) } else if op == I_EQ { std.simd.f64x4.select(p == q, one, zero) } else { std.simd.f64x4.select(p != q, one, zero) }
+                }
+            }
             _ => { for i in 0..ROWS { r[at(d, i)] = r[at(x, i)] } }
         }
     }
@@ -739,6 +760,9 @@ test "functions by tiles say the same as point by point" {
         b"{ cvi exch cvi exch dup dup mul 98 add 3 2 roll xor 4096 mod exch 1 index 7 mod 2 index 255 and add }"
         b"{ 0 3 1 roll 2 copy dup mul exch dup mul add 50 lt { 1.5 mul exch 1.25 mul exch 3 2 roll 1 add 3 1 roll } if 2 copy dup mul exch dup mul add 50 lt { 1.5 mul exch 1.25 mul exch 3 2 roll 1 add 3 1 roll } if 2 copy dup mul exch dup mul add 50 lt { 1.5 mul exch 1.25 mul exch 3 2 roll 1 add 3 1 roll } if 2 copy dup mul exch dup mul add 50 lt { 1.5 mul exch 1.25 mul exch 3 2 roll 1 add 3 1 roll } if }"
         b"{ dup 4 gt { exch } if 1 index 200 mul sin 2 index 77 mul cos add 2 index neg abs 3 -1 roll sqrt }"
+        b"{ 2 copy ge 3 1 roll 2 copy le 3 1 roll 2 copy eq 3 1 roll ne 2 mul add 3 1 roll 4 mul add add dup 3 eq exch dup 3 ne exch 5 ge }"
+        b"{ 2 copy ge not 3 1 roll 2 copy 3 le exch 2 gt and 3 1 roll 4 ge exch 1 le or not }"
+        b"{ 2 copy cvi exch cvi eq { 7 } { 2 copy cvi exch cvi ge not { 8 } { 9 } ifelse } ifelse 3 1 roll 6 exch le exch 3 exch ge }"
     ]
     for src in all {
         let f = Func { kind: 4, nin: 2, nout: 3, domain: [0.0, 9.0, 0.0, 9.0], range: [-1e9, 1e9, -1e9, 1e9, -1e9, 1e9] }
