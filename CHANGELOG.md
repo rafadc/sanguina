@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A chain of 20,000 clips, a function with a hundred thousand nested conditions, and pictures or meshes whose colours a long function
   says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most,
   and a page that loses a colour for that, or for one that makes no sense, says that it is partial.
+- A font that declares 200,000 kinds of codes took 20 s or more for a page of text. Now it takes no longer than another.
 - JPEG 2000 looks at the clock too, and has a limit of blocks, precincts and packets. A file of 2 KB that asked for a precinct for each pixel
   took more than 6 GB, and one with many changes of order never ended.
 - A font of two bytes that is not in the file but says its characters is taken from the font of the system with that name, as the fonts

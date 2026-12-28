@@ -49,7 +49,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   it back, so valid scans in stripes lost their end, or all their letters. Now `Jb2.run` gives back at the end of each segment all that is
   not kept. What does not go down, as `Room.work`, is work, and goes with the size of the picture.
 - Threads that unpack at the same time share these limits (`Doc.share`): blocks and precincts of JPEG 2000 (`JP_BLOCKS`, `JP_PRECINCTS`, for the tiles
-  that go together, `Jpx.asks`) and the bitmaps of JBIG2. `JP_LAID` is work: the precincts of all the tiles of a picture. What does not fit in a part is read again by the thread that has it all.
+  that go together, `Jpx.asks`) and the bitmaps of JBIG2. `JP_LAID` is work: the precincts of all
+  the tiles of a picture. What does not fit in a part is read again by the thread that has it all.
 - Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
   ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
   ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).

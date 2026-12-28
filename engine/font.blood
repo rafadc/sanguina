@@ -836,6 +836,7 @@ fn Doc.table(mut d: Doc, mut c: CMap, of: u64, name: [u8], depth: u32) -> bool {
     if !found { return false }
     if base.len() > 0 && depth < 4 { let _b = d.table(mut c, of, base, depth + 1) }
     c.ranges = laid_over(c.ranges, more)
+    c.shortest_first()
     c.sorted = true
     true
 }
@@ -973,6 +974,7 @@ fn CMap.read(mut c: CMap, data: [u8]) {
         if c.ranges.len() > 2000000 { break }
     }
     c.identity = c.ranges.len() == 0 && (had || c.spaces.len() == 0)
+    c.shortest_first()
     // later ranges win: a stable sort and a search from the end keep that
     c.ranges.sort_by { (a: CRange, b: CRange) -> Ordering => if a.lo < b.lo { .Less } else if a.lo > b.lo { .Greater } else { .Equal } }
     c.sorted = true
@@ -985,12 +987,31 @@ test "a ToUnicode table gives characters one by one, in rows and in lists" {
     for v in [(3u8, 0x416u32), (0x11u8, 0x431u32), (0x20u8, 0x65e5u32), (0x21u8, 0x672cu32), (4u8, 0u32)] { assert c.next([0u8, v.0], 0).2 == v.1 }
 }
 
+test "a code takes the bytes of its space, however many there are" {
+    let c = CMap {}
+    let s = "100 begincodespacerange "
+    for i in 0u64..30000 {
+        s.push("<01000000> <01000000> ")
+        if i % 100 == 99 { s.push("endcodespacerange 100 begincodespacerange ") }
+    }
+    s.push("<8000> <80ff> <00> <7f> endcodespacerange")
+    c.read(s)
+    let from = std.perf.now_ns()
+    let sum: u64 = 0
+    for _i in 0..20000 { sum += c.next([0x80u8, 1, 0, 0], 0).1 + c.next([5u8, 0, 0, 0], 0).1 }
+    assert sum == 60000 && c.next([1u8, 0, 0, 0], 0).1 == 1 && c.next([0xffu8, 0, 0, 0], 0).1 == 1
+    assert std.perf.now_ns() - from < 1000000000
+}
+
 test "ranges at the end of 32 bits do not overflow" {
     let c = CMap {}
     c.read("1 begincodespacerange <00000000> <ffffffff> endcodespacerange 2 beginbfrange <00000000> <fffffffe> <0041> <ffffffff> <ffffffff> [<0042> <0043>] endbfrange 1 begincidrange <00000001> <fffffff0> -7 endcidrange")
     let _a = c.next([255u8, 255, 255, 254], 0)
     let _b = c.next([255u8, 255, 255, 240], 0)
 }
+
+/// The lengths of codes in order: a file may bring a hundred thousand of them, and each letter goes only as far as its own.
+priv fn CMap.shortest_first(mut c: CMap) { c.spaces.sort_by { (a: CRange, b: CRange) -> Ordering => a.len.cmp(b.len) } }
 
 /// Next character of a string: (code, bytes, cid).
 fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
@@ -1005,13 +1026,18 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
         let v: u32 = 0
         for k in 1..std.num.min<u64>(4, left) + 1 {
             v = code_of(s[at..at + k])
-            for r in c.spaces { if r.len.to_u64() == k && inside(v, r) { n = k } }
+            for r in c.spaces {
+                if r.len.to_u64() > k { break }
+                if r.len.to_u64() == k && inside(v, r) {
+                    n = k
+                    break
+                }
+            }
             if n != 0 { break }
         }
         if n == 0 {
             // not a valid code: as many bytes as the shortest one
-            n = 4
-            for r in c.spaces { n = std.num.min<u64>(n, r.len.to_u64()) }
+            n = c.spaces[0].len.to_u64()
         }
     }
     n = std.num.min<u64>(n, left)
