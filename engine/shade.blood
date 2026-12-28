@@ -165,6 +165,10 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let tile = p.kind == PT_TILE
         let wide = im.w.to_u64()
         let half = n / 2
+        if tile && fine && step <= MOST_READ && std.f64.abs(m.det()) > 1.0 {
+            im.tile_row(m, y, x0, x1, mut row)
+            return
+        }
         for x in x0..x1 {
             let acc: [u32; 4] = [0; 4]
             // four samples on a turned grid, or sixteen
@@ -295,6 +299,101 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
             break
         }
         row[x] = v
+    }
+}
+
+/// Pixels of a cell under one of the page, each way, up to which all of them are read.
+const MOST_READ: f64 = 14.0
+
+/// A row of cells: each pixel is the mean of all that is under it. A line goes through the middle of each row of the picture, or two if the
+/// pixel has few rows, and what of it is inside the pixel counts, its ends by how much. Points, even many, see some places twice as much as others.
+@overflow(wrap)
+priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+    let w = im.w.to_f64()
+    let h = im.h.to_f64()
+    let wide = im.w.to_u64()
+    // two pairs of sides: where the line crosses each, from the middle of the pixel, moves with the row by `slope`, and they are `half` away
+    let det = std.f64.abs(m.det())
+    let slope: [f64; 2] = [0.0; 2]
+    let half: [f64; 2] = [1e9; 2]
+    if std.f64.abs(m.d) > 1e-9 { slope[0] = m.c / m.d
+        half[0] = det / std.f64.abs(2.0 * m.d) }
+    if std.f64.abs(m.b) > 1e-9 { slope[1] = m.a / m.b
+        half[1] = det / std.f64.abs(2.0 * m.b) }
+    let tall = (std.f64.abs(m.b) + std.f64.abs(m.d)) / 2.0
+    // whole pictures that are added, so that no place is under zero: a pixel goes less than 32 to any side of its middle
+    let past = w * (std.f64.floor(32.0 / w) + 1.0)
+    let over = h * (std.f64.floor(32.0 / h) + 1.0)
+    let high = im.h.to_u64()
+    // of straight cells one says it all
+    let twice = tall < 3.0 && half[0] < 1e9 && half[1] < 1e9
+    let part = if twice { 0.5 } else { 1.0 }
+    let skip = past.to_i32()
+    for x in x0..x1 {
+        let u = m.x(x.to_f64() + 0.5, y.to_f64() + 0.5)
+        let v = m.y(x.to_f64() + 0.5, y.to_f64() + 0.5)
+        u += past - w * std.f64.floor(u / w)
+        v += over - h * std.f64.floor(v / h)
+        let acc: [u32; 4] = [0; 4]
+        let all: u32 = 0
+        let j = (v - tall).to_u64().to_f64()
+        let next = (v - tall).to_u64() % high
+        let upper = false
+        while j < v + tall {
+            // of the first row and the last there may be only a part
+            let top = if j > v - tall { j } else { v - tall }
+            let end = if j + part < v + tall { j + part } else { v + tall }
+            let off = (top + end) / 2.0 - v
+            let much = if end > top { ((end - top) * 64.0 + 0.5).to_u32() } else { 0 }
+            let a = off * slope[0] - half[0]
+            let b = off * slope[0] + half[0]
+            if off * slope[1] - half[1] > a { a = off * slope[1] - half[1] }
+            if off * slope[1] + half[1] < b { b = off * slope[1] + half[1] }
+            let line = next * wide
+            j += part
+            upper = twice && !upper
+            if !upper { next += 1 }
+            if next == high { next = 0 }
+            if !(b > a) || much == 0 { continue }
+            // in parts of 64 of a pixel, from the beginning of the picture
+            let from = ((u + a) * 64.0 + 0.5).to_i32()
+            let long = (((u + b) * 64.0 + 0.5).to_i32() - from).to_u32()
+            if long == 0 { continue }
+            let head = (from & 63).to_u32()
+            let at = (from >> 6) - skip
+            while at < 0 { at += im.w }
+            while at >= im.w { at -= im.w }
+            let k = at.to_u64()
+            let last = (head + long - 1) / 64
+            // all of them whole, two channels in each number, and then what is too much at the ends
+            let c0 = im.px[line + k]
+            let c1 = c0
+            let p: u32 = 0
+            let q: u32 = 0
+            let left = last.to_u64() + 1
+            while left > 0 {
+                let n = std.num.min<u64>(left, wide - k)
+                let run = im.px[line + k..line + k + n]
+                for c in run {
+                    p += c & 0xff00ff
+                    q += (c >> 8) & 0xff00ff
+                }
+                c1 = run[n - 1]
+                left -= n
+                k = 0
+            }
+            let tail = (last + 1) * 64 - head - long
+            acc[0] += ((p & 0xffff) * 64 - (c0 & 255) * head - (c1 & 255) * tail) * much
+            acc[1] += ((q & 0xffff) * 64 - ((c0 >> 8) & 255) * head - ((c1 >> 8) & 255) * tail) * much
+            acc[2] += ((p >> 16) * 64 - ((c0 >> 16) & 255) * head - ((c1 >> 16) & 255) * tail) * much
+            acc[3] += ((q >> 16) * 64 - (c0 >> 24) * head - (c1 >> 24) * tail) * much
+            all += long * much
+        }
+        if all == 0 { row[x] = 0
+            continue }
+        let one = 1.0 / all.to_f32()
+        row[x] = 0
+        for c in 0u32..4 { row[x] |= (acc[c.to_u64()].to_f32() * one + 0.5).to_u32() << (c * 8) }
     }
 }
 
@@ -1088,6 +1187,35 @@ test "greys as bytes are painted as whole pixels, also out of the page" {
             s.paint_row(1, y, x0, x1, mut b)
             assert a == b
         } } }
+    }
+}
+
+test "a pixel over cells is the mean of all that is under it, by how much, also turned" {
+    // a cell of 15 x 15 with nothing regular in it, and pixels of six of its points, of 5.5, of six backwards, and turned a little and a lot
+    let px: Vec<u32> = []
+    for i in 0u32..225 { px.push(((i * 7919 % 251) * 0x010101) | 0xff000000) }
+    for (a, b, e) in [(6.0f64, 0.0f64, 0.0f64), (5.5, 0.0, 1.25), (-6.0, 0.0, 3.0), (0.0, 6.0, 0.25), (6.0, 0.1, 0.0), (5.0, 3.3, 2.0), (-9.0, 8.0, 0.3)] {
+        let s = Scene.new(40, 4)
+        s.images.push(Image { w: 15, h: 15, px: px.clone() })
+        let m = Mat { a, b, c: -b, d: a, e, f: e }
+        s.paints.push(Paint { kind: PT_TILE, inv: m })
+        let row: Vec<u32> = Vec.filled(40, 0)
+        for y in 0i32..4 {
+            s.paint_row(0, y, 0, 40, mut row)
+            for x in 0u64..40 {
+                let sum: f64 = 0.0
+                for k in 0u64..2304 {
+                    let p = x.to_f64() + ((k % 48).to_f64() + 0.5) / 48.0
+                    let q = y.to_f64() + ((k / 48).to_f64() + 0.5) / 48.0
+                    let u = m.x(p, q)
+                    let v = m.y(p, q)
+                    u -= 15.0 * std.f64.floor(u / 15.0)
+                    v -= 15.0 * std.f64.floor(v / 15.0)
+                    sum += (px[v.to_u64() * 15 + u.to_u64()] & 255).to_f64()
+                }
+                assert row[x] >> 24 == 255 && std.f64.abs((row[x] & 255).to_f64() - sum / 2304.0) < 3.0
+            }
+        }
     }
 }
 

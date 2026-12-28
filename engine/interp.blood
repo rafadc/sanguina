@@ -118,6 +118,8 @@ pub struct Gen {
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
+    /// In the picture of a cell of a pattern.
+    in_cell: bool = false
     page_res: Obj = Obj {}
     /// The resources of what is being run, and those of the page if they are to be tried after them: see `Gen.named`.
     near: Obj = Obj {}
@@ -305,6 +307,18 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
 
 /// Pixels in shared pictures from which the cells of a pattern are no longer drawn at up to 4000 a side.
 const CELLS_ROOM: u64 = 32000000
+/// Pixels of the page in a cell under which its picture is 12 times finer than the page.
+const SMALL_CELL: f64 = 400.0
+/// Shared pictures, and pixels in them, from which no more are drawn so fine: a page may have thousands of patterns.
+const FINE_CELLS: u64 = 256
+const FINE_PIXELS: u64 = 400000
+
+fn Gen.few_pics(g: Gen) -> bool {
+    if g.pics.len() >= FINE_CELLS { return false }
+    let held: u64 = 0
+    for i in 0..g.pics.len() { held += g.pics[i].px.len() }
+    held < FINE_PIXELS
+}
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
 fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std.tasks.Tasks } {
@@ -348,13 +362,15 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
-        let fine = if area < 40000.0 { 6.0 } else { 4.0 }
+        // small ones cost little: each side is seen better the finer they are. One inside another would not get smaller
+        let fine = if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < 40000.0 { 6.0 } else { 4.0 }
         // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
         let held: u64 = 0
         if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
         let top = if held < CELLS_ROOM { 4000.0 } else { 2000.0 }
-        let w = std.f64.clamp(std.f64.ceil(sx * fine - 0.01), 4.0, top)
-        let h = std.f64.clamp(std.f64.ceil(sy * fine - 0.01), 4.0, top)
+        // the halves and quarters of a cell end where a pixel does, or the page would be seen between them
+        let w = std.f64.clamp(std.f64.ceil((sx * fine - 0.01) / 4.0) * 4.0, 4.0, top)
+        let h = std.f64.clamp(std.f64.ceil((sy * fine - 0.01) / 4.0) * 4.0, 4.0, top)
         let cm = Mat { a: w / xs, d: h / ys, e: -x0 * w / xs, f: -y0 * h / ys }
         // the same cell at the same size comes out the same
         let key = cm.key(pat.b)
@@ -368,6 +384,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         if !g.tick(2048) { return }
         let sub = g.child(w.to_i32(), h.to_i32())
         sub.busy.push(pat.b)
+        sub.in_cell = true
         sub.base = cm
         sub.g.m = cm
         if plain {
@@ -499,6 +516,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
     c.busy = g.busy.clone()
+    c.in_cell = g.in_cell
     c.depth = g.depth + 1
     c.hide = 0
     c.apart = true

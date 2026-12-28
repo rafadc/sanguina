@@ -284,6 +284,15 @@ fn pixels(file: [u8], batch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
     out
 }
 
+test "the halves of a turned cell of a pattern meet with nothing of the page between them" {
+    provide { std.tasks.PoolTasks } {
+        // 7.4 pixels: 89 of a picture 12 times finer, and 45 of one 6 times finer
+        let cell = "0 g 0 0 3.7 7.4 re f 3.7 0 3.7 7.4 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 7.4 7.4]/XStep 7.4/YStep 7.4/Matrix[.8 .6 -.6 .8 0 0]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+        for c in px { assert c & 0xffffff == 0 }
+    }
+}
+
 test "a content that cannot be unpacked leaves the page partial, one without its last mark does not" {
     // black everywhere: a whole block, the last or not; one that lacks a byte; and rubbish
     let ink = "302030203130302031303020726520662020"
