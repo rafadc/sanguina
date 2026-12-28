@@ -15,9 +15,12 @@ Pages of groups inside groups, and of clips inside clips, are drawn much nearer 
   page of 100,000 clips takes about a third of the processor time.
 - The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
 - Thousands of hairs in one path, far thinner than a pixel, are counted at closer points.
-- Where a page is crowded, thin rectangles are as wide as they say. Some came out up to six times too dark.
+- Where a page is crowded, thin rectangles are as wide as they say, and nothing is seen between those that touch, as in gradients made of
+  strips. Some came out up to six times too dark, and flat strips much too faint.
 
-What gets worse: a page of 100,000 clips takes 560 MB, and took 330.
+What gets worse: a page of 100,000 clips takes 560 MB, and took 330. Pages of many copies of a group may take two or three times the memory:
+825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one drawn at 8000 pixels. Most of them take less time, but not all: copies of 160
+to 260 pixels of a group with many blended layers, each with other proportions, take up to two and a half times the processor time.
 
 ## 0.2.1 (2026-12-28)
 
