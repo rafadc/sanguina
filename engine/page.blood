@@ -93,16 +93,50 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
     g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
+    let t0 = std.perf.now_ns()
     let data = d.contents(c, mut g)
+    let t1 = std.perf.now_ns()
+    let fresh = Vec.zeroed_u8(200000000)
+    let f0 = std.perf.now_ns()
+    let at: u64 = 0
+    while at < fresh.len() { fresh[at] = 1
+        at += 4096 }
+    let f1 = std.perf.now_ns()
+    let_go(move fresh)
+    let f2 = std.perf.now_ns()
+    d.prof.note("MARK 200 MB touched for the first time ${ms(f1 - f0)}, given back ${ms(f2 - f1)}")
+    t1 = std.perf.now_ns()
     // a page that is only read has no pictures: nothing waits there
     g.waits = true
     g.run(mut d, data, p.res)
     g.annotations(mut d, p, m)
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
+    let t3 = std.perf.now_ns()
     let px = if g.s.again { [] } else { g.s.paint(true, mut d.prof) }
+    let t4 = std.perf.now_ns()
+    let_go(move data)
+    let t5 = std.perf.now_ns()
+    let e = std.mem.take(mut g.s.edges)
+    let ne = e.len()
+    let_go(move e)
+    let t6 = std.perf.now_ns()
+    let nd = g.s.dots.len()
+    let nc: u64 = 0
+    for x in g.s.dots { nc += x.cells.len() }
+    let x = std.mem.take(mut g.s.dots)
+    let_go(move x)
+    let t7 = std.perf.now_ns()
+    let ops = std.mem.take(mut g.s.ops)
+    let no = ops.len()
+    let_go(move ops)
+    let t8 = std.perf.now_ns()
+    d.prof.note("MARK contents ${ms(t1 - t0)} run ${ms(t3 - t1)} paint ${ms(t4 - t3)} free data ${ms(t5 - t4)} edges ${ms(t6 - t5)} ($ne) dots ${ms(t7 - t6)} ($nd, $nc) ops ${ms(t8 - t7)} ($no)")
     .Some((Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short }, g.s.again))
 }
+
+@inline(never)
+fn let_go<T>(move _x: T) {}
 
 /// Fonts kept from other pages before starting afresh.
 const MAX_FONTS: u64 = 200
@@ -141,7 +175,9 @@ fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.
     let had = out.len()
     let end = std.num.min<u64>(d.file.len(), e.off + e.len)
     d.prof.enter(P_FLATE)
+    let t0 = std.perf.now_ns()
     let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(MAX_STREAM, std.num.min<u64>(MAX_CONTENT - had, MAX_INFLATED - d.inflated)), mut out)
+    d.prof.note("MARK wide whole ${ms(std.perf.now_ns() - t0)}")
     d.prof.leave()
     d.inflated += out.len() - had
     done
