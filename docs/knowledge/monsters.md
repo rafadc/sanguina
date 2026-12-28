@@ -71,12 +71,12 @@ The page is the first one unless it says another. The last column is of the seed
 | Page | 0.1.9 | 0.2.0 | after it | the other seed, 0.2.0 → after it |
 |---|---|---|---|---|
 | oraculo | 1.136 | 0.500 | the same | |
-| fractal | 0.835 | 0.911 | 0.165 | 0.824 → 0.189 |
+| fractal | 0.835 | 0.911 | 0.166 | 0.824 → 0.190 |
 | infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.340, 0.240, 0.334 | 0.485, 0.423, 0.377 → 0.246, 0.301, 0.268 |
-| guiones | 0.408 | 0.251 | 0.129 | 0.276 → 0.124 |
+| guiones | 0.408 | 0.251 | 0.121 | 0.276 → 0.116 |
 | babel, page and enlarged | 0.643, 0.452 | the same | the same | 0.629, 0.427 |
 | ovillo | 0.416 | the same | 0.339 | 0.483 → 0.397 |
-| cebolla | 0.407 | the same | 0.137 | 0.301 → 0.111 |
+| cebolla | 0.407 | the same | 0.139 | 0.301 → 0.111 |
 | helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same | not measured | |
 
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
@@ -96,7 +96,7 @@ The page is the first one unless it says another. The last column is of the seed
   | 840069937 | 1.194 → 0.635 | 0.375 → 0.373 |
 
 - **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them, added up in 16 bits
-  (`Layer.deep`). What was left was the colour of each line, in bytes: `Op.rest` has what the byte lacks (0.251 → 0.129).
+  (`Layer.deep`). What was left was the colour of each line, in bytes: `Op.rest` has what the byte lacks (0.251 → 0.121).
 - **fractal and infinito**: see "Copies of a group" below. What is left of infinito is the noise of its small stars, whose shading is asked once for
   each point of the picture, and the first copies, which are drawn one by one until the group is known to take long.
 - **cebolla**: see "Clips one inside another" below. Its curves were half of what was left after the 64 points (0.262 → 0.137).
@@ -161,7 +161,7 @@ The page is the first one unless it says another. The last column is of the seed
 
 - `Band.paint` is given the pixels of the *page* that an element touches. On a finer grid a rectangle takes its own first and last columns:
   only those two are not whole, and the ones between them were filled up to the pixel. Crowds of specks came out up to 6 times too dark, and a thin
-  rule as wide as half a pixel.
+  rule as wide as half a pixel. It is seen in ordinary files: `issue1905` of pdf.js went from 58 to 3.5 levels off in what changed.
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.
