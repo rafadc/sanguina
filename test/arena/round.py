@@ -3,6 +3,7 @@
 
     python3 test/arena/round.py [COMMIT] --before COMMIT ARENA...      # measure what is not stored, then the table
     python3 test/arena/round.py [COMMIT] --before COMMIT --table [ARENA...]    # only the table, from what is stored
+    python3 test/arena/round.py [COMMIT] --before COMMIT --update COMMIT ARENA...    # first, the checkouts go to that commit of the arena
     python3 test/arena/round.py --check                                # do the figures of CHANGELOG.md agree with the file?
 
 ARENA is a checkout of pdf-arena prepared with one seed (docs/measuring.md, "Reproduce"). To compare two engines,
@@ -10,6 +11,8 @@ only the seeds in SEEDS. A seed that was never run is for the last check before 
 
 results.jsonl has one line for each engine and seed. A line is used again if everything that affects it is the same (KEYS)
 and the engine still takes the same time today; otherwise that engine is measured again, and the new line is added.
+
+The files of a checkout are written again, with its seed, when the scripts that write them have changed.
 
 It needs macOS, blood and node in the PATH, and the Python that runs the arena's scripts."""
 import argparse, ast, collections, ctypes, datetime, glob, hashlib, json, math, os, re, shutil, signal, statistics
@@ -22,7 +25,9 @@ RESULTS = os.path.join(HERE, 'results.jsonl')
 SEEDS = (525608750, 929882226, 840069937)       # the published one, and two that are no longer new
 KEYS = ('scripts', 'seed', 'machine', 'macos', 'judges', 'consensus')
 JUDGES = ('mupdf', 'pdfium', 'poppler', 'pdfkit')
+ADAPTERS = ['medir/adaptadores/' + n for n in ('mupdf.c', 'pdfium.c', 'poppler.cpp', 'pdfkit.swift', 'comun.h')]
 CORPORA = ('reales_corpus.json', 'internet_corpus.json')
+ROOM = 60               # GB that the files of a checkout may take: see `prepare`
 CAP = 8 << 30           # bytes that one process of the engine may use
 PASSES = 4              # of the check of the clock
 SLOWER = 1.45           # what a page takes on the arena's M1 Pro, against this machine: for the estimate, not measured here
@@ -61,14 +66,17 @@ def code(text):
     return ast.unparse(t)
 
 
+def given(arena):
+    """The fonts and pictures that the arena puts in its files."""
+    return [os.path.relpath(f, arena) for d in ('fuentes', 'jbig2') for f in glob.glob(os.path.join(arena, d, '**'),
+            recursive=True) if os.path.isfile(f) and '__pycache__' not in f and '/.' not in f]
+
+
 def scripts(arena):
     """A hash of the arena's scripts, lists and judges' adapters, and of the page that computes the score."""
     names = [n + '.py' for n in ('generar', 'conforme', 'hostil', 'corrientes', 'figuras')] + ['medir/%s.py' % n for n in (
-        'arena', 'conformidad', 'estabilidad', 'interactividad', 'internet', 'paginas_corrientes', 'reales', 'referencia')]
-    files = ['medir/internet_lista.json', 'docs/visor.js'] + ['medir/adaptadores/' + n for n in (
-        'mupdf.c', 'pdfium.c', 'poppler.cpp', 'pdfkit.swift', 'comun.h')]
-    files += [os.path.relpath(f, arena) for d in ('fuentes', 'jbig2') for f in glob.glob(os.path.join(arena, d, '**'),
-              recursive=True) if os.path.isfile(f) and '__pycache__' not in f and '/.' not in f]
+        'arena', 'conformidad', 'estabilidad', 'interactividad', 'internet', 'paginas_corrientes', 'reales', 'referencia', 'versiones')]
+    files = ['medir/internet_lista.json', 'docs/visor.js', *ADAPTERS, *given(arena)]
     return sha(*(n + code(read(arena, n)) for n in names),
                *(n + hashlib.sha256(read(arena, n, mode='rb')).hexdigest() for n in sorted(files)))
 
@@ -88,10 +96,13 @@ def corpora_id(folder):
     return sha(*(read(folder, c) for c in CORPORA))
 
 
+def seed_of(arena):
+    return json.loads(read(arena, 'out/hostil/semilla.json'))['semilla']
+
+
 def conditions(arena):
     os.makedirs(os.path.join(arena, 'out/round'), exist_ok=True)
-    return {'arena': out('git', 'rev-parse', '--short=7', 'HEAD', cwd=arena), 'scripts': scripts(arena),
-            'seed': json.loads(read(arena, 'out/hostil/semilla.json'))['semilla'],
+    return {'arena': out('git', 'rev-parse', '--short=7', 'HEAD', cwd=arena), 'scripts': scripts(arena), 'seed': seed_of(arena),
             'machine': '%s, %d GB' % (out('sysctl', '-n', 'machdep.cpu.brand_string'), int(out('sysctl', '-n', 'hw.memsize')) >> 30),
             'macos': '%s (%s)' % (out('sw_vers', '-productVersion'), out('sw_vers', '-buildVersion')),
             'judges': judges(arena), 'consensus': corpora_id(os.path.join(arena, 'medir'))}
@@ -120,6 +131,58 @@ def why_not(all_lines, code_id, now):
     if not old:
         return 'never measured on this seed'
     return 'changed since then: ' + ', '.join(min(([k for k in KEYS if l[k] != now[k]] for l in reversed(old)), key=len))
+
+
+# ------------------------------------------------------------------------------------------ the checkouts of the arena
+
+def update(arena, ref):
+    """Takes a checkout to another commit of the arena. The files that were changed there, which are results and lists, are kept in
+    out/round/before-COMMIT, and our own results go on: the estimate of older lines needs them."""
+    git = lambda *a: out('git', *a, cwd=arena)
+    git('fetch', '-q', 'origin')
+    old, new = (git('rev-parse', '--short=7', r + '^{commit}') for r in ('HEAD', ref))
+    if old == new:
+        return
+    if git('diff', '--name-only', old, new, '--', *ADAPTERS):
+        raise SystemExit('%s: the programs of the judges change in %s: take it there by hand, and `medir/arena.py compilar`' % (arena, new))
+    keep = os.path.join(arena, 'out/round/before-' + old)
+    changed = [n for n in git('diff', '--name-only', 'HEAD').splitlines() if os.path.exists(os.path.join(arena, n))]
+    for n in changed:
+        os.makedirs(os.path.dirname(os.path.join(keep, n)), exist_ok=True)
+        shutil.copy2(os.path.join(arena, n), os.path.join(keep, n))
+    git('checkout', '-q', '-f', '--detach', new)
+    for n in changed:
+        if n.endswith('.jsonl') and os.path.exists(os.path.join(arena, n)):
+            there = set(read(arena, n).splitlines())
+            with open(os.path.join(arena, n), 'a', encoding='utf-8') as f:
+                f.writelines(l + '\n' for l in read(keep, n).splitlines() if l not in there and json.loads(l).get('lector') == 'sanguina')
+    print('%s: from %s to %s of the arena; what had changed there is in %s' % (arena, old, new, keep), flush=True)
+
+
+WRITERS = (('hostil', 'todos'), ('conforme', 'todos'), ('corrientes',), ('generar', 'todos'), ('medir/referencia',), ('medir/versiones', 'generar'))
+
+
+def written(arena):
+    """What identifies the files of a checkout: its seed and all that writes them."""
+    return sha(str(seed_of(arena)), code(read(arena, 'figuras.py')), *(code(read(arena, w[0] + '.py')) for w in WRITERS),
+               *(n + hashlib.sha256(read(arena, n, mode='rb')).hexdigest() for n in sorted(given(arena))))
+
+
+def prepare(arenas):
+    """Writes the files of each checkout with its seed, and the computed answers, if what writes them is not what it was."""
+    for a in arenas:
+        mark, now = os.path.join(a, 'out/round/written'), written(a)
+        if os.path.exists(mark) and read(mark) == now:
+            continue
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        free = shutil.disk_usage(os.path.join(a, 'out')).free >> 30
+        if free < ROOM:
+            raise SystemExit('%s: %d GB free, and its files may need %d' % (a, free, ROOM))
+        print('%s: the files of the seed %d are written again' % (a, seed_of(a)), flush=True)
+        for name, *args in WRITERS:
+            script(a, name, *args, *([] if name.startswith('medir/') else ['--semilla', str(seed_of(a))]))
+        with open(mark, 'w') as f:
+            f.write(now)
 
 
 # ------------------------------------------------------------------------------------------ the clock
@@ -187,9 +250,6 @@ def install(arenas, exe):
         own = os.path.join(a, 'lectores/bin/sanguina')
         shutil.copy2(exe, own + '.new')
         os.replace(own + '.new', own)
-        with open(os.path.join(a, 'medir/contrincantes/sanguina.json'), 'w') as f:
-            json.dump({'id': 'sanguina', 'orden': 99, 'nota': 'own engine, written in Blood', 'autor': 'rafadc',
-                       'repo': 'https://github.com/rafadc/sanguina', 'comando': 'estandar'}, f)
 
 
 def watch(exes, stop, peak):
@@ -207,11 +267,11 @@ def watch(exes, stop, peak):
 
 
 def script(arena, name, *args):
-    t0, log = time.time(), os.path.join(arena, 'out/round/%s.log' % name)
+    t0, log = time.time(), os.path.join(arena, 'out/round/%s.log' % '-'.join([os.path.basename(name), *args[:1]]).strip('-'))
     with open(log, 'w') as f:
-        if subprocess.run([sys.executable, 'medir/%s.py' % name, *args], cwd=arena, stdout=f, stderr=f).returncode:
+        if subprocess.run([sys.executable, name + '.py', *args], cwd=arena, stdout=f, stderr=f).returncode:
             raise SystemExit('%s failed: see %s' % (name, log))
-    print('  %-20s %-9s %-12s %4.0f s' % (name, args[0], os.path.basename(arena), time.time() - t0), flush=True)
+    print('  %-26s %-9s %-12s %5.0f s' % (name, args[0] if args else '', os.path.basename(arena), time.time() - t0), flush=True)
 
 
 def consensus(arenas, now, all_lines):
@@ -229,7 +289,7 @@ def consensus(arenas, now, all_lines):
         else:
             print('consensus: the lists or the judges are new, so the judges draw everything', flush=True)
             for s in ('reales', 'internet'):
-                script(first, s, 'consenso')
+                script(first, 'medir/' + s, 'consenso')
         os.makedirs(keep, exist_ok=True)
         for c in CORPORA:
             shutil.copy2(os.path.join(mine, c), keep)
@@ -305,12 +365,14 @@ def summary(folder, binary, seed, s):
             raise SystemExit('%s has nothing of %s with the seed %s' % (name, binary, seed))
         return found
     monsters, hostile, tests = rows('resultados', 'pdf', 'sesion'), rows('estabilidad', 'caso'), rows('conformidad', 'prueba')
+    versions = rows('versiones', 'pdf', 'sesion', 'version')        # each monster, written in other ways
     everyday, pdfjs, web, inter = (rows(n)[()] for n in ('paginas_corrientes', 'reales', 'internet', 'interactividad'))
     fuzz = hostile.pop(('fuzz',))
     good = lambda r: r['cuenta'].get('bien', 0)
     suites = {'everyday': [good(everyday), everyday['paginas']],
               'conformance': [sum(r['clase'] == 'bien' for r in tests.values()), len(tests)],
               'monsters': [s['cu']['rend'], len(monsters)],
+              'versions': [sum(not any(r['mal'].values()) for r in versions.values()), len(versions)],
               'hostile': [sum(r['estado'] == 'aguanta' for r in hostile.values()), len(hostile)],
               'mutations': [fuzz['cuenta']['aguanta'], fuzz['n']],
               'pdfjs': [good(pdfjs), pdfjs['juzgadas']], 'internet': [good(web), web['juzgadas']]}
@@ -318,17 +380,19 @@ def summary(folder, binary, seed, s):
         raise SystemExit('the score of %s is not that of its results: %s, %s' % (folder, suites, s['cu']))
     heaviest = lambda d: max((round(r['rss_mb']), k[0]) for k, r in d.items())
     jump = sorted(inter['salto_muestras'])[1]
-    everything = [*monsters.values(), *hostile.values(), fuzz, *tests.values(), everyday, pdfjs, web, inter]
+    everything = [*monsters.values(), *versions.values(), *hostile.values(), fuzz, *tests.values(), everyday, pdfjs, web, inter]
     return {'date': max(r['fecha'] for r in everything), 'version': monsters['babel', 'portada']['motor'].get('version'),
             'suites': suites, 'scores': {n: round(s['ax'][k], 5) for n, k in (
                 ('everyday', 'corr'), ('conformance', 'conf'), ('performance', 'rend'), ('stability', 'estab'), ('real', 'real'),
                 ('fidelity', 'fid'), ('interactivity', 'inter'))}, 'overall': round(s['m'], 5),
             'times': {'monsters_s': {p if n == 'portada' else p + '/' + n: round(sum(x.get('s', 0) for x in r['pasos'] if x['paso'] == 'pagina'), 3)
                                      for (p, n), r in monsters.items()},
+                      'versions_s': {'%s, writing %d' % (p if n == 'portada' else p + '/' + n, v): round(sum(t or 0 for t in r['tiempos'].values()), 3)
+                                     for (p, n, v), r in versions.items()},
                       'scroll_ms': inter['scroll_ms'], 'jump_ms': jump, 'zoom4000_ms': inter['zoom_ms'], 'giant_ms': inter['gigante_ms'],
                       **{k + '_ms': round(mean(web['ms'][p].values()), 3) for k, p in (('turn', 'pasar'), ('open', 'abrir'), ('zoom', 'ampliar'))}},
-            'memory_mb': {'monsters': heaviest(monsters), 'hostile': heaviest(hostile)},
-            'busy': max(r.get('ocupado') or 0 for r in (*monsters.values(), web, inter))}
+            'memory_mb': {'monsters': heaviest(monsters), 'versions': heaviest(versions), 'hostile': heaviest(hostile)},
+            'busy': max(r.get('ocupado') or 0 for r in (*monsters.values(), *versions.values(), web, inter))}
 
 
 def measure(arenas, exe, commit, code_id, nows, all_lines):
@@ -337,7 +401,7 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
     stop, peak = threading.Event(), [0]
     threading.Thread(target=watch, args=([os.path.join(a, 'lectores/bin/sanguina') for a in arenas], stop, peak), daemon=True).start()
     first, t0 = arenas[0], time.time()
-    run = lambda jobs: [script(a, s, 'medir', '--lectores', 'sanguina') for a, s in jobs]
+    run = lambda jobs: [script(a, 'medir/' + s, 'medir', '--lectores', 'sanguina') for a, s in jobs]
     try:
         # Here time does not count, so three queues at once. The hostile files, one seed after another: some take 3.5 GB.
         with ThreadPoolExecutor(3) as ex:
@@ -347,7 +411,7 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
         for a in arenas[1:]:            # the real pages do not depend on the seed
             for r in ('reales.jsonl', 'internet.jsonl'):
                 shutil.copy2(os.path.join(first, 'medir', r), os.path.join(a, 'medir'))
-        run([(a, s) for a in arenas for s in ('arena', 'interactividad')])
+        run([(a, s) for a in arenas for s in ('arena', 'versiones', 'interactividad')])
     finally:
         stop.set()
     with ThreadPoolExecutor(len(arenas)) as ex:
@@ -389,6 +453,7 @@ def results_of(ref, arenas, nows, again=False):
 # ------------------------------------------------------------------------------------------ tables
 
 ROWS = (('Everyday pages', 'everyday'), ('Conformance', 'conformance'), ('Performance (monsters drawn and accepted)', 'monsters'),
+        ('The monsters in other writings', 'versions'),
         ('Stability, hostile files', 'hostile'), ('Stability, mutations', 'mutations'), ('Real pages, pdf.js', 'pdfjs'),
         ('Real pages, internet', 'internet'))
 
@@ -397,13 +462,15 @@ PARTS = {'pasar': 'turn a page', 'abrir': 'open', 'ampliar': 'zoom', 'scroll': '
 
 def table(after, before=None, short=False):
     """Markdown, a column for each seed. `short` puts in one sentence the suites with nothing to tell."""
-    rows, full = [], []
+    rows, full, every = [], [], after + (before or [])
     pair = lambda f: [(f(b), f(a)) if before else (f(a),) for a, b in zip(after, before or after)]
     cell = lambda p: p[0] if len(set(p)) == 1 else '%s → %s' % p
     for name, k in ROWS:
+        if not all(k in l['suites'] for l in every):        # the arena has it since 26 December 2026
+            continue
         cells = pair(lambda l: '%d / %d' % tuple(l['suites'][k]))
         if short and all(l['suites'][k][0] == l['suites'][k][1] for l in after + (before or [])):
-            full.append({'everyday': 'everyday pages', 'hostile': 'hostile files'}.get(k, k))
+            full.append({'everyday': 'everyday pages', 'hostile': 'hostile files', 'versions': 'the monsters in other writings'}.get(k, k))
         else:
             rows.append((name, map(cell, cells)))
     for name, f in (('Fidelity', lambda l: '%.3f' % l['scores']['fidelity']), ('Interactivity', lambda l: '%.3f' % l['scores']['interactivity']),
@@ -419,6 +486,8 @@ def table(after, before=None, short=False):
         t = lambda k: lambda l: '%.1f' % l['times'][k]
         rows += [('Internet: turn a page / open / zoom, ms', map(cell, pair(lambda l: ' / '.join(t(k)(l) for k in ('turn_ms', 'open_ms', 'zoom_ms'))))),
                  ('Slowest monster, s', map(cell, pair(lambda l: '%.1f %s' % max((s, n) for n, s in l['times']['monsters_s'].items())))),
+                 *([('Slowest in another writing, s', map(cell, pair(lambda l: '%.1f %s' % max((s, n) for n, s in l['times']['versions_s'].items()))))]
+                   if all('versions' in l['suites'] for l in every) else []),
                  ('All the monsters, s', map(cell, pair(lambda l: '%.1f' % sum(l['times']['monsters_s'].values())))),
                  ('Most memory, monsters / hostile, MB', map(cell, pair(lambda l: '%d / %d' % (l['memory_mb']['monsters'][0], l['memory_mb']['hostile'][0]))))]
     text = ['| Suite | ' + ' | '.join('%d%s' % (l['seed'], ' (first run)' if l['first'] else '') for l in after) + ' |',
@@ -460,6 +529,7 @@ def main():
     p.add_argument('names', nargs='*', metavar='[COMMIT] ARENA...')
     p.add_argument('--before', metavar='COMMIT', help='the engine to compare with, by commit or tag')
     p.add_argument('--release', action='store_true', help='allow seeds out of SEEDS: only for the last check before a release')
+    p.add_argument('--update', metavar='COMMIT', help='take the checkouts to this commit of the arena before anything else')
     p.add_argument('--again', action='store_true', help='measure the new engine even if it is stored')
     p.add_argument('--table', action='store_true', help='only print what is stored')
     p.add_argument('--check', action='store_true', help='compare the figures of CHANGELOG.md with the stored ones')
@@ -482,12 +552,17 @@ def main():
         print('NOTE: the changes that are not committed are not measured')
     if subprocess.run(['pgrep', '-f', r'medir/[a-z_]+[.]py (medir|consenso)'], stdout=subprocess.DEVNULL).returncode == 0:
         raise SystemExit('another measurement of the arena is running: the times would be worth nothing')
+    for a in arenas:
+        if seed_of(a) not in SEEDS and not o.release:
+            raise SystemExit('%s is not one of the seeds to compare with (%s).%s' % (seed_of(a), ', '.join(map(str, SEEDS)),
+                             '' if any(l['seed'] == seed_of(a) for l in lines()) else ' It was never run: keep it for the last check before a release, with --release.'))
+    if o.update:
+        for a in arenas:
+            update(a, o.update)
+    prepare(arenas)
     nows, all_lines = {a: conditions(a) for a in arenas}, lines()
     seen = {l['seed'] for l in all_lines}
     for n in nows.values():
-        if n['seed'] not in SEEDS and not o.release:
-            raise SystemExit('%s is not one of the seeds to compare with (%s).%s' % (n['seed'], ', '.join(map(str, SEEDS)),
-                             '' if n['seed'] in seen else ' It was never run: keep it for the last check before a release, with --release.'))
         print('seed %s: %s' % (n['seed'], 'to compare' if n['seed'] in SEEDS else 'used before, so it proves less than a new one'
                                if n['seed'] in seen else 'NEW, this is its first run'))
     if len({n['scripts'] for n in nows.values()}) > 1:

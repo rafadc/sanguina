@@ -5,7 +5,7 @@ The results are in [results.md](results.md).
 ## Reproduce
 
 Nothing in the arena was changed: its scripts run as they are, from a checkout of
-[pdf-arena](https://github.com/devruso-php-caca/pdf-arena) at 3377830 (2e92a6a for the Linux results), inside a
+[pdf-arena](https://github.com/devruso-php-caca/pdf-arena) at f390635b (3377830 for the results up to v0.1.9, and 2e92a6a for those of Linux), inside a
 container with a hard limit of 12 GB (`docker run --memory 12g --memory-swap 12g --cpu-shares 128 --shm-size 1g`, Debian
 trixie with clang, cmake, Python 3 with numpy, Pillow and fontTools, Poppler and Node). Some scripts describe the
 machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.memsize` and `hw.ncpu`.
@@ -16,14 +16,13 @@ machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.mem
     python3 hostil.py todos --semilla $S
     python3 corrientes.py --semilla $S
     python3 medir/referencia.py                          # the exact answers of the monsters; hours of CPU
+    python3 medir/versiones.py generar                   # each monster in three other writings
     python3 medir/arena.py compilar                      # the judges, MuPDF, PDFium and Poppler
     python3 medir/reales.py bajar && python3 medir/internet.py bajar
     python3 medir/reales.py consenso && python3 medir/internet.py consenso
 
-    cp /path/to/sanguina lectores/bin/
-    echo '{"id": "sanguina", "orden": 99, "nota": "own engine, written in Blood", "autor": "rafadc",
-           "repo": "https://github.com/rafadc/sanguina", "comando": "estandar"}' > medir/contrincantes/sanguina.json
-    for suite in arena conformidad paginas_corrientes estabilidad reales internet interactividad; do
+    cp /path/to/sanguina lectores/bin/                   # the arena has sanguina among its readers: this takes its place
+    for suite in arena versiones conformidad paginas_corrientes estabilidad reales internet interactividad; do
         python3 medir/$suite.py medir --lectores sanguina
     done
 
@@ -48,8 +47,21 @@ Blood in the PATH and the Python that runs the arena's scripts:
 
 Each ARENA is a checkout prepared as in "Reproduce", with one of the three seeds to compare with: 525608750, 929882226 and
 840069937. They share `out/reales`, `out/internet` and `lectores` by links. The command builds both commits, measures what
-is not stored, adds it to the file and prints the table of before and after. With `--table` and without arenas it only
-prints it. Commit the new lines with the change that they measure.
+is not stored, adds it to the file and prints the table of before and after.
+
+When the arena has changed, one more option takes the three checkouts to the commit that is asked for, and all the rest is the same. This
+is the whole round of v0.2.0:
+
+    caffeinate -i python3 test/arena/round.py HEAD --before v0.1.9 --update f390635b ARENA ARENA_B ARENA_C
+
+- What was changed in a checkout, which are results and lists, stays in its `out/round/before-COMMIT`, and our own results also go on.
+- If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is
+  noted in `out/round/written`, so it is only once. A checkout that was prepared by hand is also written once.
+- The logs are in `out/round`. If it stops, give the same command again: the files that were written, and an engine that was measured whole, are not
+  done again.
+- It stops, and says so, if the programs of the judges have changed: then they have to be built again by hand.
+
+With `--table` and without arenas it only prints the table. Commit the new lines with the change that they measure.
 
 The engine of before is measured again, by itself, when:
 
