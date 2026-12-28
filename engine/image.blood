@@ -225,6 +225,44 @@ priv fn Place.cell(p: Place, x: u64, y: u64) -> u64 {
     j * p.dw + i
 }
 
+/// A picture too large to be kept whole, before its samples are pixels, and all that they depended on.
+struct Loaded { from: u64, res: Obj, mask: bool, want: u64, pic: Pic, rows: Rows }
+
+/// Bytes that they may take together. A scan is often drawn in strips, each with the same picture.
+const MAX_LOADED: u64 = 256000000
+
+priv fn Loaded.size(k: Loaded) -> u64 { k.rows.data.len() + k.rows.planes.w * k.rows.planes.h * k.rows.planes.n * if k.rows.planes.size > 8 { 2 } else { 1 } }
+
+/// The samples of a picture, from those that `Scene.pack` kept or from its stream.
+fn Doc.unpacked(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
+    if own is .None && o.k == STREAM {
+        for i in 0..s.packed.len() {
+            if s.packed[i].from != o.b || s.packed[i].res.k != res.k || s.packed[i].res.b != res.b || s.packed[i].mask != mask || s.packed[i].want != want { continue }
+            let k = s.packed.try_remove(i) ?? break
+            pic = k.pic
+            rows = k.rows
+            return true
+        }
+    }
+    d.samples(o, res, mut s, mask, own, mut pic, mut rows, want)
+}
+
+/// Keeps one that is whole, and forgets the oldest ones.
+fn Scene.pack(mut s: Scene, move k: Loaded, most: u64) {
+    let sum = k.size()
+    if sum == 0 || sum > most || k.rows.flow { return }
+    s.packed.push(k)
+    let i = s.packed.len() - 1
+    while i > 0 {
+        i -= 1
+        sum += s.packed[i].size()
+        if sum > most {
+            for _k in 0..i + 1 { let _old = s.packed.try_remove(0) }
+            break
+        }
+    }
+}
+
 /// Loads the samples of a picture. JPEG, JPEG 2000, JBIG2 and CCITT come whole; Flate comes in rows.
 fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
     let w = d.get2(o, "Width", "W").int()
@@ -988,7 +1026,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
     let kept = o.k == STREAM && own is .None && under == 0
     if kept { if s.again(o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
-    if !d.samples(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
+    if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
     let p = place(m, pic.w, pic.h, vis) ?? return .None
     let sm = d.get(o, "SMask")
     let mk = d.get(o, "Mask")
@@ -1022,14 +1060,15 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     if gray && p.grid && !grow && !p.turned && p.sx > 0.0 && p.sy > 0.0 && sm.k != STREAM && mk.k != STREAM && pic.alpha.len() == 0 { im.grey = c } else { im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof) }
     d.prof = prof
     let total = im.px.len()
+    let (w, h, own_alpha) = (pic.w, pic.h, pic.alpha.len() > 0)
     if !stencil && (sm.k == STREAM || mk.k == STREAM || pic.alpha.len() > 0) {
         let a = if pic.alpha.len() > 0 && sm.k != STREAM {
             let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
             let prof = std.mem.replace(mut d.prof, Prof {})
-            let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], p, m, im, vis)
+            let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], w, h, p, m, im, vis)
             d.prof = prof
             k
-        } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, p, m, im, vis) }
+        } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, w, h, p, m, im, vis) }
         let mo = d.get(sm, "Matte")
         let matte = d.nums(mo)
         if a.len() == total && matte.len() == pic.n && pic.n < 32 {
@@ -1061,6 +1100,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         // one read at less detail would not do for a larger place
         if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
+    if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) }
     if !p.grid {
         // device to unit square to cells, with row 0 on top
         let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
@@ -1079,13 +1119,13 @@ fn pair(x0: f64, sx: f64, i: u64, n: u64) -> u32 {
     (a << 8) | if b > a + 1 { ((1.0 - wa) * 255.0 + 0.5).to_u32() } else { 0 }
 }
 
-/// The mask of a picture on the same grid as the picture.
-fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+/// The mask of a picture of `w` by `h` on the same grid as the picture.
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let pic = Pic {}
     let rows = Rows {}
     // without /ImageMask it is a picture of the opacity, whatever key it hangs from
     let hard = invert && d.get(o, "ImageMask").truth()
-    if !d.samples(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }
+    if !d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }
     let lut: Vec<u8> = []
     let bits = std.num.min<u64>(pic.bits, 8)
     let top = ((1u64 << bits.to_u32()) - 1).to_f64()
@@ -1097,15 +1137,22 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, p: Place, m: Mat, im
         lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
-    let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, p, m, im, vis)
+    let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, w, h, p, m, im, vis)
     if late(d.until) { d.short = true }
     d.prof = prof
+    if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) }
     k
 }
 
-fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
     let q = p
-    if p.own {} else if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
+    if p.own {
+        // the size that it says may not be the one it has
+        q.sx = pic.w.to_f64() / w.to_f64()
+        q.sy = pic.h.to_f64() / h.to_f64()
+        q.x0 *= q.sx
+        q.y0 *= q.sy
+    } else if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
         q.sx = pic.w.to_f64() / p.dw.to_f64()
         q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
@@ -1262,5 +1309,41 @@ test "of a picture too large to be kept whole there is only what is seen" {
             // from the 64th to the 70th sample, whichever way they go
             assert black > 54 && black < 66 && (row[2] & 255 == 255) != flip && (row[97] & 255 == 0) != flip
         }
+    }
+}
+
+test "a soft mask that is not as large as it says covers the picture" {
+    // JPEG 2000 of 8 by 8, all of it 128, that says it is of 20 by 20 as the picture
+    let mask = "FF4FFF510029000000000008000000080000000000000000000000080000000800000000000000000001070101FF90000A0000000000000001FF93FFD9"
+    let file = page_of("", "", "5 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 1/ColorSpace/DeviceGray/Width 20/Height 20/SMask 6 0 R/Filter/ASCIIHexDecode/Length 121>>stream\n000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000>\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 20/Height 20/Filter[/ASCIIHexDecode/JPXDecode]/Length ${mask.len()}>>stream\n$mask\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let o = d.load(5)
+        assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+        assert g.s.images[0].px.len() == 400
+        for v in g.s.images[0].px { assert v >> 24 == 128 }
+    }
+}
+
+test "a picture too large to be kept whole is unpacked once" {
+    let data = "3B3517"
+    for _i in 0..3400 { data.push("FF") }
+    let file = page_of("", "", "5 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 1/ColorSpace/DeviceGray/Width 9000/Height 9000/Filter[/ASCIIHexDecode/CCITTFaxDecode]/DecodeParms[null<</K -1/Columns 9000/Rows 9000>>]/Length ${data.len()}>>stream\n$data\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let o = d.load(5)
+        for k in 0u64..3 {
+            assert d.picture(mut g.s, o, Obj {}, Mat { a: 90000.0, d: 90000.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+            assert g.s.packed.len() == 1 && g.s.images[k].px[0] == if k == 0 { 0xffffffff } else { 0xff000000 }
+            // black from here on: whoever reads the stream again does not see it
+            g.s.packed[0].rows.data = Vec.filled(g.s.packed[0].rows.data.len(), 0)
+        }
+        let old = g.s.packed.try_remove(0) ?? return
+        g.s.pack(old, 1000)
+        assert g.s.packed.len() == 0
     }
 }

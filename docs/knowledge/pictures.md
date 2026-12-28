@@ -33,7 +33,9 @@ What follows from it:
 
 A picture that is not made smaller is kept at its own size, up to `MAX_WHOLE` samples (`image.blood`). A larger one keeps only what
 falls in the page (`Place.own`, `Place.seen`): 80,000 by 80,000 samples of fax are 800 MB packed and 6.4 GB as bytes. Whoever
-reads its pixels has to go through `Place.own`; the soft mask of a picture forgot it once and stopped the engine. To try this way
+reads its pixels has to go through `Place.own`; the soft mask of a picture forgot it once and stopped the engine. A
+mask may say a size that it does not have, so `veil_of` scales it. Such a picture is often drawn in strips, so what came out of its
+stream is kept in the list (`Scene.pack`, up to `MAX_LOADED` bytes, the oldest go first): 300 strips of one took 7.6 s without it. To try this way
 with all the samples, build a copy with a `MAX_WHOLE` of 10: no page may differ.
 
 ## JPEG

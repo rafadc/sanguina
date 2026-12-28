@@ -8,7 +8,10 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 ## Unreleased
 
 - A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
-  24 GB or never finished. Now each symbol is there once, all that such a picture may ask for has a limit, and it looks at the clock.
+  24 GB or never finished. Now each symbol is there once, what such a picture may have at a time and do has a limit for its size, and
+  it looks at the clock. Scans in JBIG2 of up to an A0 at 600 dots per inch are drawn whole: over some 400 million pixels, 0.1.9 left them
+  blank or cut, some without saying so. A text without symbols in JBIG2 no longer stops the engine.
+- A soft mask in JPEG or JPEG 2000 whose real size is not the one it says stopped the engine. Now it covers its picture.
 - A fax of a few bytes that says it is 80,000 x 80,000, and is shown larger than its size, asked for more than 9 GB. Of a picture so
   large only the part that is seen is kept, now in 0.8 GB. CCITT also looks at the clock.
 - A calculator function with braces that no `if` or `ifelse` uses left the engine running for ever. Now it is no function, and what
@@ -16,8 +19,9 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A content that unpacks into more than a thousand million blanks took up to 30 s, and now 1. ASCII85 has the limit of size of the other
   filters, and a page says that it is partial if one of its streams was cut there.
 - A chain of 20,000 clips, a function with a hundred thousand nested conditions, and pictures or meshes whose colours a long function
-  says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most.
-- JPEG 2000 looks at the clock too, and has a limit of blocks and of packets. A file of 2 KB that asked for a precinct for each pixel
+  says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most,
+  and a page that loses a colour for that, or for one that makes no sense, says that it is partial.
+- JPEG 2000 looks at the clock too, and has a limit of blocks, precincts and packets. A file of 2 KB that asked for a precinct for each pixel
   took more than 6 GB, and one with many changes of order never ended.
 - A font of two bytes that is not in the file but says its characters is taken from the font of the system with that name, as the fonts
   of one byte were. Letters of Arial Bold outside western Europe were drawn thin (`issue2840` and `issue5244` of pdf.js).

@@ -85,6 +85,8 @@ pub struct Scene {
     pub images: Vec<Image> = []
     /// Pictures at hand to be stretched again, by their stream.
     whole: Map<u64, Whole> = Map.new()
+    /// Pictures too large for that, as their streams say them: see `Doc.unpacked`.
+    packed: Vec<Loaded> = []
     /// What `MAX_HELD` limits.
     held: u64 = 0
     /// Pixels of `images`, in words. `MAX_STORED` limits them.
