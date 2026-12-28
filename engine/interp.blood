@@ -66,6 +66,8 @@ pub struct Gen {
     /// The last elements that are specks, one after another, and their mask.
     row: u64 = 0
     run_mask: u32 = 0
+    /// Specks that went to the list, in places where a run could be, since the last one began.
+    listed: u64 = 0
     /// The sides that it has in each band.
     crowd: Vec<u32> = []
     /// The sides of the clips of before the piece, and how many clips those are.
@@ -695,6 +697,14 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
     while !g.stop {
         skip_ws(data, mut p)
         if p >= data.len() { break }
+        // those two may be most of a page
+        let c = data[p]
+        if (c == 'q' || c == 'Q') && args.len() == 0 && p + 1 < data.len() && is_space(data[p + 1]) {
+            p += 1
+            g.exec(mut d, op_code([c]), args, tokens, res, floor)
+            if !g.after(mut d, 1) { break }
+            continue
+        }
         if args.len() == 0 && !g.reads {
             let n = g.quick(mut d, data, mut p, res)
             if n > 0 {

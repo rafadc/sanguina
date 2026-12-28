@@ -310,6 +310,9 @@ const THIN: f64 = 0.05
 /// Pixels of the largest page where that is done: each thread has one as large.
 const MAX_DOTTED: u64 = 2000000
 
+/// Pixels of a clip that cost as much as a speck in the list: some 3 ns and a microsecond.
+const PER_SPECK: u64 = 400
+
 /// A `Share` and its pixel of the page, in 32 bytes: there may be tens of millions.
 @derive(Copy)
 struct Packed {
@@ -363,7 +366,11 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
         return true
     }
     g.row += 1
-    if g.row < RUN || !g.begin_run() { return false }
+    if g.row < RUN { return false }
+    g.listed += 1
+    // not at each speck: it goes up the chain
+    if g.run_mask != 0 && g.row & 127 != 0 || g.dear_mask() || !g.begin_run() { return false }
+    g.listed = 0
     // those that are in the list since the run began, and this one
     let from = g.s.ops.len() + 1 - RUN
     let first = g.s.edges.len()
@@ -387,6 +394,23 @@ priv fn Gen.add_speck(mut g: Gen, o: Op) {
     for y in o.r.y0..o.r.y1 { g.crowd[y.to_u64() / BAND] += (o.r.x1 - o.r.x0).to_u32() }
 }
 
+/// Whether the mask of the clips of a run is not worth making yet: to add a clip to it is as much work as to list one speck for each
+/// `PER_SPECK` of its pixels, and that many have to be listed first. So a page where each piece adds clips, and has few specks, is as
+/// if there were no runs, and one with many specks under the same clips has its mask soon.
+priv fn Gen.dear_mask(g: Gen) -> bool {
+    let n = g.run_mask
+    // and the first run of a thread needs a page of its own
+    let work: u64 = if n != 0 && g.pad.w == 0 { g.s.w.to_u64() * g.s.h.to_u64() / PER_SPECK * 4 } else { 0 }
+    while n != 0 {
+        for m in g.pad.masks { if m.node == n { return false } }
+        let c = g.s.clips[n.to_u64()]
+        work += 16 + if c.r.empty() { 0 } else { (c.r.x1 - c.r.x0).to_u64() * (c.r.y1 - c.r.y0).to_u64() / PER_SPECK }
+        if work > g.listed { return true }
+        n = g.s.clips[c.parent.to_u64()].mask
+    }
+    false
+}
+
 /// Where the specks are added up, ready for a run. False if this clip cannot have one.
 priv fn Gen.begin_run(mut g: Gen) -> bool {
     let w = g.s.w.to_u64()
@@ -399,12 +423,18 @@ priv fn Gen.begin_run(mut g: Gen) -> bool {
     }
     g.pad.specks.begin(w * g.s.h.to_u64())
     if g.run_mask != 0 {
-        // only that of the last run is kept: each one is as large as the page
-        if g.pad.masks.len() > 0 && g.pad.masks[g.pad.masks.len() - 1].node != g.run_mask { while g.pad.masks.try_pop() is .Some(m) { g.pad.spare.push(m.m) } }
+        // that of the last run stays: the next one may be under the same clips and a few more
+        while g.pad.masks.len() > 1 { if g.pad.masks.try_remove(0) is .Some(m) { g.pad.spare.push(m.m) } }
         // the sides of a clip of before the piece are not in its list
         std.mem.swap(mut g.s.edges, mut g.old_edges)
         let _m = g.pad.clip_mask(g.s, g.run_mask, 0)
         std.mem.swap(mut g.s.edges, mut g.old_edges)
+        // there was no time for all of it
+        if g.pad.over {
+            g.pad.over = false
+            while g.pad.masks.try_pop() is .Some(m) { g.pad.spare.push(m.m) }
+            return false
+        }
     }
     true
 }
@@ -875,4 +905,36 @@ test "runs of specks with soft masks, clips and groups between them" {
             }
         }
     }
+}
+
+test "the mask of a run is made when there are specks for it, and goes on from the last one" {
+    let g = Gen.new(200, 200, 0)
+    clip_chain(mut g.s, 100)
+    g.old_clips = 101
+    g.old_edges = g.s.edges.clone()
+    // each clip is as much as a hundred specks, and a few more; and the first run needs its page
+    g.run_mask = 100
+    g.listed = 10000
+    assert g.dear_mask()
+    g.listed = 13000
+    assert !g.dear_mask() && g.begin_run()
+    // that one is there: only what comes after it counts
+    g.listed = 0
+    assert !g.dear_mask()
+    let r = g.s.clips[100].r
+    for i in 100u32..103 { g.s.clips.push(Clip { parent: i, mask: i + 1, a: 0, b: 2, r }) }
+    g.old_clips = 104
+    g.run_mask = 103
+    assert g.dear_mask()
+    g.listed = 400
+    assert !g.dear_mask() && g.begin_run() && g.pad.masks.len() == 2
+    // and it is the same as from the beginning
+    let b = Band { y0: 0, y1: 200, w: 200, prof: Prof {} }
+    b.cov = Vec.filled(264, 0)
+    let m = b.clip_mask(g.s, 103, 0) ?? return assert false
+    assert b.masks[m].m.view_of().eq(g.pad.masks[1].m)
+    // without clips there is nothing to wait for
+    g.run_mask = 0
+    g.listed = 0
+    assert !g.dear_mask()
 }

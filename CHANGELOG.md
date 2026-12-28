@@ -17,6 +17,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   filters, and a page says that it is partial if one of its streams was cut there.
 - A chain of 20,000 clips, a function with a hundred thousand nested conditions, and pictures or meshes whose colours a long function
   says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most.
+- A huge page that adds a slanted clip in each megabyte takes no longer than in 0.1.8. In 0.1.9 it took 3 to 5 times longer, and with
+  480 of them it ended partial. A page made mostly of `q` and `Q` is also read as fast as before.
 
 ## 0.1.9 (2026-12-27)
 
