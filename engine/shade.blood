@@ -926,7 +926,26 @@ fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: 
     }
 }
 
+/// A mesh that is among the images: which, how it was placed, and what is behind it.
+@derive(Copy)
+struct Meshed { of: u64, m: Mat, r: Rect, space: u32, back: u32, image: u32 }
+
+/// Meshes that are remembered.
+const MESHES: u64 = 16
+
+/// The same one in the same pixels, but for the image.
+priv fn Meshed.same(a: Meshed, b: Meshed) -> bool {
+    a.of == b.of && a.space == b.space && a.back == b.back && a.r.x0 == b.r.x0 && a.r.y0 == b.r.y0 && a.r.x1 == b.r.x1 && a.r.y1 == b.r.y1
+        && a.m.a == b.m.a && a.m.b == b.m.b && a.m.c == b.m.c && a.m.d == b.m.d && a.m.e == b.m.e && a.m.f == b.m.f
+}
+
 fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat, r: Rect) -> Option<u32> needs { std.tasks.Tasks } {
+    let this = Meshed { of: sh.b, m, r, space: p.space, back: p.back, image: 0 }
+    for i in 0..s.meshes.len() {
+        if !s.meshes[i].same(this) { continue }
+        s.paints.push(Paint { kind: PT_GRID, image: s.meshes[i].image, back: p.back })
+        return .Some((s.paints.len() - 1).to_u32())
+    }
     let bc = d.get(sh, "BitsPerCoordinate").int()
     let bp = d.get(sh, "BitsPerComponent").int()
     let bf = d.get(sh, "BitsPerFlag").int()
@@ -1031,6 +1050,10 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     if s.tired() { s.late = true }
     let back = p.back
     let image = s.store(q.cut())
+    if !s.late && s.meshes.len() < MESHES {
+        this.image = image
+        s.meshes.push(this)
+    }
     s.paints.push(Paint { kind: PT_GRID, image, back })
     .Some((s.paints.len() - 1).to_u32())
 }
@@ -1218,4 +1241,20 @@ test "the quick way of a triangle paints the same as the plain one" {
         assert one.px == two.px && one.on == two.on
         assert one.used.x0 == two.used.x0 && one.used.y0 == two.used.y0 && one.used.x1 == two.used.x1 && one.used.y1 == two.used.y1
     } }
+}
+
+test "a mesh drawn again in the same place is reckoned once" {
+    // two rows of two corners: red, green, blue and white, with coordinates of a byte
+    let mesh = "5 0 obj<</ShadingType 5/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/VerticesPerRow 2/Decode[0 100 0 100 0 1 0 1 0 1]/Filter/ASCIIHexDecode/Length 40>>stream\n0000ff0000ff0000ff0000ff0000ffffffffffff\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // the same twice, another place, and another clip
+        for (page, images) in [("/S sh /S sh", 1u64), ("/S sh q .5 0 0 .5 0 0 cm /S sh Q", 2), ("/S sh q 0 0 50 50 re W n /S sh Q /S sh", 2)] {
+            let d = Doc.open(page_of("/Shading<</S 5 0 R>>", page, mesh))
+            let p = d.page(0) ?? return
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.run(mut d, std.bytes.of_str(page), p.res)
+            assert g.s.images.len() == images && g.s.images[0].w == 100 && !g.partial
+        }
+    }
 }

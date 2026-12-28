@@ -442,7 +442,8 @@ test "the pixels of shadings count too, but only where they are" {
                     if full { g.s.stored = MAX_STORED }
                     g.run(mut d, std.bytes.of_str(page), p.res)
                     assert g.partial == full && g.stop == full && g.s.stored > 0 && g.s.stored - (if full { MAX_STORED } else { 0 }) <= most * 2
-                    assert full || n == 7 || g.s.images.len() == 2
+                    // the second mesh is the first one again
+                    assert full || n == 7 || g.s.images.len() == 1
                 }
             }
         }
