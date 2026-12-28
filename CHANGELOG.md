@@ -5,6 +5,10 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- A colour profile that names an empty list as its other colour space stopped the engine. Now its colours are drawn.
+
 ## 0.2.0 (2026-12-28)
 
 Translucent layers keep their colours, and files made to hang the reader or to fill the memory no longer do.

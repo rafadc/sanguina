@@ -82,7 +82,8 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
         let s = d.at(o, 1)
         let n = d.get(s, "N").int()
         let alt = d.get(s, "Alternate")
-        if alt.k == ARR && d.is(d.st.items[alt.b], "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
+        let kind = d.at(alt, 0)
+        if d.is(kind, "Lab") { return d.space(alt, res, mut all, mut fns, depth + 1) }
         if n == 1 || n == 3 || n == 4 { return .Some(d.profile(s, n.to_u64(), mut all)) }
         return if alt.k != NULL { d.space(alt, res, mut all, mut fns, depth + 1) } else { .None }
     }
@@ -472,6 +473,11 @@ test "inks that are all /None paint nothing, whatever else is said of them" {
             assert px[5050] == t.1
         }
     }
+}
+
+test "a profile whose other space is an empty list is still a profile" {
+    let file = page_of("/ColorSpace<</C[/ICCBased 5 0 R]>>", "/C cs 1 0 0 sc 0 0 100 100 re f", "5 0 obj<</N 3/Length 0/Alternate 6 0 R>>stream\n\nendstream endobj\n6 0 obj[]endobj\n")
+    provide { std.tasks.PoolTasks } { assert told(file).0[5050] == 0xff0000ff }
 }
 
 test "a space that makes no sense is looked at once" {
