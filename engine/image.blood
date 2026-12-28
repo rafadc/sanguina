@@ -514,7 +514,17 @@ const BATCH: u64 = 4194304
 struct Plain { y: u64 = 0, n: u64 = 0, px: Vec<u8> = [] }
 
 /// Where to go on in a stream of rows: what is out from `at` on has not been seen, row `y` comes next, and `above` it is.
-struct Flow { z: Paused, at: u64 = 0, y: u64 = 0, above: Vec<u8> }
+/// `one` if what is left is for one thread, whatever comes.
+struct Flow { z: Paused, at: u64 = 0, y: u64 = 0, above: Vec<u8>, one: bool = false }
+
+/// In bits, where the stream goes on, if a batch of strands can begin there: at the beginning of a block, with a whole window.
+priv fn Flow.begins(g: Flow) -> Option<u64> {
+    if g.z.mode != 0 || g.z.last || g.z.done || g.z.n < WINDOW { return .None }
+    .Some(g.z.at * 8 - g.z.nbits)
+}
+
+/// Bytes that one thread goes on with when many could not, before they try again; twice as many if they could not again.
+const AGAIN: u64 = 8000000
 
 /// Strands of a picture in memory at once: to begin with, and at most. And bytes of rows from which there are enough.
 const FEW: u64 = 16
@@ -542,22 +552,34 @@ priv fn Ahead.next(mut b: Ahead, src: [u8], need: u64) needs { std.tasks.Tasks }
 }
 
 /// The rows of a long stream, by many threads as far as they can: a batch is inflated while the rows of the one before go
-/// into the grid. Says where one thread has to go on: from the beginning if the picture is not `alone`.
-priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, alone: bool, until: u64, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
-    let old = Inflate.zlib(src)
-    let above: Vec<u8> = Vec.filled(rows.row, 0)
+/// into the grid. Says where one thread has to go on: where it was if the picture is not `alone`.
+priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, alone: bool, until: u64, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
     let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
     // long strands for a long stream, but short ones where it unpacks to much more
     let grows = pic.h * full / (src.len() + 1) + 1
     let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
     // long runs of the same are copies, that one thread does as fast
-    if grows > RUNS || !alone { return Flow { z: old.pause(), above } }
-    let b = Ahead { w: Wide.open(src, FEW, each, FULL) ?? return Flow { z: old.pause(), above } }
+    if grows > RUNS || !alone {
+        g.one = true
+        return g
+    }
+    let b = Ahead { w: Wide.open(src, FEW, each, FULL) ?? {
+        g.one = true
+        return g
+    } }
+    let y = g.y
+    if g.z.n > 0 {
+        b.w.at = g.begins() ?? return g
+        b.w.begun = true
+        b.w.window.copy_from_slice(0, g.z.buf, g.z.n - WINDOW, WINDOW)
+        b.have = g.z.n - g.at
+        b.raw = g.z.buf[g.at..g.z.n].to_vec()
+    }
+    let above = g.above.clone()
     let raw: Vec<u8> = []
     let px: Vec<u8> = []
-    let y: u64 = 0
     prof.enter(P_FLATE)
-    b.next(src, pic.h * full)
+    b.next(src, (pic.h - y) * full)
     prof.leave()
     while b.ok && !late(until) {
         std.mem.swap(mut raw, mut b.raw)
@@ -588,7 +610,7 @@ priv fn wide_rows(src: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: 
         y += n
         if !more { break }
     }
-    if y == pic.h || !b.w.begun { return Flow { z: old.pause(), y, above } }
+    if y == g.y { return g }
     // what is left goes with the last 32 KB before it
     let z = b.w.rest(src)
     let at: u64 = 0
@@ -618,9 +640,26 @@ priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Re
     }
 }
 
-/// The rows of a stream that one thread unpacks, a batch while the others put the one before into the grid.
-priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, until: u64, mut k: Shrink) needs { std.tasks.Tasks } {
+/// The rows of a long stream. Its blocks may be of many kinds, and where many threads find nothing to begin with, one goes on
+/// for some megabytes, up to the end of a block, and they try again.
+priv fn long_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, until: u64, again: u64, mut k: Shrink) needs { std.tasks.Tasks } {
+    let more = again
+    while g.y < pic.h && !late(until) {
+        let upto = if g.one { std.u64.MAX } else { (g.z.at + more) * 8 }
+        g = batches(src, mut prof, move g, s, rows, pic, r, upto, until, mut k)
+        if g.one || g.begins() is .None { return }
+        let y = g.y
+        g = wide_rows(src, mut prof, move g, s, rows, pic, r, true, until, mut k)
+        more = if g.y > y { again } else { std.num.min<u64>(more * 2, src.len()) }
+    }
+}
+
+/// The rows of a stream that one thread unpacks, a batch while the others put the one before into the grid. From the bit
+/// `upto` on it stops at the end of a block, and says where.
+priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, pic: Pic, r: Reader, upto: u64, until: u64, mut k: Shrink) -> Flow needs { std.tasks.Tasks } {
+    let one = g.one
     let z = g.z.go_on(src)
+    z.upto = upto
     let full = rows.row + if rows.pred >= 10 { 1 } else { 0 }
     let batch = std.num.max<u64>(full, BATCH)
     let above = std.mem.take(mut g.above)
@@ -644,6 +683,7 @@ priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, p
                 let t = std.perf.now_ns()
                 if more { next.with() { mut p =>
                     let q = p.go_on(src)
+                    q.upto = upto
                     q.fill(want)
                     p = q.pause()
                 } }
@@ -660,6 +700,7 @@ priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, p
         z = p.go_on(src)
         y += n
     }
+    Flow { z: z.pause(), at, y, above, one }
 }
 
 /// Undoes the predictor of `m` rows. A row that does not look at the one above can be begun with, so each block of rows goes
@@ -893,9 +934,11 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let q = r.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let src = d.raw_stream(o)
-        let rest = wide_rows(src, mut prof, s, rows, pic, r, d.alone, d.until, mut k)
+        let z = Inflate.zlib(src)
+        let all = Flow { z: z.pause(), above: Vec.filled(rows.row, 0) }
+        let rest = wide_rows(src, mut prof, move all, s, rows, pic, r, d.alone, d.until, mut k)
         if d.alone && rows.row * (pic.h - rest.y) > BATCH {
-            batches(src, mut prof, move rest, s, rows, pic, r, d.until, mut k)
+            long_rows(src, mut prof, move rest, s, rows, pic, r, d.until, AGAIN, mut k)
             to_bytes(k.out, mut out)
             return out
         }
@@ -1198,7 +1241,7 @@ test "a byte for each bit, whatever the width" {
 }
 
 /// A picture of samples of a byte, squeezed to 50 x 40, by one thread, by many as far as they can, or by batches
-/// (`how` is 0, 1 or 2).
+/// (`how` is 0, 1 or 2), or by batches where many threads try again now and then (3).
 priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
     let s = Scene.new(50, 40)
     let prof = Prof {}
@@ -1206,12 +1249,14 @@ priv fn squeezed(src: [u8], w: u64, h: u64, pred: i64, how: u64) -> (Vec<f32>, u
     let pic = Pic { w, h }
     let r = Reader {}
     let k = Shrink.new(w, h, 1, 50, 40, 0.0, 0.0, w.to_f64() / 50.0, h.to_f64() / 40.0)
-    let from = if how == 1 { wide_rows(src, mut prof, s, rows, pic, r, true, 0, mut k) } else {
-        let z = Inflate.zlib(src)
-        Flow { z: z.pause(), above: Vec.filled(w, 0) }
-    }
+    let z = Inflate.zlib(src)
+    let from = Flow { z: z.pause(), above: Vec.filled(w, 0) }
+    if how == 1 { from = wide_rows(src, mut prof, move from, s, rows, pic, r, true, 0, mut k) }
     let y = from.y
-    if how == 2 { batches(src, mut prof, move from, s, rows, pic, r, 0, mut k) } else { each_row(src, mut prof, move from, rows, h, 0) { y, px => k.add(y, px) } }
+    if how == 2 || how == 3 {
+        from.one = how == 2
+        long_rows(src, mut prof, move from, s, rows, pic, r, 0, 300000, mut k)
+    } else { each_row(src, mut prof, move from, rows, h, 0) { y, px => k.add(y, px) } }
     (k.out, y)
 }
 
@@ -1239,7 +1284,7 @@ priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
     let pred = if kind == 0 { 1i64 } else { 15 }
     let (one, _a) = squeezed(src, w, h, pred, 0)
     let (many, n) = squeezed(src, w, h, pred, 1)
-    assert one == many && one == squeezed(src, w, h, pred, 2).0
+    assert one == many && one == squeezed(src, w, h, pred, 2).0 && one == squeezed(src, w, h, pred, 3).0
     assert !wide || n > 0
     // cut, spoilt, and with rows missing
     let bad = src.clone()
@@ -1247,11 +1292,11 @@ priv fn same_by_many(kind: u64) needs { std.tasks.Tasks } {
     for t in [src[0..src.len() * 3 / 4].to_vec(), bad] {
         let (a, _b) = squeezed(t, w, h, pred, 0)
         let (b, _c) = squeezed(t, w, h, pred, 1)
-        assert a == b && a == squeezed(t, w, h, pred, 2).0
+        assert a == b && a == squeezed(t, w, h, pred, 2).0 && a == squeezed(t, w, h, pred, 3).0
     }
     let (a, _d) = squeezed(src, w, h + 300, pred, 0)
     let (b, _e) = squeezed(src, w, h + 300, pred, 1)
-    assert a == b && a == squeezed(src, w, h + 300, pred, 2).0
+    assert a == b && a == squeezed(src, w, h + 300, pred, 2).0 && a == squeezed(src, w, h + 300, pred, 3).0
 }
 
 // apart, because each takes some seconds, and a test has 30

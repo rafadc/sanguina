@@ -1,7 +1,8 @@
 /// A long deflate stream inflated by many threads. Each one begins somewhere in the middle, at the first thing that looks
 /// like a block, without knowing the 32 KB before it: what it copies from there are marks, numbers of a byte of that
 /// window. When all have ended the windows are known, one after another, and the marks are changed by their bytes. Each
-/// one has to end in the very bit where the next began; if not, or if there is anything odd, one thread does it all.
+/// one has to end in the very bit where the next began; if not, the next had begun in a false block, and the one before does its part
+/// too. If there is anything odd, one thread does it all.
 namespace sg
 
 /// Bytes from which it is worth it, bytes for each strand to begin with, and how many of those are in memory at once.
@@ -76,10 +77,11 @@ priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
     end
 }
 
-/// Whether what is at `at` is inside data that was stored as it is: two such blocks, one after the other, begin soon after.
-/// There is nothing to look for there, and noise often looks like a block. The strand before copies it.
+/// If what is at `at` is inside data that was stored as it is, where the block after next begins: two such blocks, one after the
+/// other, begin soon after. There is nothing to look for in the first, and noise often looks like a block. The strand before copies it.
+/// 0 if it is not so.
 @overflow(wrap)
-priv fn stored_at(src: [u8], at: u64) -> bool {
+priv fn stored_at(src: [u8], at: u64) -> u64 {
     let end = std.num.min<u64>(at + 65541, src.len().saturating_sub(4))
     let q = at
     while q < end {
@@ -100,9 +102,10 @@ priv fn stored_at(src: [u8], at: u64) -> bool {
         let e = at + 4 + (v & 0xffff).to_u64()
         if e + 5 > src.len() || src[e] > 1 { continue }
         let w = std.bytes.load_u32_le(src, e + 1)
-        if (w ^ (w >> 16)) & 0xffff == 0xffff { return true }
+        // after what is stored a block begins with a byte
+        if (w ^ (w >> 16)) & 0xffff == 0xffff { return e }
     }
-    false
+    0
 }
 
 /// Goes on from the bit `t.to` to the first end of a block from `stop` on, or to the end of the stream.
@@ -186,7 +189,7 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
         t.sym = Vec.filled(std.num.clamp<u64>(stop.saturating_sub(at) / 8 * 9, WINDOW * 8, std.num.max<u64>(most, WINDOW * 8)), 0)
         for i in 0..WINDOW { t.sym[i] = (WINDOW + i).to_u16() }
     }
-    if !sure && stored_at(src, at / 8) { return }
+    let stored = if sure { 0 } else { stored_at(src, at / 8) }
     let known = sure && window.len() == WINDOW
     if known {
         if t.tail.len() < WINDOW * 8 { t.tail = Vec.zeroed_u8(WINDOW * 8) }
@@ -200,7 +203,7 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
         t.m = if known { WINDOW } else { 0 }
         t.ok = false
         t.done = false
-        if !sure { p = next_block(src, p, stop) }
+        if stored > 0 { p = stored * 8 } else if !sure { p = next_block(src, p, stop) }
         if p >= stop { return }
         t.from = p
         t.to = p
@@ -209,7 +212,7 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
         // an end found from the middle, with more than a check sum after it, is most likely false. If it is true, the strand
         // before goes on from here in the next round, and it is sure
         if t.done && t.to / 8 + 64 < src.len() { t.ok = false }
-        if t.ok { return }
+        if t.ok || stored > 0 { return }
         p += 1
     }
 }
@@ -405,16 +408,29 @@ fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks
     for i in 0..count {
         if i > 0 {
             if !w.strands[i].ok { continue }
+            if w.strands[last].done { break }
             // some block that does not look like one in between
-            if w.strands[last].to < w.strands[i].from && !w.strands[last].done { w.strands[last].run(src, w.strands[i].from, most, left) }
-            if !w.strands[last].ok || w.strands[last].to != w.strands[i].from || w.strands[last].done { return false }
+            if w.strands[last].to < w.strands[i].from { w.strands[last].run(src, w.strands[i].from, most, left) }
+            if !w.strands[last].ok {
+                // no room, or damaged: up to the one before it is right
+                if w.used.len() < 2 { return false }
+                let _u = w.used.try_pop()
+                let _p = w.place.try_pop()
+                break
+            }
+            // the one before is right, as the first is: this one began where no block does, or is too soon for the next window
+            if w.strands[last].to != w.strands[i].from || w.strands[last].size() < WINDOW { continue }
             w.sum += w.strands[last].size()
         }
         w.used.push(i)
         w.place.push(w.sum)
         last = i
     }
-    w.sum += w.strands[last].size()
+    last = w.used[w.used.len() - 1]
+    // the next batch wants a whole window
+    while w.strands[last].ok && !w.strands[last].done && w.strands[last].size() < WINDOW { w.strands[last].run(src, w.strands[last].to + 1, most, left) }
+    if !w.strands[last].ok { return false }
+    w.sum = w.place[w.used.len() - 1] + w.strands[last].size()
     let done = w.strands[last].done
     if w.strands[last].to >= end && !done { return false }
     let now = w.window.clone()
@@ -620,6 +636,24 @@ test "the end of another stream inside a stream is not its end" {
     }
 }
 
+test "a strand that began in a false block spoils nothing" {
+    // the blocks of another stream stored as data: a strand goes from one of those to the next
+    let (tail, plain) = sample(3000000)
+    let src: Vec<u8> = [0, 255, 255, 0, 0]
+    src.append_copy(tail[85000..150535].to_vec())
+    src.append_copy(tail)
+    let t = Strand {}
+    t.begin(src, 15000 * 8, 30000 * 8, false, [], MAX_STRAND, std.sync.Atomic.new<i64>(1 << 40))
+    assert t.ok && t.to / 8 < 65540
+    provide { std.tasks.PoolTasks } {
+        if std.tasks.Tasks.width() >= 3 {
+            let out: Vec<u8> = []
+            assert inflate_by(16, 15000, src, 1000000000, mut out)
+            assert out.len() == 65535 + plain.len() && out[0..65535].eq(tail[85000..150535]) && out[65535..out.len()].eq(plain)
+        }
+    }
+}
+
 test "a strand can do the work of its neighbour too" {
     // copies from almost a whole window before, so that it is never known what is in it, and some new letters
     let plain: Vec<u8> = []
@@ -660,9 +694,9 @@ test "a block is found wherever it begins" {
             let src: Vec<u8> = Vec.filled(before, 7)
             src.append_copy(two)
             for _i in 0..after { src.push(7) }
-            assert stored_at(src, 0) && !stored_at(src, before + 1)
+            assert stored_at(src, 0) == before + 7 && stored_at(src, before + 1) == 0
             src[before + 2] = 251
-            assert !stored_at(src, 0)
+            assert stored_at(src, 0) == 0
         }
     }
 }
