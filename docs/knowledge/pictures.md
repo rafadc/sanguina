@@ -29,6 +29,13 @@ What follows from it:
 - Pictures of the same stream go together, and the longest group goes first: if not, one long picture is left alone at the
   end.
 
+## Pictures that are magnified
+
+A picture that is not made smaller is kept at its own size, up to `MAX_WHOLE` samples (`image.blood`). A larger one keeps only what
+falls in the page (`Place.own`, `Place.seen`): 80,000 by 80,000 samples of fax are 800 MB packed and 6.4 GB as bytes. Whoever
+reads its pixels has to go through `Place.own`; the soft mask of a picture forgot it once and stopped the engine. To try this way
+with all the samples, build a copy with a `MAX_WHOLE` of 10: no page may differ.
+
 ## JPEG
 
 Three ways, in this order (`jpeg.blood`):

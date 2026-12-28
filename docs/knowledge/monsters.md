@@ -63,17 +63,16 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in cebolla, ovillo,
   babel and fractal: the seconds are in [results.md](../results.md).
 
-## Known limits of 0.1.9
+## Known limits
 
 Found in the review of [PR 32](https://github.com/rafadc/sanguina/pull/32), with pages made for it. The times come from a server
 with other work, so they are approximate.
 
-- **To be corrected in the next version.** When each piece of 1 MB of a huge page adds one more slanted clip and never takes it
-  out, the page is 3 to 5 times slower than in 0.1.8: with 160 pieces, 29 s against 7.6, and with 480 it ends partial and says so,
-  where 0.1.8 draws it whole. `Gen.begin_run` (`speck.blood`) asks for the mask at the size of the page, and each piece builds the
-  whole chain from its first clip. No file of the samples does this.
-- A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9.
+- **The mask of a run of specks is only made when it pays** (`Gen.dear_mask`, `speck.blood`): when the specks listed since the last
+  run cost more than the clips that the mask lacks. It goes on from the last mask of that thread, and not from the first clip. In
+  0.1.9 each run made it whole: a page that adds one slanted clip in each piece of 1 MB was 3 to 5 times slower than in 0.1.8.
+- A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9 of 0.1.8.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
-- `clip_mask` does not look at the clock inside a chain: 20,000 clips go past the limit of 80 s. 0.1.8 does the same.
+- A chain of thousands of clips under many shapes uses up the time of the page, and ends partial.
 
 **Change this card when** the way of one of these pages changes, or after a round whose times are far from the table.

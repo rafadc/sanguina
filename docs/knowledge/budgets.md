@@ -23,13 +23,15 @@ Who looks, and at a cancelled drawing too:
 |---|---|
 | `Gen.tick`, `interp.blood` | every 2048 units of work; `tick(2048)` looks at once, for what is dear |
 | `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides |
-| `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together |
+| `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
+| `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
+| `Scene.look`, `scene.blood` | every 64 clips of a chain. The mask of a chain that is cut hides all, and is not kept |
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
 Who does **not** look, as read in the code and not measured with a hostile file:
 
-- `jpx.blood`, `jbig2.blood` and `ccitt.blood`, and a whole stream in `inflate_told`. They only have limits of size.
+- A whole stream in `inflate_told`, and `ascii85`. They only have limits of size.
 - `Scene.func_tiles` (`shade.blood`) looks at the clock but not at whether the drawing was cancelled.
 - With a deadline of 0 there is no limit, and then `Gen.tick` and `Scene.paint` do not look at a cancelled drawing either.
 
@@ -39,6 +41,10 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
+- What is drawn from a picture is not its size. A picture of 80,000 by 80,000 that is magnified was kept whole, one byte for each
+  sample: from `MAX_WHOLE` samples on, only what falls in the page is kept (`Place.own`, `image.blood`).
+- A thing that a file names many times is there once: the symbols of JBIG2 are numbers of `Jb2.pool`. Each dictionary that brought
+  those of another copied them, and a file of 200 KB took more than 6 GB.
 - Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
   ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
   ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).
