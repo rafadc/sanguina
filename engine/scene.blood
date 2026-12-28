@@ -96,8 +96,9 @@ pub struct Scene {
     /// Gradients already prepared: which one, the resources it was used with, and its paint.
     pub ready: Map<u64, (u64, u32)> = Map.new()
     parts: Vec<Part> = []
-    /// Translucent elements so far.
-    faint: u64 = 0
+    /// How many translucent elements touch each square of `PILE` pixels, until some has `DRIFT` of them: then `piled` for good.
+    piles: Vec<u8> = []
+    piled: bool = false
     /// The first part of a big fill and how many it has.
     part_of: Map<u64, (u32, u32)> = Map.new()
     /// What earlier batches painted, with their own alpha; nothing if there were none.
@@ -248,7 +249,7 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     let parts = std.tasks.par_map_dynamic(some, 1) { i => split(edges[big[i].1..big[i].2], ops[big[i].0].r, counts[i].0) }
     s.parts = parts
     for i in 0..s.ops.len() {
-        if s.ops[i].alpha > 0.0 && s.ops[i].alpha < 1.0 { s.faint += 1 }
+        if !s.piled && s.ops[i].alpha > 0.0 && s.ops[i].alpha < 1.0 { s.pile(s.ops[i].r) }
         let c = s.ops[i].clip.to_u64()
         s.clips[c].last = std.num.max<u32>(s.clips[c].last, i.to_u32())
         let m = s.clips[c].mask.to_u64()
@@ -455,7 +456,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
 /// Rows of the page to paint at once in a band with a deep layer and much over it: a deep layer has to fit in the cache of a processor, as
 /// they go over it again and again. 0 is all of them.
 priv fn Scene.slices(s: Scene, list: [u32], band: Rect, k: i32) -> i32 {
-    if s.faint < DRIFT { return 0 }
+    if !s.piled { return 0 }
     let sum: u64 = 0
     let deep = false
     let area = around(band).0
@@ -546,12 +547,28 @@ fn mul8(c: u32, k: u32) -> u32 {
 
 /// Translucent elements from which a layer keeps more than bytes. Fewer do not drift.
 const DRIFT: u64 = 4
+const PILE: i32 = 64
 
-/// From here on the top layer keeps more than bytes, if an element lets something through and there are more of them. It is counted in
-/// the whole page, or the whole group, and not in the band, so that all of it is rounded alike.
+/// Counts a translucent element. No square is counted more than `DRIFT` times, so it ends soon.
+fn Scene.pile(mut s: Scene, all: Rect) {
+    let r = all.meet(Rect { x0: 0, y0: 0, x1: s.w, y1: s.h })
+    let wide = (s.w / PILE + 1).to_u64()
+    if s.piles.len() == 0 { s.piles = Vec.filled(wide * (s.h / PILE + 1).to_u64(), 0) }
+    if r.empty() { return }
+    for y in (r.y0 / PILE).to_u64()..((r.y1 - 1) / PILE).to_u64() + 1 { for x in (r.x0 / PILE).to_u64()..((r.x1 - 1) / PILE).to_u64() + 1 {
+        s.piles[y * wide + x] += 1
+        if s.piles[y * wide + x].to_u64() >= DRIFT {
+            s.piled = true
+            return
+        }
+    } }
+}
+
+/// From here on the top layer keeps more than bytes, if an element lets something through and there is a pile of them. It is asked of
+/// the whole page, or the whole group, and not of the band, so that all of it is rounded alike.
 fn Band.deepen(mut b: Band, s: Scene, alpha: f32) {
     let top = b.layers.len() - 1
-    if !(alpha > 0.0 && alpha < 1.0) || b.layers[top].deep.len() > 0 || s.faint < DRIFT { return }
+    if !(alpha > 0.0 && alpha < 1.0) || b.layers[top].deep.len() > 0 || !s.piled { return }
     let group = b.layers[top].op
     if group != NONE && (s.ops[group.to_u64()].b - group).to_u64() <= DRIFT { return }
     let n = b.layers[top].px.len()
