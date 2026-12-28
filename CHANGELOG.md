@@ -17,6 +17,10 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   filters, and a page says that it is partial if one of its streams was cut there.
 - A chain of 20,000 clips, a function with a hundred thousand nested conditions, and pictures or meshes whose colours a long function
   says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most.
+- JPEG 2000 looks at the clock too, and has a limit of blocks and of packets. A file of 2 KB that asked for a precinct for each pixel
+  took more than 6 GB, and one with many changes of order never ended.
+- A font of two bytes that is not in the file but says its characters is taken from the font of the system with that name, as the fonts
+  of one byte were. Letters of Arial Bold outside western Europe were drawn thin (`issue2840` and `issue5244` of pdf.js).
 - A huge page that adds a slanted clip in each megabyte takes no longer than in 0.1.8. In 0.1.9 it took 3 to 5 times longer, and with
   480 of them it ended partial. A page made mostly of `q` and `Q` is also read as fast as before.
 
