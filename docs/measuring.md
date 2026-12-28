@@ -15,7 +15,7 @@ machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.mem
     python3 conforme.py todos --semilla $S
     python3 hostil.py todos --semilla $S
     python3 corrientes.py --semilla $S
-    python3 medir/referencia.py                          # the exact answers of the monsters; hours of CPU
+    python3 medir/referencia.py                          # the exact answers of the monsters; more than an hour of CPU
     python3 medir/versiones.py generar                   # each monster in three other writings
     python3 medir/arena.py compilar                      # the judges, MuPDF, PDFium and Poppler
     python3 medir/reales.py bajar && python3 medir/internet.py bajar
@@ -57,6 +57,8 @@ is the whole round of v0.2.0:
 - What was changed in a checkout, which are results and lists, stays in its `out/round/before-COMMIT`, and our own results also go on.
 - If the scripts that write the files are others, it writes them all again with the seed of the checkout, and the computed answers. That is
   noted in `out/round/written`, step by step, so it is only once. A checkout that was prepared by hand is also written once.
+  A checkout takes 16 GB with the PDFs of the internet, and the command asks for 20 free for each one left. With five processors of a
+  Linux server it took 75 minutes, most of them in `corrientes.py`, the computed answers and the other writings.
 - The logs are in `out/round`. If it stops, give the same command again: the files that were written, and an engine that was measured whole, are not
   done again.
 - It stops, and says so, if the programs of the judges have changed: then they have to be built again by hand.
