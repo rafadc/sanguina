@@ -36,7 +36,7 @@ Translucent layers keep their colours, and files made to hang the reader or to f
 - A huge page that adds a slanted clip in each megabyte takes no longer than in 0.1.8. In 0.1.9 it took 3 to 5 times longer, and with
   480 of them it ended partial. A page made mostly of `q` and `Q` is also read as fast as before.
 
-What gets worse: pages with many translucent layers take longer, up to a fifth in the public files that were tried, and up to three
+What gets worse: pages with many translucent layers take longer, up to a quarter in the public files that were tried, and up to three
 times when they are under a soft mask of thousands of shapes and drawn very large. A layer in 16 bits takes more memory while its rows
 are painted. Some damaged pages that ended whole now say that they are partial, with the same pixels: what a limit cuts is no longer
 kept quiet. A calculator of more than a million steps is refused, where 0.1.9 took four million. A chain of thousands of clips under
