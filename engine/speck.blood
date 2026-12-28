@@ -609,7 +609,7 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
         for v in std.num.max<i32>(y * k, r.y0)..std.num.min<i32>((y + 1) * k, r.y1) {
             for x in r.x0.to_u64()..r.x1.to_u64() { b.cov[x] = line[x / n] }
             b.clip_row(s, o.clip, m, v, r.x0.to_u64(), r.x1.to_u64())
-            b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, o.alpha)
+            b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, o.rest, o.alpha)
         }
     }
 }

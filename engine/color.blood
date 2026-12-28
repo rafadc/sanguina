@@ -45,6 +45,16 @@ pub fn Rgb.byte(v: f32) -> u32 { if !(v > 0.0) { 0 } else if v >= 1.0 { 255 } el
 /// 0xAABBGGRR with alpha 255: the bytes in memory are R, G, B, A.
 pub fn Rgb.pack(c: Rgb) -> u32 { Rgb.byte(c.r) | (Rgb.byte(c.g) << 8) | (Rgb.byte(c.b) << 16) | 0xff000000 }
 
+/// What `pack` rounds away, in 256ths of a level: a byte with sign for red, green and blue, in the places of theirs.
+fn Rgb.rest(c: Rgb) -> u32 {
+    let out: u32 = 0
+    for (v, at) in [(c.r, 0u32), (c.g, 8), (c.b, 16)] {
+        let all = (std.f32.clamp(v, 0.0, 1.0) * 65280.0 + 0.5).to_i32()
+        out |= (std.num.clamp<i32>(all - Rgb.byte(v).to_i32() * 256, -128, 127) & 255).to_u32() << at
+    }
+    out
+}
+
 /// Loads a colour space. `res` is where names are looked up. The first three entries of `all` are the device ones.
 pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
     if all.len() == 0 {

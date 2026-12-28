@@ -20,15 +20,18 @@ Before trying one of these again, see whether its reason is still true.
 | The giant page in 210 ms | Drawing it as it is read leaves 510 ms. Inflating and the first reading alone are 240, and they come before | [monsters](monsters.md) |
 | Larger blocks to inflate it, or more of them at once | No gain that can be told from the noise | the same |
 | More samples for each pixel of a pattern (36 instead of 16) | babel goes from 0.64 to 0.60 levels off, and takes about twice as long. With cells 8 times larger than the page and 16 samples it is worse (0.77), and enlarged it does not end in 80 s | [PR 35](https://github.com/rafadc/sanguina/pull/35) |
-| Clips on a grid finer than 4 × 4 | It is where half of the error of cebolla comes from (0.20 of 0.39: the arena's own sum with 4 × 4 samples is that far from its answer). Four times the work on the page that already takes longest | the same |
-| Being as near to the arena's answer of fractal and infinito as the best | That answer blends means, and moves when it is computed with more detail: by 0.51 and 0.41 levels. Nearer to it than that is not nearer to the page | [monsters](monsters.md) |
 | Looking only at a page drawn 8 times larger by this engine to judge a change in the rounding | It has the same rounding inside: each engine comes out better against its own. Judge it with sums in numbers with decimals | the same |
 | Rounding each row of the finer grid from another place, to stop the drift of faint layers in bytes | Only crowded bands had it, and there was a line between them and the next (231 and 225 where 230.6 is right). Some stacks were worse: 100 layers of 0.01, black and white by turns, from 1.4 to 5.4 levels off. Now they are added up in 16 bits | the same |
 | Blending pictures seen through a matrix on the finer grid | Three over a whole page took 14 times longer, and chosen band by band it left a line inside a picture | the same |
-| The same only for the copies of a group, chosen once for the page | infinito goes from 0.55 to 0.38 levels off, and fractal from 0.67 to 0.55 against a finer answer. A page full of blended copies takes 2.5 to 2.7 times longer | the same |
-| Copies from a picture only up to 90 pixels, and not 160 | A page of blended copies of 130 pixels takes 8 times longer | the same |
 | Unpacking with many threads a content in ASCII85 over Flate | No gain that can be told from the noise on a busy server (4.6 s against 4.4 and 4.8). With the content in ten streams, 3 s more of processor and 300 MB more | `rafadc/forms-021` |
 | One limit of finer grid (`FINE_WORK`) for all the parts of a page, adding up what the earlier ones painted | A form of 4.6 million shapes took the same, 206 s of processor time against 103 in 0.2.1: its first four million fit in the limit by themselves, and nobody knows yet that more come | `rafadc/forms-021` |
+| 64 samples for each pixel of a pattern | babel goes from 0.643 to 0.613 levels off in four times the time, and enlarged from 0.452 to 0.508. With cells twice as large as well it does not end in 80 s | [monsters](monsters.md) |
+| A picture for every isolated group from its first copy | infinito goes from 0.356 to 0.318, in 2.5 times the processor time | the same |
+| Closer points in the pictures of large copies | infinito goes from 0.340 to 0.28, but copies of small text go from 0.91 to 1.54, in up to twice the time | the same |
+| Pictures for all large copies | Nearer only where they lie exactly one over another (0.9 and not 7.5). Apart they are 0.03 to 1.6 levels further, in 2 to 3 times the time | the same |
+| Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
+| Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |
+| Curves with four times less straying everywhere, and not only in clips inside others | 0.002 levels in fractal, 0.007 in infinito. It doubles the sides of all the curves | the same |
 | Obeying a CropBox that does not meet the MediaBox | The four readers looked at do four different things. The MediaBox is shown | [PR 18](https://github.com/rafadc/sanguina/pull/18) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
