@@ -108,9 +108,10 @@ pub struct Gen {
     /// What the pictures of groups take, in words.
     grouped: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
-    /// Pixels under the copies of groups that come from a picture: each is as much work as an edge.
+    /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
+    /// the specks and lines that were added up as they were read.
     laid: u64 = 0
-    /// What was spent so far on each group, in edges, ops and those pixels, and what its last copy took.
+    /// What was spent so far on each group, in edges, ops and that, and what its last copy took.
     spent: Map<u64, (u64, u64)> = Map.new()
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
@@ -1361,8 +1362,13 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
 fn Gen.group_key(g: Gen, x: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
-    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.dash0.to_u64(), s.dash1.to_u64(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
+        h ^= h >> 29
+    }
+    // not by their place: a piece of a content that is run again has them in another
+    for v in g.dashes[s.dash0.to_u64()..s.dash1.to_u64()] {
+        h = (h ^ v.to_bits()) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
     if g.fixed { h ^= 1 }

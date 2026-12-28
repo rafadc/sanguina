@@ -36,6 +36,10 @@ What each thread has:
   less, those pages would take more than the list.
 - What a run takes counts for `Gen.long_enough` and for `Gen.after`. If only one of them knew it, each piece from then on would be run
   again by the main thread alone: helipuerto went from 1.8 to 3.7 s.
+- **What a group has cost is only known by the main thread** (`Gen.spent`), and that decides whether its next copy comes from a picture. A piece
+  with a `Do` is always run by it, and so is one where a letter draws a group. The key of a group (`group_key`) must be the same when a piece is
+  run again: the dashes go in it by what they are, not by their place, which changes.
+- `Gen.laid` has what a run of specks hides from the list. Without it a huge group read in pieces seemed cheap, and was read again at each copy.
 - Shared: the bytes of the file.
 - Smaller budgets: `samples` and `nodes` begin high, so that all the threads together do not keep many times the limit.
 - What does not fit in that budget is read again by the main thread. The result must be the same as with one thread, and tests

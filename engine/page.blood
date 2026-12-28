@@ -919,7 +919,7 @@ priv fn dear_group(whole: bool) -> str {
 }
 
 /// The same with this content, that ends in the middle of a path.
-priv fn dear(move content: str) -> str {
+fn dear(move content: str) -> str {
     let s = content
     // many sides that cover next to nothing
     for _i in 0..17000 { s.push("0 0 1 .001 re ") }

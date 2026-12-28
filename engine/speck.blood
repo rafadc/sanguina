@@ -361,6 +361,7 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
         if !yes { return false }
     }
     if g.live {
+        g.laid += 1 + if o.kind == O_FILL { g.s.edges.len() - o.a.to_u64() } else { 0 }
         g.add_speck(o)
         if o.kind == O_FILL { g.s.edges.truncate(o.a.to_u64()) }
         return true
@@ -382,6 +383,7 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
     }
     // but the sides of a clip that was made between them stay
     for i in g.old_clips..g.s.clips.len() { first = std.num.max<u64>(first, g.s.clips[i].b.to_u64()) }
+    g.laid += g.s.ops.len() - from + g.s.edges.len() - std.num.min<u64>(first, g.s.edges.len())
     g.s.ops.truncate(from)
     g.s.edges.truncate(first)
     g.live = true
@@ -472,6 +474,8 @@ fn Gen.end_run(mut g: Gen) {
         r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
     }
     g.s.ops.push(Op { kind: O_DOTS, a: g.s.dots.len().to_u32(), r, level: g.level })
+    // its specks were counted already
+    g.laid -= 1
     g.s.dots.push(d)
 }
 
@@ -526,6 +530,7 @@ fn Gen.add_up(mut g: Gen, a: u64) {
         let u = q.taken()
         // long lines take less room as they are
         if u.at.len() <= (g.s.edges.len() - a) * 2 {
+            g.laid += g.s.edges.len() - a
             g.s.edges.truncate(a)
             g.fresh.push(u)
         }
@@ -871,6 +876,30 @@ priv fn scattered(n: u64) -> str {
     let out = ""
     for i in 0..n { out.push("0.${i % 9} .5 .2 rg ${i % 90 + 5}.2 ${i / 90 % 90 + 5}.2 .5 .5 re f\n") }
     out
+}
+
+test "specks that are added up as they are read count as work as if they were in the list" {
+    let text = ""
+    for i in 0..9000 { text.push("${i % 90}.2 ${i / 90}.2 .5 .5 re f ${i % 90}.2 ${i / 90}.2 m ${i % 90}.6 ${i / 90}.3 l ${i % 90}.4 ${i / 90}.7 l f\n") }
+    text.push("5 5 50 50 re f ${scattered(5000)}")
+    provide { std.tasks.PoolTasks } {
+        let work: [u64; 2] = [0; 2]
+        for i in 0u64..2 {
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", ""))
+            g.run(mut d, b"0 0 m 90 0 l 0 90 l h W n", Obj {})
+            // as in a piece that begins under that clip
+            g.may = i == 1
+            g.old_clips = g.s.clips.len()
+            g.old_edges = g.s.edges.clone()
+            g.run(mut d, std.bytes.of_str(text), Obj {})
+            g.end_run()
+            assert (g.s.dots.len() > 0) == (i == 1)
+            work[i] = g.laid + g.s.edges.len() + g.s.ops.len()
+        }
+        assert work[0] == work[1]
+    }
 }
 
 test "runs of specks with soft masks, clips and groups between them" {
