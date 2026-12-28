@@ -31,9 +31,9 @@ struct Nest {
     hi: Vec<u64>
     /// The colour that all those points have and has not been given to them yet.
     noted: Option<u32> = .None
-    /// The sides that each row of points crosses: where, in points, and which way.
-    count: Vec<u64>
-    cross: Vec<(i32, i32)>
+    /// The sides that each row of points crosses: twice the point where, and one more if it goes down.
+    count: Vec<u32>
+    cross: Vec<u32>
     /// In a row of pixels, the bits that change in a pixel and those that change from the next one on, and the pixels that have some.
     here: Vec<u64>
     after: Vec<u64>
@@ -43,7 +43,7 @@ struct Nest {
 fn Nest.new(w: u64, r: Rect, move px: Vec<u32>) -> Nest {
     let rows = (r.y1 - r.y0).to_u64()
     Nest { w, y0: r.y0, rows, px, slot: Vec.filled(w * rows, 0), mask: Vec.filled(w * rows, ALL), lo: Vec.filled(rows, 0), hi: Vec.filled(rows, w),
-        count: Vec.filled(rows * POINTS, 0), cross: Vec.filled(rows * POINTS * CROSSINGS, (0, 0)), here: Vec.filled(w + 1, 0), after: Vec.filled(w + 1, 0) }
+        count: Vec.filled(rows * POINTS, 0), cross: Vec.filled(rows * POINTS * CROSSINGS, 0), here: Vec.filled(w + 1, 0), after: Vec.filled(w + 1, 0) }
 }
 
 /// Gives a colour to some points of a pixel.
@@ -91,37 +91,46 @@ fn Nest.settle(mut n: Nest) {
 }
 
 /// Notes where the sides of a shape cross the rows of points. It says no if some row has too many.
-@overflow(wrap)
 fn Nest.sides(mut n: Nest, edges: [Edge]) -> bool {
-    fill(mut n.count.slice_mut(0, n.rows * POINTS), 0)
+    let all = n.rows * POINTS
+    note(edges, n.y0.to_f32(), n.rows.to_f32(), (n.w * POINTS).to_f32(), mut n.count.slice_mut(0, all), mut n.cross.slice_mut(0, all * CROSSINGS))
+}
+
+/// The same for a band of `rows` rows from `top` on.
+@overflow(wrap)
+priv fn note(edges: [Edge], top: f32, rows: f32, wide: f32, mut count: [u32], mut cross: [u32]) -> bool {
+    for j in 0..count.len() { count[j] = 0 }
     let fine = POINTS.to_f32()
-    let last = (n.rows * POINTS).to_f32()
-    let wide = (n.w * POINTS).to_f32()
+    let last = rows * fine
+    let end = top + rows
     for e in edges {
-        let dir: i32 = if e.y0 < e.y1 { 1 } else { -1 }
+        // most of the sides are in other bands
+        if e.y0 <= top && e.y1 <= top || e.y0 >= end && e.y1 >= end { continue }
+        let down: u32 = if e.y0 < e.y1 { 1 } else { 0 }
         let (x0, y0, x1, y1) = if e.y0 < e.y1 { (e.x0, e.y0, e.x1, e.y1) } else { (e.x1, e.y1, e.x0, e.y0) }
-        let a = (y0 - n.y0.to_f32()) * fine - 0.5
-        let b = (y1 - n.y0.to_f32()) * fine - 0.5
+        let a = (y0 - top) * fine - 0.5
+        let b = (y1 - top) * fine - 0.5
         let from = std.f32.clamp(std.f32.ceil(a), 0.0, last)
         let to = std.f32.clamp(std.f32.ceil(b), 0.0, last)
         if !(from < to) { continue }
         let k = (x1 - x0) * fine / (b - a)
         let base = x0 * fine - 0.5
-        for j in from.to_u64()..to.to_u64() {
-            let v = std.f32.clamp(base + (j.to_f32() - a) * k, 0.0, wide)
+        for row in from.to_i32()..to.to_i32() {
+            let v = min32(max32(base + (row.to_f32() - a) * k, 0.0), wide)
             let x = v.to_i32()
-            if x.to_f32() < v { x += 1 }
-            let i = n.count[j]
+            let p = (if x.to_f32() < v { x + 1 } else { x }).to_u32() * 2 + down
+            let j = row.to_u64()
+            let i = count[j].to_u64()
             if i == CROSSINGS { return false }
             // in order
             let at = j * CROSSINGS
             let q = at + i
-            while q > at && n.cross[q - 1].0 > x {
-                n.cross[q] = n.cross[q - 1]
+            while q > at && cross[q - 1] > p {
+                cross[q] = cross[q - 1]
                 q -= 1
             }
-            n.cross[q] = (x, dir)
-            n.count[j] = i + 1
+            cross[q] = p
+            count[j] = (i + 1).to_u32()
         }
     }
     true
@@ -131,17 +140,20 @@ fn Nest.sides(mut n: Nest, edges: [Edge]) -> bool {
 @overflow(wrap)
 fn Nest.changes(mut n: Nest, y: u64, eo: bool) {
     n.touched.clear()
+    // the turns that count: all of them, or whether they are odd
+    let some: i32 = if eo { 1 } else { -1 }
+    let here = n.here.slice_mut(0, n.w + 1)
+    let after = n.after.slice_mut(0, n.w + 1)
     for j in 0..POINTS {
         let row = y * POINTS + j
         let at = row * CROSSINGS
         let turns: i32 = 0
-        for q in at..at + n.count[row] {
-            let (x, dir) = n.cross[q]
-            let was = if eo { turns & 1 != 0 } else { turns != 0 }
-            turns += dir
-            if was == (if eo { turns & 1 != 0 } else { turns != 0 }) { continue }
-            let p = x.to_u64() / POINTS
-            if n.here[p] == 0 && n.after[p] == 0 {
+        for c in n.cross.view_of()[at..at + n.count[row].to_u64()] {
+            let was = turns & some != 0
+            turns += (c & 1).to_i32() * 2 - 1
+            if was == (turns & some != 0) { continue }
+            let p = (c / 2).to_u64() / POINTS
+            if here[p] == 0 && after[p] == 0 {
                 n.touched.push(p)
                 let k = n.touched.len() - 1
                 while k > 0 && n.touched[k - 1] > p {
@@ -150,8 +162,8 @@ fn Nest.changes(mut n: Nest, y: u64, eo: bool) {
                 }
                 n.touched[k] = p
             }
-            n.here[p] ^= ((255u64 << (x.to_u64() % POINTS)) & 255) << (j * 8)
-            n.after[p] ^= 255u64 << (j * 8)
+            here[p] ^= ((255u64 << ((c / 2).to_u64() % POINTS)) & 255) << (j * 8)
+            after[p] ^= 255u64 << (j * 8)
         }
     }
 }
