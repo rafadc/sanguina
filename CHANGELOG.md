@@ -26,7 +26,8 @@ are read by many threads.
   million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - A page with a huge content of tiny shapes under a clip came out slightly different each time that it was drawn, since 0.2.0: in the
-  giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is always the same.
+  giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is
+  always the same with the same number of threads.
 - A page with one huge content is drawn sooner: the giant page of the arena takes 0.45 s where it took 0.53, with the same pixels. Two other pages
   made for this, a map and a plan, take 9% and 7% less.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
@@ -36,7 +37,9 @@ What gets worse:
 - A page of 100,000 clips takes 560 MB, and took 330.
 - Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
   drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
-  other proportions, take up to two and a half times the processor time.
+  other proportions, take up to three times the processor time.
+- A page of more than 50 MB of tiny shapes under 30 to 60 clips as wide as the page takes about twice the processor time, and may take more memory:
+  721 MB and not 421 in one made for it. It is the price of drawing it the same each time.
 - Where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page
   already were, and where two parts meet some pixels change a little. Each part may be painted on a finer grid that
   all of them together were not allowed: one of 4.6 million shapes takes twice the processor time, and on a slow computer it may reach the
