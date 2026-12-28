@@ -155,10 +155,60 @@ priv fn plain_number(s: [u8], mut p: u64) -> Option<Obj> {
     .Some(real_obj(if neg { -f } else { f }))
 }
 
+/// How many digits there are at the beginning of 8 bytes.
+@inline(always)
+@overflow(wrap)
+priv fn digits_in(w: u64) -> u64 {
+    let t = w ^ 0x3030303030303030
+    ((((t & 0x7f7f7f7f7f7f7f7f) + 0x7676767676767676) | t) & 0x8080808080808080).trailing_zeros() >> 3
+}
+
+/// What the first `n` digits of 8 bytes say, for up to 7: they are moved to the end, after zeros, and joined in pairs three times.
+@inline(always)
+@overflow(wrap)
+priv fn digits_of(w: u64, n: u64) -> u64 {
+    let t = ((w & 0x0f0f0f0f0f0f0f0f) << (7 - n) * 8) << 8
+    t = (t * 2561 >> 8) & 0x00ff00ff00ff00ff
+    t = (t * 6553601 >> 16) & 0x0000ffff0000ffff
+    t * 42949672960001 >> 32
+}
+
 /// The value that `plain_number` gives, for numbers with a space after them. The data must not end just there.
 @inline(always)
 @overflow(wrap)
 fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
+    let i = p
+    let neg = s[i] == '-'
+    if neg || s[i] == '+' { i += 1 }
+    // nearly all have up to 7 digits on each side of the dot
+    if i + 17 <= s.len() {
+        let w = std.bytes.load_u64_le(s, i)
+        let n = digits_in(w)
+        if n < 8 {
+            let m = digits_of(w, n)
+            i += n
+            let after: u64 = 0
+            if s[i] == '.' {
+                w = std.bytes.load_u64_le(s, i + 1)
+                after = digits_in(w)
+                if after == 8 { return long_real(s, mut p) }
+                m = m * TEN[after] + digits_of(w, after)
+                i += after + 1
+            }
+            if n + after == 0 || !is_space(s[i]) { return .None }
+            p = i
+            let f = m.to_f64() / POW10[after]
+            return .Some(if neg { -f } else { f })
+        }
+    }
+    long_real(s, mut p)
+}
+
+const TEN: [u64; 8] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]
+
+/// The same, a digit at a time.
+@overflow(wrap)
+priv fn long_real(s: [u8], mut p: u64) -> Option<f64> {
     let i = p
     let neg = s[i] == '-'
     if neg || s[i] == '+' { i += 1 }
@@ -527,6 +577,35 @@ test "plain numbers are read as the others" {
         p = 0
         if plain_real(std.bytes.of_str(t), mut p) is .Some(x) { assert x == v }
     }
+}
+
+test "digits read eight at once say the same as one by one" {
+    let tails: [str; 6] = [" ", "\n0 1 m", ")", "x", "-1 ", "."]
+    let ones = "9081726354"
+    let tenths = "7065040392"
+    let read: u64 = 0
+    for whole in 0u64..10 {
+        for part in 0u64..10 {
+            for sign in ["", "-", "+", "--"] {
+                for tail in tails {
+                    for dot in ["", "."] {
+                        let t = "$sign${ones[0..whole]}$dot${tenths[0..part]}$tail                "
+                        // the end may be near or far
+                        for cut in [0u64, 9, 15] {
+                            let s = std.bytes.of_str(t)[..t.len - cut]
+                            let p: u64 = 0
+                            let q: u64 = 0
+                            let a = plain_real(s, mut p)
+                            let b = long_real(s, mut q)
+                            assert p == q && (a ?? 0.5) == (b ?? 0.5) && (a is .None) == (b is .None)
+                            if p > 0 { read += 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert read > 1000
 }
 
 test "a reference may have comments inside" {
