@@ -589,6 +589,8 @@ struct Canvas {
     used: Rect = Rect {}
     /// Triangles left before giving up.
     fuel: u64 = 60000000
+    /// 1 where something has been painted, if it matters.
+    on: Vec<u8> = []
 }
 
 priv fn Canvas.color(q: Canvas, c: [f32; 4]) -> u32 {
@@ -596,52 +598,97 @@ priv fn Canvas.color(q: Canvas, c: [f32; 4]) -> u32 {
     Rgb { r: c[0], g: c[1], b: c[2] }.pack()
 }
 
-/// Gouraud triangle, at pixel centres.
+/// `std.f64.min` and `max`, which are calls here.
+@inline(always)
+priv fn least(a: f64, b: f64) -> f64 { if a < b || b != b { a } else { b } }
+@inline(always)
+priv fn most_of(a: f64, b: f64) -> f64 { if a > b || b != b { a } else { b } }
+
+/// The first whole number from `v` on, but not before `from`.
+@inline(always)
+priv fn first_from(v: f64, from: i32) -> i32 {
+    if !(v > from.to_f64()) { return from }
+    let n = v.to_i32()
+    if n.to_f64() < v { n + 1 } else { n }
+}
+
+/// The last whole number up to `v`, but not after `to`.
+@inline(always)
+priv fn last_to(v: f64, to: i32) -> i32 {
+    if !(v < to.to_f64()) { return to }
+    let n = v.to_i32()
+    if n.to_f64() > v { n - 1 } else { n }
+}
+
+/// Gouraud triangle: the pixels whose centre is in it, each with its colour. A mesh may have millions, of a few pixels: here there are no calls
+/// to `std.f64`, and what is the same for a row or for the triangle is reckoned once.
+@overflow(wrap)
 priv fn Canvas.tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
-    let ylo = std.f64.min(a.y, std.f64.min(b.y, c.y))
-    let yhi = std.f64.max(a.y, std.f64.max(b.y, c.y))
-    if !(yhi >= q.r.y0.to_f64() && ylo <= q.r.y1.to_f64()) { return }
-    let y0 = std.f64.max(std.f64.ceil(ylo - 0.5), q.r.y0.to_f64()).to_i32()
-    let y1 = std.f64.min(std.f64.floor(yhi - 0.5), q.r.y1.to_f64() - 1.0).to_i32()
-    let det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    let r = q.r
+    let ylo = least(a.y, least(b.y, c.y)) - 0.5
+    let yhi = most_of(a.y, most_of(b.y, c.y)) - 0.5
+    if !(yhi >= r.y0.to_f64() && ylo <= (r.y1 - 1).to_f64()) { return }
+    let y0 = first_from(ylo, r.y0)
+    let y1 = last_to(yhi, r.y1 - 1)
+    if y0 > y1 { return }
+    let abx = b.x - a.x
+    let aby = b.y - a.y
+    let acx = c.x - a.x
+    let acy = c.y - a.y
+    let det = abx * acy - acx * aby
     if std.f64.abs(det) < 1e-12 { return }
-    let w = (q.r.x1 - q.r.x0).to_u64()
+    let w = (r.x1 - r.x0).to_u64()
+    let marks = q.on.len() > 0
+    let ramp = q.lut.len() > 0
+    let left = r.x0.to_f64()
+    let right = (r.x1 - 1).to_f64()
     for y in y0..y1 + 1 {
         let py = y.to_f64() + 0.5
         let lo = 1e30
         let hi = -1e30
-        for k in 0..3 {
-            let p = if k == 0 { a } else if k == 1 { b } else { c }
-            let s = if k == 0 { b } else if k == 1 { c } else { a }
-            if (p.y <= py && s.y >= py) || (s.y <= py && p.y >= py) {
-                if p.y == s.y {
-                    lo = std.f64.min(lo, std.f64.min(p.x, s.x))
-                    hi = std.f64.max(hi, std.f64.max(p.x, s.x))
-                } else {
-                    let x = p.x + (py - p.y) * (s.x - p.x) / (s.y - p.y)
-                    lo = std.f64.min(lo, x)
-                    hi = std.f64.max(hi, x)
-                }
-            }
-        }
-        let x0 = std.f64.max(std.f64.ceil(lo - 0.5), q.r.x0.to_f64())
-        let x1 = std.f64.min(std.f64.floor(hi - 0.5), q.r.x1.to_f64() - 1.0)
-        if !(x1 >= x0) { continue }
-        let x = x0.to_i32()
-        let line = Rect { x0: x, y0: y, x1: x1.to_i32() + 1, y1: y + 1 }
-        q.used = if q.used.empty() { line } else { Rect { x0: std.num.min<i32>(q.used.x0, line.x0), y0: std.num.min<i32>(q.used.y0, y), x1: std.num.max<i32>(q.used.x1, line.x1), y1: std.num.max<i32>(q.used.y1, y + 1) } }
-        let at = (y - q.r.y0).to_u64() * w + (x - q.r.x0).to_u64()
-        for _i in 0..(x1 - x0).to_u64() + 1 {
+        row_meets(a, b, py, mut lo, mut hi)
+        row_meets(b, c, py, mut lo, mut hi)
+        row_meets(c, a, py, mut lo, mut hi)
+        lo -= 0.5
+        hi -= 0.5
+        if !(lo <= right && hi >= left) { continue }
+        let x0 = first_from(lo, r.x0)
+        let x1 = last_to(hi, r.x1 - 1)
+        if x1 < x0 { continue }
+        q.uses(Rect { x0, y0: y, x1: x1 + 1, y1: y + 1 })
+        let at = (y - r.y0).to_u64() * w + (x0 - r.x0).to_u64()
+        let ur = acx * (py - a.y)
+        let vr = abx * (py - a.y)
+        for x in x0..x1 + 1 {
             let px = x.to_f64() + 0.5
-            let u = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / det
-            let v = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / det
-            let m: [f32; 4] = [0.0; 4]
-            for k in 0..3 { m[k] = a.c[k] + u.to_f32() * (b.c[k] - a.c[k]) + v.to_f32() * (c.c[k] - a.c[k]) }
-            q.px[at] = q.color(m)
+            let u = (((px - a.x) * acy - ur) / det).to_f32()
+            let v = ((vr - (px - a.x) * aby) / det).to_f32()
+            let first = a.c[0] + u * (b.c[0] - a.c[0]) + v * (c.c[0] - a.c[0])
+            q.px[at] = if ramp { q.color([first, 0.0, 0.0, 0.0]) } else {
+                Rgb { r: first, g: a.c[1] + u * (b.c[1] - a.c[1]) + v * (c.c[1] - a.c[1]), b: a.c[2] + u * (b.c[2] - a.c[2]) + v * (c.c[2] - a.c[2]) }.pack()
+            }
+            if marks { q.on[at] = 1 }
             at += 1
-            x += 1
         }
     }
+}
+
+/// Where the side from `p` to `s` crosses the row at `py`, if it does.
+@inline(always)
+priv fn row_meets(p: Vert, s: Vert, py: f64, mut lo: f64, mut hi: f64) {
+    if !((p.y <= py && s.y >= py) || (s.y <= py && p.y >= py)) { return }
+    if p.y == s.y {
+        lo = least(lo, least(p.x, s.x))
+        hi = most_of(hi, most_of(p.x, s.x))
+        return
+    }
+    let x = p.x + (py - p.y) * (s.x - p.x) / (s.y - p.y)
+    lo = least(lo, x)
+    hi = most_of(hi, x)
+}
+
+priv fn Canvas.uses(mut q: Canvas, r: Rect) {
+    q.used = if q.used.empty() { r } else { Rect { x0: std.num.min<i32>(q.used.x0, r.x0), y0: std.num.min<i32>(q.used.y0, r.y0), x1: std.num.max<i32>(q.used.x1, r.x1), y1: std.num.max<i32>(q.used.y1, r.y1) } }
 }
 
 /// The part that has something: a page may have hundreds of small ones.
@@ -726,9 +773,19 @@ struct Mesh { m: Mat, bc: u64, bp: u64, n: u64, dv: Vec<f64>, func: bool, t0: f6
 
 priv fn Mesh.point(f: Mesh, mut b: Bits) -> Vert {
     let top = ((1u64 << f.bc.to_u32()) - 1).to_f64()
-    let x = f.dv[0] + b.get(f.bc).to_f64() / top * (f.dv[1] - f.dv[0])
-    let y = f.dv[2] + b.get(f.bc).to_f64() / top * (f.dv[3] - f.dv[2])
-    Vert { x: std.f64.clamp(f.m.x(x, y), -1e7, 1e7), y: std.f64.clamp(f.m.y(x, y), -1e7, 1e7) }
+    let x = b.get(f.bc)
+    f.place(x, b.get(f.bc), top)
+}
+
+/// No further than ten million pixels. Said so and not with `std.f64.clamp`, which is a call here, for each vertex.
+@inline(always)
+priv fn in_reach(v: f64) -> f64 { if v < -1e7 { -1e7 } else if v > 1e7 { 1e7 } else { v } }
+
+@inline(always)
+priv fn Mesh.place(f: Mesh, a: u32, b: u32, top: f64) -> Vert {
+    let x = f.dv[0] + a.to_f64() / top * (f.dv[1] - f.dv[0])
+    let y = f.dv[2] + b.to_f64() / top * (f.dv[3] - f.dv[2])
+    Vert { x: in_reach(f.m.x(x, y)), y: in_reach(f.m.y(x, y)) }
 }
 
 priv fn Mesh.color(f: Mesh, s: Scene, mut b: Bits) -> [f32; 4] {
@@ -740,7 +797,136 @@ priv fn Mesh.color(f: Mesh, s: Scene, mut b: Bits) -> [f32; 4] {
     [v.r, v.g, v.b, 0.0]
 }
 
-fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat, r: Rect) -> Option<u32> {
+/// Vertices of a lattice from which many threads draw it, how many each takes at a time, and pixels that they may hold at once.
+const LATTICE: u64 = 40000
+const SLAB: u64 = 60000
+const SLABS_ROOM: u64 = 64000000
+
+/// The two numbers of the vertex that begins in byte `at`, as they are.
+@inline(always)
+priv fn Mesh.raw(f: Mesh, data: [u8], at: u64) -> (u32, u32) {
+    if f.bc == 16 && at + 4 <= data.len() {
+        let v = std.bytes.load_u32_be(data, at)
+        return (v >> 16, v & 0xffff)
+    }
+    let b = Bits { s: data, at }
+    let x = b.get(f.bc)
+    (x, b.get(f.bc))
+}
+
+/// Between which centres of pixels it is: an odd number, or an even one if it is on one or almost. If the three corners of a triangle have
+/// the same odd number, across or down, it has no centre.
+@inline(always)
+priv fn between_centres(v: f64) -> i32 {
+    let u = v - 0.5
+    let n = u.to_i32()
+    if n.to_f64() > u { n -= 1 }
+    let past = u - n.to_f64()
+    if past < 1e-6 { n * 2 } else if past > 1.0 - 1e-6 { n * 2 + 2 } else { n * 2 + 1 }
+}
+
+@inline(always)
+priv fn misses(a: i32, b: i32, c: i32) -> bool { a == b && b == c && a & 1 == 1 }
+
+/// Some rows of a lattice, on a canvas as large as they are.
+struct Slab { q: Canvas }
+
+/// Rows `from..to` of a lattice of `per` vertices in each and `size` bytes in each vertex, with the triangles between them. Most
+/// triangles of a fine one have no centre of a pixel: their colours are never read.
+@overflow(wrap)
+priv fn Slab.draw(mut z: Slab, f: Mesh, s: Scene, data: [u8], per: u64, size: u64, from: u64, to: u64, all: Canvas) {
+    let n = (to - from) * per
+    let v: Vec<Vert> = Vec.with_capacity(n)
+    let across: Vec<i32> = Vec.with_capacity(n)
+    let down: Vec<i32> = Vec.with_capacity(n)
+    let top = ((1u64 << f.bc.to_u32()) - 1).to_f64()
+    let box = Box4 { x0: 1e30, y0: 1e30, x1: -1e30, y1: -1e30 }
+    for y in from..to {
+        if s.tired() { return }
+        for i in 0..per {
+            let (rx, ry) = f.raw(data, (y * per + i) * size)
+            let p = f.place(rx, ry, top)
+            if p.x < box.x0 { box.x0 = p.x }
+            if p.y < box.y0 { box.y0 = p.y }
+            if p.x > box.x1 { box.x1 = p.x }
+            if p.y > box.y1 { box.y1 = p.y }
+            across.push(between_centres(p.x))
+            down.push(between_centres(p.y))
+            v.push(p)
+        }
+    }
+    let r = box.out().meet(all.r)
+    if r.empty() { return }
+    let area = (r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64()
+    z.q = Canvas { r, px: Vec.filled(area, 0), lut: all.lut.clone(), on: Vec.filled(area, 0) }
+    // the colours that have been read
+    let known: Vec<bool> = Vec.filled(n, false)
+    for y in 0..to - from - 1 {
+        if s.tired() { return }
+        for i in y * per..y * per + per - 1 {
+            let a = i
+            let b = i + 1
+            let c = i + per
+            let e = c + 1
+            let one = !misses(down[a], down[b], down[c]) && !misses(across[a], across[b], across[c])
+            let two = !misses(down[b], down[e], down[c]) && !misses(across[b], across[e], across[c])
+            if !one && !two { continue }
+            for k in [a, b, c, e] {
+                if known[k] { continue }
+                known[k] = true
+                let bits = Bits { s: data, at: (from * per + k) * size }
+                let _x = bits.get(f.bc)
+                let _y = bits.get(f.bc)
+                v[k].c = f.color(s, mut bits)
+            }
+            if one { z.q.tri(v[a], v[b], v[c]) }
+            if two { z.q.tri(v[b], v[e], v[c]) }
+        }
+    }
+}
+
+/// A whole lattice, by many threads: each draws some rows of it, and they are put one over another in their order. It is the same as
+/// one triangle after another. `rows` is how many each takes at a time, and `at_once` how many of those are in memory.
+fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: u64, rows: u64, at_once: u64, mut prof: Prof) needs { std.tasks.Tasks } {
+    let h = data.len() / (per * size)
+    let w = (q.r.x1 - q.r.x0).to_u64()
+    let from: u64 = 0
+    while from + 1 < h && !s.tired() {
+        let slabs: Vec<Slab> = []
+        while slabs.len() < at_once && from + slabs.len() * rows + 1 < h { slabs.push(Slab { q: Canvas { r: Rect {}, px: [], lut: [] } }) }
+        // only what each needs of it
+        let all = Canvas { r: q.r, px: [], lut: q.lut.clone() }
+        let busy = prof.busy()
+        std.tasks.par_for_chunks_mut(mut slabs, 1) { i, mut z =>
+            let t = std.perf.now_ns()
+            let y = from + i * rows
+            // the last row is the first of the next ones
+            z[0].draw(f, s, data, per, size, y, std.num.min<u64>(y + rows + 1, h), all)
+            worked(busy, t)
+        }
+        for z in slabs { if !z.q.used.empty() { q.uses(z.q.used) } }
+        let top = q.r
+        std.tasks.par_for_chunks_mut(mut q.px, w * 32) { i, mut to =>
+            let t = std.perf.now_ns()
+            for z in slabs {
+                let u = z.q.used
+                let c = z.q.r
+                let wide = (c.x1 - c.x0).to_u64()
+                let y0 = top.y0 + (i * 32).to_i32()
+                for y in std.num.max<i32>(u.y0, y0)..std.num.min<i32>(u.y1, y0 + (to.len() / w).to_i32()) {
+                    let a = (y - c.y0).to_u64() * wide + (u.x0 - c.x0).to_u64()
+                    let b = (y - y0).to_u64() * w + (u.x0 - top.x0).to_u64()
+                    for k in 0..(u.x1 - u.x0).to_u64() { if z.q.on[a + k] == 1 { to[b + k] = z.q.px[a + k] } }
+                }
+            }
+            worked(busy, t)
+        }
+        prof.shared(move busy)
+        from += slabs.len() * rows
+    }
+}
+
+fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat, r: Rect) -> Option<u32> needs { std.tasks.Tasks } {
     let bc = d.get(sh, "BitsPerCoordinate").int()
     let bp = d.get(sh, "BitsPerComponent").int()
     let bf = d.get(sh, "BitsPerFlag").int()
@@ -749,7 +935,8 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     let n: u64 = if p.fun.len() > 0 { 1 } else { s.spaces[p.space.to_u64()].n }
     if bc < 1 || bc > 32 || bp < 1 || bp > 16 || dv.len() < 4 + n * 2 || n > 32 { return .None }
     if kind != 5 && (bf < 1 || bf > 8) { return .None }
-    let data = d.decode(sh).data
+    let data: Vec<u8> = []
+    if !d.add_huge(sh, mut data) { data = d.decode(sh).data }
     let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
     if p.fun.len() > 0 { q.lut = s.ramp(p) }
     let b = Bits { s: data.view_of() }
@@ -787,6 +974,14 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
         let per = d.get(sh, "VerticesPerRow").int()
         if per < 2 || per > 1000000 { return .None }
         let prev: Vec<Vert> = []
+        let size = (f.bc * 2 + f.bp * n + 7) / 8
+        let row = size * per.to_u64()
+        let room = SLABS_ROOM / std.num.max<u64>(q.px.len(), 1)
+        // whole rows, and not one more whose last number is cut
+        if data.len() / size > LATTICE && data.len() % row <= row - size && room >= 2 && std.tasks.Tasks.width() > 1 {
+            q.lattice(f, s, data, per.to_u64(), size, SLAB / per.to_u64() + 1, std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof)
+            b.at = data.len()
+        }
         while b.at < data.len() {
             let line: Vec<Vert> = []
             for _i in 0..per {
@@ -885,4 +1080,142 @@ test "a function that is asked for each pixel looks at the clock" {
         s.func_row(p, 0, 0, 1000, mut row)
         assert row[10] != 7 && (row[999] == 7) == (until != 0)
     }
+}
+
+test "a lattice by many threads is the same as one triangle after another" {
+    let s = Scene.new(90, 70)
+    base_spaces(mut s.spaces)
+    // vertices anywhere, some of them on the very centres of pixels, in triangles of every size
+    for (per, bc, spread) in [(2u64, 16u64, 30u32), (40, 16, 3), (150, 12, 1), (300, 16, 1)] {
+        let size = (bc * 2 + 24) / 8
+        let data: Vec<u8> = []
+        let v: u32 = 7
+        for i in 0..per * 33 {
+            let at: [u32; 2] = [0; 2]
+            for k in 0..2 {
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                let line = if k == 0 { (i % per * 100 / per).to_u32() } else { (i / per * 3).to_u32() }
+                at[k] = line * 8 + (v >> 16) % (spread * 16)
+            }
+            if bc == 16 { for k in 0..2 { data.push((at[k] >> 8).to_u8())
+                data.push(at[k].to_u8()) } } else {
+                data.push((at[0] >> 4).to_u8())
+                data.push(((at[0] & 15) << 4 | (at[1] >> 8)).to_u8())
+                data.push(at[1].to_u8())
+            }
+            for k in 0u32..3 { data.push((v >> (k * 8 + 4)).to_u8()) }
+        }
+        // an eighth of a pixel for each unit, from the left of the page and above it
+        let top = ((1u64 << bc.to_u32()) - 1).to_f64() / 8.0
+        let f = Mesh { m: Mat { e: -4.0, f: -5.0 }, bc, bp: 8, n: 3, dv: [0.0, top, 0.0, top, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0], func: false, t0: 0.0, span: 1.0, space: 1 }
+        let r = Rect { x0: 3, y0: 2, x1: 88, y1: 69 }
+        let blank = Canvas { r, px: Vec.filled(85 * 67, 5), lut: [] }
+        let one = Canvas { ..blank.clone() }
+        let b = Bits { s: data.view_of() }
+        let all: Vec<Vert> = []
+        for _i in 0..per * 33 {
+            let p = f.point(mut b)
+            p.c = f.color(s, mut b)
+            b.align()
+            all.push(p)
+        }
+        for y in 0..32 { for i in y * per..y * per + per - 1 {
+            one.tri(all[i], all[i + 1], all[i + per])
+            one.tri(all[i + 1], all[i + per + 1], all[i + per])
+        } }
+        assert one.used.x1 > 80 && one.px[2000] != 5
+        provide { std.tasks.PoolTasks } {
+            for (rows, at_once) in [(1u64, 2u64), (5, 3), (7, 16), (40, 2)] {
+                let many = Canvas { ..blank.clone() }
+                let off = Prof {}
+                many.lattice(f, s, data, per, size, rows, at_once, mut off)
+                assert many.px == one.px && many.used.x0 == one.used.x0 && many.used.y0 == one.used.y0 && many.used.x1 == one.used.x1 && many.used.y1 == one.used.y1
+            }
+        }
+    }
+}
+
+/// `Canvas.tri` said without any care for the time.
+priv fn Canvas.plain_tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
+    let ylo = std.f64.min(a.y, std.f64.min(b.y, c.y))
+    let yhi = std.f64.max(a.y, std.f64.max(b.y, c.y))
+    if !(yhi >= q.r.y0.to_f64() && ylo <= q.r.y1.to_f64()) { return }
+    let y0 = std.f64.max(std.f64.ceil(ylo - 0.5), q.r.y0.to_f64()).to_i32()
+    let y1 = std.f64.min(std.f64.floor(yhi - 0.5), q.r.y1.to_f64() - 1.0).to_i32()
+    let det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    if std.f64.abs(det) < 1e-12 { return }
+    let w = (q.r.x1 - q.r.x0).to_u64()
+    for y in y0..y1 + 1 {
+        let py = y.to_f64() + 0.5
+        let lo = 1e30
+        let hi = -1e30
+        for k in 0..3 {
+            let p = if k == 0 { a } else if k == 1 { b } else { c }
+            let s = if k == 0 { b } else if k == 1 { c } else { a }
+            if (p.y <= py && s.y >= py) || (s.y <= py && p.y >= py) {
+                if p.y == s.y {
+                    lo = std.f64.min(lo, std.f64.min(p.x, s.x))
+                    hi = std.f64.max(hi, std.f64.max(p.x, s.x))
+                } else {
+                    let x = p.x + (py - p.y) * (s.x - p.x) / (s.y - p.y)
+                    lo = std.f64.min(lo, x)
+                    hi = std.f64.max(hi, x)
+                }
+            }
+        }
+        let x0 = std.f64.max(std.f64.ceil(lo - 0.5), q.r.x0.to_f64())
+        let x1 = std.f64.min(std.f64.floor(hi - 0.5), q.r.x1.to_f64() - 1.0)
+        if !(x1 >= x0) { continue }
+        let x = x0.to_i32()
+        q.uses(Rect { x0: x, y0: y, x1: x1.to_i32() + 1, y1: y + 1 })
+        let at = (y - q.r.y0).to_u64() * w + (x - q.r.x0).to_u64()
+        if q.on.len() > 0 { for k in at..at + (x1 - x0).to_u64() + 1 { q.on[k] = 1 } }
+        for _i in 0..(x1 - x0).to_u64() + 1 {
+            let px = x.to_f64() + 0.5
+            let u = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / det
+            let v = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / det
+            let m: [f32; 4] = [0.0; 4]
+            for k in 0..3 { m[k] = a.c[k] + u.to_f32() * (b.c[k] - a.c[k]) + v.to_f32() * (c.c[k] - a.c[k]) }
+            q.px[at] = q.color(m)
+            at += 1
+            x += 1
+        }
+    }
+}
+
+test "the quick way of a triangle paints the same as the plain one" {
+    let v: u32 = 1
+    let next = 0.0
+    for size in [2.0f64, 6.0, 90.0] { for ramp in [false, true] {
+        let r = Rect { x0: -4, y0: 3, x1: 56, y1: 47 }
+        let blank = Canvas { r, px: Vec.filled(60 * 44, 5), lut: if ramp { Vec.filled(LUT, 9) } else { [] }, on: Vec.filled(60 * 44, 0) }
+        for i in 0..blank.lut.len() { blank.lut[i] = i.to_u32() }
+        let one = blank.clone()
+        let two = blank.clone()
+        for i in 0..4000 {
+            let t: [Vert; 3] = [Vert {}; 3]
+            for k in 0..3 {
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                t[k].x = ((v >> 12) % 70).to_f64() - 9.0
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                t[k].y = ((v >> 12) % 60).to_f64() - 5.0
+                if k > 0 {
+                    // near the first one, on halves of a pixel or anywhere
+                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                    let f = if i % 3 == 0 { ((v >> 16) % 9).to_f64() / 8.0 - 0.5 } else { (v >> 8).to_f64() / 16777216.0 - 0.5 }
+                    t[k].x = t[0].x + f * size
+                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                    let g = if i % 3 == 0 { ((v >> 16) % 9).to_f64() / 8.0 - 0.5 } else { (v >> 8).to_f64() / 16777216.0 - 0.5 }
+                    t[k].y = t[0].y + g * size
+                }
+                for n in 0..3 { t[k].c[n] = ((v >> (n * 5).to_u32()) & 255).to_f32() / 200.0 - 0.1 }
+            }
+            if i % 500 == 7 { t[1].x = 0.0 / next }
+            if i % 500 == 9 { t[2].y = 1e7 }
+            one.plain_tri(t[0], t[1], t[2])
+            two.tri(t[0], t[1], t[2])
+        }
+        assert one.px == two.px && one.on == two.on
+        assert one.used.x0 == two.used.x0 && one.used.y0 == two.used.y0 && one.used.x1 == two.used.x1 && one.used.y1 == two.used.y1
+    } }
 }
