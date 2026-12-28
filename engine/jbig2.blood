@@ -82,13 +82,13 @@ priv fn Bitmap.put(mut b: Bitmap, mut r: Room, s: Bitmap, x: i64, y: i64, op: u3
     while j < y1 && r.spend(8 + n) {
         let k = (j + y).to_u64() * b.w + (x0 + x).to_u64()
         let i = j.to_u64() * s.w + x0.to_u64()
-        lay(s.px[i..i + n], mut b.px.slice_mut(k, k + n), op)
+        lay_row(s.px[i..i + n], mut b.px.slice_mut(k, k + n), op)
         j += 1
     }
 }
 
 /// Joins a row with another as long as it. Each way has its own loop, which the compiler can do many pixels at a time.
-priv fn lay(from: [u8], mut to: [u8], op: u32) {
+priv fn lay_row(from: [u8], mut to: [u8], op: u32) {
     if op == 0 { for i in 0..to.len() { to[i] = to[i] | from[i] } } else if op == 1 { for i in 0..to.len() { to[i] = to[i] & from[i] } } else if op == 2 { for i in 0..to.len() { to[i] = to[i] ^ from[i] } } else if op == 3 { for i in 0..to.len() { to[i] = 1 ^ to[i] ^ from[i] } } else { for i in 0..to.len() { to[i] = from[i] } }
 }
 
@@ -1033,7 +1033,7 @@ test "the standard Huffman tables are complete codes" {
 }
 
 /// The bytes of some bits written as 0 and 1.
-priv fn bytes_of(bits: str) -> Vec<u8> {
+priv fn packed_bits(bits: str) -> Vec<u8> {
     let b: [u8] = bits
     let o: Vec<u8> = []
     for i in 0..b.len() / 8 {
@@ -1070,10 +1070,10 @@ priv fn large_symbol(side: u64, refs: u64, text: Vec<u8>) -> Vec<u8> {
     for i in 0u64..32 { bits.push(if ((side - 75) >> (31 - i)) & 1 == 1 { "1" } else { "0" }) }
     bits.push("1111110000000")
     let dict: Vec<u8> = [0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
-    dict.append_move(bytes_of(bits))
+    dict.append_move(packed_bits(bits))
     dict.append_move(Vec.filled(side / 8 * side, 0))
     // none is left out, and one goes out
-    dict.append_move(bytes_of("0000000001000000"))
+    dict.append_move(packed_bits("0000000001000000"))
     out.append_move(piece(1, 0, 0, dict))
     place.push_byte(0)
     place.push_bytes(text)
@@ -1097,7 +1097,7 @@ test "a large symbol that is laid without end stops, by its work or by the clock
     for _i in 0..33 { bits.push("0000") }
     bits.push("0000")
     for _i in 0..8000 { bits.push("0000000000001") }
-    text.append_move(bytes_of(bits))
+    text.append_move(packed_bits(bits))
     let file = large_symbol(8000, 1, text)
     let short = false
     let _rows = jbig2([], file, 8000, 8000, 1, 0, mut short)
@@ -1115,7 +1115,7 @@ priv fn white_fax(y: u32) -> Vec<u8> {
     r.push_bytes([0, 1])
     r.append_move(Vec.filled(61, 255))
     // seven rows more, and one with no white and 1600 of black, in the horizontal way
-    r.append_move(bytes_of("11111110010011010100000010110110000110111000000000000000"))
+    r.append_move(packed_bits("11111110010011010100000010110110000110111000000000000000"))
     piece(1, 38, 0, r)
 }
 
@@ -1144,7 +1144,7 @@ test "a halftone of JBIG2 with cells of 2 by 2 fits in what a large picture may 
     page.push_bytes([0, 0, 0])
     let file = piece(0, 48, 0, page)
     let pats: Vec<u8> = [1, 2, 2, 0, 0, 0, 4]
-    pats.append_move(bytes_of("001011100010111000000000"))
+    pats.append_move(packed_bits("001011100010111000000000"))
     file.append_move(piece(1, 16, 0, pats))
     // a grid of 700 by 700 in three planes of fax: two white ones and a black one, which is the pattern 1
     r.push_bytes([0, 1])
@@ -1155,7 +1155,7 @@ test "a halftone of JBIG2 with cells of 2 by 2 fits in what a large picture may 
         for _i in 1..700 { bits.push(if k < 2 { "1" } else { "11" }) }
         bits.push("000000000001000000000001")
         while bits.len % 8 != 0 { bits.push("0") }
-        r.append_move(bytes_of(bits))
+        r.append_move(packed_bits(bits))
     }
     file.append_move(piece(2, 22, 1, r))
     // the part of one of a hundred threads, if the picture says 14000 by 14000: a hundred times this page

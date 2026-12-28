@@ -7,6 +7,10 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- Where four or more translucent shapes lie one over another, their colours no longer drift: they are added up in 16 bits, and
+  each step was rounded to one of 256 levels. Forty layers of an opacity of 0.01 came out 11 levels too dark, on any page.
+- Gradients computed by a function are asked at points that are right to one or two bits more. It is only seen with functions
+  that turn the last bit into another colour, as fractals.
 - A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
   24 GB or never finished. Now each symbol is there once, what such a picture may have at a time and do has a limit for its size, and
   it looks at the clock. Text, line art and fax in JBIG2 of up to an A0 at 600 dots per inch are drawn

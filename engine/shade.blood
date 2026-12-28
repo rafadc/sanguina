@@ -27,6 +27,9 @@ pub struct Paint {
     pub fun: Vec<u32> = []
     pub space: u32 = 0
     pub box: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
+    /// For a function of two numbers, from its space to that of the shading, and from there to the device.
+    /// In a list, because every paint is copied and few have them.
+    via: Vec<Mat> = []
     /// Pictures: size, place on the grid, pixels.
     pub image: u32 = 0
     /// For `PT_GROW`, where the picture begins: the same pixels may be in many places.
@@ -352,6 +355,14 @@ pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u
     to_rgb(s.spaces, s.fns, space, c).pack()
 }
 
+/// What a function of two numbers is asked at a point of the device. It goes back through each matrix by itself: a function may
+/// be so steep that the last bit is seen. Not inlined: that makes the loops of all the other paints a tenth slower.
+@inline(never)
+priv fn Paint.point(p: Paint, x: f64, y: f64) -> (f64, f64) {
+    let (u, v) = p.via[1].back(x, y)
+    p.via[0].back(u, v)
+}
+
 fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     let py = y.to_f64() + 0.5
     let seen: u64 = 0
@@ -361,8 +372,7 @@ fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32
             fill(mut row.slice_mut(x, x1), p.back)
             return
         }
-        let u = p.inv.x(x.to_f64() + 0.5, py)
-        let v = p.inv.y(x.to_f64() + 0.5, py)
+        let (u, v) = p.point(x.to_f64() + 0.5, py)
         row[x] = if u < p.box[0] || u > p.box[1] || v < p.box[2] || v > p.box[3] { p.back } else { s.shade_color(p.fun, p.space, [u, v]) }
     }
 }
@@ -386,8 +396,9 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
             for k in 0..TILE {
                 let dx = r.x0.to_f64() + (x0 + (k % TILE_SIDE)).to_f64() + 0.5
                 let dy = r.y0.to_f64() + (i * TILE_SIDE + (k / TILE_SIDE)).to_f64() + 0.5
-                xs[k] = p.inv.x(dx, dy)
-                ys[k] = p.inv.y(dx, dy)
+                let (u, v) = p.point(dx, dy)
+                xs[k] = u
+                ys[k] = v
             }
             b.eval(f, mut regs, xs, ys, mut out)
             for k in 0..TILE {
@@ -456,7 +467,9 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         if p.fun.len() == 0 { return .None }
         if dv.len() == 4 { for i in 0..4 { p.box[i] = dv[i] } }
         let mo = d.get(sh, "Matrix")
-        if d.matrix(mo) is .Some(q) { p.inv = q.then(m).inverse() ?? return .None }
+        let first = d.matrix(mo) ?? Mat {}
+        p.inv = first.then(m).inverse() ?? return .None
+        p.via = [first, m]
         if p.fun.len() == 1 && !r.empty() {
             if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
                 // only where it is defined
@@ -810,7 +823,7 @@ test "a function that is asked for each pixel looks at the clock" {
     s.fns.push(Func { kind: 4, nin: 2, nout: 1, domain: [0.0, 1000.0, 0.0, 1000.0], range: [0.0, 1.0] })
     assert compile_ps("{ add 2000 div }", mut s.fns[0].code)
     base_spaces(mut s.spaces)
-    let p = Paint { kind: PT_FUNC, fun: [0], box: [0.0, 1000.0, 0.0, 1000.0], back: 7 }
+    let p = Paint { kind: PT_FUNC, fun: [0], box: [0.0, 1000.0, 0.0, 1000.0], via: [Mat {}, Mat {}], back: 7 }
     for until in [0u64, 1] {
         s.until = until
         let row: Vec<u32> = Vec.filled(1000, 0)
