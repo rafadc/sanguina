@@ -171,7 +171,7 @@ priv fn latin(c: u64, mac: bool) -> u32 {
 }
 
 /// Loads a font once and returns its number.
-pub fn Doc.font(mut d: Doc, o: Obj, mut all: Fonts) -> u32 {
+pub fn Doc.font(mut d: Doc, o: Obj, mut all: Fonts) -> u32 needs { std.tasks.Tasks } {
     let f = d.plain_dict(o)
     let key = if f.k == DICT { f.b } else { 0xffffffff }
     if all.ids.get_cloned(key) is .Some(i) { return i }
@@ -186,13 +186,13 @@ pub fn Doc.font(mut d: Doc, o: Obj, mut all: Fonts) -> u32 {
     id
 }
 
-fn Doc.program(mut d: Doc, desc: Obj) -> Face {
+fn Doc.program(mut d: Doc, desc: Obj) -> Face needs { std.tasks.Tasks } {
     let out = Face {}
     for i in 0..3 {
         if out.kind != FACE_NONE { break }
         let s = d.get(desc, if i == 0 { "FontFile2" } else if i == 1 { "FontFile3" } else { "FontFile" })
         if s.k == STREAM {
-            let got = d.decode(s)
+            let got = d.decode_together(s)
             out = Face.open(move got.data)
             out.assemble()
         }
@@ -200,7 +200,7 @@ fn Doc.program(mut d: Doc, desc: Obj) -> Face {
     out
 }
 
-fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
+fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.tasks.Tasks } {
     if d.has(f, "Subtype", "Type0") {
         d.load_composite(f, mut q, mut all)
         return
@@ -608,7 +608,7 @@ test "the letters of a font of two bytes come from the font of that name, if the
     }
 }
 
-fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
+fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.tasks.Tasks } {
     q.composite = true
     let kids = d.get(f, "DescendantFonts")
     let df = d.at(kids, 0)

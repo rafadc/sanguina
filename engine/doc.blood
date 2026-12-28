@@ -727,18 +727,35 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         d.prof.leave()
         d.inflated += out.len()
         if out.len() >= limit { bad = true }
-        if (tag <= 11 || tag == 16) && pm.k == DICT {
-            let pr = d.get(pm, "Predictor").int()
-            if pr > 1 {
-                let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
-                d.prof.enter(P_PREDICT)
-                out = q.undo(out)
-                d.prof.leave()
-            }
-        }
-        cur = out
+        cur = if tag <= 11 || tag == 16 { d.unpredict(pm, move out) } else { out }
     }
     Decoded { data: cur, bad }
+}
+
+/// Undoes the predictor that the parameters of a filter name, if any.
+priv fn Doc.unpredict(mut d: Doc, pm: Obj, move out: Vec<u8>) -> Vec<u8> {
+    let pr = if pm.k == DICT { d.get(pm, "Predictor").int() } else { 0 }
+    if pr <= 1 { return out }
+    let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
+    d.prof.enter(P_PREDICT)
+    let done = q.undo(out)
+    d.prof.leave()
+    done
+}
+
+/// As `decode`, but a stream of a middle length that is only compressed is inflated by many threads.
+fn Doc.decode_together(mut d: Doc, s: Obj) -> Decoded needs { std.tasks.Tasks } {
+    if s.k != STREAM || d.raw_stream(s).len() < MIDDLE || d.inflated >= MAX_INFLATED || !d.plain_flate(s) { return d.decode(s) }
+    let out: Vec<u8> = []
+    let limit = std.num.min<u64>(MAX_STREAM, MAX_INFLATED - d.inflated)
+    d.prof.enter(P_FLATE)
+    let ok = inflate_middle(d.raw_stream(s), limit - 1, mut out)
+    d.prof.leave()
+    if !ok { return d.decode(s) }
+    d.inflated += out.len()
+    let pm = d.get2(s, "DecodeParms", "DP")
+    if pm.k == ARR { pm = d.at(pm, 0) }
+    Decoded { data: d.unpredict(pm, move out) }
 }
 
 pub struct Predictor {

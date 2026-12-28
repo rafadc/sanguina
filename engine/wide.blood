@@ -9,6 +9,9 @@ namespace sg
 const WIDE: u64 = 2000000
 const STRAND: u64 = 262144
 const STRANDS: u64 = 32
+/// Bytes from which a stream that is read whole goes by many threads, and the least for each strand of it: about a block of the usual writers.
+const MIDDLE: u64 = 200000
+const SHORT: u64 = 50000
 /// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
 /// false blocks it may meet.
 const MAX_STRAND: u64 = 6400000
@@ -346,7 +349,7 @@ struct Wide {
 
 /// None if it is not worth it. `strands` is how many are in memory at once.
 fn Wide.open(src: [u8], strands: u64, each: u64, most: u64) -> Option<Wide> needs { std.tasks.Tasks } {
-    if src.len() < WIDE || std.tasks.Tasks.width() < 3 { return .None }
+    if std.tasks.Tasks.width() < 3 { return .None }
     let w = Wide { each, most, at: Inflate.zlib(src).at * 8, window: Vec.zeroed_u8(WINDOW) }
     for _i in 0..strands {
         w.strands.push(Strand {})
@@ -479,7 +482,15 @@ fn Wide.put(w: Wide, mut out: [u8]) needs { std.tasks.Tasks } {
 }
 
 /// Adds to `out` a whole zlib stream, up to `limit` bytes. False, and `out` as it was, if it has to be done by one thread.
-fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } { inflate_by(STRANDS, STRAND, src, limit, mut out) }
+fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } { src.len() >= WIDE && inflate_by(STRANDS, STRAND, src, limit, mut out) }
+
+/// The same for a stream of a middle length, that one batch reads: a strand for each thread, and one more to make up for the
+/// parts that begin late.
+fn inflate_middle(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    if src.len() < MIDDLE { return false }
+    let each = std.num.clamp<u64>(src.len() / (std.tasks.Tasks.width() + 1) + 1, SHORT, STRAND)
+    inflate_by(std.num.min<u64>(src.len() / each + 1, STRANDS), each, src, limit, mut out)
+}
 
 /// The same with batches of so many strands, that begin with `each` bytes.
 priv fn inflate_by(strands: u64, each: u64, src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
@@ -567,6 +578,21 @@ test "a stream inflated by many threads is the same" {
         // cut short, or with not enough room: the other way
         out = [1]
         assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
+    }
+}
+
+test "a stream of a middle length inflated by many threads is the same" {
+    let (packed, plain) = sample(1100000)
+    let src = packed.view_of()
+    assert src.len() > MIDDLE && src.len() < WIDE
+    provide { std.tasks.PoolTasks } {
+        let out: Vec<u8> = [1, 2, 3]
+        assert inflate_middle(src, 1000000000, mut out) == (std.tasks.Tasks.width() >= 3)
+        if out.len() > 3 { assert out[3..out.len()].eq(plain) }
+        // cut short, with too little room, or too short: the other way
+        out = [1]
+        assert !inflate_middle(src[0..src.len() - 9000], 1000000000, mut out) && !inflate_middle(src, 900000, mut out)
+        assert !inflate_middle(src[0..MIDDLE - 1], 1000000000, mut out) && out.len() == 1
     }
 }
 

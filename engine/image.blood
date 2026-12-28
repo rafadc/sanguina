@@ -305,7 +305,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         if rows.flow { return true }
     }
-    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else { d.decode(o) }
+    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o) } else { d.decode(o) }
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
@@ -559,7 +559,7 @@ priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows,
     let grows = pic.h * full / (src.len() + 1) + 1
     let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
     // long runs of the same are copies, that one thread does as fast
-    if grows > RUNS || !alone {
+    if grows > RUNS || !alone || src.len() < WIDE {
         g.one = true
         return g
     }
