@@ -173,6 +173,7 @@ The page is the first one unless it says another. The last column is of the seed
   opposite ones, and stays exact. All or nothing for each rectangle that touches others was not enough: strips thinner than a point were left.
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
   average, against 83 before. A speck with both ends in one place is near itself, so those are never joined.
+- Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.

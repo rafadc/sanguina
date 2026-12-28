@@ -1157,6 +1157,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     if o.kind == O_RECT && b.k > 1 {
         r.x0 = std.num.clamp<i32>(o.box[0].floor().to_i32(), r.x0, r.x1)
         r.x1 = std.num.clamp<i32>(o.box[2].ceil().to_i32(), r.x0, r.x1)
+        // both sides of a thin one may be on the same line. What it leaves is nothing, and the rows below want something
+        if r.x0 >= r.x1 { return }
     }
     let m = b.clip_mask(s, o.clip, id)
     let mine: Vec<Edge> = []
@@ -1628,6 +1630,20 @@ test "on a finer grid nothing is seen between rectangles that touch, and a rule 
             let v = px[y * 100 + 5] & 255
             assert v >= 206 && v <= 216
         }
+    }
+}
+
+test "a blended rectangle so thin that no point is left for it is not drawn" {
+    let text = ""
+    for i in 0..4000 { text.push("${i % 100} ${i / 100 % 40} m ${i % 100 + 1} ${i / 100 % 40} l ${i % 100} ${i / 100 % 40 + 3} l f ") }
+    // layers enough for 16 bits, of the colour of the paper
+    text.push("1 g 0 0 100 100 re f /H gs 0 0 100 100 re f 0 0 100 100 re f 0 0 100 100 re f 0 0 100 100 re f 0 0 100 100 re f 0 g /M gs ")
+    // strips that touch, whose sides are rounded, and one that is alone, on a line of the grid
+    for i in 0..400 { text.push("${10.0 + i.to_f64() * 0.05} 0 .05 100 re f ") }
+    text.push("40 0 .000001 100 re f ")
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/ExtGState<</H<</ca .5>>/M<</ca .5/BM/Multiply>>>>", text, "")
+        for y in 0u64..100 { for x in 12u64..28 { assert px[y * 100 + x] & 255 >= 126 && px[y * 100 + x] & 255 <= 129 } }
     }
 }
 
