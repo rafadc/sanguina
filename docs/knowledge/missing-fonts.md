@@ -12,7 +12,8 @@ What a user sees is in [reader.md](../reader.md#fonts). This is what it means fo
 
 1. The font inside the file, always, if it can be read.
 2. If it names one of the known families (`FAMILIES`, `font.blood`: Arial, Times New Roman, Georgia and others), the one of
-   the system. It is brought before drawing, by `Doc.bring_fonts`.
+   the system. It is brought before drawing, by `Doc.bring_fonts`. A font of two bytes is asked for the
+   character if the file says it, and else for the glyph of that number.
 3. One of our fourteen, chosen by `stand_in` from words in the name and the flags of the descriptor. With no clue, the one
    like Helvetica.
 4. For each letter that this one lacks, `Fonts.letter` (`system.blood`) asks the Arial Unicode of macOS, then ours of that

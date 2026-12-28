@@ -594,6 +594,20 @@ test "fonts of the system are looked for wherever the page can use them" {
     }
 }
 
+test "the letters of a font of two bytes come from the font of that name, if the system has it" {
+    let own = "<</Type/Font/Subtype/CIDFontType2/BaseFont/Arial,Bold/DW 1000/CIDSystemInfo<</Ordering(Identity)>>>>"
+    let file = page_of("/Font<</F<</Type/Font/Subtype/Type0/BaseFont/Arial,Bold/Encoding/Identity-H/ToUnicode 5 0 R/DescendantFonts[$own]>>>>", "BT /F 60 Tf 20 20 Td <0007> Tj ET", "5 0 obj<</Length 34>>stream\n1 beginbfchar <0007> <0416> endbfchar\nendstream endobj\n")
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all(FOLDER) ?? ()
+        std.sys.Fs.write("${FOLDER}Arial Bold.ttf", ascii_hex(ONE_LETTER)) ?? ()
+        let d = Doc.open(file)
+        d.bring_fonts(0)
+        let got = d.draw(0, 100, 0)
+        assert got is .Some(p) && !p.partial
+        if got is .Some(p) { assert p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000 }
+    }
+}
+
 fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     q.composite = true
     let kids = d.get(f, "DescendantFonts")
@@ -617,6 +631,8 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) {
     let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
     if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
         q.spare = true
+        // what the characters are is known: the font of that name has them first
+        let _there = d.brought(d.get(df, "BaseFont"), mut q.face)
         let flags = d.get(desc, "Flags").int()
         let near = stand_in(d.st.bytes(d.get(df, "BaseFont")), flags)
         q.family = if near < 12 { near } else { 0 }
@@ -1258,6 +1274,11 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
                 }
             }
             missing = missing || !blank(u)
+            if missing && q.face.kind != FACE_NONE && !q.cmap.vertical {
+                gid = q.face.look(q.face.uni, u)
+                if gid != 0 && q.paths[d.outline(mut q, gid)].verbs.len() == 0 { gid = 0 }
+                if gid != 0 { missing = q.cmap.unknown }
+            }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else if q.composite {
             if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
