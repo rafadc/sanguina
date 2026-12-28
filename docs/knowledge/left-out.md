@@ -28,6 +28,7 @@ Before trying one of these again, see whether its reason is still true.
 | The same only for the copies of a group, chosen once for the page | infinito goes from 0.55 to 0.38 levels off, and fractal from 0.67 to 0.55 against a finer answer. A page full of blended copies takes 2.5 to 2.7 times longer | the same |
 | Copies from a picture only up to 90 pixels, and not 160 | A page of blended copies of 130 pixels takes 8 times longer | the same |
 | Unpacking with many threads a content in ASCII85 over Flate | No gain that can be told from the noise on a busy server (4.6 s against 4.4 and 4.8). With the content in ten streams, 3 s more of processor and 300 MB more | `rafadc/forms-021` |
+| One limit of finer grid (`FINE_WORK`) for all the parts of a page, adding up what the earlier ones painted | A form of 4.6 million shapes took the same, 206 s of processor time against 103 in 0.2.1: its first four million fit in the limit by themselves, and nobody knows yet that more come | `rafadc/forms-021` |
 | Obeying a CropBox that does not meet the MediaBox | The four readers looked at do four different things. The MediaBox is shown | [PR 18](https://github.com/rafadc/sanguina/pull/18) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:

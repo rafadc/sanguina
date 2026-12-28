@@ -27,6 +27,8 @@ What each thread has:
 - Copied: the objects read so far, the table of references and the cache. In `pieces.blood` also the fonts of the system.
 - For each form that is cut they are copied again. So `Gen.run_pieces` wants a content as long as a part of the copy (`COPIED`), and after
   `MAX_VAIN` contents that could not be cut it tries no more in that page.
+- What that costs: a form that is one huge path cannot be cut, and drawn 5 times it is read 4 times for nothing (9.1 s in 0.2.0, 14.6 now). A
+  huge form that is clipped away, drawn 400 times, ends sooner (51 s, now 35) with 1.7 times the processor time.
 - That copy costs. From `MAX_COPY` objects, or if the work saved is less than the copy (`WORTH`), there are no threads. So a
   document with a million objects can be slower in a page that looks simple.
 - In `pieces.blood` also the sides of the clips of before the piece (`Gen.old_edges`), and a page of 48 bytes a pixel for the

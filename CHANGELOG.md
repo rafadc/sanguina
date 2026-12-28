@@ -12,12 +12,14 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   and 1.2 GB where it took 2.5; one of 22 million lines, 15 to 18 s where it took 38 to 42, and 1.9 GB where it took 4.1. Pages of the
   usual size are drawn as before.
 - A page with more than ten million clips, made to hang the reader, went far past the 80 s of a page, and so did a form of a hundred
-  million blanks drawn many times. The first is drawn now, in 12 s where 0.2.1 did not end, and the second stops in time and says that it is partial.
+  million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 
 What gets worse: where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page
-already were, and where two parts meet some pixels change a little. A long form that is one Flate stream is unpacked by many threads,
+already were, and where two parts meet some pixels change a little. Each part may be painted on a finer grid that
+all of them together were not allowed: one of 4.6 million shapes takes twice the processor time, and on a slow computer it may reach the
+80 s of a page and be partial. A long form that is one Flate stream is unpacked by many threads,
 as the content of a page already was, and that needs room to work in: 100,000 nested clips in a form take 454 MB and not 325.
 
 ## 0.2.1 (2026-12-28)
