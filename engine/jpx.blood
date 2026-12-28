@@ -9,8 +9,8 @@ const JP_MAX: u64 = 400000000
 /// 16 pixels, but a header can ask for a precinct for each one.
 const JP_BLOCKS: u64 = 4000000
 const JP_PRECINCTS: u64 = 1000000
-/// Precincts of all the tiles of a picture, one after another: a million takes seconds. With 32 by 32 pixels in each, the largest picture has half
-/// of these in three components.
+/// Precincts of all the tiles of all the pictures of a page, one after another: a million takes seconds. With 32 by 32 pixels in each, the
+/// largest picture has half of these in three components.
 const JP_LAID: u64 = 4000000
 /// Packets of a tile, with the precincts that each order looks through.
 const JP_ASKED: u64 = 30000000
@@ -982,7 +982,8 @@ const TOGETHER: u64 = 16000000
 
 /// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
 /// `share` is how many threads may be doing the same. It stops at `until`, and `short` says so, or that a tile asks for too much.
-pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, mut short: bool) -> Coded needs { std.tasks.Tasks } {
+/// `had` goes up with the precincts, and once it is over `JP_LAID` nothing more is decoded.
+pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, mut had: u64, mut short: bool) -> Coded needs { std.tasks.Tasks } {
     let out = Coded {}
     // the boxes around the codestream
     let from: u64 = 0
@@ -1029,6 +1030,10 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
     }
     let j = Jpx {}
     if !j.open(data[from..to]) { return out }
+    if had > JP_LAID {
+        short = true
+        return out
+    }
     // leave out the resolutions that nobody will see
     let least: u64 = 32
     for t in j.tiles { if t.set { for c in t.cod { if c.levels < least { least = c.levels } } } }
@@ -1049,7 +1054,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
     let zc: [u8] = NEAR
     // tiles that are too small to share out go several at a time
     let from_tile: u64 = 0
-    let laid: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let laid: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(had)
     while from_tile < j.tiles.len() {
         let ids: Vec<u64> = []
         let sum: u64 = 0
@@ -1066,6 +1071,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
         j.place(made)
         for i in ids { j.tiles[i] = Tile {} }
     }
+    had = laid.load(.Relaxed)
     let n = j.comps.len()
     let w = up(j.x1 - j.x0, cut)
     let h = up(j.y1 - j.y0, cut)
@@ -1172,7 +1178,8 @@ test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
     let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1,
         0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
     let short = false
-    provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false, 1, 0, mut short).data { assert v == 128 } }
+    let had: u64 = 0
+    provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).data { assert v == 128 } }
 }
 
 test "a JPEG 2000 picture of high throughput is not taken for a common one" {
@@ -1186,7 +1193,8 @@ test "a JPEG 2000 picture of high throughput is not taken for a common one" {
             if high { b.append_copy(cap) }
             b.append_copy(end)
             let short = false
-            assert (jpx(b, JP_MAX, 0, false, 1, 0, mut short).n == 0) == high
+            let had: u64 = 0
+            assert (jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).n == 0) == high
         }
     }
 }
@@ -1201,7 +1209,8 @@ test "a JPEG 2000 picture that asks for a precinct for each pixel, or that has n
             b.append_copy([0xff, 0x52, 0, 13, 1, 0, 0, 1, 0, 0, 4, 4, 0, 1, t.0, 0xff, 0x5c, 0, 4, 0x40, 64])
             b.append_copy(end)
             let short = false
-            let got = jpx(b, JP_MAX, 0, false, 1, t.1, mut short)
+            let had: u64 = 0
+            let got = jpx(b, JP_MAX, 0, false, 1, t.1, mut had, mut short)
             assert short == t.2 && got.w == 1024
         }
     }
@@ -1217,12 +1226,13 @@ test "tiles that are decoded together have the blocks of all among them" {
         // one of twenty threads has no room for them
         for t in [(1u64, false), (20, true)] {
             let short = false
-            assert jpx(b, JP_MAX, 0, false, t.0, 0, mut short).w == 2400 && short == t.1
+            let had: u64 = 0
+            assert jpx(b, JP_MAX, 0, false, t.0, 0, mut had, mut short).w == 2400 && short == t.1
         }
     }
 }
 
-test "a JPEG 2000 picture has a limit of precincts for all its tiles" {
+test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page for all its pictures" {
     // tiles of 700 by 700 with a precinct for each pixel: eight are as many as there may be
     provide { std.tasks.PoolTasks } {
         for n in [8u8, 12] {
@@ -1232,7 +1242,11 @@ test "a JPEG 2000 picture has a limit of precincts for all its tiles" {
             for i in 0..n { b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 16, 0, 1, 0xff, 0x93, 0, 0]) }
             b.append_copy([0xff, 0xd9])
             let short = false
-            assert jpx(b, JP_MAX, 0, false, 1, 0, mut short).w == n.to_u64() * 700 && short == (n == 12)
+            let had: u64 = 0
+            assert jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).w == n.to_u64() * 700 && short == (n == 12)
+            // and for all the pictures of a page
+            short = false
+            assert (jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).w == 0) == (n == 12) && short
         }
     }
 }

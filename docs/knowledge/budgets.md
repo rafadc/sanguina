@@ -38,7 +38,7 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 ## Memory
 
 - One limit for each thing is not enough: a small file can use one object thousands of times. That is why there are sums for
-  the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`) and
+  the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
 - What is drawn from a picture is not its size. A picture of 80,000 by 80,000 that is magnified was kept whole, one byte for each
@@ -48,9 +48,11 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - **A limit of memory counts what is there at one time.** The first version of `Room` took from it the bitmap of each region and never gave
   it back, so valid scans in stripes lost their end, or all their letters. Now `Jb2.run` gives back at the end of each segment all that is
   not kept. What does not go down, as `Room.work`, is work, and goes with the size of the picture.
+- The memory of a JBIG2 is four times its pixels, for a halftone with cells of 2 by 2 (`JB_TIMES`), and never over `JB_MOST`: a halftone with
+  cells of 4 by 4 or less in an A0 at 600 dots per inch does not fit, and its page is partial.
 - Threads that unpack at the same time share these limits (`Doc.share`): blocks and precincts of JPEG 2000 (`JP_BLOCKS`, `JP_PRECINCTS`, for the tiles
   that go together, `Jpx.asks`) and the bitmaps of JBIG2. `JP_LAID` is work: the precincts of all
-  the tiles of a picture. What does not fit in a part is read again by the thread that has it all.
+  the tiles of all the pictures of a page. What does not fit in a part is read again by the thread that has it all.
 - Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
   ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
   ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).

@@ -324,7 +324,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         rows.planes = j
     } else if got.rest == F_JPX {
         d.prof.enter(P_JPX)
-        let j = jpx(got.data, d.room, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED, d.share, d.until, mut d.short)
+        let j = jpx(got.data, d.room, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED, d.share, d.until, mut d.laid, mut d.short)
         d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w

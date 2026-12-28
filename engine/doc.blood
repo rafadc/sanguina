@@ -41,6 +41,8 @@ pub struct Doc {
     until: u64 = 0
     samples: u64 = 0
     nodes: u64 = 0
+    /// Precincts of the pictures of JPEG 2000 of this page.
+    laid: u64 = 0
     /// Something of the page could not be had as the document says.
     short: bool = false
     /// The words that Brotli knows, once a stream has needed them.

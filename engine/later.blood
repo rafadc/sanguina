@@ -57,7 +57,7 @@ fn Gen.put_off(mut g: Gen, mut d: Doc, o: Obj, res: Obj, m: Mat, vis: Rect, tint
 struct Unpacked { which: Vec<u64> = [], s: Scene = Scene.new(1, 1), ids: Vec<u32> = [] }
 
 /// What a thread brings from its turns.
-struct Reading { made: Vec<Unpacked> = [], inflated: u64 = 0, prof: Prof }
+struct Reading { made: Vec<Unpacked> = [], inflated: u64 = 0, laid: u64 = 0, prof: Prof }
 
 /// Words of pixels in a list, and how many there may be.
 struct Shelf { used: u64, most: u64 }
@@ -135,6 +135,7 @@ priv fn Doc.read_together(mut d: Doc, all: Vec<Later>, deadline: u64, shelf: She
         let sum = d.prof.twin()
         for i in 0..hands.len() {
             d.inflated += hands[i].inflated
+            d.laid += hands[i].laid
             if d.prof.on { sum.add(hands[i].prof) }
             while hands[i].made.try_pop() is .Some(u) {
                 used += u.s.stored
@@ -157,7 +158,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, sh
     let used: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(shelf.used)
     let share = hands.len()
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
-        let mine = Doc { file: d.file, installed: d.installed, share, repaired: d.repaired, scanned: d.scanned, until: d.until, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
+        let mine = Doc { file: d.file, installed: d.installed, share, repaired: d.repaired, scanned: d.scanned, until: d.until, laid: d.laid, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
         // each one keeps its own copies of functions and profiles, so it may keep less
         mine.samples = std.num.max<u64>(d.samples, MAX_SAMPLES / 16 * 15)
         mine.nodes = std.num.max<u64>(d.nodes, MAX_NODES / 2 * 5)
@@ -199,6 +200,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, sh
             if mine.short { own.space_ids = Map.new() }
             out[0].made.push(u)
         }
+        out[0].laid = mine.laid - d.laid
         mine.prof.leave()
         out[0].prof = std.mem.take(mut mine.prof)
     }

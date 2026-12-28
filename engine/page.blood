@@ -69,7 +69,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     d.until = deadline
     d.samples = 0
     d.nodes = 0
-    d.samples = 0
+    d.laid = 0
     d.short = false
     let (b, turn, unit) = d.page_box(p)
     let (pw, ph) = turned(b, turn, unit)
