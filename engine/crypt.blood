@@ -100,23 +100,74 @@ priv fn Aes.add(a: Aes, mut b: [u8; 16], r: u64) {
     for i in 0..16 { b[i] = b[i] ^ a.rk[r * 16 + i] }
 }
 
-fn Aes.decrypt_block(a: Aes, mut b: [u8; 16], m: [[u8; 256]; 4]) {
-    a.add(mut b, a.rounds)
-    let r = a.rounds
-    while r > 0 {
-        r -= 1
-        let t: [u8; 16] = [0; 16]
-        for c in 0..4 { for w in 0..4 { t[((c + w) & 3) * 4 + w] = a.inv[b[c * 4 + w].to_u64()] } }
-        b = t
-        a.add(mut b, r)
-        if r > 0 {
-            for c in 0..4 {
-                let x = [b[c * 4].to_u64(), b[c * 4 + 1].to_u64(), b[c * 4 + 2].to_u64(), b[c * 4 + 3].to_u64()]
-                for w in 0..4 {
-                    b[c * 4 + w] = m[0][x[w]] ^ m[1][x[(w + 1) & 3]] ^ m[2][x[(w + 2) & 3]] ^ m[3][x[(w + 3) & 3]]
-                }
-            }
+/// What undoes a round: for each byte of the first row, its column after the inverse of the box and of the mix. The other rows
+/// have the same one turned.
+@overflow(wrap)
+priv fn Aes.undoing(a: Aes) -> [u32; 256] {
+    let t: [u32; 256] = [0; 256]
+    for i in 0..256 {
+        let x = a.inv[i]
+        t[i] = gmul(x, 14).to_u32() | (gmul(x, 9).to_u32() << 8) | (gmul(x, 13).to_u32() << 16) | (gmul(x, 11).to_u32() << 24)
+    }
+    t
+}
+
+/// A column after a round is undone, from the four that its bytes are in.
+@inline(always)
+@overflow(wrap)
+priv fn undone(t: [u32; 256], a: u32, b: u32, c: u32, d: u32) -> u32 {
+    t[(a & 255).to_u64()] ^ t[((b >> 8) & 255).to_u64()].rotate_left(8) ^ t[((c >> 16) & 255).to_u64()].rotate_left(16) ^ t[(d >> 24).to_u64()].rotate_left(24)
+}
+
+/// The same for the last round, that has no mix.
+@inline(always)
+@overflow(wrap)
+priv fn unboxed(t: [u8; 256], a: u32, b: u32, c: u32, d: u32) -> u32 {
+    t[(a & 255).to_u64()].to_u32() | (t[((b >> 8) & 255).to_u64()].to_u32() << 8) | (t[((c >> 16) & 255).to_u64()].to_u32() << 16) | (t[(d >> 24).to_u64()].to_u32() << 24)
+}
+
+/// Undoes the whole blocks of `data`, each one mixed with the one before, and `prev` before the first.
+@overflow(wrap)
+priv fn Aes.decrypt_blocks(a: Aes, data: [u8], prev: [u32; 4], mut out: [u8]) {
+    let t = a.undoing()
+    let last: [u8; 256] = [0; 256]
+    for i in 0..256 { last[i] = a.inv[i] }
+    // the keys in the order of use, and through the mix but for the first and the last
+    let k: [u32; 60] = [0; 60]
+    for r in 0..=a.rounds { for c in 0..4 {
+        let v = std.bytes.load_u32_le(a.rk, (a.rounds - r) * 16 + c * 4)
+        if r > 0 && r < a.rounds {
+            let w: [u32; 4] = [0; 4]
+            for n in 0..4 { w[n] = a.sbox[((v >> (n * 8).to_u32()) & 255).to_u64()].to_u32() << (n * 8).to_u32() }
+            v = undone(t, w[0], w[1], w[2], w[3])
         }
+        k[r * 4 + c] = v
+    } }
+    let end = a.rounds * 4
+    let p = prev
+    for n in 0..std.num.min<u64>(data.len(), out.len()) / 16 {
+        let at = n * 16
+        let q = [std.bytes.load_u32_le(data, at), std.bytes.load_u32_le(data, at + 4), std.bytes.load_u32_le(data, at + 8), std.bytes.load_u32_le(data, at + 12)]
+        let x0 = q[0] ^ k[0]
+        let x1 = q[1] ^ k[1]
+        let x2 = q[2] ^ k[2]
+        let x3 = q[3] ^ k[3]
+        let i: u64 = 4
+        while i < end {
+            let y0 = undone(t, x0, x3, x2, x1) ^ k[i]
+            let y1 = undone(t, x1, x0, x3, x2) ^ k[i + 1]
+            let y2 = undone(t, x2, x1, x0, x3) ^ k[i + 2]
+            x3 = undone(t, x3, x2, x1, x0) ^ k[i + 3]
+            x0 = y0
+            x1 = y1
+            x2 = y2
+            i += 4
+        }
+        std.bytes.store_u32_le_slice(mut out, at, unboxed(last, x0, x3, x2, x1) ^ k[end] ^ p[0])
+        std.bytes.store_u32_le_slice(mut out, at + 4, unboxed(last, x1, x0, x3, x2) ^ k[end + 1] ^ p[1])
+        std.bytes.store_u32_le_slice(mut out, at + 8, unboxed(last, x2, x1, x0, x3) ^ k[end + 2] ^ p[2])
+        std.bytes.store_u32_le_slice(mut out, at + 12, unboxed(last, x3, x2, x1, x0) ^ k[end + 3] ^ p[3])
+        p = q
     }
 }
 
@@ -140,34 +191,18 @@ fn Aes.encrypt_block(a: Aes, mut b: [u8; 16]) {
     }
 }
 
-priv fn aes_tables() -> [[u8; 256]; 4] {
-    let m: [[u8; 256]; 4] = [[0; 256]; 4]
-    let f: [u8; 4] = [14, 11, 13, 9]
-    for k in 0..4 { for i in 0..256 { m[k][i] = gmul(i.to_u8(), f[k]) } }
-    m
-}
-
 /// CBC with the IV in front and PKCS#5 padding (as streams and strings carry it), or plain when `raw`.
 pub fn aes_cbc_decrypt(key: [u8], data: [u8], raw: bool) -> Vec<u8> {
-    let out: Vec<u8> = []
     let a = Aes.new(key)
-    let m = aes_tables()
-    let prev: [u8; 16] = [0; 16]
+    let prev: [u32; 4] = [0; 4]
     let at: u64 = 0
     if !raw {
-        if data.len() < 16 { return out }
-        for i in 0..16 { prev[i] = data[i] }
+        if data.len() < 16 { return [] }
+        for i in 0..4 { prev[i] = std.bytes.load_u32_le(data, i * 4) }
         at = 16
     }
-    while at + 16 <= data.len() {
-        let b: [u8; 16] = [0; 16]
-        for i in 0..16 { b[i] = data[at + i] }
-        let c = b
-        a.decrypt_block(mut b, m)
-        for i in 0..16 { out.push_byte(b[i] ^ prev[i]) }
-        prev = c
-        at += 16
-    }
+    let out = Vec.zeroed_u8((data.len() - at) / 16 * 16)
+    a.decrypt_blocks(data[at..data.len()], prev, mut out.slice_mut(0, out.len()))
     if !raw && out.len() > 0 {
         let n = out[out.len() - 1].to_u64()
         if n >= 1 && n <= 16 { out.truncate(out.len() - n) }
@@ -472,4 +507,24 @@ pub fn Store.decrypt_string(mut st: Store, o: Obj, num: u32, gen: u32) -> Obj {
     let out = st.crypt.apply(st.crypt.strings, st.bytes(o), num, gen)
     st.pool.truncate(o.b)
     st.put(STR, out)
+}
+
+test "AES gives what its standard says, and undoes what it did" {
+    // FIPS 197, appendix C: the same block with keys of 128 and of 256 bits
+    let key: Vec<u8> = []
+    for i in 0u8..32 { key.push(i) }
+    let plain: Vec<u8> = []
+    for i in 0u8..16 { plain.push(i * 17) }
+    for (n, hex) in [(16u64, "69c4e0d86a7b0430d8cdb78070b4c55a"), (32, "8ea2b7ca516745bfeafc49904b496089")] {
+        let c = ascii_hex(std.bytes.of_str(hex))
+        assert aes_cbc_decrypt(key[0..n], c, true).eq(plain)
+        // many blocks, with the first one in front, and their filling
+        let long: Vec<u8> = []
+        for i in 0u64..1003 { long.push_byte((i * i % 251).to_u8()) }
+        for _i in 0..5 { long.push(5) }
+        let all = plain.clone()
+        all.push_bytes(aes_cbc_encrypt(key[0..n], plain, long))
+        assert aes_cbc_decrypt(key[0..n], all, false).view_of().eq(long[0..1003])
+    }
+    assert aes_cbc_decrypt(key, plain[0..9], false).len() == 0 && aes_cbc_decrypt(key, plain, false).len() == 0
 }
