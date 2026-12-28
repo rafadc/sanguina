@@ -25,6 +25,8 @@ are read by many threads.
 - A page with more than ten million clips, made to hang the reader, went far past the 80 s of a page, and so did a form of a hundred
   million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
+- A page with a huge content of tiny shapes under a clip came out slightly different each time that it was drawn, since 0.2.0: in the
+  giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is always the same.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 
 What gets worse:

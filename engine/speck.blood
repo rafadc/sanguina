@@ -401,10 +401,9 @@ priv fn Gen.add_speck(mut g: Gen, o: Op) {
 /// if there were no runs, and one with many specks under the same clips has its mask soon.
 priv fn Gen.dear_mask(g: Gen) -> bool {
     let n = g.run_mask
-    // and the first run of a thread needs a page of its own
-    let work: u64 = if n != 0 && g.pad.w == 0 { g.s.w.to_u64() * g.s.h.to_u64() / PER_SPECK * 4 } else { 0 }
+    let work: u64 = 0
     while n != 0 {
-        for m in g.pad.masks { if m.node == n { return false } }
+        if n == g.masked { return false }
         let c = g.s.clips[n.to_u64()]
         work += 16 + if c.r.empty() { 0 } else { (c.r.x1 - c.r.x0).to_u64() * (c.r.y1 - c.r.y0).to_u64() / PER_SPECK }
         if work > g.listed { return true }
@@ -438,6 +437,7 @@ priv fn Gen.begin_run(mut g: Gen) -> bool {
             return false
         }
     }
+    g.masked = g.run_mask
     true
 }
 
@@ -965,7 +965,7 @@ test "the mask of a run is made when there are specks for it, and goes on from t
     clip_chain(mut g.s, 100)
     g.old_clips = 101
     g.old_edges = g.s.edges.clone()
-    // each clip is as much as a hundred specks, and a few more; and the first run needs its page
+    // each clip is as much as a hundred specks, and a few more
     g.run_mask = 100
     g.listed = 10000
     assert g.dear_mask()

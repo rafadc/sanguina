@@ -186,6 +186,11 @@ with other work, so they are approximate.
 - **The mask of a run of specks is only made when it pays** (`Gen.dear_mask`, `speck.blood`): when the specks listed since the last
   run cost more than the clips that the mask lacks. It goes on from the last mask of that thread, and not from the first clip. In
   0.1.9 each run made it whole: a page that adds one slanted clip in each piece of 1 MB was 3 to 5 times slower than in 0.1.8.
+  The decision looks only at the piece: it begins with a credit of one speck for each 32 bytes, and counts the clips since its own last
+  run. In 0.2.0 and 0.2.1 it looked at what the thread had from other pieces, which are others each time, so the giant page had some
+  4% of its pixels one level away from one run to the next. What it costs: under many clips that are the same for the whole page, a mask
+  dearer than that credit is never made in a piece where the thread would have had it. With 60 slanted clips over 114 MB of specks, 0.18 → 0.24 s.
+  Without the credit abismo took 12% more time and 16% more memory.
 - A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9 of 0.1.8.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
 - The cost of a group (`Gen.spent`) counts sides and elements, not the pixels they paint. A copy of 160 to 260 pixels of a group of 68,000

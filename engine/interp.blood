@@ -75,6 +75,8 @@ pub struct Gen {
     run_mask: u32 = 0
     /// Specks that went to the list, in places where a run could be, since the last one began.
     listed: u64 = 0
+    /// The clips of the last run of this piece, whose mask is at hand. What the thread has from other pieces does not count.
+    masked: u32 = 0
     /// The sides that it has in each band.
     crowd: Vec<u32> = []
     /// The sides of the clips of before the piece, and how many clips those are.

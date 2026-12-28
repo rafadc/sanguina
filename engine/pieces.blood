@@ -573,6 +573,10 @@ priv fn Gen.same_clips(g: Gen, base: u64, next: Snap) -> Vec<u32> {
 /// Runs a piece in a thread.
 priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, line: u64, r: Reach, at: Snap, next: Snap, may: bool) -> Made needs { std.tasks.Tasks } {
     g.may = may
+    // what is added up may not depend on the pieces that this thread had before: they are others each time. The first
+    // mask may cost as much as to list the whole piece, at some 32 bytes for each speck
+    g.listed = (r.to - r.from) / 32
+    g.masked = 0
     let m = Made {}
     let base = g.s.clips.len()
     g.back_to(at)
@@ -952,6 +956,29 @@ test "a page run in pieces is the same page" {
         }
         // most of them are cut, unless there is only one thread
         assert cuts > 12 || std.tasks.Tasks.width() < 2
+    }
+}
+
+test "what a piece adds up at once does not depend on the pieces that its thread had before" {
+    let text = ""
+    for i in 0..3000 { text.push("${60 + i % 60} ${60 + i / 60} .2 .2 re f\n") }
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("", "", ""))
+        let g = Gen.new(200, 200, std.perf.now_ns() + 60000000000)
+        base_spaces(mut g.s.spaces)
+        // under a clip of before the piece, that needs its mask
+        clip_chain(mut g.s, 1)
+        g.old_clips = g.s.clips.len()
+        g.old_edges = std.mem.take(mut g.s.edges)
+        let at = g.snap()
+        at.g.clip = 1
+        let s = std.bytes.of_str(text)
+        let r = Reach { from: 0, to: s.len() }
+        let first = g.make(mut d, s, Obj {}, [], 0, r, at, at, true)
+        // now the thread has the mask of that clip
+        let again = g.make(mut d, s, Obj {}, [], 0, r, at, at, true)
+        assert first.dots.len() == 1 && again.dots.len() == 1
+        assert first.ops.len() == again.ops.len() && first.dots[0].cells.len() == again.dots[0].cells.len()
     }
 }
 
