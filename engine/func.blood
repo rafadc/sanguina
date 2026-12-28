@@ -20,6 +20,8 @@ pub struct Func {
     subs: Vec<u32> = []
     bounds: Vec<f64> = []
     pub code: Vec<Ins> = []
+    /// When a long calculator stops being run: whoever asks for its colours may ask thousands of times without looking. 0 if never.
+    until: u64 = 0
 }
 
 /// A calculator instruction. `if` and `ifelse` become jumps.
@@ -86,6 +88,9 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
 
 /// Samples of all the functions of a page, and steps of its calculators.
 const MAX_SAMPLES: u64 = 64000000
+
+/// From how many steps on a calculator looks at the clock each time it is asked.
+const DEAR_STEPS: u64 = 10000
 
 /// Of one calculator. There are valid ones of more than a million.
 const MAX_STEPS: u64 = 4000000
@@ -199,6 +204,8 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
             return .None
         }
         d.samples += f.code.len()
+        // as long as what paints has: past that the page is partial
+        if f.code.len() > DEAR_STEPS && d.until != 0 { f.until = d.until + GRACE_NS }
     } else { return .None }
     fns.push(f)
     .Some((fns.len() - 1).to_u32())
@@ -416,6 +423,12 @@ pub fn ps_two(op: u8, b: f64, a: f64) -> f64 {
 @inline
 priv fn lerp(x: f64, a: f64, b: f64, c: f64, d: f64) -> f64 { if b == a { c } else { c + (x - a) * (d - c) / (b - a) } }
 
+/// Whether there is a long calculator whose time is over: some colour may be missing.
+fn any_cut(fns: Vec<Func>) -> bool {
+    for f in fns { if f.until != 0 && late(f.until) { return true } }
+    false
+}
+
 pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
     let f = fns[id.to_u64()]
     let x: [f64; 32] = [0.0; 32]
@@ -441,7 +454,7 @@ pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
     } else if f.kind == 4 {
         let st: [f64; 104] = [0.0; 104]
         for i in 0..f.nin { st[i] = x[i] }
-        let sp = run_ps(f.code.view_of(), mut st, f.nin)
+        let sp = if f.until != 0 && late(f.until) { 0 } else { run_ps(f.code.view_of(), mut st, f.nin) }
         for i in 0..n { out[i] = if sp >= f.nout { st[sp - f.nout + i] } else { 0.0 } }
     } else {
         f.sampled(x, mut out, n)
@@ -555,6 +568,24 @@ test "calculator functions with braces that do not match are refused, and never 
     let deep: Vec<u8> = Vec.filled(9000000, '{')
     let code: Vec<Ins> = []
     assert !compile_ps(deep, mut code) && code.len() < MAX_STEPS + 2
+}
+
+test "a gradient of a long calculator ends with the time of the page, in all its rows" {
+    // tens of milliseconds for each point: the 10,000 points of a page, or the thousand steps of a gradient, would take minutes
+    let long = "{ "
+    for _i in 0..500000 { long.push("30 sin pop 2 .7 exp pop ") }
+    long.push("}")
+    provide { std.tasks.PoolTasks } {
+        for t in [("1/Matrix[100 0 0 100 0 0]", "0 1 0 1"), ("2/Coords[0 0 100 0]", "0 1")] {
+            let objects = ""
+            for i in 5..8 { objects.push("$i 0 obj<</FunctionType 4/Domain[${t.1}]/Range[0 1]/Length ${long.len()}>>stream\n$long\nendstream endobj\n") }
+            let d = Doc.open(page_of("/Shading<</S<</ShadingType ${t.0}/Function[5 0 R 6 0 R 7 0 R]/ColorSpace/DeviceRGB>>>>", "/S sh", objects))
+            let from = std.perf.now_ns()
+            let got = d.draw(0, 100, from + 1000000000)
+            assert got is .Some(p) && p.partial
+            assert std.perf.now_ns() - from < 5 * GRACE_NS
+        }
+    }
 }
 
 test "a page that loses a colour for a calculator that is too long, or makes no sense, is partial" {

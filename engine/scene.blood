@@ -343,6 +343,8 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     let px = s.render(white, mut prof)
     prof.leave()
     if s.until != 0 && (std.perf.now_ns() > s.until || std.tasks.scope_cancelled()) { s.late = true }
+    // a colour asked for while the page was read may have been cut too
+    if any_cut(s.fns) { s.late = true }
     px
 }
 

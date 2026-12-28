@@ -7,11 +7,13 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## 0.2.1 (2026-12-28)
 
-Two faults, corrected: one that 0.2.0 brought, and an old one.
+Three faults, corrected: one that 0.2.0 brought, and two older ones.
 
 - A page whose drawing needs a calculator function of more than a million steps is drawn again. 0.2.0 left the drawing out, and said that
   the page was partial. One of the hard pages of PDF Arena, enigma, is like that; ordinary files rarely are. The limit is again the
-  four million steps of 0.1.9, and such a function still looks at the clock.
+  four million steps of 0.1.9.
+- Gradients of long calculator functions, made to hang the reader, went past the 80 s of a page, in the versions before too. Each of those
+  functions looks at the clock now whenever it is asked, and the page says that it is partial.
 - A colour profile that names an empty list as its other colour space stopped the engine, in 0.1.9 too. Now its colours are drawn. It is one
   of the 199 hostile files of the arena, which counts only what the system stops: 0.2.0 held out against 198 of them.
 

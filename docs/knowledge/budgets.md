@@ -26,6 +26,7 @@ Who looks, and at a cancelled drawing too:
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `scene.blood` | every 64 clips of a chain. The mask of a chain that is cut hides all, and is not kept |
+| `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS` is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time it says 0, and `any_cut` makes the page partial |
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
