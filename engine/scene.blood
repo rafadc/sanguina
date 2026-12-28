@@ -1091,10 +1091,16 @@ fn overlap(a: f32, b: f32, x: f32) -> f32 {
     if v > 0.0 { v } else { 0.0 }
 }
 
-fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
+fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     let o = s.ops[id.to_u64()]
     let k = b.k.to_f32()
+    let r = all
     for i in 0..4 { o.box[i] *= k }
+    // its first and last columns are the only ones not whole, and `all` is of pixels of the page
+    if o.kind == O_RECT && b.k > 1 {
+        r.x0 = std.num.clamp<i32>(o.box[0].floor().to_i32(), r.x0, r.x1)
+        r.x1 = std.num.clamp<i32>(o.box[2].ceil().to_i32(), r.x0, r.x1)
+    }
     let m = b.clip_mask(s, o.clip, id)
     let mine: Vec<Edge> = []
     let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
@@ -1117,6 +1123,9 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
     if deep { b.dense.begin(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
+    // what a speck covers may be less than a byte can say: up or down by turns, a crowd of them adds up to what it is
+    let speck = o.kind == O_RECT && b.k > 1 && o.box[2] - o.box[0] < 1.0 && o.box[3] - o.box[1] < 1.0
+    let turn = ((id.to_u64() * 2654435769 & 0xffffffff) >> 8).to_f32() / 16777216.0
     b.deepen(s, o.sheer)
     let wide: i32 = -1
     for y in r.y0..r.y1 {
@@ -1127,6 +1136,9 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
             if hi <= lo { continue }
             x1 = x0 + hi
             x0 += lo
+        } else if speck {
+            let ky = overlap(o.box[1], o.box[3], y.to_f32()) * 255.0
+            for x in x0..x1 { b.cov[x] = min32(overlap(o.box[0], o.box[2], x.to_f32()) * ky + turn, 255.0).to_u32().to_u8() }
         } else {
             fill(mut b.cov.slice_mut(x0, x1), 255)
             if o.kind == O_RECT {
@@ -1505,6 +1517,25 @@ test "a grey blended with a grey is a grey" {
         // not a number is neither
         for v in blended(mode, [back; 3], [g; 3]) { assert v > want - 0.001 && v < want + 0.001 }
     } } }
+}
+
+test "on a finer grid a rectangle is as wide as it says" {
+    // a crowd of slanted slivers above, in the same bands, asks for the grid
+    let text = ""
+    for i in 0..4000 { text.push("${i % 100} ${i / 100 % 40} m ${i % 100 + 1} ${i / 100 % 40} l ${i % 100} ${i / 100 % 40 + 3} l f ") }
+    text.push("1 g 0 0 100 100 re f 0 g 20.3 0 .1 100 re f 40.6 0 9 100 re f ")
+    // each covers less than a byte can say, and all of them 0.64 of a pixel, with no order: 1 / e^0.64 is left
+    for i in 0..6400 { text.push("${60.0 + (i % 80).to_f64() * 0.0125} ${20.0 + (i / 80).to_f64() * 0.0125} .01 .01 re f ") }
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("", text, "")
+        for y in 0u64..100 {
+            let v = px[y * 100 + 20] & 255
+            assert v >= 226 && v <= 233
+            let v = px[y * 100 + 40] & 255
+            assert v >= 150 && v <= 156
+        }
+        assert px[7960] & 255 >= 126 && px[7960] & 255 <= 142
+    }
 }
 
 /// Triangles over a page of 200 x 200, one inside another, as the clips from 1 on.
