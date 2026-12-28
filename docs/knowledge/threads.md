@@ -12,13 +12,19 @@ description: What each thread copies, what is shared, and what is forgotten when
 - Reading a huge content: `Gen.run_pieces`, that of the page or of a form alike, for it is `Gen.run` that calls it. The header of
   `pieces.blood` tells the three steps. A piece is not cut again (`Doc.piece` is out of reach meanwhile), nor is what is `Gen.apart`: cells,
   letters and soft masks. So a form inside another, or drawn a hundred times, never has more threads than one.
+- **There are no rounds in `pieces.blood`.** The threads take pieces from a channel and give them back by another, and the main thread joins them
+  in order. At most `AT_ONCE` wait to be joined, so that the memory has a limit. The main thread lends its place while it waits in `recv`:
+  it comes back only when some thread stops. Making pieces itself meanwhile gained nothing ([ideas left out](left-out.md)).
+- For that the threads see the document while the main thread changes it. `Parts` has the fields of `Doc` without the bytes of the file, and `Doc.trade`
+  changes them for those of a `Doc`: a view of `d.file` would forbid any change of `d`. **A new field of `Doc` goes there too.**
+- In `wide.blood` two batches (`Wide`) take turns: one is written while the next is inflated. The last 32 KB of each go on to the next before the rest is written.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 
-## Doc is copied by hand, in two places
+## Doc is copied by hand
 
-`read_some` (`later.blood`) and `make_all` (`pieces.blood`) write `Doc { file: d.file, ... }` field by field. **A new field of
-`Doc` that matters has to be added in both.** If not, it silently has its default value there and nothing fails to compile. It
+`read_some` (`later.blood`), and `Gen.in_pieces` and `Doc.light` (`pieces.blood`), write `Doc { file: ... }` field by field. **A new field of
+`Doc` that matters has to be added in the three.** If not, it silently has its default value there and nothing fails to compile. It
 happened with the clock and with `short`: [PR 14](https://github.com/rafadc/sanguina/pull/14) warned of it, a6f4e6b corrected
 it.
 

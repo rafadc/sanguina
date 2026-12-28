@@ -59,6 +59,12 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   the pieces leave takes 1 to 2 ms, and putting the lists together 0.1 to 0.2 s. Nobody has looked inside the first with a sampling
   profiler: the server had none. Pieces of 1 MB are the right size there: with 0.25 MB it takes 1.3 to 1.5 times longer and 1.48 GB, not 1.22, and with
   4 MB nothing is won.
+- **On the M4, by turns, five runs each:** 528 → 445 ms after four changes of December 2026, and 4.21 → 3.84 s of processor. Where the wall time goes now, with the
+  threads that work on average: inflating and writing it 133 ms (8.1), `Piece.scan` 45 (9.2), making the pieces and joining them 218 (9.0), painting the
+  bands 47 (7.9), and the process and its end the rest. Shared perfectly over the ten cores it would be some 0.38 s, so what is left is
+  calculation and not waiting. What gave it:
+  the blocks of Flate are looked for at 45 places at once (`next_block`); most operators are found by masks of 64 bytes (`Kinds`); the pieces are joined
+  while others are made; and a batch is written while the next is inflated ([threads](threads.md)). What gave nothing is in [ideas left out](left-out.md).
 - To try this code on the small pages of the samples, build an engine with `piece` 1000 and `dotted` 0 (`doc.blood`) and `RUN` 16
   (`speck.blood`): 12 of 8032 pages change, and none is worse by more than 0.001 levels. With the usual numbers no page of the samples is large enough.
 - It is one long Flate stream too. A thread that inflated from the middle could take a false end for the real one, and then
@@ -215,8 +221,6 @@ with other work, so they are approximate.
   0.09 levels from it, which is what two of its writings differ, and was 0.52.
 - cebolla in a form that is one Flate stream takes 454 MB, and in 0.2.0 325: `inflate_wide` needs about 120 MB to work in, and now forms
   use it too. Without it, 202 MB and not 326 at 100 pixels; the drawing itself takes the same.
-- **The same engine draws abismo with small differences from one run to the next** (0.002 to 0.026 levels, seen in 0.2.0 too): which
-  thread has which piece decides where a run begins. Draw it twice with the old engine before looking for a fault in the new one.
 - One in ASCII85 over Flate, as some of those writings, is unpacked by one thread ([ideas left out](left-out.md)).
 - gigapixel is one Flate stream with a predictor: a single thread inflates it, and that is 88% of its time.
 

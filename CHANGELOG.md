@@ -27,6 +27,8 @@ are read by many threads.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - A page with a huge content of tiny shapes under a clip came out slightly different each time that it was drawn, since 0.2.0: in the
   giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is always the same.
+- A page with one huge content is drawn sooner: the giant page of the arena takes 0.45 s where it took 0.53, with the same pixels. Two other pages
+  made for this, a map and a plan, take 9% and 7% less.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 
 What gets worse:
