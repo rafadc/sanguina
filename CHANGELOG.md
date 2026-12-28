@@ -9,6 +9,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 - Where four or more translucent shapes lie one over another, their colours no longer drift: they are added up in 16 bits, and
   each step was rounded to one of 256 levels. Forty layers of an opacity of 0.01 came out 11 levels too dark, on any page.
+  Pages with such layers may take longer to draw: a few milliseconds more for a small one.
 - Gradients computed by a function are asked at points that are right to one or two bits more. It is only seen with functions
   that turn the last bit into another colour, as fractals.
 
