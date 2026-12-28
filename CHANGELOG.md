@@ -9,7 +9,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 - A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
   24 GB or never finished. Now each symbol is there once, what such a picture may have at a time and do has a limit for its size, and
-  it looks at the clock. Scans in JBIG2 of up to an A0 at 600 dots per inch are drawn whole: over some 400 million pixels, 0.1.9 left them
+  it looks at the clock. Scans in JBIG2 of up to an A0 at 600 dots per inch are drawn whole: 0.1.9 left the largest ones
   blank or cut, some without saying so. A text without symbols in JBIG2 no longer stops the engine.
 - A soft mask in JPEG or JPEG 2000 whose real size is not the one it says stopped the engine. Now it covers its picture.
 - A fax of a few bytes that says it is 80,000 x 80,000, and is shown larger than its size, asked for more than 9 GB. Of a picture so

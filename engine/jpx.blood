@@ -9,6 +9,9 @@ const JP_MAX: u64 = 400000000
 /// 16 pixels, but a header can ask for a precinct for each one.
 const JP_BLOCKS: u64 = 4000000
 const JP_PRECINCTS: u64 = 1000000
+/// Precincts of all the tiles of a picture, one after another: a million takes seconds. With 32 by 32 pixels in each, the largest picture has half
+/// of these in three components.
+const JP_LAID: u64 = 4000000
 /// Packets of a tile, with the precincts that each order looks through.
 const JP_ASKED: u64 = 30000000
 
@@ -891,9 +894,9 @@ priv fn Jpx.asks(j: Jpx, id: u64) -> u64 {
 }
 
 /// Decodes a tile: its part of each component, or nothing if it is not there or `until` came first.
-priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64) -> Vec<Sub> needs { std.tasks.Tasks } {
+priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sync.Atomic<u64>) -> Vec<Sub> needs { std.tasks.Tasks } {
     let made: Vec<Sub> = []
-    if !j.tiles[id].set || late(until) { return made }
+    if !j.tiles[id].set || late(until) || laid.load(.Relaxed) > JP_LAID { return made }
     let orders: Vec<Order> = []
     for o in j.tiles[id].orders { orders.push(o.clone()) }
     for o in j.main.orders { if orders.len() < j.main.orders.len() { orders.push(o.clone()) } }
@@ -907,7 +910,10 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64) -> Vec<Sub> 
     let starts: Vec<u64> = []
     for c in 0..j.comps.len() {
         starts.push(k.bands.len())
-        if !k.lay(c, j.tiles[id].cod[c], j.tiles[id].qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop) { return made }
+        let had = k.cells.len()
+        let fits = k.lay(c, j.tiles[id].cod[c], j.tiles[id].qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop)
+        laid.fetch_add(k.cells.len() - had, .Relaxed)
+        if !fits { return made }
     }
     orders.push(Order { layers: 65535, r1: 33, c1: 65535, kind: j.tiles[id].cod[0].order })
     let at: u64 = 0
@@ -1043,6 +1049,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
     let zc: [u8] = NEAR
     // tiles that are too small to share out go several at a time
     let from_tile: u64 = 0
+    let laid: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     while from_tile < j.tiles.len() {
         let ids: Vec<u64> = []
         let sum: u64 = 0
@@ -1054,7 +1061,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
             sum += std.num.min<u64>(j.tw, j.x1 - j.x0) * std.num.min<u64>(j.th, j.y1 - j.y0)
             from_tile += 1
         }
-        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc, share, until) }
+        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc, share, until, laid) }
         for i in 0..ids.len() { if made[i].len() == 0 && j.tiles[ids[i]].set { short = true } }
         j.place(made)
         for i in ids { j.tiles[i] = Tile {} }
@@ -1211,6 +1218,21 @@ test "tiles that are decoded together have the blocks of all among them" {
         for t in [(1u64, false), (20, true)] {
             let short = false
             assert jpx(b, JP_MAX, 0, false, t.0, 0, mut short).w == 2400 && short == t.1
+        }
+    }
+}
+
+test "a JPEG 2000 picture has a limit of precincts for all its tiles" {
+    // tiles of 700 by 700 with a precinct for each pixel: eight are as many as there may be
+    provide { std.tasks.PoolTasks } {
+        for n in [8u8, 12] {
+            let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0]
+            for v in [n.to_u32() * 700, 700, 0, 0, 700, 700, 0, 0] { b.push_u32_be(v) }
+            b.append_copy([0, 1, 7, 1, 1, 0xff, 0x52, 0, 13, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0xff, 0x5c, 0, 4, 0x40, 64])
+            for i in 0..n { b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 16, 0, 1, 0xff, 0x93, 0, 0]) }
+            b.append_copy([0xff, 0xd9])
+            let short = false
+            assert jpx(b, JP_MAX, 0, false, 1, 0, mut short).w == n.to_u64() * 700 && short == (n == 12)
         }
     }
 }
