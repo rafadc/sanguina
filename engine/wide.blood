@@ -54,11 +54,14 @@ priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
     let p = at
     while p < end && p / 8 + 24 < src.len() {
         let v = std.bytes.load_u64_le(src, p / 8) >> (p & 7)
-        // not the last one, with its own codes, and counts that exist
-        if v & 7 != 4 || (v >> 3) & 31 > 29 || (v >> 8) & 31 > 29 { p += 1
+        // not the last one, with its own codes, and counts that exist: 45 places at once, a bit for each one
+        let maybe = ~v & ~(v >> 1) & (v >> 2) & ~((v >> 4) & (v >> 5) & (v >> 6) & (v >> 7)) & ~((v >> 9) & (v >> 10) & (v >> 11) & (v >> 12)) & 0x1fffffffffff
+        if maybe == 0 { p += 45
             continue }
+        p += maybe.trailing_zeros()
+        if p >= end || p / 8 + 24 >= src.len() { return end }
         // the first code has to be complete
-        let k = (v >> 13) & 15
+        let k = (std.bytes.load_u32_le(src, p / 8) >> ((p & 7) + 13).to_u32()) & 15
         let q = p + 17
         let w = std.bytes.load_u64_le(src, q / 8) >> (q & 7)
         let sum: u64 = 0
@@ -78,10 +81,23 @@ priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
 @overflow(wrap)
 priv fn stored_at(src: [u8], at: u64) -> bool {
     let end = std.num.min<u64>(at + 65541, src.len().saturating_sub(4))
-    for q in at..end {
-        let v = std.bytes.load_u32_le(src, q)
+    let q = at
+    while q < end {
+        if q + 34 <= src.len() {
+            // its length, and the same upside down: 31 places at once
+            let x = std.simd.u8x32.load_slice(src, q) ^ std.simd.u8x32.load_slice(src, q + 2)
+            let same = std.simd.boolx32.bitmask(x == std.simd.u8x32.splat(255))
+            let both = same & (same >> 1)
+            if both == 0 { q += 31
+                continue }
+            q += both.trailing_zeros().to_u64()
+            if q >= end { break }
+        }
+        let at = q
+        q += 1
+        let v = std.bytes.load_u32_le(src, at)
         if (v ^ (v >> 16)) & 0xffff != 0xffff { continue }
-        let e = q + 4 + (v & 0xffff).to_u64()
+        let e = at + 4 + (v & 0xffff).to_u64()
         if e + 5 > src.len() || src[e] > 1 { continue }
         let w = std.bytes.load_u32_le(src, e + 1)
         if (w ^ (w >> 16)) & 0xffff == 0xffff { return true }
@@ -166,7 +182,8 @@ priv fn any_mark(v: [u16]) -> bool {
 /// unless it is empty.
 priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, window: [u8], most: u64, left: std.sync.Atomic<i64>) {
     if t.sym.len() == 0 {
-        t.sym = Vec.filled(WINDOW * 8, 0)
+        // room for what text grows, or it is moved again and again; the system gives it as it is used
+        t.sym = Vec.filled(std.num.clamp<u64>(stop.saturating_sub(at) / 8 * 9, WINDOW * 8, std.num.max<u64>(most, WINDOW * 8)), 0)
         for i in 0..WINDOW { t.sym[i] = (WINDOW + i).to_u16() }
     }
     if !sure && stored_at(src, at / 8) { return }
@@ -460,7 +477,13 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
 priv fn copy_to(src: [u8], mut out: [u8]) { let _n = std.slice.copy_bytes(mut out, src) }
 
 @inline(never)
-priv fn translate(sym: [u16], table: [u8], mut out: [u8]) { for i in 0..std.num.min<u64>(sym.len(), out.len()) { out[i] = table[sym[i].to_u64()] } }
+priv fn translate(sym: [u16], table: [u8], mut out: [u8]) {
+    // said here, it is not asked again for each byte
+    if table.len() < 65536 { return }
+    let n = std.num.min<u64>(sym.len(), out.len())
+    if n > sym.len() || n > out.len() { return }
+    for i in 0..n { out[i] = table[sym[i].to_u64()] }
+}
 
 /// A deflate stream of letters, copies from everywhere in the window, long runs and noise that is stored as it is; and what is in it.
 priv fn sample(n: u64) -> (Vec<u8>, Vec<u8>) {
@@ -507,7 +530,8 @@ test "a stream with much more than what is needed does not fill the memory" {
         if Wide.open(src, 16, STRAND / 2, 8000000) is .Some(w) {
             assert !w.batch(src, 6000000)
             let held: u64 = 0
-            for t in w.strands { held += t.sym.len() * 2 + t.tail.len() }
+            // what is written: the system gives the rest of the room only when it is used
+            for t in w.strands { held += t.n * 2 + t.tail.len() }
             assert held < 40000000
         } else { assert std.tasks.Tasks.width() < 3 }
     }
@@ -571,4 +595,33 @@ test "a strand can do the work of its neighbour too" {
     let less = Strand {}
     less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000, std.sync.Atomic.new<i64>(1 << 40))
     assert less.from > t.from && less.sym.len() < 2000000 + WINDOW * 4
+}
+
+test "a block is found wherever it begins" {
+    let (packed, _plain) = sample(2500000)
+    // the same place whether it is the first that is looked at or one further on
+    let at: u64 = 0
+    let end = packed.len() * 8
+    let found: u64 = 0
+    while at < end {
+        let p = next_block(packed, at, end)
+        if p >= end { break }
+        for back in [1u64, 7, 44, 45, 46, 200] { if p >= at + back { assert next_block(packed, p - back, end) == p } }
+        assert next_block(packed, p, p + 1) == p && (p == at || next_block(packed, p - 1, p) == p)
+        found += 1
+        at = p + 1
+    }
+    assert found > 10
+    // one that is stored: its length, the same upside down, and another one after it
+    let two: Vec<u8> = [3, 0, 252, 255, 9, 9, 9, 0, 2, 0, 253, 255, 9, 9]
+    for before in 0u64..70 {
+        for after in [0u64, 3, 40] {
+            let src: Vec<u8> = Vec.filled(before, 7)
+            src.append_copy(two)
+            for _i in 0..after { src.push(7) }
+            assert stored_at(src, 0) && !stored_at(src, before + 1)
+            src[before + 2] = 251
+            assert !stored_at(src, 0)
+        }
+    }
 }
