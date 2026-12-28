@@ -22,6 +22,7 @@ Who looks, and at a cancelled drawing too:
 | Where | When |
 |---|---|
 | `Gen.tick`, `interp.blood` | every 2048 units of work; `tick(2048)` looks at once, for what is dear |
+| `Gen.forget`, `Gen.run`, `interp.blood` | after each batch, and a unit for each 4 KB of a content that is run: a form of 160 MB of blanks, drawn many times, has no operators |
 | `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides |
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
@@ -60,8 +61,14 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - **Before lowering a limit, look at how near the largest valid files come to it**, the hard pages of the arena too. The one of steps of a
   calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
   long calculator, not that limit.
-- A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Scene.batch`), but not inside a group
-  or under a soft mask: there the whole list stays in memory up to `MAX_EDGES`.
+- A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Gen.forget`), in a form too, and in a group that
+  changes nothing (`Op.loose`: opaque, Normal, not isolated, not knockout, without a soft mask). In any other group, or once there is
+  a soft mask, the whole list stays in memory up to `MAX_EDGES` (`Gen.may_forget`).
+- **What a batch cannot free must not ask for the next one.** The sides of the clips stay (`Gen.extra`). They were counted, so past
+  `Doc.batch` × 8 of them there was a batch, with all of them copied, after each operator, and the clock is looked at each 2048: a file of 1 MB
+  with 14 million clips in the page did not end in 0.2.1. Now it takes 12 s, with the same 2.2 GB.
+- Each thread of `Gen.run_pieces` has a copy of the clips and dashes of before. Over a million (`MAX_COPY`) the content is not cut: a form
+  that leaves two million clips, drawn 50 times, passed 6 GB.
 - The peak of the hostile files, 3.1 to 3.5 GB, moves from round to round with the same engine. It is not a regression by
   itself: compare the rounds in [results.jsonl](../../test/arena/results.jsonl)
   ([PR 21](https://github.com/rafadc/sanguina/pull/21)).

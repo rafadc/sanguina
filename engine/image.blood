@@ -985,7 +985,7 @@ fn Scene.most_stored(s: Scene) -> u64 { std.num.max<u64>(MAX_STORED, s.w.to_u64(
 
 /// Adds a picture, and tells its place.
 fn Scene.store(mut s: Scene, move im: Image) -> u32 {
-    s.stored += im.px.len() + im.grey.len() / 4
+    s.stored += im.px.len() + im.grey.len() / 4 + im.deep.len() / 2
     s.images.push(im)
     (s.images.len() - 1).to_u32()
 }

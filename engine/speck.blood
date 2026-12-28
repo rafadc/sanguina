@@ -361,6 +361,7 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
         if !yes { return false }
     }
     if g.live {
+        g.laid += 1 + if o.kind == O_FILL { g.s.edges.len() - o.a.to_u64() } else { 0 }
         g.add_speck(o)
         if o.kind == O_FILL { g.s.edges.truncate(o.a.to_u64()) }
         return true
@@ -382,6 +383,7 @@ fn Gen.hold(mut g: Gen, o: Op) -> bool {
     }
     // but the sides of a clip that was made between them stay
     for i in g.old_clips..g.s.clips.len() { first = std.num.max<u64>(first, g.s.clips[i].b.to_u64()) }
+    g.laid += g.s.ops.len() - from + g.s.edges.len() - std.num.min<u64>(first, g.s.edges.len())
     g.s.ops.truncate(from)
     g.s.edges.truncate(first)
     g.live = true
@@ -472,6 +474,8 @@ fn Gen.end_run(mut g: Gen) {
         r = Rect { x0: std.num.min<i32>(r.x0, x), y0: std.num.min<i32>(r.y0, y.to_i32()), x1: std.num.max<i32>(r.x1, x + 1), y1: std.num.max<i32>(r.y1, y.to_i32() + 1) }
     }
     g.s.ops.push(Op { kind: O_DOTS, a: g.s.dots.len().to_u32(), r, level: g.level })
+    // its specks were counted already
+    g.laid -= 1
     g.s.dots.push(d)
 }
 
@@ -526,6 +530,7 @@ fn Gen.add_up(mut g: Gen, a: u64) {
         let u = q.taken()
         // long lines take less room as they are
         if u.at.len() <= (g.s.edges.len() - a) * 2 {
+            g.laid += g.s.edges.len() - a
             g.s.edges.truncate(a)
             g.fresh.push(u)
         }
@@ -609,7 +614,7 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
         for v in std.num.max<i32>(y * k, r.y0)..std.num.min<i32>((y + 1) * k, r.y1) {
             for x in r.x0.to_u64()..r.x1.to_u64() { b.cov[x] = line[x / n] }
             b.clip_row(s, o.clip, m, v, r.x0.to_u64(), r.x1.to_u64())
-            b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, o.alpha)
+            b.solid(v, r.x0.to_u64(), r.x1.to_u64(), o.color, o.rest, o.alpha)
         }
     }
 }
@@ -873,6 +878,30 @@ priv fn scattered(n: u64) -> str {
     out
 }
 
+test "specks that are added up as they are read count as work as if they were in the list" {
+    let text = ""
+    for i in 0..9000 { text.push("${i % 90}.2 ${i / 90}.2 .5 .5 re f ${i % 90}.2 ${i / 90}.2 m ${i % 90}.6 ${i / 90}.3 l ${i % 90}.4 ${i / 90}.7 l f\n") }
+    text.push("5 5 50 50 re f ${scattered(5000)}")
+    provide { std.tasks.PoolTasks } {
+        let work: [u64; 2] = [0; 2]
+        for i in 0u64..2 {
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", ""))
+            g.run(mut d, b"0 0 m 90 0 l 0 90 l h W n", Obj {})
+            // as in a piece that begins under that clip
+            g.may = i == 1
+            g.old_clips = g.s.clips.len()
+            g.old_edges = g.s.edges.clone()
+            g.run(mut d, std.bytes.of_str(text), Obj {})
+            g.end_run()
+            assert (g.s.dots.len() > 0) == (i == 1)
+            work[i] = g.laid + g.s.edges.len() + g.s.ops.len()
+        }
+        assert work[0] == work[1]
+    }
+}
+
 test "runs of specks with soft masks, clips and groups between them" {
     let group = "/H gs\n${scattered(700)}"
     let whole = "/H gs\n${scattered(3600)}"
@@ -902,6 +931,30 @@ test "runs of specks with soft masks, clips and groups between them" {
             for batch in [4000000u64, 300] {
                 let (ours, list) = errors(file, batch, 100000)
                 assert ours < list + 0.2
+            }
+        }
+    }
+}
+
+test "runs of specks in a form, under the clips and over the shapes of before it" {
+    let some = scattered(12000)
+    let line = "0 0 1 RG .005 w\n"
+    for i in 0u64..12000 { line.push("${i % 30 * 3} ${10 + i % 7 * 10} m ${i % 30 * 3 + 3} ${10 + i % 7 * 10} l h\n") }
+    line.push("S\n")
+    let around = "0 .4 0 rg 0 0 m 30 90 l 90 40 l h f 9 80 m 30 95 l 99 60 l h f q 0 0 m 95 20 l 20 95 l h W n /Z Do Q 1 0 0 rg 0 0 5 5 re f"
+    provide { std.tasks.PoolTasks } {
+        for kind in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>", "/Group<</S/Transparency/K true>>"] {
+            for form in [some.clone(), line.clone()] {
+                let file = page_of("/XObject<</Z 5 0 R>>", around, "5 0 obj<</Subtype/Form/BBox[0 0 100 100]$kind/Length ${form.len}>>stream\n$form\nendstream endobj\n")
+                if form.len() == line.len() {
+                    // it has to come from the list
+                    assert in_pieces(file, 4000000, 40000).0 == in_pieces(file, 4000000, 1 << 40).0
+                    continue
+                }
+                for batch in [4000000u64, 300] {
+                    let (ours, list) = errors(file, batch, 90000)
+                    assert ours < list + 0.2
+                }
             }
         }
     }

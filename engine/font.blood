@@ -1507,6 +1507,7 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let path = std.mem.take(mut g.path)
     g.g.m = q.m.then(pos).then(g.g.m)
     g.g.sc = g.g.fc
+    g.g.sc_rest = g.g.fc_rest
     g.g.sp = g.g.fp
     g.g.pen = Pen {}
     g.g.dash1 = g.g.dash0
@@ -1514,8 +1515,11 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let spare = g.spare
     let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
     g.spare = if q.res.k == DICT { Obj {} } else { g.page_res }
+    let apart = g.apart
+    g.apart = true
     // the current font may be used inside: put it back for a moment
     g.stream(mut d, p, res)
+    g.apart = apart
     g.spare = spare
     let _p = g.busy.try_pop()
     g.path = path

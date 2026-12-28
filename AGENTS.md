@@ -39,7 +39,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - `obj` lexer and values; `doc` cross-references, repair, object cache, page tree; `crypt`, `flate` and the image
   codecs (`jpeg`, with `arith` and `ljpeg` for its rarer kinds, `jpx`, `jbig2`, `ccitt`, `mq`); `brotli`;
   `page` page boxes and `Doc.draw`.
-- `pieces` cuts a huge content and runs the pieces in many threads; `wide` inflates a long stream in many threads.
+- `pieces` cuts a huge content, of the page or of a form, and runs the pieces in many threads; `wide` inflates a long stream in many threads.
 - `interp` runs a content stream, or a piece of one, in one thread, and writes a `Scene`: flat lists of edges, clips, paints
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
@@ -48,6 +48,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - `annot` draws the annotations and fields that bring no drawing, with `rtl` for Arabic and Hebrew. `system` looks for fonts in the
   folders of the system, and `Doc.draw_whole` there draws the page again with them.
 - `leap` reads a JPEG scan without restart markers in many threads, each from a place in the middle, and joins them where they meet.
+- `nest` paints opaque shapes under clips that are one inside another, with 64 points in each pixel, where a band is crowded with them.
 - `later` keeps the pictures of a page waiting until its content is read, and then many threads unpack them at once.
 - `speck` has the shapes smaller than a pixel: where a band is crowded with them they share out each pixel, with no finer grid.
   In the threads of `pieces`, long runs of them, and thin or long strokes, are added up as they are read and never listed (`Dots`, `Sums`).

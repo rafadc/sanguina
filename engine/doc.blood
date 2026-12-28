@@ -25,8 +25,9 @@ pub struct Doc {
     /// Bytes of content that there have to be for each pixel of the page and thread to draw runs of specks as they are read: what
     /// each thread needs for that must not be more than the list takes.
     dotted: u64 = 16
-    /// Whether the last page was.
+    /// Whether some content of the last page was, and how many could not be.
     cut: bool = false
+    vain: u64 = 0
     pub st: Store = Store {}
     pub xref: Vec<Xref> = []
     pub cache: Vec<Obj> = []
@@ -877,7 +878,7 @@ pub fn run_length(s: [u8], limit: u64) -> Vec<u8> {
             out.push_bytes(s[p..p + k])
             p += k
         } else if p < s.len() {
-            for _i in 0..257 - n { out.push_byte(s[p]) }
+            out.resize_u8(out.len() + 257 - n, s[p])
             p += 1
         }
     }

@@ -71,6 +71,8 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     d.nodes = 0
     d.laid = 0
     d.short = false
+    d.cut = false
+    d.vain = 0
     let (b, turn, unit) = d.page_box(p)
     let (pw, ph) = turned(b, turn, unit)
     let k = side.to_f64() / std.f64.max(pw, ph)
@@ -92,10 +94,9 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
-    let cut = g.run_pieces(mut d, data, p.res)
     // a page that is only read has no pictures: nothing waits there
     g.waits = true
-    if !cut { g.run(mut d, data, p.res) }
+    g.run(mut d, data, p.res)
     g.annotations(mut d, p, m)
     g.fetch(mut d)
     d.fonts = std.mem.take(mut g.fonts)
@@ -687,6 +688,52 @@ test "a page painted in batches is the same page" {
     }
 }
 
+test "many clips do not make the page be painted at each operator" {
+    let clips = ""
+    for _i in 0..60 { clips.push("0 0 m 100 0 l 50 100 l h W n ") }
+    let fills = ""
+    for i in 0..9 { fills.push("${i * 10} 0 9 90 re f ") }
+    let file = page_of("", "$clips$fills", "")
+    provide { std.tasks.PoolTasks } {
+        assert pixels(file, 4) == pixels(file, 4000000)
+        // 180 sides that stay, and a batch at each 4 elements or 32 sides more
+        let d = Doc.open(file)
+        d.batch = 4
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, std.bytes.of_str(clips), p.res)
+        assert g.s.edges.len() == 180 && g.extra > 180 - 32
+        g.run(mut d, std.bytes.of_str(fills), p.res)
+        assert g.s.edges.len() == 180 && g.extra == 180 && g.s.ops.len() == 1
+        // and after painting, which may take long, the clock is looked at
+        g.deadline = 1
+        g.run(mut d, b"0 0 9 9 re f 0 0 9 9 re f 0 0 9 9 re f 0 0 9 9 re f", p.res)
+        assert g.stop
+    }
+}
+
+test "dash patterns without end do not fill the memory" {
+    let g = Gen.new(9, 9, 0)
+    let d = Doc.open(page_of("", "", ""))
+    provide { std.tasks.PoolTasks } {
+        g.run(mut d, b"[1 2] 0 d", Obj {})
+        assert g.dashes.len() == 2 && !g.stop
+        g.dashes = Vec.filled(MAX_DASHES + 1, 1.0)
+        g.run(mut d, b"[1 2] 0 d", Obj {})
+        assert g.dashes.len() == MAX_DASHES + 1 && g.stop && g.partial
+    }
+}
+
+test "a form of blanks drawn many times ends with the time of the page" {
+    let blanks = ""
+    for _i in 0..200000 { blanks.push("                                                  ") }
+    let page = ""
+    for _i in 0..2000 { page.push("/X Do ") }
+    let file = page_of("/XObject<</X 5 0 R>>", page, "5 0 obj<</Subtype/Form/BBox[0 0 9 9]/Length ${blanks.len}>>stream\n$blanks\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } { assert gives_up(file) }
+}
+
 test "a picture shrunk to the page keeps its mean" {
     provide { std.tasks.PoolTasks } {
         // 400 by 400 grey pixels, black and white by columns, in hexadecimal
@@ -853,6 +900,76 @@ test "a group that takes the place of others blends with what is below them, and
         let px = drawn("/XObject<</X 5 0 R>>", "0 0 1 rg 0 0 100 100 re f /X Do", more)
         assert px[2020] == 0xffffff00 && px[7020] == 0xffffff00
         assert px[2070] == 0xffff0000 && px[7070] == 0xff0000ff
+    }
+}
+
+test "a pile of translucent layers has their colour finer than a byte" {
+    provide { std.tasks.PoolTasks } {
+        // 104.4 of 255: over white 113.8, and with 104 it would be 113.4
+        let px = drawn("/ExtGState<</G<</ca .5/CA .5>>>>", "/G gs .409412 g .409412 G 100 w 0 0 100 100 re f 0 50 m 100 50 l S 0 0 100 100 re f 0 50 m 100 50 l S", "")
+        assert px[5050] == 0xff727272
+    }
+}
+
+/// A group of 64 by 64 with stripes of half a unit, or whole, drawn so many times that its next copies come from a picture.
+priv fn dear_group(whole: bool) -> str {
+    let s = if whole { "0 g 0 0 64 64 re " } else { "0 g " }
+    for x in 0..64 { s.push("$x 0 .5 64 re ") }
+    dear(move s)
+}
+
+/// The same with this content, that ends in the middle of a path.
+fn dear(move content: str) -> str {
+    let s = content
+    // many sides that cover next to nothing
+    for _i in 0..17000 { s.push("0 0 1 .001 re ") }
+    s.push("f")
+    "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Resources<</ExtGState<</H<</ca .5>>/N<</ca 1>>>>>>/Length ${s.len}>>stream\n$s\nendstream endobj\n"
+}
+
+test "copies of a group that takes long are blended point by point, and their edges fade only once" {
+    let first = "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q"
+    provide { std.tasks.PoolTasks } {
+        // side by side the two of them leave nothing white, and one over the other half of it
+        for (shift, blend, want) in [("0.5", "Normal", 0u32), ("0.5", "Multiply", 0), ("0", "Multiply", 128)] {
+            let px = drawn("/ExtGState<</G<</BM/$blend>>>>/XObject<</F 5 0 R>>", "$first 1 0 0 1 10 20 cm /F Do 1 0 0 1 $shift 0 cm /G gs /F Do", dear_group(false))
+            let got = px[5040] & 255
+            assert got + 2 >= want && got <= want + 2
+        }
+        let px = drawn("/XObject<</F 5 0 R>>", "$first 1 0 0 1 10.125 20 cm /F Do", dear_group(true))
+        assert px[5011] & 255 == 0 && px[5010] & 255 >= 29 && px[5010] & 255 <= 35
+    }
+}
+
+test "a copy inside a knockout group sees all of each pixel of its picture" {
+    let w = "0 0 .5 .5 re f /F Do"
+    let more = "${dear_group(false)}6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/K true>>/Resources<</XObject<</F 5 0 R>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</F 5 0 R/W 6 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 1 0 0 1 10.25 20 cm /W Do", more)
+        for x in 20u64..60 { assert px[5000 + x] & 255 >= 118 && px[5000 + x] & 255 <= 138 }
+    }
+}
+
+test "the picture of a group keeps what is under a crowd of specks" {
+    let s = "/H gs 0 1 0 rg 0 0 64 64 re f /N gs 1 0 0 rg "
+    for y in 0..200 { for x in 0..200 { s.push("${x.to_f64() * 0.32} ${y.to_f64() * 0.32} .256 .256 re f ") } }
+    s.push("0 0 1 rg 0 0 8 64 re ")
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q .3 0 0 .3 40 40 cm /F Do", dear(move s))
+        // red in 0.64 of it, and half of the green and the paper in the rest
+        for (i, want) in [(0u32, 209u32), (8, 92), (16, 46)] {
+            let sum: u32 = 0
+            for y in 45u64..55 { for x in 46u64..56 { sum += (px[y * 100 + x] >> i) & 255 } }
+            assert sum / 100 >= want - 8 && sum / 100 <= want + 8
+        }
+    }
+}
+
+test "a large copy is drawn again and not taken from a picture, if that is less work" {
+    provide { std.tasks.PoolTasks } {
+        // a line of a tenth of a pixel, that a picture would spread to the next one
+        let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 10 0 0 10 0 0 cm /F Do", dear("0 g 2.002 0 .01 64 re "))
+        assert px[5019] == 0xffffffff && px[5021] == 0xffffffff && px[5020] & 255 >= 227 && px[5020] & 255 <= 231
     }
 }
 

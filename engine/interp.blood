@@ -9,6 +9,9 @@ struct Gs {
     scs: u32 = 0
     fc: u32 = 0xff000000
     sc: u32 = 0xff000000
+    /// What these two have beyond their bytes: see `Rgb.rest`.
+    fc_rest: u32 = 0
+    sc_rest: u32 = 0
     /// Pattern of the fill and of the stroke; null for plain colours.
     fp: Obj = Obj {}
     sp: Obj = Obj {}
@@ -36,6 +39,10 @@ const MAX_DEPTH: u32 = 110
 /// Two gigabytes of them, and half as much again while the list grows.
 const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
+/// Lengths of all the dash patterns of a page: each one that is set is kept.
+const MAX_DASHES: u64 = 16000000
+/// A group whose beginning was painted already with what goes below it.
+const GONE: u64 = 0xffffffffffffffff
 
 pub struct Gen {
     pub s: Scene
@@ -84,7 +91,12 @@ pub struct Gen {
     last_font: Vec<u8> = []
     last_res: u64 = 0
     last_id: u32 = 0
-    /// Edges in the list that only `Gen.run_pieces` needs: a batch does not count them.
+    /// What is run is only a part of something: a cell, a letter, a soft mask, or a piece of a content. There nothing is painted and
+    /// forgotten, nor cut in pieces.
+    apart: bool = false
+    /// The groups that are open, by the place of their op in the list, or `GONE`.
+    opens: Vec<u64> = []
+    /// Edges in the list that stay after a batch, those of the clips, and so do not count to ask for one.
     extra: u64 = 0
     streams: Map<u64, u64> = Map.new()
     decoded: Vec<Vec<u8>> = []
@@ -93,9 +105,14 @@ pub struct Gen {
     /// Pictures of cells and of groups that repeat, shared by all the lists, and where each one is in this list.
     pics: Vec<Image> = []
     pic_ids: Map<u64, u32> = Map.new()
+    /// What the pictures of groups take, in words.
+    grouped: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
-    /// Edges and ops spent so far on each group.
-    spent: Map<u64, u64> = Map.new()
+    /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
+    /// the specks and lines that were added up as they were read.
+    laid: u64 = 0
+    /// What was spent so far on each group, in edges, ops and that, and what its last copy took.
+    spent: Map<u64, (u64, u64)> = Map.new()
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
@@ -202,7 +219,8 @@ fn Gen.clip_path(mut g: Gen, eo: bool) {
     if g.path.as_box(g.g.m) is .Some(b) { g.clip_box(b)
         return }
     let a = g.s.edges.len()
-    let b = g.path.fill(g.g.m, mut g.s.edges)
+    // of clips one inside another each leaves a sliver to be seen, and there the straying shows
+    let b = g.path.fill(g.g.m, mut g.s.edges, g.s.clips[g.g.clip.to_u64()].mask != 0)
     g.clip_edges(a, b, eo)
 }
 
@@ -227,6 +245,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     let pat = if stroke { g.g.sp } else { g.g.fp }
     if pat.k == NULL {
         q.color = if stroke { g.g.sc } else { g.g.fc }
+        q.rest = if stroke { g.g.sc_rest } else { g.g.fc_rest }
         g.push(q)
         return
     }
@@ -407,6 +426,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         g.fixed = true
     }
     g.knock = false
+    let apart = g.apart
+    g.apart = true
     let path = std.mem.take(mut g.path)
     let j = j0
     while j <= j1 {
@@ -428,6 +449,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     g.base = base
     g.fixed = fixed
     g.knock = knock
+    g.apart = apart
     if group { g.end(open) }
 }
 
@@ -453,7 +475,7 @@ fn Gen.clip_box_of(mut g: Gen, b: Box4) {
 fn Gen.pic(mut g: Gen, id: u32) -> u32 {
     if g.used_pics.get_cloned(id.to_u64()) is .Some(k) { return k }
     let p = g.pics[id.to_u64()]
-    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone() })
+    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone(), deep: p.deep.clone() })
     g.used_pics.insert(id.to_u64(), k)
     k
 }
@@ -473,9 +495,11 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.busy = g.busy.clone()
     c.depth = g.depth + 1
     c.hide = 0
+    c.apart = true
     c.page_res = g.page_res
     c.near = g.near
     c.spare = g.spare
+    c.grouped = g.grouped
     c
 }
 /// After painting the list: what it needs goes away.
@@ -491,6 +515,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.spent = std.mem.replace(mut c.spent, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
+    g.grouped = c.grouped
 }
 
 /// Opens a group and returns its op, or 0 plus nothing if it cannot be seen.
@@ -502,11 +527,40 @@ fn Gen.begin(mut g: Gen, alpha: f32, blend: u8, isolated: bool, clip: u32, r: Re
     let c = g.s.clips[clip.to_u64()]
     if c.soft != 0 { q.clip = clip }
     g.s.ops.push(q)
+    g.opens.push(at)
     at
+}
+
+/// A group that is painted as if its elements were straight on the page, whatever they are.
+@inline
+priv fn Op.loose(o: Op) -> bool { o.alpha >= 1.0 && o.blend == 0 && o.clip == 0 && !o.replace && !o.isolated }
+
+/// Whether what is in the list can be painted now: nothing that is being run needs it any more.
+fn Gen.may_forget(g: Gen) -> bool {
+    if g.apart || g.knock || g.s.softs.len() > 0 { return false }
+    for at in g.opens { if at != GONE && !g.s.ops[at].loose() { return false } }
+    true
+}
+
+/// Paints the list and forgets it, if `may_forget`.
+fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    g.fetch(mut d)
+    // what comes next in these groups goes straight on the page
+    for i in 0..g.opens.len() {
+        if g.opens[i] == GONE { continue }
+        g.s.ops[g.opens[i]].r = Rect {}
+        g.opens[i] = GONE
+    }
+    g.s.batch(mut d.prof)
+    // the sides of the clips stay: they do not ask for another batch, or once they are many there would be one after each operator
+    g.extra = g.s.edges.len()
+    // it may have taken long
+    let _t = g.tick(2048)
 }
 
 fn Gen.end(mut g: Gen, at: u64) {
     g.end_run()
+    if (g.opens.try_pop() ?? at) == GONE { return }
     let n = g.s.ops.len()
     let all = Bounds {}
     let mixes = false
@@ -548,7 +602,8 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
     if s.k != STREAM { return }
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
-        let got = d.decode(s)
+        // a piece has its threads already
+        let got = if g.apart { d.decode(s) } else { Decoded { data: d.contents(s, mut g) } }
         if got.bad { g.partial = true }
         at = g.decoded.len()
         g.decoded.push(got.data)
@@ -573,6 +628,8 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
 pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
     if g.depth > MAX_DEPTH { g.partial = true
         return }
+    // blanks are no operators, but going over many of them takes its time
+    if !g.tick(data.len() / 4096) { return }
     d.prof.enter(P_CONTENT)
     g.depth += 1
     let floor = g.stack.len()
@@ -580,7 +637,7 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     let hide = g.hide
     let near = g.near
     g.near = res
-    g.steps(mut d, data, res, floor)
+    if !g.run_pieces(mut d, data, res) { g.steps(mut d, data, res, floor) }
     g.near = near
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
@@ -733,10 +790,7 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
 /// Looks at the clock after `n` operators, and at whether the list is long enough to be painted and forgotten.
 priv fn Gen.after(mut g: Gen, mut d: Doc, n: u64) -> bool needs { std.tasks.Tasks } {
     if !g.tick(n) { return false }
-    if g.depth == 1 && g.s.softs.len() == 0 && (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) {
-        g.fetch(mut d)
-        g.s.batch(mut d.prof)
-    }
+    if (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) && g.may_forget() { g.forget(mut d) }
     true
 }
 
@@ -899,6 +953,8 @@ priv fn matters(a: u8, b: u8, c: u8) -> bool {
 
 fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
     if o.k != ARR { return }
+    if g.dashes.len() > MAX_DASHES { g.give_up()
+        return }
     g.g.dash0 = g.dashes.len().to_u32()
     for i in 0..std.num.min<u64>(o.a.to_u64(), 1000) {
         let v = t.items[o.b + i].num()
@@ -993,14 +1049,17 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
 // ---------------------------------------------------------------- colour
 
 fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
-    let v = to_rgb(g.s.spaces, g.s.fns, id, c).pack()
+    let rgb = to_rgb(g.s.spaces, g.s.fns, id, c)
+    let v = rgb.pack()
     let none = g.s.spaces[id.to_u64()].nothing
     if stroke {
         g.g.sc = v
+        g.g.sc_rest = rgb.rest()
         g.g.sz = none
         g.g.sp = Obj {}
     } else {
         g.g.fc = v
+        g.g.fc_rest = rgb.rest()
         g.g.fz = none
         g.g.fp = Obj {}
     }
@@ -1191,8 +1250,10 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     let knock = g.knock
     let fixed = g.fixed
     let hide = g.hide
+    let apart = g.apart
     let path = std.mem.take(mut g.path)
     g.level += 1
+    g.apart = true
     g.knock = false
     g.fixed = false
     g.hide = 0
@@ -1200,6 +1261,7 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.form(mut d, form, res, true)
     g.end_run()
     g.level -= 1
+    g.apart = apart
     g.g = save
     g.knock = knock
     g.fixed = fixed
@@ -1254,7 +1316,12 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 let knocks = d.get(grp, "K").truth()
                 let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
                 d.prof.enter(P_GROUP)
-                let kept = g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, c, knocks)
+                // the picture ends where the box does: cut by it again, its edge would be fainter in each level
+                let inner = g.g.clip
+                g.g.clip = save.clip
+                let outer = g.clip_now()
+                g.g.clip = inner
+                let kept = g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, outer, knocks)
                 d.prof.leave()
                 if kept {
                     g.path = path
@@ -1263,7 +1330,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                     g.base = base
                     return
                 }
-                before = g.s.edges.len() + g.s.ops.len()
+                before = g.s.edges.len() + g.s.ops.len() + g.laid
             }
             open = g.begin(g.g.fa, g.g.blend, d.get(grp, "I").truth(), c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
@@ -1279,8 +1346,9 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.knock = knock
         if group { g.end(open) }
         if key != 0 {
-            let now = g.s.edges.len() + g.s.ops.len()
-            g.spent.insert(key, (g.spent.get_cloned(key) ?? 0) + (if now > before { now - before } else { 0 }) + 1)
+            let now = g.s.edges.len() + g.s.ops.len() + g.laid
+            let cost = (if now > before { now - before } else { 0 }) + 1
+            g.spent.insert(key, ((g.spent.get_cloned(key) ?? (0, 0)).0 + cost, cost))
         }
     }
     g.path = path
@@ -1294,66 +1362,105 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
 fn Gen.group_key(g: Gen, x: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
-    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.dash0.to_u64(), s.dash1.to_u64(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
+        h ^= h >> 29
+    }
+    // not by their place: a piece of a content that is run again has them in another
+    for v in g.dashes[s.dash0.to_u64()..s.dash1.to_u64()] {
+        h = (h ^ v.to_bits()) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
     if g.fixed { h ^= 1 }
     h | 2
 }
 
-/// Work on a group from which its next small copies come from a picture, and the longest side they can have.
+/// Work on a group from which its next copies come from a picture.
 const DEAR: u64 = 100000
+/// The longest side of such a picture, and the shortest from which a smaller one is made.
+const LARGEST: f64 = 2048.0
+const SHORTEST: f64 = 64.0
+/// Pixels of the page across a copy from which laying it may take longer than drawing the group again, which is more exact.
 const SMALL: f64 = 160.0
+/// Words that these pictures take from which the next are small, `MODEST` pixels across.
+const GROUP_ROOM: u64 = 32000000
+const MODEST: f64 = 512.0
 
-/// Paints a small copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
-/// Such a group does not depend on what is below, so the picture, with some three times the detail, is all there is to know.
+/// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
+/// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
+/// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
 fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
-    if (g.spent.get_cloned(group) ?? 0) < DEAR { return false }
+    let (spent, last) = g.spent.get_cloned(group) ?? (0, 0)
+    if spent < DEAR { return false }
     let m = g.g.m
     let lx = std.f64.hypot(m.a, m.b) * (box.x1 - box.x0)
     let ly = std.f64.hypot(m.c, m.d) * (box.y1 - box.y0)
-    if !(std.f64.max(lx, ly) <= SMALL) { return false }
+    let long = std.f64.max(lx, ly)
+    let points = if g.s.fine { 1.0 } else { 4.0 }
+    let most = if g.grouped < GROUP_ROOM { LARGEST } else { MODEST }
+    if !(long * std.f64.min(points, 2.0) <= most) { return false }
     let inv = m.inverse() ?? return false
     let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { return true }
+    if !g.s.fine && long > SMALL && last.to_f64() < lx * ly { return false }
     // sizes go by powers of two, and there is an empty cell all around
-    let side = 16.0
-    while side < std.f64.max(lx, ly) * 3.0 { side *= 2.0 }
-    let k = side / std.f64.max(lx, ly)
-    let w = std.f64.max(1.0, std.f64.ceil(lx * k))
-    let h = std.f64.max(1.0, std.f64.ceil(ly * k))
+    let side = 1.0
+    while side < long * points * 0.999 && side < most { side *= 2.0 }
+    let k = side / long
+    let w = std.f64.max(1.0, std.f64.ceil(lx * k - 1e-6))
+    let h = std.f64.max(1.0, std.f64.ceil(ly * k - 1e-6))
     let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
     let key = cm.key(group)
     let made: u32 = NONE
     if g.pic_ids.get_cloned(key) is .Some(n) { made = n }
     if made == NONE {
         if !g.tick(2048) { return true }
-        let sub = g.child(w.to_i32() + 2, h.to_i32() + 2)
+        // a very small one is the mean of a larger one: with so few points, blends would be of means
+        let more = std.f64.max(1.0, SHORTEST / side)
+        let big = cm.then(Mat { a: more, d: more })
+        let sub = g.child(((w + 2.0) * more).to_i32(), ((h + 2.0) * more).to_i32())
+        sub.s.fine = true
         sub.busy.push(x.b)
         sub.fixed = g.fixed
         sub.knock = knock
         sub.dashes = g.dashes.clone()
         sub.g = g.g
-        sub.g.m = cm
+        sub.g.m = big
         sub.g.clip = 0
         sub.g.fa = 1.0
         sub.g.sa = 1.0
         sub.g.blend = 0
         sub.g.soft = 0
-        sub.base = cm
-        sub.clip_box(cm.box(box))
+        sub.base = big
+        sub.clip_box(big.box(box))
         sub.stream(mut d, x, res)
-        let px = serial(mut sub.s, mut d.prof)
+        if side <= 256.0 { let _px = serial(mut sub.s, mut d.prof) } else { let _px = sub.s.paint(false, mut d.prof) }
+        let deep: Vec<u16> = Vec.with_capacity(sub.s.w.to_u64() * sub.s.h.to_u64() * 4)
+        for rows in sub.s.fine_rows { deep.append_copy(rows) }
+        if more > 1.0 { deep = means(deep, w.to_u64() + 2, more.to_u64()) }
         g.take_back(mut sub)
         made = g.pics.len().to_u32()
-        g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, px })
+        g.grouped += deep.len() / 2
+        g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, deep })
         g.pic_ids.insert(key, made)
     }
     let image = g.pic(made)
-    g.s.paints.push(Paint { kind: PT_WARP, inv: inv.then(cm), image })
+    g.laid += around(r).0
+    g.s.paints.push(Paint { kind: PT_COPY, inv: inv.then(cm), image })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
+}
+
+/// The mean of each `k` by `k` pixels of 16 bits, in rows of `w` once done.
+priv fn means(px: [u16], w: u64, k: u64) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(px.len() / (k * k))
+    let n = (k * k).to_u32()
+    for y in 0..px.len() / (w * k * k * 4) { for x in 0..w { for j in 0u64..4 {
+        let sum = n / 2
+        for v in 0..k { for u in 0..k { sum += px[((y * k + v) * w * k + x * k + u) * 4 + j].to_u32() } }
+        out.push((sum / n).to_u16())
+    } } }
+    out
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
@@ -1373,6 +1480,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
             let a = g.s.ops.len().to_u32()
             g.g.fp = Obj {}
             g.g.fc = 0xffffffff
+            g.g.fc_rest = 0
             g.g.fz = false
             g.g.soft = 0
             g.g.fa = 1.0

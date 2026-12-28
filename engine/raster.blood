@@ -353,9 +353,9 @@ pub fn Acc.faint(mut a: Acc) -> bool {
 }
 
 /// Points per pixel, down and across, where `Dense` counts turns. Those across cost less: a side is noted once a row.
-const DOWN: u64 = 32
+const DOWN: u64 = 16
 /// A multiple of 32, as a finer grid takes a quarter of them and they are read by sixteens.
-const ACROSS: u64 = 128
+const ACROSS: u64 = 512
 
 /// Coverage of outlines that pile up many times over each pixel, where adding areas would count twice what is painted
 /// twice: it follows the turns along lines finer than a pixel.
@@ -575,4 +575,22 @@ test "going back through a matrix loses less than its inverse" {
         }
         assert mine < other
     }
+}
+
+test "hairs far thinner than a pixel, many in each, cover what they have" {
+    let e: Vec<Edge> = []
+    let r = Rect { x0: 0, y0: 0, x1: 40, y1: 2 }
+    // 0.004 wide, from places that repeat only after many pixels
+    let x: f32 = 0.0
+    while x < 40.0 {
+        e.push(Edge { x0: x, y0: 0.0, x1: x + 0.003, y1: 2.0 })
+        e.push(Edge { x0: x + 0.007, y0: 2.0, x1: x + 0.004, y1: 0.0 })
+        x += 0.0157
+    }
+    let q = Dense {}
+    q.begin(e, r, 1.0)
+    let out: Vec<u8> = Vec.filled(40, 0)
+    q.row(0, false, mut out)
+    // 0.004 of each 0.0157, but for the ends of the row
+    for i in 1..39 { assert out[i] >= 63 && out[i] <= 67 }
 }

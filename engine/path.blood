@@ -108,12 +108,12 @@ priv fn far_side(mut out: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
 @inline(always)
 priv fn larger(a: f64, b: f64) -> f64 { if a > b || b != b { a } else { b } }
 
-/// How many straight pieces a curve needs so that it strays less than about 0.1 pixels.
+/// How many straight pieces a curve needs so that it strays less than about 0.1 pixels, or a quarter of that if it is `strict`.
 @inline
-pub fn curve_steps(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> u64 {
+pub fn curve_steps(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, strict: bool = false) -> u64 {
     let ax = larger(std.f64.abs(x0 - 2.0 * x1 + x2), std.f64.abs(x1 - 2.0 * x2 + x3))
     let ay = larger(std.f64.abs(y0 - 2.0 * y1 + y2), std.f64.abs(y1 - 2.0 * y2 + y3))
-    let q = (ax + ay) * 7.5
+    let q = (ax + ay) * (if strict { 30.0 } else { 7.5 })
     if q <= 1.0 { return 1 }
     let n = q.sqrt()
     if n < 1.0 { 1 } else if n > 500.0 { 500 } else { std.f64.ceil(n).to_u64() }
@@ -169,7 +169,7 @@ priv fn curve(mut out: Vec<Edge>, mut b: Bounds, n: u64, p0: [f64; 2], p1: [f64;
 priv fn two(v: f64) -> simd<f64, 2> { std.simd.f64x2.splat(v) }
 
 /// The outline of the path as closed polygons.
-pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
+pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>, strict: bool = false) -> Bounds {
     let b = Bounds {}
     let i: u64 = 0
     let sx: f64 = 0.0
@@ -193,7 +193,7 @@ pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>) -> Bounds {
             let x3 = m.x(p.pts[i + 4], p.pts[i + 5])
             let y3 = m.y(p.pts[i + 4], p.pts[i + 5])
             i += 6
-            let n = curve_steps(x0, y0, x1, y1, x2, y2, x3, y3)
+            let n = curve_steps(x0, y0, x1, y1, x2, y2, x3, y3, strict)
             if n == 1 {
                 side(mut out, px, py, x3, y3)
                 b.add(near(x3), near(y3))

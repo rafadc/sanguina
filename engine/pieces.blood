@@ -11,9 +11,11 @@ const AT_ONCE: u64 = 64
 const MAX_LEFT: u64 = 1000
 const MAX_STACK: u64 = 64
 const MAX_MOVES: u64 = 16
-/// Each thread has a copy of the objects of the document, and of the fonts of the system.
+/// Each thread has a copy of the objects of the document, and of the fonts of the system: so many objects, and so many bytes for
+/// all and for each one of the content, which takes much longer to run than to copy.
 const MAX_COPY: u64 = 1000000
-const MAX_SHELF: u64 = 64000000
+const MAX_COPIED: u64 = 300000000
+const COPIED: u64 = 4
 
 /// An operator that leaves something behind and its operands, by their place in the content.
 @derive(Copy)
@@ -100,6 +102,8 @@ struct Made {
     odd: bool = false
     partial: bool = false
     stop: bool = false
+    /// What it adds to `Gen.laid`.
+    laid: u64 = 0
 }
 
 /// What a thread keeps from one round to the next: a document of its own, but for the file, and its state.
@@ -456,6 +460,28 @@ priv fn cut(s: [u8], size: u64, known: Vec<Vec<u8>>) -> Vec<Piece> needs { std.t
     out
 }
 
+/// The colour spaces that these resources can name for sure.
+priv fn Gen.known(mut g: Gen, mut d: Doc, res: Obj) -> Vec<Vec<u8>> needs { std.tasks.Tasks } {
+    let known: Vec<Vec<u8>> = []
+    let start = g.g
+    let list = d.get(res, "ColorSpace")
+    let names: Vec<Vec<u8>> = [b"DeviceGray".to_vec(), b"DeviceRGB".to_vec(), b"DeviceCMYK".to_vec()]
+    if list.k == DICT { for i in 0..std.num.min<u64>(list.a.to_u64(), 64) { names.push(d.st.bytes(d.st.items[list.b + i * 2]).to_vec()) } }
+    for name in names {
+        let text: Vec<u8> = ['/']
+        text.push_bytes(name)
+        let plain = true
+        for c in name { if !is_regular(c) || c == '#' { plain = false } }
+        if !plain { continue }
+        text.push_bytes(b" cs")
+        g.g.fcs = NONE
+        g.steps(mut d, text, res, 0)
+        if g.g.fcs != NONE && g.s.spaces[g.g.fcs.to_u64()].kind != CS_PATTERN { known.push(name.clone()) }
+        g.g = start
+    }
+    known
+}
+
 priv fn Gen.snap(g: Gen) -> Snap { Snap { g: g.g, stack: g.stack.clone(), marks: g.marks.clone(), hide: g.hide } }
 
 priv fn Gen.back_to(mut g: Gen, s: Snap) {
@@ -550,6 +576,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     let m = Made {}
     let base = g.s.clips.len()
     g.back_to(at)
+    let laid = g.laid
     // the fonts have other numbers here
     if g.g.font > 0 { g.g.font = d.font(asked[(g.g.font - 1).to_u64()], mut g.fonts) + 1 }
     for i in 0..g.stack.len() { if g.stack[i].font > 0 { g.stack[i].font = d.font(asked[(g.stack[i].font - 1).to_u64()], mut g.fonts) + 1 } }
@@ -574,6 +601,9 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         m.tail_sums = std.mem.take(mut g.fresh)
     }
     m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
+    // a letter with a group: whether that comes from a picture depends on what was spent on it before this piece
+    if g.spent.len() > 0 { m.odd = true }
+    m.laid = g.laid - laid
     m.partial = g.partial
     m.stop = g.stop
     m.ops = std.mem.take(mut g.s.ops)
@@ -600,7 +630,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
 
 /// Paints and forgets, as the main loop does, if the list is long enough.
 priv fn Gen.long_enough(g: Gen, d: Doc, ops: u64, edges: u64) -> bool {
-    g.s.softs.len() == 0 && (g.s.ops.len() + ops >= d.batch || g.s.edges.len() + g.s.room + edges >= d.batch * 8 + g.extra)
+    (g.s.ops.len() + ops >= d.batch || g.s.edges.len() + g.s.room + edges >= d.batch * 8 + g.extra) && g.may_forget()
 }
 
 /// Adds the list of a piece, but for the paths that are cut. `base` is where its own clips begin.
@@ -631,6 +661,7 @@ priv fn Gen.add_made(mut g: Gen, mut m: Made, base: u32) {
     g.s.edges.append_copy(m.edges)
     for x in m.dots { g.s.room += x.cells.len() * 3 }
     g.s.dots.append_move(std.mem.take(mut m.dots))
+    g.laid += m.laid
 }
 
 @inline
@@ -640,70 +671,86 @@ priv fn place_clip(c: u32, base: u32, clips: u32, same: Vec<u32>) -> u32 {
     if k != NONE { k } else { c - base + clips }
 }
 
-/// Runs a huge content of a page in pieces. False if it did nothing, because it is not so big or cannot be cut.
+/// Contents of a page that are read to be cut, and cannot be, before no more are tried: a form can be drawn many times.
+const MAX_VAIN: u64 = 4
+
+/// What a thread copies of a document, in bytes.
+priv fn Doc.copied(d: Doc) -> u64 {
+    let n = (d.xref.len() + d.cache.len() + d.st.items.len()) * 24
+    for (_k, v) in d.shelf.entries() { n += v.len() }
+    n
+}
+
+/// Runs a huge content, of the page or of a form, in pieces. False if it did nothing, because it is not so big or cannot be cut. A
+/// piece is not cut again, so a form inside another, or drawn many times, has the same threads as one.
 fn Gen.run_pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
-    if s.len() / 4 < d.piece || std.tasks.Tasks.width() < 2 || d.xref.len() > MAX_COPY || d.st.items.len() > MAX_COPY * 8 { return false }
-    let shelf: u64 = 0
-    for (_k, v) in d.shelf.entries() { shelf += v.len() }
-    if shelf > MAX_SHELF { return false }
-    d.prof.enter(P_CONTENT)
+    if s.len() / 4 < d.piece || g.apart || g.reads || g.hide > 0 || g.pend != 0 || g.path.verbs.len() > 0 { return false }
+    if std.tasks.Tasks.width() < 2 || d.xref.len() > MAX_COPY || d.st.items.len() > MAX_COPY * 8 || d.vain >= MAX_VAIN { return false }
+    // the clips and dashes of before are copied too, and each time that a form is drawn there are more
+    if g.s.clips.len() > MAX_COPY || g.dashes.len() > MAX_COPY { return false }
+    if d.copied() > std.num.min<u64>(MAX_COPIED, 1000000 + s.len() * COPIED) { return false }
     let samples = d.samples
     let nodes = d.nodes
+    // what is around the content is not seen from the pieces
+    let stack = std.mem.take(mut g.stack)
+    let marks = std.mem.take(mut g.marks)
+    let waits = g.waits
+    let size = d.piece
+    g.waits = false
     let done = g.pieces(mut d, s, res)
-    // what it read for nothing does not count
-    if !done {
+    d.piece = size
+    g.waits = waits
+    g.stack = stack
+    g.marks = marks
+    if done { d.cut = true } else {
+        // what it read for nothing does not count
         d.samples = samples
         d.nodes = nodes
+        d.vain += 1
     }
-    d.cut = done
-    d.prof.leave()
     done
 }
 
 priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
-    // what is left behind is run apart: if it cannot be done, nothing happened
-    let h = Gen.new(g.s.w, g.s.h, g.deadline)
-    base_spaces(mut h.s.spaces)
+    // what is left behind is run apart, over the clips that there are: if it cannot be done, nothing happened
+    let h = g.child(g.s.w, g.s.h)
+    if h.s.spaces.len() == 0 { base_spaces(mut h.s.spaces) }
+    let had = (g.s.edges.len(), g.s.clips.len(), g.dashes.len())
+    std.mem.swap(mut h.s.edges, mut g.s.edges)
+    std.mem.swap(mut h.s.clips, mut g.s.clips)
+    std.mem.swap(mut h.dashes, mut g.dashes)
     h.g = g.g
     h.base = g.base
-    h.page_res = g.page_res
-    h.partial = g.partial
-    h.depth = 1
-    h.exact = g.exact
-    let known: Vec<Vec<u8>> = []
-    let list = d.get(res, "ColorSpace")
-    let names: Vec<Vec<u8>> = [b"DeviceGray".to_vec(), b"DeviceRGB".to_vec(), b"DeviceCMYK".to_vec()]
-    if list.k == DICT { for i in 0..std.num.min<u64>(list.a.to_u64(), 64) { names.push(d.st.bytes(d.st.items[list.b + i * 2]).to_vec()) } }
-    for name in names {
-        let text: Vec<u8> = ['/']
-        text.push_bytes(name)
-        let plain = true
-        for c in name { if !is_regular(c) || c == '#' { plain = false } }
-        if !plain { continue }
-        text.push_bytes(b" cs")
-        h.g.fcs = NONE
-        h.steps(mut d, text, res, 0)
-        if h.g.fcs != NONE && h.s.spaces[h.g.fcs.to_u64()].kind != CS_PATTERN { known.push(name.clone()) }
-        h.g = g.g
-    }
-    let all = cut(s, d.piece, known)
-    if all.len() < 2 { return false }
-    h.fonts = std.mem.take(mut g.fonts)
-    let snaps = h.replay(mut d, s, res, all)
+    let all = cut(s, d.piece, h.known(mut d, res))
+    d.piece = 1 << 40
+    let snaps = if all.len() < 2 { [] } else { h.replay(mut d, s, res, all) }
     // each thread has its own copy of the functions: with large ones there are fewer, and one alone is not worth it
     let many = std.num.min<u64>(std.num.min<u64>(std.tasks.Tasks.width(), all.len()), MAX_SAMPLES / 2 / std.num.max<u64>(d.samples, 1))
-    if snaps.len() == 0 || many < 2 {
-        g.fonts = std.mem.take(mut h.fonts)
-        return false
+    let yes = snaps.len() > 0 && many >= 2
+    if !yes {
+        h.s.edges.truncate(had.0)
+        h.s.clips.truncate(had.1)
+        h.dashes.truncate(had.2)
+        h.partial = false
+        h.stop = false
     }
-    g = h
+    std.mem.swap(mut h.s.edges, mut g.s.edges)
+    std.mem.swap(mut h.s.clips, mut g.s.clips)
+    std.mem.swap(mut h.dashes, mut g.dashes)
+    g.take_back(mut h)
+    if !yes { return false }
+    g.extra += g.s.edges.len() - had.0
     let base = g.s.clips.len()
+    // the threads have the clips, and of the list only their sides
+    let clips = g.s.clips.clone()
+    let sides = sides_of(mut clips, g.s.edges)
+    if sides.len() > MAX_COPY + 1 { sides.truncate(MAX_COPY + 1) }
     // a list this long would be moved again and again as it grows
     g.s.edges.reserve(std.num.min<u64>(d.batch * 8 + g.extra + 1000000, s.len() / 8))
     let hands: Vec<Hand> = []
     for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
     let size = g.s.w.to_u64() * g.s.h.to_u64()
-    let dotted = size <= MAX_DOTTED && size * many * d.dotted <= s.len()
+    let dotted = size <= MAX_DOTTED && size * many * d.dotted <= s.len() && !g.knock
     // the path that is open: where its edges begin and what they cover
     let open: u64 = 0
     let cover = Bounds {}
@@ -711,7 +758,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
     while from < all.len() && !g.stop {
         let end = std.num.min<u64>(from + AT_ONCE, all.len())
         let clock = d.prof.clock()
-        g.make_all(mut hands, d, s, res, all, snaps, base, from, end, dotted)
+        g.make_all(mut hands, d, s, res, all, snaps, clips, sides, from, end, dotted)
         if d.prof.on {
             let sum = d.prof.twin()
             for i in 0..hands.len() {
@@ -738,7 +785,7 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
                 g.back_to(snaps[i])
                 g.fill_sums(mut d, cover)
                 if how != J_NONE && g.s.edges.len() > open { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
-                if g.long_enough(d, 0, 0) { g.s.batch(mut d.prof) }
+                if g.long_enough(d, 0, 0) { g.forget(mut d) }
                 begin = r.head_to
             }
             if m.odd || g.long_enough(d, m.ops.len(), m.edges.len()) {
@@ -772,10 +819,9 @@ priv fn Gen.pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { st
         from = end
     }
     for h in hands { for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) } }
-    g.stack.clear()
-    g.marks.clear()
+    // as after the last operator
+    while g.stack.try_pop() is .Some(x) { g.g = x }
     g.hide = 0
-    g.depth = 0
     true
 }
 
@@ -785,7 +831,7 @@ priv fn Bounds.meet_all(mut b: Bounds, c: Bounds) {
 }
 
 /// The pieces from `from` to `end`, each one by the first thread that is free.
-priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, base: u64, from: u64, end: u64, dotted: bool) needs { std.tasks.Tasks } {
+priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, all: Vec<Piece>, snaps: Vec<Snap>, clips: Vec<Clip>, sides: Vec<Edge>, from: u64, end: u64, dotted: bool) needs { std.tasks.Tasks } {
     let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(from)
     // each one keeps its own copies, so it may keep less
     let samples = std.num.max<u64>(d.samples, MAX_SAMPLES - MAX_SAMPLES / 4 / hands.len())
@@ -798,10 +844,13 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].cache = d.cache.clone()
             out[0].trailer = d.trailer
             out[0].shelf = d.shelf.clone()
-            out[0].g.s.clips = g.s.clips.slice(0, base)
-            out[0].g.old_edges = g.s.edges.slice(0, std.num.min<u64>(g.extra, MAX_COPY + 1))
-            out[0].g.old_clips = base
-            out[0].g.exact = g.exact
+            out[0].g.s.clips = clips.clone()
+            out[0].g.old_edges = sides.clone()
+            out[0].g.old_clips = clips.len()
+            // where elements replace each other they are not added up
+            out[0].g.exact = g.exact || g.knock
+            out[0].g.knock = g.knock
+            out[0].g.apart = true
             out[0].g.s.spaces = g.s.spaces.clone()
             out[0].g.s.fns = g.s.fns.clone()
             out[0].g.dashes = g.dashes.clone()
@@ -809,10 +858,14 @@ priv fn Gen.make_all(g: Gen, mut hands: Vec<Hand>, d: Doc, s: [u8], res: Obj, al
             out[0].nodes = d.nodes
             out[0].g.base = g.base
             out[0].g.page_res = g.page_res
-            out[0].g.depth = 1
+            out[0].g.near = g.near
+            out[0].g.busy = g.busy.clone()
+            out[0].g.tm = g.tm
+            out[0].g.tlm = g.tlm
+            out[0].g.depth = g.depth
             out[0].samples = samples
         }
-        let mine = Doc { file: d.file, installed: d.installed, share, batch: 1 << 40, repaired: d.repaired, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short, words: d.words.clone(), shown: d.shown.clone() }
+        let mine = Doc { file: d.file, installed: d.installed, share, batch: 1 << 40, piece: 1 << 40, repaired: d.repaired, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, samples: out[0].samples, nodes: out[0].nodes, short: out[0].short, words: d.words.clone(), shown: d.shown.clone() }
         mine.st = std.mem.take(mut out[0].st)
         mine.xref = std.mem.take(mut out[0].xref)
         mine.cache = std.mem.take(mut out[0].cache)
@@ -899,6 +952,100 @@ test "a page run in pieces is the same page" {
         }
         // most of them are cut, unless there is only one thread
         assert cuts > 12 || std.tasks.Tasks.width() < 2
+    }
+}
+
+test "a form run in pieces is the same form" {
+    let mask = "1 g 10 0 70 100 re f"
+    // how it is a group, and what is around it
+    let kinds: [(str, str); 9] = [
+        ("", "/Z Do"),
+        ("/Group<</S/Transparency>>", "9 9 m 50 90 l 90 9 l h W n .5 0 0 rg 0 0 60 60 re f .8 .2 -.2 .8 5 5 cm /Z Do 0 0 5 5 re f"),
+        ("/Group<</S/Transparency/I true>>", "0 1 0 rg 0 0 60 60 re f q /Z Do Q 0 0 5 5 re f"),
+        ("/Group<</S/Transparency/K true>>", "0 1 0 rg 0 0 60 60 re f /Z Do"),
+        ("/Group<</S/Transparency>>", "0 1 0 rg 0 0 60 60 re f /G gs /Z Do"),
+        ("/Group<</S/Transparency>>", "0 1 0 rg 0 0 60 60 re f /H gs /Z Do 0 0 5 5 re f"),
+        ("/Group<</S/Transparency>>", "0 1 0 rg 0 0 60 60 re f /M gs /Z Do"),
+        ("", "/M gs /Z Do"),
+        // inside another, which is a group, and three times
+        ("/Group<</S/Transparency>>", "/Y Do q .5 0 0 .5 9 9 cm /Z Do Q 0 0 1 rg 0 0 5 5 re f /Y Do"),
+    ]
+    let cuts: u64 = 0
+    provide { std.tasks.PoolTasks } {
+        for i in 0..kinds.len() {
+            for seed in 1u32..4 {
+                let form = jumble(seed * 7919 + i.to_u32(), 120)
+                let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</G<</ca .5/LW 2>>/H<</ca 1/CA .6/BM/Multiply>>/M<</SMask<</S/Luminosity/G 6 0 R>>>>>>/Properties<</L 9 0 R>>/XObject<</X 7 0 R/Y 8 0 R/Z 5 0 R>>/ColorSpace<</N[/Indexed/DeviceRGB 1<ff000000ff00>]>>/Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 99 0]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[0 0 1]>>>>>>>>"
+                let more = "5 0 obj<</Subtype/Form/BBox[0 0 95 95]/Matrix[1 .1 0 1 0 0]${kinds[i].0}/Length ${form.len}>>stream\n$form\nendstream endobj\n6 0 obj<</Subtype/Form/Group<</S/Transparency/CS/DeviceGray>>/BBox[0 0 100 100]/Length ${mask.len}>>stream\n$mask\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 100 100]/Length 24>>stream\n0 1 1 rg 30 0 20 20 re f\nendstream endobj\n8 0 obj<</Subtype/Form/Group<</S/Transparency>>/BBox[0 0 100 100]/Length 28>>stream\n1 0 1 rg 0 0 9 9 re f /Z Do \nendstream endobj\n9 0 obj<</Type/OCG/Name(a)>>endobj\n"
+                let file = page_of(res, kinds[i].1, more)
+                for batch in [4000000u64, 30] {
+                    let one = in_pieces(file, batch, 1 << 40).0
+                    for size in [90u64, 333] {
+                        let (px, did) = in_pieces(file, batch, size)
+                        assert px == one
+                        if did { cuts += 1 }
+                    }
+                }
+            }
+        }
+        assert cuts > 60 || std.tasks.Tasks.width() < 2
+    }
+}
+
+test "a content over a million clips is not cut, as each thread would copy them" {
+    let page = "0 0 9 9 re f 20 0 9 9 re f 40 0 9 9 re f 60 0 9 9 re f 80 0 9 9 re f"
+    provide { std.tasks.PoolTasks } {
+        for many in [10u64, MAX_COPY + 1] {
+            let d = Doc.open(page_of("", page, ""))
+            d.piece = 9
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            while g.s.clips.len() < many { g.s.clips.push(g.s.clips[0]) }
+            g.run(mut d, std.bytes.of_str(page), Obj {})
+            assert g.s.ops.len() == 5 && d.vain == 0 && d.cut == (many == 10 && std.tasks.Tasks.width() > 1)
+        }
+    }
+}
+
+test "copies of heavy groups in a content cut in pieces come from pictures as they do in one thread" {
+    // what is around each copy, some of it with other numbers in each thread, and a crowd of specks and of clips
+    let ways: [str; 13] = [
+        "/F Do", "1 0 0 rg /F Do", "/N cs 1 sc /F Do 0 g", "/L cs .5 sc /F Do 0 g", "BT /T 9 Tf ET /F Do", "[3 2] 0 d /F Do", "/B gs /F Do", "/W Do", "/V Do",
+        "0 0 m 60 0 l 60 60 l h W n 0 0 m 50 9 l 60 60 l h W n /F Do", "/P cs /Q scn /F Do 0 g", "0 0 1 rg .1 .1 .3 .3 re f .5 .1 .3 .3 re f /F Do 0 g",
+        // a letter with a group
+        "BT /G 1 Tf (a) Tj ET",
+    ]
+    let w = "0 0 .5 .5 re f /F Do 1 0 0 1 9 9 cm /F Do"
+    let v = "/B gs /F Do 1 0 0 1 9 9 cm /F Do"
+    // it draws with the colour, the pen and the font of outside
+    let f = dear("0 0 30 30 re f 3 w 40 5 m 40 60 l S 1 0 0 1 9 9 cm BT 9 9 Td (a) Tj ET 0 0 9 9 re ")
+    let res = "/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>/G<</Type/Font/Subtype/Type3/FontBBox[0 0 64 64]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 9 0 R>>/Resources<</XObject<</F 5 0 R>>>>>>>>/ExtGState<</B<</BM/Multiply/ca .7>>>>/ColorSpace<</N[/Indexed/DeviceRGB 1<ff000000ff00>]/L[/CalGray<</WhitePoint[.95 1 1.09]>>]/P[/Pattern]>>/Pattern<</Q<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 99 0]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[0]/C1[1]>>>>>>>>/XObject<</F 5 0 R/W 6 0 R/V 7 0 R/Z 8 0 R>>"
+    let cuts: u64 = 0
+    provide { std.tasks.PoolTasks } {
+        for i in 0u64..4 {
+            let kind = ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>", "/Group<</S/Transparency/K true>>"][i]
+            let text = ""
+            for k in 0u64..60 {
+                // the same group many times seldom, and then all of them
+                let way = if k < 24 { ways[(k * 5 + i) % 13] } else { ways[[0u64, 7, 12][k % 3]] }
+                // a dash that stays
+                if k == 27 { text.push("[4 1] 0 d ") }
+                text.push("q .${k % 5 + 1}3 0 0 .${k % 5 + 1}3 ${k * 7 % 60} ${k * 13 % 60} cm $way Q 0 .5 0 rg ${k} 90 3 3 re f 0 g\n")
+            }
+            let more = "${f}6 0 obj<</Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/K true>>/Length ${w.len}>>stream\n$w\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Length ${v.len}>>stream\n$v\nendstream endobj\n8 0 obj<</Subtype/Form/BBox[0 0 100 100]$kind/Length ${text.len}>>stream\n$text\nendstream endobj\n9 0 obj<</Length 12>>stream\n9 0 d0 /F Do\nendstream endobj\n"
+            for page in [text.clone(), "0 1 1 rg 9 9 50 50 re f 0 g /Z Do"] {
+                let file = page_of(res, page, more)
+                for batch in [4000000u64, 60] {
+                    let one = in_pieces(file, batch, 1 << 40).0
+                    for size in [90u64, 333] {
+                        let (px, did) = in_pieces(file, batch, size)
+                        assert px == one
+                        if did { cuts += 1 }
+                    }
+                }
+            }
+        }
+        assert cuts == 32 || std.tasks.Tasks.width() < 2
     }
 }
 

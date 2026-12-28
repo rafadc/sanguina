@@ -125,6 +125,7 @@ fn Gen.invent(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks }
         let st = Store {}
         let (_f, _z) = g.styled(mut d, da, mut st)
         g.g.sc = g.g.fc
+        g.g.sc_rest = g.g.fc_rest
         g.run(mut d, std.bytes.of_str("q ${e.w} w ${e.dash}${back}${if back.len() > 0 { "${rounded(q, 0.0, 0.0)}f " } else { "" }}${if e.w > 0.0 { "${rounded(Box4 { x0: q.x0 + e.w / 2.0, y0: q.y0 + e.w / 2.0, x1: q.x1 - e.w / 2.0, y1: q.y1 - e.w / 2.0 }, 0.0, 0.0)}S ${chain(cl)}S " } else { "" }}Q"), Obj {})
         let side = d.look_up(a, "Q").int()
         let said = d.get(a, "Contents")
