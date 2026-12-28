@@ -1,4 +1,5 @@
 """When round.py uses a stored result again, and when it does not: python3 test/arena/test_round.py"""
+import json, os, subprocess, tempfile
 import round as T
 
 now = {'scripts': 's', 'seed': 1, 'machine': 'm', 'macos': 'o', 'judges': {'mupdf': '1'}, 'consensus': 'c'}
@@ -38,4 +39,32 @@ one = dict(T.lines()[-1], seed=T.SEEDS[0], commit='aaaaaaa', engine='x', date='2
 again = dict(one, date='2026-01-01T03:00:00', overall=0.5)
 log = lambda when: '<!-- figures aaaaaaa %s -->\n%s\n' % (when, T.table([one], short=True))
 assert T.check(log('2026-01-01T02'), [one, again]) == [] and T.check(log('2026-01-01'), [one, again]) != []
+# The table has the row of the other writings only if both engines have it.
+writings = dict(one, suites={**one['suites'], 'versions': [47, 48]}, times={**one['times'], 'versions_s': {'babel, writing 2': 3.25}})
+assert '| The monsters in other writings | 47 / 48 |' in T.table([writings]) and '3.2 babel, writing 2' in T.table([writings])
+assert 'writing' not in T.table([writings], [one])
+
+# A checkout of the arena that goes to another commit keeps our results, and what was changed in it stays aside.
+with tempfile.TemporaryDirectory() as t:
+    far, near = os.path.join(t, 'far'), os.path.join(t, 'near')
+    git = lambda d, *a: subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@x', *a], cwd=d, check=True, capture_output=True)
+    put = lambda d, n, x: (os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True), open(os.path.join(d, n), 'w').write(x))
+    line = lambda who, n: json.dumps({'lector': who, 'n': n}) + '\n'
+    os.mkdir(far)
+    git(far, 'init', '-q')
+    put(far, 'medir/r.jsonl', line('other', 1))
+    git(far, 'add', '.')
+    git(far, 'commit', '-qm', '1')
+    git(t, 'clone', '-q', far, near)
+    put(far, 'medir/r.jsonl', line('other', 1) + line('other', 2))
+    put(far, 'medir/contrincantes/sanguina.json', 'theirs')
+    git(far, 'add', '.')
+    git(far, 'commit', '-qm', '2')
+    put(near, 'medir/r.jsonl', line('other', 1) + line('sanguina', 3) + line('mine', 4))
+    put(near, 'medir/contrincantes/sanguina.json', 'ours')
+    old = T.out('git', 'rev-parse', '--short=7', 'HEAD', cwd=near)
+    T.update(near, T.out('git', 'rev-parse', 'HEAD', cwd=far))
+    assert T.read(near, 'medir/r.jsonl') == line('other', 1) + line('other', 2) + line('sanguina', 3)
+    assert T.read(near, 'medir/contrincantes/sanguina.json') == 'theirs'
+    assert line('mine', 4) in T.read(near, 'out/round/before-' + old, 'medir/r.jsonl')
 print('round.py decides well')

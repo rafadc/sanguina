@@ -267,11 +267,12 @@ def watch(exes, stop, peak):
 
 
 def script(arena, name, *args):
-    t0, log = time.time(), os.path.join(arena, 'out/round/%s.log' % '-'.join([os.path.basename(name), *args[:1]]).strip('-'))
+    what = args[0] if args and args[0][0] != '-' else ''
+    t0, log = time.time(), os.path.join(arena, 'out/round/%s.log' % '-'.join(filter(None, (os.path.basename(name), what))))
     with open(log, 'w') as f:
         if subprocess.run([sys.executable, name + '.py', *args], cwd=arena, stdout=f, stderr=f).returncode:
             raise SystemExit('%s failed: see %s' % (name, log))
-    print('  %-26s %-9s %-12s %5.0f s' % (name, args[0] if args else '', os.path.basename(arena), time.time() - t0), flush=True)
+    print('  %-26s %-9s %-12s %5.0f s' % (name, what, os.path.basename(arena), time.time() - t0), flush=True)
 
 
 def consensus(arenas, now, all_lines):
