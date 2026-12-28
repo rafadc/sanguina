@@ -32,7 +32,7 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 
 ## What matters
 
-- **Only abismo gives points for time.** The others only have to end in 90 s ([score](arena-score.md)). With 0.1.9 it takes 0.51 to
+- **Only abismo gives points for time.** The others only have to end in 90 s, in each of their four writings ([score](arena-score.md)). With 0.1.9 it takes 0.51 to
   0.57 s, and 0.71 to 0.85 with 0.1.8, in the interactivity suite, which measures it apart.
 - abismo is sensitive to everything small: joining some branches made short functions stop being inlined, and it was 7 to 8%
   slower (56272c0, [PR 16](https://github.com/rafadc/sanguina/pull/16)). Measure it, and cebolla too, after any change in `interp`, `path`,

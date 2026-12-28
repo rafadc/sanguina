@@ -5,7 +5,9 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.2.0 (not released yet)
+
+Translucent layers keep their colours, and files made to hang the reader or to fill the memory no longer do.
 
 - Where four or more translucent shapes lie one over another, their colours no longer drift: they are added up in 16 bits, and
   each step was rounded to one of 256 levels. Forty layers of an opacity of 0.01 came out 11 levels too dark, on any page.
@@ -13,9 +15,9 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   that turn the last bit into another colour, as fractals.
 - A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
   24 GB or never finished. Now each symbol is there once, what such a picture may have at a time and do has a limit for its size, and
-  it looks at the clock. Text, line art and fax in JBIG2 of up to an A0 at 600 dots per inch are drawn
-  whole: 0.1.9 left the largest ones blank or cut, some without saying so. Halftones are drawn up to 200 million pixels at least, as before;
-  a fine one in an A0 at 600 is still left out, and the page says that it is partial. A text without symbols in JBIG2 no longer stops the engine.
+  it looks at the clock. Text, line art and fax in JBIG2 of up to an A0 at 600 dots per inch are drawn whole: 0.1.9 left the largest
+  ones blank or cut, some without saying so. Halftones are drawn up to 200 million pixels at least, as before; a fine one in an A0 at
+  600 is still left out, and the page says that it is partial. A text without symbols in JBIG2 no longer stops the engine.
 - A soft mask in JPEG or JPEG 2000 whose real size is not the one it says stopped the engine. Now it covers its picture.
 - A fax of a few bytes that says it is 80,000 x 80,000, and is shown larger than its size, asked for more than 9 GB. Of a picture so
   large only the part that is seen is kept, now in 0.8 GB. CCITT also looks at the clock.
@@ -27,12 +29,21 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   says, went past the limit of 80 s for a page. They look at the clock now. A calculator has a million steps at most,
   and a page that loses a colour for that, or for one that makes no sense, says that it is partial.
 - A font that declares 200,000 kinds of codes took 20 s or more for a page of text. Now it takes no longer than another.
-- JPEG 2000 looks at the clock too, and has a limit of blocks, precincts and packets, that of precincts for the whole page. A file of 2 KB that asked for a precinct for each pixel
-  took more than 6 GB, and one with many changes of order never ended.
+- JPEG 2000 looks at the clock too, and has a limit of blocks, precincts and packets, that of precincts for the whole page.
+  A file of 2 KB that asked for a precinct for each pixel took more than 6 GB, and one with many changes of order never ended.
 - A font of two bytes that is not in the file but says its characters is taken from the font of the system with that name, as the fonts
   of one byte were. Letters of Arial Bold outside western Europe were drawn thin (`issue2840` and `issue5244` of pdf.js).
 - A huge page that adds a slanted clip in each megabyte takes no longer than in 0.1.8. In 0.1.9 it took 3 to 5 times longer, and with
   480 of them it ended partial. A page made mostly of `q` and `Q` is also read as fast as before.
+
+What gets worse: pages with many translucent layers take longer, up to a fifth in the public files that were tried, and up to three
+times when they are under a soft mask of thousands of shapes and drawn very large. A layer in 16 bits takes more memory while its rows
+are painted. Some damaged pages that ended whole now say that they are partial, with the same pixels: what a limit cuts is no longer
+kept quiet. A calculator of more than a million steps is refused, where 0.1.9 took four million. A chain of thousands of clips under
+many shapes still uses the 80 s of a page.
+
+Still to be measured on macOS: the figures of this version. Since 0.1.9 the arena writes each of its hard pages in three other ways too,
+and has 57 more hostile files, so 0.1.9 is measured again with it.
 
 ## 0.1.9 (2026-12-27)
 

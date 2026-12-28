@@ -6,7 +6,7 @@ description: The sums of the score, and which parts still have margin.
 
 # How PDF Arena scores
 
-From the arena's own scripts at 3377830: `docs/visor.js`, `medir/interactividad.py`, `medir/arena.py`. `overall` in
+From the arena's own scripts at 3377830: `docs/visor.js`, `medir/interactividad.py`, `medir/arena.py`; the sums are the same at f390635b. `overall` in
 [round.py](../../test/arena/round.py) does the same sums. Never look at the source of the readers that compete, only at their
 results.
 
@@ -15,6 +15,9 @@ results.
 - Real and everyday pages **multiply**. A fault that is seen in one page of each hundred costs about 0.005, as much as all the
   fidelity that is left.
 - Performance and stability are only "drawn in time and accepted". Being faster gives nothing there.
+- Since 26 December 2026 each hard page is also given in three other writings of the same drawing (`medir/versiones.py`): other operators and
+  names, many streams, ASCII85, or all of it in a Form or a group. If one of them is not drawn in 90 s, or is more than 8 levels away from
+  the first (16 in babel), the page counts for nothing. Interactivity still times abismo as it was.
 - Fidelity: each page with a computed answer is worth 1 - difference / 16, in levels of 255, and zero if it was not drawn
   well.
 - Interactivity is ¾ pages of the internet (turn, open, enlarge) and ¼ fixed tests (scroll, jump, zoom, giant page).

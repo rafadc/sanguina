@@ -6,6 +6,8 @@ scripts, not by the arena. How to repeat them is in [measuring.md](measuring.md)
 
 ## macOS
 
+These are of v0.1.9 and before, with the arena as it was at 3377830. v0.2.0 has not been measured yet.
+
 Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 (4 fast cores and 6 efficient ones) and
 16 GB, macOS 27.2.1, on mains power and in use by its owner. The arena measures on an M1 Pro with 32 GB. No process
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
