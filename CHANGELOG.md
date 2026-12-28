@@ -37,10 +37,10 @@ Translucent layers keep their colours, and files made to hang the reader or to f
   480 of them it ended partial. A page made mostly of `q` and `Q` is also read as fast as before.
 
 What gets worse: pages with many translucent layers take longer, up to a quarter in the public files that were tried. A small one may
-take almost twice as long, which is a few milliseconds, and it is up to three times when they are under a soft mask of thousands of shapes and drawn very large. A layer in 16 bits takes more memory while its rows
-are painted. Some damaged pages that ended whole now say that they are partial, with the same pixels: what a limit cuts is no longer
-kept quiet. A calculator of more than a million steps is refused, where 0.1.9 took four million. A chain of thousands of clips under
-many shapes still uses the 80 s of a page.
+take almost twice as long, which is a few milliseconds, and it is up to three times when they are under a soft mask of thousands of
+shapes and drawn very large. A layer in 16 bits takes more memory while its rows are painted. Some damaged pages that ended whole now
+say that they are partial, with the same pixels: what a limit cuts is no longer kept quiet. A calculator of more than a million steps
+is refused, where 0.1.9 took four million. A chain of thousands of clips under many shapes still uses the 80 s of a page.
 
 Still to be measured on macOS: the figures of this version. Since 0.1.9 the arena writes each of its hard pages in three other ways too,
 and has 57 more hostile files, so 0.1.9 is measured again with it.
