@@ -25,6 +25,8 @@ Before trying one of these again, see whether its reason is still true.
 | Blending pictures seen through a matrix on the finer grid | Three over a whole page took 14 times longer, and chosen band by band it left a line inside a picture | the same |
 | 64 samples for each pixel of a pattern | babel goes from 0.643 to 0.613 levels off in four times the time, and enlarged from 0.452 to 0.508. With cells twice as large as well it does not end in 80 s | [monsters](monsters.md) |
 | A picture for every isolated group from its first copy | infinito goes from 0.356 to 0.318, in 2.5 times the processor time | the same |
+| Closer points in the pictures of large copies | infinito goes from 0.340 to 0.28, but copies of small text go from 0.91 to 1.54, in up to twice the time | the same |
+| Pictures for all large copies | Nearer only where they lie exactly one over another (0.9 and not 7.5). Apart they are 0.03 to 1.6 levels further, in 2 to 3 times the time | the same |
 | Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
 | Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |
 | Curves with four times less straying everywhere, and not only in clips inside others | 0.002 levels in fractal, 0.007 in infinito. It doubles the sides of all the curves | the same |

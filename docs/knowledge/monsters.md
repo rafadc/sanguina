@@ -117,8 +117,17 @@ The page is the first one unless it says another. The last column is of the seed
 - To look for this, cut the fractal at each depth (`gen_fractal(out, profundidad=n)`) and draw it 16 pixels wide: an error that
   grows with the depth is in how a level is joined to the next, and is seen in a second.
 - Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512.
+- **A large copy comes from a picture only if drawing the group again costs more** (`SMALL`, `Gen.spent`): a point of a picture is
+  a quarter of a pixel or a half, so drawing is more exact, and in pages of 3000 to 8000 pixels it takes a half or a third of the time. What a copy
+  costs is its sides and elements, and the pixels of the copies inside it that came from pictures (`Gen.laid`). Without those the fractal, which
+  is nearly all copies, seemed cheap and lost what it had gained (0.164 → 0.307).
+- **A copy may be laid by three ways, and all must see the whole pixel** (`Mat.points`, `Image.copied`): point by point in a deep layer, as a
+  paint where the group cannot (inside a knockout group, over a layer in bytes), and on a coarser grid. A single point of the picture for
+  each pixel leaves jagged edges.
 - It is quicker than before from some hundreds of copies on, above all in large pages: 3000 of 130 points at 2000 pixels end in 32 s, and did not in 80.
-  With 60 copies it is 1.5 times the processor time.
+  With 60 copies it takes the same.
+- **Known:** large copies of a cheap group that lie exactly one over another keep the error of blending each side by its mean, as in 0.2.1
+  (7.5 levels in a page made for it; from pictures it would be 0.9).
 
 ## Clips one inside another
 
@@ -126,7 +135,8 @@ The page is the first one unless it says another. The last column is of the seed
   takes it when a later clip leaves it out. So the work goes with the sides of the clips and not with what they let through: cebolla goes from 96 s
   of processor to 34 on the server, with four times the points.
 - It is for the first elements of a crowded band, while they are opaque, of one colour and without soft masks. The rest is painted over it as
-  always. A clip or shape thinner than a point is not for it: points would miss it.
+  always. A clip thinner than a point is not for it, nor a shape thinner than a pixel: a straight one falls on one more or one less of the 8 rows,
+  so a rule of 0.05 of a pixel was gone, or 2.5 times too dark.
 
 ## Translucent layers in 16 bits
 
@@ -146,6 +156,15 @@ The page is the first one unless it says another. The last column is of the seed
   `Band.spare_mask`). It is only seen in pages over some 3000 pixels high, where a thread has several bands one after another.
 - A soft mask is made again for each part of a band: one of 60,000 shapes under 30 faint layers takes 2.1 s at 5000 pixels, and 0.7 before.
 - `Paint.point` must stay out of line. Inlined, the loops of every other paint took 10% more processor time.
+
+## Specks on the finer grid
+
+- `Band.paint` is given the pixels of the *page* that an element touches. On a finer grid a rectangle takes its own first and last columns:
+  only those two are not whole, and the ones between them were filled up to the pixel. Crowds of specks came out up to 6 times too dark, and a thin
+  rule as wide as half a pixel.
+- What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
+- The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
+  what comes next, or all that was under them is lost.
 
 ## Known limits
 
