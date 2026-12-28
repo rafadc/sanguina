@@ -63,6 +63,36 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in cebolla, ovillo,
   babel and fractal: the seconds are in [results.md](../results.md).
 
+## Where they differ from the computed answer
+
+Levels of 255 with the seed 344430630, on Linux, found by comparing pixel by pixel with `referencia.py`, 0.1.9 → 0.2.0.
+The page is the first one unless it says another.
+
+| Page | 0.1.9 | 0.2.0 |
+|---|---|---|
+| oraculo | 1.136 | 0.500 |
+| fractal | 0.835 | 0.626 |
+| infinito, pages 1, 982335 and 999999 | 0.580, 0.404, 0.570 | 0.459, 0.350, 0.491 |
+| guiones | 0.408 | 0.303 |
+| babel, page and enlarged | 0.643, 0.452 | the same |
+| ovillo | 0.416 | the same |
+| cebolla | 0.407 | 0.406 |
+| helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | not touched |
+
+- **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
+  exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself (`Mat.back`) is a
+  little more exact, and is what most who write it by hand do, so more bits are the same: most of what is gained is that agreement,
+  not a better drawing.
+- **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), rounded to 1/255 in each of three
+  layers. On the finer grid each row rounds from another place (`Band.uneven`). What is left is the colour of each line, in bytes.
+- **infinito and fractal**: blends that are not a sum (`mix`), computed once in each pixel of the page. Now a picture seen through a
+  matrix that is blended is sampled in each point of the finer grid (`MIXED`), and only copies of up to 90 pixels come from a picture
+  (`SMALL`). With 80 or 100 pixels it is the same. With `MIXED` 2 and 60 pixels infinito is at 0.41, but fractal takes 2.3 times longer
+  than in 0.1.9, and now 1.3. The arena's answer is not exact there: see [ideas left out](left-out.md).
+- **babel**: the 16 samples of each pixel of a cell. **cebolla**: the 4 × 4 grid of its clips. **ovillo**: its needles are 0.004
+  pixels wide and the points that `Dense` counts are 0.008 apart, so what is left is the noise of counting. Moving the points of each
+  row changed nothing. The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
+
 ## Known limits of 0.1.9
 
 Found in the review of [PR 32](https://github.com/rafadc/sanguina/pull/32), with pages made for it. The times come from a server
@@ -74,6 +104,10 @@ with other work, so they are approximate.
   whole chain from its first clip. No file of the samples does this.
 - A zigzag of 560 MB, partial in both, takes 36.6 s against 12.9.
 - Memory can grow: 560 → 886 MB, 627 → 926 and 1191 → 1718 in three pages made for it.
+- A huge content inside a Form is run by one thread: only the content of the page itself goes to `Gen.run_pieces`. The arena writes its
+  pages in other ways, and with abismo in a Form or a group it takes 5.4 to 7.1 s and 2.5 GB, against 2.0 s and 1.2 GB (5 threads, on
+  a server). helipuerto, 30 to 33 s and 4.3 GB against 13 s and 1.9 GB. The same in 0.1.9.
+- gigapixel is one Flate stream with a predictor: a single thread inflates it, and that is 88% of its time.
 - `clip_mask` does not look at the clock inside a chain: 20,000 clips go past the limit of 80 s. 0.1.8 does the same.
 
 **Change this card when** the way of one of these pages changes, or after a round whose times are far from the table.

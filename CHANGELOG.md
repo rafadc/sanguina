@@ -7,6 +7,13 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- Where many faint shapes lie one over another on a crowded page, their colours no longer drift: each step was rounded to one of
+  256 levels in the same way, and forty layers of an opacity of 0.01 came out 11 levels too dark.
+- Small copies of a group that are blended with what is below them (multiply, difference, luminosity...) are blended at a finer
+  detail than the pixels of the page.
+- Gradients computed by a function are asked at points that are right to one or two bits more. It is only seen with functions
+  that turn the last bit into another colour, as fractals.
+
 ## 0.1.9 (2026-12-27)
 
 Pages with millions of tiny shapes are drawn sooner, the layers of a document can be chosen, and links open on Windows.
