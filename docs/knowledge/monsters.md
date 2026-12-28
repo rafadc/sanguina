@@ -92,7 +92,7 @@ The page is the first one unless it says another. The last column is of the seed
 | fractal | 0.835 | 0.911 | 0.166 | 0.824 → 0.190 |
 | infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.340, 0.240, 0.334 | 0.485, 0.423, 0.377 → 0.246, 0.301, 0.268 |
 | guiones | 0.408 | 0.251 | 0.121 | 0.276 → 0.116 |
-| babel, page and enlarged | 0.643, 0.452 | the same | the same | 0.629, 0.427 |
+| babel, page and enlarged | 0.643, 0.452 | the same | 0.399, 0.418 | 0.629, 0.427 → 0.328, 0.333 |
 | ovillo | 0.416 | the same | 0.339 | 0.483 → 0.397 |
 | cebolla | 0.407 | the same | 0.139 | 0.301 → 0.111 |
 | helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same | not measured | |
@@ -125,7 +125,21 @@ The page is the first one unless it says another. The last column is of the seed
   Its time went in waiting for memory: a side writes in the 16 rows of points of a pixel, each a megabyte long. The sides are put in order by
   columns first (`Dense.row`), and their places come out eight at a time: 174 → 113 s of processor on a shared x86-64. Noting the places and adding them
   up row after row was slower (+23%): there may be a million sides in a row, and they still fell all over the megabyte.
-- **babel**: the 16 samples of each pixel of a cell.
+- **babel**: its first cells are painted one by one, and all that is inside them is read from pictures of the cells of the next level. Three things were
+  wrong there. A pixel read 16 points of the 36 of the picture that are under it, some twice as much as others: now all that is under it is
+  added up by lines (`Image.tile_row`), which allows cells 12 times finer (`SMALL_CELL`). A picture of an odd number of pixels let the page
+  be seen between the halves of its cell: its size is a multiple of 4 (0.45 → 0.40, 0.43 → 0.33). And the shapes that touch and turn against each other took
+  away from one another along their side (`Path.alike`: 0.643 → 0.588, 0.629 → 0.605). Only the last reading matters, that of the page: with the
+  exact mean also between one picture and the next, nothing is gained. One line
+  for each row is enough, but where the cell is only 4 times finer: there two (0.455 → 0.418 enlarged). Two everywhere take up to twice the time in pages full of
+  patterns, for 0.01 levels. A page may have hundreds of patterns: past `FINE_PIXELS` no more are drawn so fine, or one of them took 101 MB where it took 40.
+  Compare these pages with one thread (`BLOOD_THREADS=1`): with three, the processor time of the same page goes from one to three times from run to run.
+- **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
+  the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
+- Hatches drawn 8 times larger by this engine are not an exact answer: there the cells are painted one by one, and their seams are up to 4 levels off on average. Take the
+  exact areas of the lines.
+- To see how a page differs, make a model of its way of drawing in a few lines of numpy, and trust it only when it gives the same figure as the engine: the
+  first one of babel took its cells for a picture, and what it promised was not there.
 
 ## Copies of a group
 
