@@ -769,7 +769,7 @@ fn Band.clip_mask(mut b: Band, s: Scene, clip: u32, op: u32) -> Option<u64> {
             return .Some(j)
         }
     }
-    let m = b.spare.try_pop() ?? Vec.filled(size, 0)
+    let m = b.spare_mask(size)
     if from is .Some(j) { m.copy_from_slice(0, b.masks[j].m, 0, size) } else { fill(mut m.slice_mut(0, size), 255) }
     let seen: u64 = 0
     while todo.try_pop() is .Some(k) {
@@ -782,13 +782,19 @@ fn Band.clip_mask(mut b: Band, s: Scene, clip: u32, op: u32) -> Option<u64> {
         b.apply_clip(s, k, mut m)
         // others hang from this one and will come later
         if k != node && s.clips[k.to_u64()].last > op && b.masks.len() < 24 {
-            let copy = b.spare.try_pop() ?? Vec.filled(size, 0)
+            let copy = b.spare_mask(size)
             copy.copy_from_slice(0, m, 0, size)
             b.masks.push(Mask { node: k, m: copy })
         }
     }
     b.masks.push(Mask { node, m })
     .Some(b.masks.len() - 1)
+}
+
+/// Room for a mask. A spare one may come from fewer rows (`Scene.slices`).
+priv fn Band.spare_mask(mut b: Band, size: u64) -> Vec<u8> {
+    let m = b.spare.try_pop() ?? []
+    if m.len() < size { Vec.filled(size, 0) } else { m }
 }
 
 /// Multiplies a mask by one clip.

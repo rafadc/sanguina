@@ -481,6 +481,23 @@ test "a band painted a few rows at a time leaves nothing too small for the next 
     }
 }
 
+test "a mask made for a few rows is not used for a whole band" {
+    // at this size each thread has several bands one after another: some with no clip, some with a slanted one and many layers, painted a few
+    // rows at a time, and some with another clip and only one layer
+    let c = "/G gs "
+    for i in 0..70 {
+        let y = 99.0 - i.to_f64() * 1.37
+        c.push("q 0 $y m 50 ${y + 0.7} l 100 $y l 100 ${y - 0.5} l 0 ${y - 0.5} l h W n ")
+        for _j in 0..12 { c.push("0 ${y - 0.1} 100 .6 re f ") }
+        c.push("0 ${y - 0.5} 100 .3 re f Q ")
+    }
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/ExtGState<</G<</ca .1>>>>", c, ""))
+        let p = d.draw(0, 8000, std.perf.now_ns() + 20000000000) ?? return assert false
+        assert p.w == 8000 && !p.partial
+    }
+}
+
 test "dashes far below a pixel are a fainter line, the same all along" {
     provide { std.tasks.PoolTasks } {
         // the second one, dash and gap by turns, is half and half
