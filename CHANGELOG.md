@@ -7,6 +7,9 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- A damaged or malicious picture in JBIG2 that names one large symbol a thousand times, or lays it without end, asked for more than
+  24 GB or never finished. Now each symbol is there once, all that such a picture may ask for has a limit, and it looks at the clock.
+
 ## 0.1.9 (2026-12-27)
 
 Pages with millions of tiny shapes are drawn sooner, the layers of a document can be chosen, and links open on Windows.

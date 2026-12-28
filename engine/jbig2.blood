@@ -2,8 +2,51 @@
 namespace sg
 
 const OOB: i64 = -0x7fffffffffffffff
-/// Pixels that one image may use in all its bitmaps.
+/// Bytes that one image may use in all its bitmaps and lists: a pixel is one.
 const JB_PIXELS: u64 = 400000000
+/// Pixels laid, symbols read and so on that one image may take. A small file can lay a large symbol millions of times.
+const JB_WORK: u64 = 2000000000
+
+/// What an image may still use. `over` is set when it had to be left unfinished.
+struct Room { left: u64 = JB_PIXELS, work: u64 = 0, look: u64 = 0, until: u64 = 0, over: bool = false }
+
+/// Counts `n` of work and looks at the clock now and then. False if the image has to stop.
+@inline
+priv fn Room.spend(mut r: Room, n: u64) -> bool {
+    r.work += n
+    if r.work >= r.look {
+        r.look = r.work + 4000000
+        if r.work > JB_WORK || late(r.until) { r.over = true }
+    }
+    !r.over
+}
+
+/// Asks for `n` bytes.
+priv fn Room.take(mut r: Room, n: u64) -> bool {
+    if n > r.left { r.over = true }
+    if r.over { return false }
+    r.left -= n
+    true
+}
+
+/// Asks for a bitmap; one that is too big comes back empty.
+priv fn Room.bitmap(mut r: Room, w: u64, h: u64, v: u8) -> Bitmap {
+    if w > 1000000 || h > 10000000 || !r.take(w * h) || !r.spend(w * h / 8) { return Bitmap {} }
+    Bitmap { w, h, px: Vec.filled(w * h, v) }
+}
+
+/// A bitmap that is not compressed.
+priv fn Room.plain(mut r: Room, s: [u8], w: u64, h: u64) -> Bitmap {
+    if !r.take(w * h) || !r.spend(w * h) { return Bitmap {} }
+    unpack(s.to_vec(), w, h)
+}
+
+/// A bitmap in group 4, and how many bytes it took.
+priv fn Room.fax(mut r: Room, s: [u8], w: u64, h: u64) -> (Bitmap, u64) {
+    if !r.take(w * h) || !r.spend(20000 + w * h) { return (Bitmap {}, 0) }
+    let (rows, n) = mmr(s, w, h)
+    (unpack(rows, w, h), n)
+}
 
 /// A byte per pixel, 0 or 1.
 struct Bitmap { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
@@ -14,28 +57,29 @@ priv fn Bitmap.at(b: Bitmap, x: i64, y: i64) -> u32 {
     b.px[y.to_u64() * b.w + x.to_u64()].to_u32()
 }
 
-priv fn Bitmap.put(mut b: Bitmap, s: Bitmap, x: i64, y: i64, op: u32) {
+priv fn Bitmap.put(mut b: Bitmap, mut r: Room, s: Bitmap, x: i64, y: i64, op: u32) {
     let x0 = std.num.max<i64>(0, -x)
     let x1 = std.num.min<i64>(s.w.to_i64(), b.w.to_i64() - x)
     let y0 = std.num.max<i64>(0, -y)
     let y1 = std.num.min<i64>(s.h.to_i64(), b.h.to_i64() - y)
+    if x0 >= x1 { return }
+    let n = (x1 - x0).to_u64()
     let j = y0
-    while j < y1 {
-        let from = j.to_u64() * s.w
-        let to = (j + y).to_u64() * b.w
-        let i = x0
-        while i < x1 {
-            let v = s.px[from + i.to_u64()]
-            let k = to + (i + x).to_u64()
-            let old = b.px[k]
-            b.px[k] = if op == 0 { old | v } else if op == 1 { old & v } else if op == 2 { old ^ v } else if op == 3 { 1 - (old ^ v) } else { v }
-            i += 1
-        }
+    while j < y1 && r.spend(8 + n) {
+        let k = (j + y).to_u64() * b.w + (x0 + x).to_u64()
+        let i = j.to_u64() * s.w + x0.to_u64()
+        lay(s.px[i..i + n], mut b.px.slice_mut(k, k + n), op)
         j += 1
     }
 }
 
-priv fn Bitmap.part(b: Bitmap, x: u64, w: u64) -> Bitmap {
+/// Joins a row with another as long as it. Each way has its own loop, which the compiler can do many pixels at a time.
+priv fn lay(from: [u8], mut to: [u8], op: u32) {
+    if op == 0 { for i in 0..to.len() { to[i] = to[i] | from[i] } } else if op == 1 { for i in 0..to.len() { to[i] = to[i] & from[i] } } else if op == 2 { for i in 0..to.len() { to[i] = to[i] ^ from[i] } } else if op == 3 { for i in 0..to.len() { to[i] = 1 ^ to[i] ^ from[i] } } else { for i in 0..to.len() { to[i] = from[i] } }
+}
+
+priv fn Bitmap.part(b: Bitmap, mut r: Room, x: u64, w: u64) -> Bitmap {
+    if !r.take(w * b.h) || !r.spend(w * b.h) { return Bitmap {} }
     let o = Bitmap { w, h: b.h, px: Vec.filled(w * b.h, 0) }
     for j in 0..b.h { for i in 0..w { if x + i < b.w { o.px[j * w + i] = b.px[j * b.w + x + i] } } }
     o
@@ -187,8 +231,8 @@ struct Segment { num: u64 = 0, kind: u64 = 0, refs: Vec<u64> = [], from: u64 = 0
 /// What a segment leaves for the ones after it.
 struct Kept {
     num: u64 = 0
-    /// Symbols or patterns.
-    syms: Vec<Bitmap> = []
+    /// Symbols or patterns, by their place in `Jb2.pool`.
+    syms: Vec<u64> = []
     is_symbols: bool = false
     table: Vec<HLine> = []
     made: Vec<Bitmap> = []
@@ -198,21 +242,21 @@ struct Kept {
 
 struct Jb2 {
     kept: Vec<Kept> = []
+    /// Every symbol and pattern, once: many segments may name the same ones.
+    pool: Vec<Bitmap> = []
     page: Bitmap = Bitmap {}
     /// The height was not known: rows are added as they come.
     grows: bool = false
     blank: u8 = 0
-    budget: u64 = JB_PIXELS
+    room: Room = Room {}
     done: bool = false
 }
 
 struct Region { w: u64 = 0, h: u64 = 0, x: i64 = 0, y: i64 = 0, op: u32 = 0 }
 
-/// Asks for a bitmap; one that is too big comes back empty.
-priv fn Jb2.bitmap(mut j: Jb2, w: u64, h: u64, v: u8) -> Bitmap {
-    if w > 1000000 || h > 10000000 || w * h > j.budget { return Bitmap {} }
-    j.budget -= w * h
-    Bitmap { w, h, px: Vec.filled(w * h, v) }
+priv fn Jb2.add(mut j: Jb2, move b: Bitmap) -> u64 {
+    j.pool.push(b)
+    j.pool.len() - 1
 }
 
 priv fn i8_at(s: [u8], at: u64) -> i64 {
@@ -231,8 +275,8 @@ fn be_i32(s: [u8], at: u64) -> i64 {
 }
 
 /// A generic region. `at` has the adaptive pixels as x, y pairs; `skip` may be empty.
-priv fn generic(mut j: Jb2, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u64, tpgd: bool, at: [i64; 8], skip: Bitmap) -> Bitmap {
-    let out = j.bitmap(w, h, 0)
+priv fn generic(mut room: Room, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u64, tpgd: bool, at: [i64; 8], skip: Bitmap) -> Bitmap {
+    let out = room.bitmap(w, h, 0)
     if out.w == 0 || out.h == 0 { return out }
     // for each row: how far to the right it looks, how many pixels, and where they go in the context
     let r2: u64 = if t == 0 || t == 1 { 2 } else { 1 }
@@ -250,7 +294,7 @@ priv fn generic(mut j: Jb2, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u64, 
     let same = false
     let masked = skip.w == w && skip.h == h
     for y in 0..h {
-        if m.over > 100000 { break }
+        if m.over > 100000 || !room.spend(w) { break }
         let row = y * w
         if tpgd {
             if m.bit(mut gb[typical]) == 1 { same = !same }
@@ -285,12 +329,12 @@ priv fn generic(mut j: Jb2, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u64, 
 }
 
 /// A refinement of `r`, moved by dx, dy.
-priv fn refine(mut j: Jb2, mut m: Mq, mut gr: Vec<u8>, w: u64, h: u64, t: u64, tpgr: bool, r: Bitmap, dx: i64, dy: i64, at: [i64; 4]) -> Bitmap {
-    let out = j.bitmap(w, h, 0)
+priv fn refine(mut room: Room, mut m: Mq, mut gr: Vec<u8>, w: u64, h: u64, t: u64, tpgr: bool, r: Bitmap, dx: i64, dy: i64, at: [i64; 4]) -> Bitmap {
+    let out = room.bitmap(w, h, 0)
     if out.w == 0 || out.h == 0 { return out }
     let same = false
     for yy in 0..h {
-        if m.over > 100000 { break }
+        if m.over > 100000 || !room.spend(w * 4) { break }
         if tpgr { if m.bit(mut gr[if t == 0 { 0x100u64 } else { 0x080u64 }]) == 1 { same = !same } }
         let y = yy.to_i64()
         let v = y - dy
@@ -342,8 +386,8 @@ priv fn number(huffman: bool, mut b: Bits, mut m: Mq, mut st: Stats, t: HTable, 
     if huffman { b.huff(t) } else { m.int(mut st, kind) }
 }
 
-priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: Vec<Bitmap>, w: u64, h: u64) -> Bitmap {
-    let out = j.bitmap(w, h, t.blank)
+priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: Vec<u64>, w: u64, h: u64) -> Bitmap {
+    let out = j.room.bitmap(w, h, t.blank)
     if out.w == 0 || out.h == 0 { return out }
     let strips = 1i64 << t.log.to_i64()
     let top = -number(t.huff, mut b, mut m, mut st, t.tables[2], IA_DT) * strips
@@ -351,7 +395,7 @@ priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: V
     let n: u64 = 0
     while n < t.n {
         let dt = number(t.huff, mut b, mut m, mut st, t.tables[2], IA_DT)
-        if dt == OOB || m.over > 1000 || b.over() { break }
+        if dt == OOB || m.over > 1000 || b.over() || !j.room.spend(50) { break }
         top += dt * strips
         let dfs = number(t.huff, mut b, mut m, mut st, t.tables[0], IA_FS)
         if dfs == OOB { break }
@@ -365,14 +409,14 @@ priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: V
                 s += ds + t.offset
             }
             fresh = false
-            if n >= t.n || m.over > 1000 || b.over() { return out }
+            if n >= t.n || m.over > 1000 || b.over() || !j.room.spend(50) { return out }
             let cur: i64 = 0
             if t.log > 0 { cur = if t.huff { b.get(t.log).to_i64() } else { m.int(mut st, IA_IT) } }
             if cur == OOB { return out }
             let y = top + cur
             let raw = if t.huff { b.huff(t.ids) } else { m.symbol(mut st, t.bits).to_i64() }
             if raw < 0 || raw.to_u64() >= syms.len() { return out }
-            let id = raw.to_u64()
+            let id = syms[raw.to_u64()]
             let better = false
             if t.refine { better = if t.huff { b.get(1) == 1 } else { m.int(mut st, IA_RI) != 0 } }
             let own = Bitmap {}
@@ -382,8 +426,8 @@ priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: V
                     q[k] = number(t.huff, mut b, mut m, mut st, t.tables[3 + k], IA_RDW + k)
                     if q[k] == OOB { return out }
                 }
-                let ww = syms[id].w.to_i64() + q[0]
-                let hh = syms[id].h.to_i64() + q[1]
+                let ww = j.pool[id].w.to_i64() + q[0]
+                let hh = j.pool[id].h.to_i64() + q[1]
                 if ww < 0 || hh < 0 { return out }
                 let dx = (q[0] >> 1) + q[2]
                 let dy = (q[1] >> 1) + q[3]
@@ -392,14 +436,14 @@ priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: V
                     b.align()
                     let from = std.num.min<u64>(b.at, b.s.len())
                     let m2 = Mq.new(b.s[from..])
-                    own = refine(mut j, mut m2, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, syms[id], dx, dy, t.rat)
+                    own = refine(mut j.room, mut m2, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, j.pool[id], dx, dy, t.rat)
                     b.at = from + if size > 0 { size.to_u64() } else { 0 }
                 } else {
-                    own = refine(mut j, mut m, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, syms[id], dx, dy, t.rat)
+                    own = refine(mut j.room, mut m, mut st.gr, ww.to_u64(), hh.to_u64(), t.rt, false, j.pool[id], dx, dy, t.rat)
                 }
             }
-            let sw = (if better { own.w } else { syms[id].w }).to_i64()
-            let sh = (if better { own.h } else { syms[id].h }).to_i64()
+            let sw = (if better { own.w } else { j.pool[id].w }).to_i64()
+            let sh = (if better { own.h } else { j.pool[id].h }).to_i64()
             // corners: 0 bottom left, 1 top left, 2 bottom right, 3 top right
             let along = if t.turned { sh - 1 } else { sw - 1 }
             let before = if t.turned { t.corner == 0 || t.corner == 2 } else { t.corner >= 2 }
@@ -409,7 +453,7 @@ priv fn text(mut j: Jb2, t: Text, mut b: Bits, mut m: Mq, mut st: Stats, syms: V
             if t.corner >= 2 { px -= sw - 1 }
             if t.corner == 0 || t.corner == 2 { py -= sh - 1 }
             if px.abs() < 100000000 && py.abs() < 100000000 {
-                if better { out.put(own, px, py, t.op) } else { out.put(syms[id], px, py, t.op) }
+                if better { out.put(mut j.room, own, px, py, t.op) } else { out.put(mut j.room, j.pool[id], px, py, t.op) }
             }
             if !before { s += along }
             n += 1
@@ -425,13 +469,15 @@ priv fn log2_up(n: u64) -> u64 {
 }
 
 /// The next custom table the segment refers to.
-priv fn Jb2.custom(j: Jb2, g: Segment, mut nth: u64) -> HTable {
+priv fn Jb2.custom(mut j: Jb2, g: Segment, mut nth: u64) -> HTable {
     let k: u64 = 0
     for r in g.refs {
+        if !j.room.spend(j.kept.len()) { break }
         for i in 0..j.kept.len() {
             if j.kept[i].num == r && j.kept[i].table.len() > 0 {
                 if k == nth {
                     nth += 1
+                    if !j.room.take(j.kept[i].table.len() * 32) { return HTable {} }
                     return HTable.new(j.kept[i].table)
                 }
                 k += 1
@@ -442,11 +488,16 @@ priv fn Jb2.custom(j: Jb2, g: Segment, mut nth: u64) -> HTable {
     HTable {}
 }
 
-priv fn Jb2.symbols(j: Jb2, g: Segment) -> Vec<Bitmap> {
-    let out: Vec<Bitmap> = []
+/// The symbols of the segments that `g` names, or their patterns.
+priv fn Jb2.named(mut j: Jb2, g: Segment, symbols: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
     for r in g.refs {
+        if !j.room.spend(j.kept.len()) { break }
         for i in 0..j.kept.len() {
-            if j.kept[i].num == r && j.kept[i].is_symbols { for b in j.kept[i].syms { out.push(Bitmap { w: b.w, h: b.h, px: b.px.clone() }) } }
+            if j.kept[i].num != r || j.kept[i].is_symbols != symbols { continue }
+            // with room for the code of each
+            if !j.room.take(j.kept[i].syms.len() * 64) { return out }
+            for b in j.kept[i].syms { out.push(b) }
         }
     }
     out
@@ -473,7 +524,7 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
     let fresh = be(s, p + 4, 4)
     p += 8
     if p > s.len() || fresh > 1000000 { return }
-    let syms = j.symbols(g)
+    let syms = j.named(g, true)
     let old = syms.len()
     let nth: u64 = 0
     let dh = if !huffman { HTable {} } else if (flags >> 2) & 3 == 3 { j.custom(g, mut nth) } else { huff_std(4 + ((flags >> 2) & 1)) }
@@ -481,6 +532,7 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
     let size = if !huffman { HTable {} } else if (flags >> 6) & 1 == 1 { j.custom(g, mut nth) } else { huff_std(1) }
     let count = if !huffman { HTable {} } else if (flags >> 7) & 1 == 1 { j.custom(g, mut nth) } else { huff_std(1) }
     let bits = log2_up(old + fresh)
+    if !j.room.spend((old + fresh) * 8) { return }
     if huffman && bits == 0 { bits = 1 }
     let st = Stats.new(bits)
     if flags & 0x100 != 0 {
@@ -508,7 +560,7 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
     let good = true
     while good && syms.len() < old + fresh {
         let d = number(huffman, mut b, mut m, mut st, dh, IA_DH)
-        if d == OOB || m.over > 1000 || b.over() { break }
+        if d == OOB || m.over > 1000 || b.over() || !j.room.spend(50) { break }
         height += d
         if height < 0 || height > 1000000 { break }
         let width: i64 = 0
@@ -518,7 +570,7 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
             let d = number(huffman, mut b, mut m, mut st, dw, IA_DW)
             if d == OOB { break }
             width += d
-            if width < 0 || width > 1000000 || syms.len() + widths.len() >= old + fresh || m.over > 1000 || b.over() {
+            if width < 0 || width > 1000000 || syms.len() + widths.len() >= old + fresh || m.over > 1000 || b.over() || !j.room.spend(50) {
                 good = false
                 break
             }
@@ -528,7 +580,8 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
                 continue
             }
             if !agg {
-                syms.push(generic(mut j, mut m, mut st.gb, width.to_u64(), height.to_u64(), t, false, at, none))
+                let made = generic(mut j.room, mut m, mut st.gb, width.to_u64(), height.to_u64(), t, false, at, none)
+                syms.push(j.add(made))
                 continue
             }
             let n = number(huffman, mut b, mut m, mut st, count, IA_AI)
@@ -539,7 +592,7 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
             if n > 1 {
                 inner.n = n.to_u64()
                 let made = text(mut j, inner, mut b, mut m, mut st, syms, width.to_u64(), height.to_u64())
-                syms.push(made)
+                syms.push(j.add(made))
                 continue
             }
             let id = if huffman { b.get(bits).to_u64() } else { m.symbol(mut st, bits) }
@@ -554,12 +607,12 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
                 b.align()
                 let from = std.num.min<u64>(b.at, b.s.len())
                 let m2 = Mq.new(b.s[from..])
-                let made = refine(mut j, mut m2, mut st.gr, width.to_u64(), height.to_u64(), rt, false, syms[id], dx, dy, rat)
-                syms.push(made)
+                let made = refine(mut j.room, mut m2, mut st.gr, width.to_u64(), height.to_u64(), rt, false, j.pool[syms[id]], dx, dy, rat)
+                syms.push(j.add(made))
                 b.at = from + if len > 0 { len.to_u64() } else { 0 }
             } else {
-                let made = refine(mut j, mut m, mut st.gr, width.to_u64(), height.to_u64(), rt, false, syms[id], dx, dy, rat)
-                syms.push(made)
+                let made = refine(mut j.room, mut m, mut st.gr, width.to_u64(), height.to_u64(), rt, false, j.pool[syms[id]], dx, dy, rat)
+                syms.push(j.add(made))
             }
         }
         if huffman && !agg && good {
@@ -569,18 +622,15 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
             let from = std.num.min<u64>(b.at, b.s.len())
             let hh = height.to_u64()
             let row = (total + 7) / 8
-            if total * hh > j.budget { break }
-            j.budget -= total * hh
             let used = if len == 0 { row * hh } else { len.to_u64() }
             let upto = std.num.min<u64>(from + used, b.s.len())
-            let all = if len == 0 { unpack(b.s[from..upto].to_vec(), total, hh) } else {
-                let (rows, _n) = mmr(b.s[from..upto], total, hh)
-                unpack(rows, total, hh)
-            }
+            let all = if len == 0 { j.room.plain(b.s[from..upto], total, hh) } else { j.room.fax(b.s[from..upto], total, hh).0 }
+            if j.room.over { break }
             b.at = from + used
             let x: u64 = 0
             for w in widths {
-                syms.push(all.part(x, w))
+                let made = all.part(mut j.room, x, w)
+                syms.push(j.add(made))
                 x += w
             }
         }
@@ -595,13 +645,14 @@ priv fn Jb2.dictionary(mut j: Jb2, g: Segment, s: [u8]) {
         dull = if run == 0 { dull + 1 } else { 0 }
         for _k in 0..run.to_u64() {
             if i >= syms.len() { break }
-            if on { kept.syms.push(Bitmap { w: syms[i].w, h: syms[i].h, px: syms[i].px.clone() }) }
+            if on { kept.syms.push(syms[i]) }
             i += 1
         }
         if i >= syms.len() { break }
         on = !on
     }
-    if flags & 0x200 != 0 {
+    if !j.room.take(kept.syms.len() * 8) { return }
+    if flags & 0x200 != 0 && j.room.take(80000) {
         kept.gb = st.gb
         kept.gr = st.gr
     }
@@ -629,7 +680,7 @@ priv fn Jb2.text_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
     t.n = be(s, p, 4)
     p += 4
     if p > s.len() { return Bitmap {} }
-    let syms = j.symbols(g)
+    let syms = j.named(g, true)
     t.bits = log2_up(syms.len())
     let b = Bits { s: s[p..] }
     if t.huff {
@@ -668,18 +719,21 @@ priv fn Jb2.patterns(mut j: Jb2, g: Segment, s: [u8]) {
     let w = s[1].to_u64()
     let h = s[2].to_u64()
     let n = be(s, 3, 4) + 1
-    if n > 1000000 || n * w * h > j.budget { return }
+    if n > 1000000 { return }
     let at: [i64; 8] = [-w.to_i64(), 0, -3, -1, 2, -2, -2, -2]
     let all = if s[0] & 1 == 1 {
-        let (rows, _n) = mmr(s[7..], n * w, h)
-        unpack(rows, n * w, h)
+        j.room.fax(s[7..], n * w, h).0
     } else {
         let m = Mq.new(s[7..])
         let gb: Vec<u8> = Vec.filled(65536, 0)
-        generic(mut j, mut m, mut gb, n * w, h, t, false, at, Bitmap {})
+        generic(mut j.room, mut m, mut gb, n * w, h, t, false, at, Bitmap {})
     }
     let kept = Kept { num: g.num }
-    for i in 0..n { kept.syms.push(all.part(i * w, w)) }
+    for i in 0..n {
+        let made = all.part(mut j.room, i * w, w)
+        if j.room.over { return }
+        kept.syms.push(j.add(made))
+    }
     j.kept.push(kept)
 }
 
@@ -693,20 +747,18 @@ priv fn Jb2.halftone(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
     let gy = be_i32(s, 30)
     let rx = be(s, 34, 2).to_i64()
     let ry = be(s, 36, 2).to_i64()
-    let out = j.bitmap(r.w, r.h, ((flags >> 7) & 1).to_u8())
-    let pats: Vec<Bitmap> = []
-    for f in g.refs { for i in 0..j.kept.len() { if j.kept[i].num == f && !j.kept[i].is_symbols {
-        for b in j.kept[i].syms { pats.push(Bitmap { w: b.w, h: b.h, px: b.px.clone() }) }
-    } } }
-    if pats.len() == 0 || gw > 100000 || gh > 100000 || gw * gh > j.budget { return out }
+    let out = j.room.bitmap(r.w, r.h, ((flags >> 7) & 1).to_u8())
+    let pats = j.named(g, false)
+    if pats.len() == 0 || gw > 100000 || gh > 100000 || !j.room.take(gw * gh * 4) { return out }
+    let (pw, ph) = (j.pool[pats[0]].w.to_i64(), j.pool[pats[0]].h.to_i64())
     let skip = Bitmap {}
     if flags & 8 != 0 {
-        skip = j.bitmap(gw, gh, 0)
+        skip = j.room.bitmap(gw, gh, 0)
         if skip.w == 0 { return out }
         for y in 0..gh { for x in 0..gw {
             let px = (gx + y.to_i64() * ry + x.to_i64() * rx) >> 8
             let py = (gy + y.to_i64() * rx - x.to_i64() * ry) >> 8
-            if px + pats[0].w.to_i64() <= 0 || px >= r.w.to_i64() || py + pats[0].h.to_i64() <= 0 || py >= r.h.to_i64() { skip.px[y * gw + x] = 1 }
+            if px + pw <= 0 || px >= r.w.to_i64() || py + ph <= 0 || py >= r.h.to_i64() { skip.px[y * gw + x] = 1 }
         } }
     }
     let gray: Vec<u32> = Vec.filled(gw * gh, 0)
@@ -718,21 +770,22 @@ priv fn Jb2.halftone(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
     let used: u64 = 0
     for k in 0..log2_up(pats.len()) {
         let plane = if flags & 1 == 1 {
-            let (rows, n) = mmr(rest[std.num.min<u64>(used, rest.len())..], gw, gh)
+            let (made, n) = j.room.fax(rest[std.num.min<u64>(used, rest.len())..], gw, gh)
             used += n
-            unpack(rows, gw, gh)
-        } else { generic(mut j, mut m, mut gb, gw, gh, t, false, at, skip) }
+            made
+        } else { generic(mut j.room, mut m, mut gb, gw, gh, t, false, at, skip) }
         if plane.px.len() != gray.len() { return out }
         if k > 0 { for i in 0..plane.px.len() { plane.px[i] = plane.px[i] ^ above.px[i] } }
         for i in 0..plane.px.len() { gray[i] = gray[i] * 2 + plane.px[i].to_u32() }
         above = plane
     }
     let op = ((flags >> 4) & 7).to_u32()
-    for y in 0..gh { for x in 0..gw {
+    for y in 0..gh { if !j.room.spend(gw * 8) { break }
+    for x in 0..gw {
         let px = (gx + y.to_i64() * ry + x.to_i64() * rx) >> 8
         let py = (gy + y.to_i64() * rx - x.to_i64() * ry) >> 8
         let id = std.num.min<u64>(gray[y * gw + x].to_u64(), pats.len() - 1)
-        out.put(pats[id], px, py, op)
+        out.put(mut j.room, j.pool[pats[id]], px, py, op)
     } }
     out
 }
@@ -746,14 +799,13 @@ priv fn Jb2.generic_region(mut j: Jb2, s: [u8], r: Region) -> Bitmap {
         at[k] = i8_at(s, p)
         p += 1
     } }
-    if p > s.len() || r.w * r.h > j.budget { return Bitmap {} }
+    if p > s.len() { return Bitmap {} }
     if flags & 1 == 1 {
-        let (rows, _n) = mmr(s[p..], r.w, r.h)
-        return unpack(rows, r.w, r.h)
+        return j.room.fax(s[p..], r.w, r.h).0
     }
     let m = Mq.new(s[p..])
     let gb: Vec<u8> = Vec.filled(65536, 0)
-    generic(mut j, mut m, mut gb, r.w, r.h, t, flags & 8 != 0, at, Bitmap {})
+    generic(mut j.room, mut m, mut gb, r.w, r.h, t, flags & 8 != 0, at, Bitmap {})
 }
 
 priv fn Jb2.refine_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap {
@@ -764,10 +816,11 @@ priv fn Jb2.refine_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap 
         at[k] = i8_at(s, p)
         p += 1
     } }
-    if p > s.len() || r.w * r.h > j.budget { return Bitmap {} }
+    if p > s.len() { return Bitmap {} }
     let from = Bitmap {}
     let found = false
     for i in 0..j.kept.len() {
+        if !j.room.spend(g.refs.len()) { break }
         if g.refs.contains(j.kept[i].num) && j.kept[i].made.len() > 0 {
             from = j.kept[i].made.try_pop() ?? Bitmap {}
             found = true
@@ -775,12 +828,12 @@ priv fn Jb2.refine_region(mut j: Jb2, g: Segment, s: [u8], r: Region) -> Bitmap 
         }
     }
     if !found {
-        from = Bitmap { w: r.w, h: r.h, px: Vec.filled(r.w * r.h, 0) }
-        from.put(j.page, -r.x, -r.y, 4)
+        from = j.room.bitmap(r.w, r.h, 0)
+        from.put(mut j.room, j.page, -r.x, -r.y, 4)
     }
     let m = Mq.new(s[p..])
     let gr: Vec<u8> = Vec.filled(8192, 0)
-    refine(mut j, mut m, mut gr, r.w, r.h, flags & 1, flags & 2 != 0, from, 0, 0, at)
+    refine(mut j.room, mut m, mut gr, r.w, r.h, flags & 1, flags & 2 != 0, from, 0, 0, at)
 }
 
 priv fn Jb2.table(mut j: Jb2, g: Segment, s: [u8]) {
@@ -793,7 +846,7 @@ priv fn Jb2.table(mut j: Jb2, g: Segment, s: [u8]) {
     let b = Bits { s: s[9..] }
     let kept = Kept { num: g.num }
     let at = low
-    while at < high && !b.over() {
+    while at < high && !b.over() && j.room.take(32) {
         let len = b.get(hp).to_u64()
         let bits = b.get(hr).to_u64()
         if bits > 32 { return }
@@ -846,6 +899,7 @@ priv fn segment(s: [u8], mut p: u64) -> Segment {
 }
 
 priv fn Jb2.run(mut j: Jb2, g: Segment, s: [u8]) {
+    if !j.room.spend(50000) { return }
     match g.kind {
         0 => j.dictionary(g, s)
         16 => j.patterns(g, s)
@@ -856,14 +910,14 @@ priv fn Jb2.run(mut j: Jb2, g: Segment, s: [u8]) {
             let flags = be(s, 16, 1)
             j.blank = ((flags >> 2) & 1).to_u8()
             j.grows = h == 0xffffffff
-            if j.page.w == 0 { j.page = j.bitmap(w, if j.grows { 1 } else { h }, j.blank) }
+            if j.page.w == 0 { j.page = j.room.bitmap(w, if j.grows { 1 } else { h }, j.blank) }
         }
         49 | 51 => { j.done = true }
         4 | 6 | 7 | 20 | 22 | 23 | 36 | 38 | 39 | 40 | 42 | 43 => {
             if s.len() < 18 { return }
             let r = Region { w: be(s, 0, 4), h: be(s, 4, 4), x: be_i32(s, 8), y: be_i32(s, 12), op: (s[16] & 7).to_u32() }
             if g.open { r.h = std.num.min<u64>(r.h, be(s, s.len() - 4, 4)) }
-            if r.w > 1000000 || r.h > 10000000 || r.w * r.h > j.budget { return }
+            if r.w > 1000000 || r.h > 10000000 { return }
             let made = if g.kind < 8 { j.text_region(g, s, r) } else if g.kind < 24 { j.halftone(g, s, r) } else if g.kind < 40 { j.generic_region(s, r) } else { j.refine_region(g, s, r) }
             if g.kind == 4 || g.kind == 20 || g.kind == 36 || g.kind == 40 {
                 let kept = Kept { num: g.num }
@@ -872,19 +926,19 @@ priv fn Jb2.run(mut j: Jb2, g: Segment, s: [u8]) {
                 return
             }
             let end = r.y + r.h.to_i64()
-            if j.grows && end > j.page.h.to_i64() && end.to_u64() * j.page.w <= j.budget {
+            if j.grows && end > j.page.h.to_i64() && j.room.take((end.to_u64() - j.page.h) * j.page.w) {
                 j.page.px.append_move(Vec.filled((end.to_u64() - j.page.h) * j.page.w, j.blank))
                 j.page.h = end.to_u64()
             }
-            j.page.put(made, r.x, r.y, r.op)
+            j.page.put(mut j.room, made, r.x, r.y, r.op)
         }
         _ => {}
     }
 }
 
-/// Rows of one bit per pixel where 0 is black, as PDF wants them.
-pub fn jbig2(globals: [u8], data: [u8], w: u64, h: u64) -> Vec<u8> {
-    let j = Jb2 {}
+/// Rows of one bit per pixel where 0 is black, as PDF wants them. `short` is set if it had to stop before its end, for lack of time or of room.
+pub fn jbig2(globals: [u8], data: [u8], w: u64, h: u64, until: u64, mut short: bool) -> Vec<u8> {
+    let j = Jb2 { room: Room { until } }
     for part in 0..2 {
         let s = if part == 0 { globals } else { data }
         let p: u64 = 0
@@ -915,6 +969,7 @@ pub fn jbig2(globals: [u8], data: [u8], w: u64, h: u64) -> Vec<u8> {
             p = to
         }
     }
+    if j.room.over { short = true }
     let row = (w + 7) / 8
     if j.page.w == 0 || row * h > JB_PIXELS { return [] }
     let out: Vec<u8> = Vec.filled(row * h, 255)
@@ -933,4 +988,80 @@ test "the standard Huffman tables are complete codes" {
         for l in t.lines { sum += 1u64 << (20 - l.len) }
         assert sum == 1u64 << 20
     }
+}
+
+/// The bytes of some bits written as 0 and 1.
+priv fn bytes_of(bits: str) -> Vec<u8> {
+    let b: [u8] = bits
+    let o: Vec<u8> = []
+    for i in 0..b.len() / 8 {
+        let v: u8 = 0
+        for c in b[i * 8..i * 8 + 8] { v = v * 2 + (c - '0') }
+        o.push_byte(v)
+    }
+    o
+}
+
+/// A segment that names segment 1 `refs` times.
+priv fn piece(num: u8, kind: u8, refs: u64, data: Vec<u8>) -> Vec<u8> {
+    let o: Vec<u8> = [0, 0, 0, num, kind]
+    o.push_u32_be(0xe0000000 | refs.to_u32())
+    for _i in 0..(refs + 8) / 8 { o.push_byte(0) }
+    for _i in 0..refs { o.push_byte(1) }
+    o.push_byte(1)
+    o.push_u32_be(data.len().to_u32())
+    o.push_bytes(data)
+    o
+}
+
+/// A page with one white symbol as large as it, and a region of text that names its dictionary `refs` times.
+priv fn large_symbol(side: u64, refs: u64, text: Vec<u8>) -> Vec<u8> {
+    let page: Vec<u8> = []
+    for v in [side.to_u32(), side.to_u32(), 0, 0] { page.push_u32_be(v) }
+    let place = page.clone()
+    page.push_bytes([0, 0, 0])
+    let out = piece(0, 48, 0, page)
+    // in Huffman: its height and width, no more of that height, and not compressed
+    let bits = "11111"
+    for i in 0u64..32 { bits.push(if ((side - 76) >> (31 - i)) & 1 == 1 { "1" } else { "0" }) }
+    bits.push("111110")
+    for i in 0u64..32 { bits.push(if ((side - 75) >> (31 - i)) & 1 == 1 { "1" } else { "0" }) }
+    bits.push("1111110000000")
+    let dict: Vec<u8> = [0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+    dict.append_move(bytes_of(bits))
+    dict.append_move(Vec.filled(side / 8 * side, 0))
+    // none is left out, and one goes out
+    dict.append_move(bytes_of("0000000001000000"))
+    out.append_move(piece(1, 0, 0, dict))
+    place.push_byte(0)
+    place.push_bytes(text)
+    out.append_move(piece(2, 6, refs, place))
+    out
+}
+
+test "a symbol that is named many times is there once" {
+    let text: Vec<u8> = Vec.filled(70, 0)
+    text[5] = 1
+    let file = large_symbol(8000, 1000, text)
+    let short = false
+    let rows = jbig2([], file, 8000, 8000, 0, mut short)
+    assert !short && rows.len() == 8000000 && rows[0] == 255
+}
+
+test "a large symbol that is laid without end stops, by its work or by the clock" {
+    // in Huffman, from the top left: the code of the only symbol, and then it again and again, a row lower each time
+    let text: Vec<u8> = [0, 0x11, 0, 0, 0xff, 0xff, 0xff, 0xff]
+    let bits = "00000001"
+    for _i in 0..33 { bits.push("0000") }
+    bits.push("0000")
+    for _i in 0..8000 { bits.push("0000000000001") }
+    text.append_move(bytes_of(bits))
+    let file = large_symbol(8000, 1, text)
+    let short = false
+    let _rows = jbig2([], file, 8000, 8000, 0, mut short)
+    assert short
+    short = false
+    let from = std.perf.now_ns()
+    let _less = jbig2([], file, 8000, 8000, from + 1, mut short)
+    assert short && std.perf.now_ns() - from < 5000000000
 }

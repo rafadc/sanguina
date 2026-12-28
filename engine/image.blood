@@ -306,7 +306,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         let g = d.get(got.parms, "JBIG2Globals")
         let extra: Vec<u8> = if g.k == STREAM { d.decode(g).data } else { [] }
         d.prof.enter(P_JBIG2)
-        rows.data = jbig2(extra, got.data, pic.w, pic.h)
+        rows.data = jbig2(extra, got.data, pic.w, pic.h, d.until, mut d.short)
         d.prof.leave()
         pic.bits = 1
         if pic.space == NONE { pic.space = 0 }
