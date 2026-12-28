@@ -856,6 +856,30 @@ test "a group that takes the place of others blends with what is below them, and
     }
 }
 
+/// A group of 64 by 64 with stripes of half a unit, or whole, drawn so many times that its next copies come from a picture.
+priv fn dear_group(whole: bool) -> str {
+    let s = if whole { "0 g 0 0 64 64 re " } else { "0 g " }
+    for x in 0..64 { s.push("$x 0 .5 64 re ") }
+    // many sides that cover next to nothing
+    for _i in 0..17000 { s.push("0 0 1 .001 re ") }
+    s.push("f")
+    "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Length ${s.len}>>stream\n$s\nendstream endobj\n"
+}
+
+test "copies of a group that takes long are blended point by point, and their edges fade only once" {
+    let first = "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q"
+    provide { std.tasks.PoolTasks } {
+        // side by side the two of them leave nothing white, and one over the other half of it
+        for (shift, blend, want) in [("0.5", "Normal", 0u32), ("0.5", "Multiply", 0), ("0", "Multiply", 128)] {
+            let px = drawn("/ExtGState<</G<</BM/$blend>>>>/XObject<</F 5 0 R>>", "$first 1 0 0 1 10 20 cm /F Do 1 0 0 1 $shift 0 cm /G gs /F Do", dear_group(false))
+            let got = px[5040] & 255
+            assert got + 2 >= want && got <= want + 2
+        }
+        let px = drawn("/XObject<</F 5 0 R>>", "$first 1 0 0 1 10.125 20 cm /F Do", dear_group(true))
+        assert px[5011] & 255 == 0 && px[5010] & 255 >= 29 && px[5010] & 255 <= 35
+    }
+}
+
 test "tiles through a stencil, and a soft mask on both" {
     // the mask lets the left half through, the stencil its upper half; few cells and many go different ways
     let half = "0 0 50 100 re f"

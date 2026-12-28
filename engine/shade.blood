@@ -8,6 +8,8 @@ pub const PT_FUNC: u8 = 1
 pub const PT_GRID: u8 = 10
 /// A picture to be sampled through a matrix.
 pub const PT_WARP: u8 = 11
+/// A copy of a group from its picture in 16 bits: see `Gen.group_picture`.
+pub const PT_COPY: u8 = 14
 pub const PT_TILE: u8 = 12
 /// A picture with less detail than the device, straight: `lut` has the samples of each column, see `pair`.
 pub const PT_GROW: u8 = 13
@@ -49,6 +51,8 @@ pub struct Image {
     pub px: Vec<u32> = []
     /// Instead of `px`, opaque greys for `PT_GRID`.
     grey: Vec<u8> = []
+    /// Instead of `px`, four numbers of 16 bits for each pixel, as in `Layer.deep`.
+    pub deep: Vec<u16> = []
     pub stencil: bool = false
     /// A picture with a soft mask.
     sheer: bool = false
@@ -221,6 +225,14 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         s.func_row(p, y, x0, x1, mut row)
         return
     }
+    if p.kind == PT_COPY {
+        for x in x0..x1 {
+            let c = s.images[p.image.to_u64()].copied(m, x.to_f64() + 0.5, py)
+            row[x] = 0
+            for j in 0u32..4 { row[x] |= (c[j.to_u64()] / 256.0 + 0.5).to_u32() << (j * 8) }
+        }
+        return
+    }
     let top = (LUT - 1).to_f64()
     if p.kind == PT_AXIAL {
         let dx = p.c[2] - p.c[0]
@@ -283,6 +295,26 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         }
         row[x] = v
     }
+}
+
+/// What a copy of a group has at a point of the device, in the numbers of its picture: between the four nearest. The picture has an
+/// empty pixel all around, so outside there is nothing.
+@inline(always)
+fn Image.copied(im: Image, inv: Mat, x: f64, y: f64) -> [f32; 4] {
+    let c: [f32; 4] = [0.0; 4]
+    let u = inv.x(x, y) - 0.5
+    let v = inv.y(x, y) - 0.5
+    if !(u >= 0.0 && v >= 0.0 && u < (im.w - 1).to_f64() && v < (im.h - 1).to_f64()) { return c }
+    let col = u.to_i32()
+    let row = v.to_i32()
+    let fu = (u - col.to_f64()).to_f32()
+    let fv = (v - row.to_f64()).to_f32()
+    let at = (row.to_u64() * im.w.to_u64() + col.to_u64()) * 4
+    let a = im.deep[at..at + 8]
+    let b = im.deep[at + im.w.to_u64() * 4..at + im.w.to_u64() * 4 + 8]
+    if (a[3] | a[7] | b[3] | b[7]) == 0 { return c }
+    for j in 0u64..4 { c[j] = (a[j].to_f32() * (1.0 - fu) + a[j + 4].to_f32() * fu) * (1.0 - fv) + (b[j].to_f32() * (1.0 - fu) + b[j + 4].to_f32() * fu) * fv }
+    c
 }
 
 /// The colours of a shading along its parameter.

@@ -106,6 +106,11 @@ pub struct Scene {
     /// How many translucent elements touch each square of `PILE` pixels, until some has `DRIFT` of them: then `piled` for good.
     piles: Vec<u8> = []
     piled: bool = false
+    /// The picture of a group: it is painted on a layer in 16 bits, and that is what it gives, in `fine_rows`.
+    pub fine: bool = false
+    pub fine_rows: Vec<Vec<u16>> = []
+    /// How many times finer than the page the bands with a copy of a group are, or 0 if there is none: see `finish`.
+    copies: i32 = 0
     /// The first part of a big fill and how many it has.
     part_of: Map<u64, (u32, u32)> = Map.new()
     /// What earlier batches painted, with their own alpha; nothing if there were none.
@@ -131,7 +136,7 @@ const BAND: u64 = 32
 struct Layer { px: Vec<u32>, deep: Vec<u16> = [], r: Rect, op: u32 }
 
 /// The pixels of a band, and in the first band of each task the times that it noted.
-struct Strip { px: Vec<u32> = [], prof: Prof = Prof {} }
+struct Strip { deep: Vec<u16> = [], px: Vec<u32> = [], prof: Prof = Prof {} }
 
 struct Mask { node: u32, m: Vec<u8> }
 pub impl std.Default for Band { fn default() -> Band { Band {} } }
@@ -162,6 +167,8 @@ struct Band {
     spare: Vec<Vec<u8>> = []
     spare_px: Vec<Vec<u32>> = []
     spare_deep: Vec<Vec<u16>> = []
+    /// The deep layer of the last part, for the picture of a group.
+    last: Vec<u16> = []
     /// On the finer grid, the corners of the small shapes of the band: a hash of the place, and the shape or `MANY`.
     corners: Vec<u64> = []
     specks: Specks = Specks {}
@@ -255,6 +262,8 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     }
     let parts = std.tasks.par_map_dynamic(some, 1) { i => split(edges[big[i].1..big[i].2], ops[big[i].0].r, counts[i].0) }
     s.parts = parts
+    let copies = false
+    let work: u64 = 0
     for i in 1..s.clips.len() { s.clips[i].sheer = s.clips[i].soft != 0 || s.clips[s.clips[i].parent.to_u64()].sheer }
     for i in 0..s.ops.len() {
         let o = s.ops[i]
@@ -263,11 +272,15 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
             s.ops[i].sheer = true
             if !s.piled { s.pile(o.r) }
         }
+        if s.is_group(o) { copies = true }
+        if !o.r.empty() { work += around(o.r).0 * (if o.paint != 0 || o.blend != 0 { 4 } else { 1 }) }
         let c = s.ops[i].clip.to_u64()
         s.clips[c].last = std.num.max<u32>(s.clips[c].last, i.to_u32())
         let m = s.clips[c].mask.to_u64()
         s.clips[m].used = std.num.max<u32>(s.clips[m].used, i.to_u32())
     }
+    if copies || s.fine { s.piled = true }
+    if copies { s.copies = if s.fine { 1 } else if work <= COPY_WORK { 4 } else if work <= COPY_WORK * 4 { 2 } else { 1 } }
     let i = s.clips.len()
     while i > 1 {
         i -= 1
@@ -285,9 +298,16 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     }
 }
 
-/// Its picture has a soft mask.
+/// Pixels of a page with copies of groups, those with a paint four times, up to which all of them are blended on a grid four times finer.
+const COPY_WORK: u64 = 20000000
+
+@inline
+fn Scene.is_group(s: Scene, o: Op) -> bool { o.paint != 0 && s.paints[(o.paint - 1).to_u64()].kind == PT_COPY }
+
+/// Its picture has a soft mask, or is of a group.
 priv fn Scene.sheer_paint(s: Scene, id: u32) -> bool {
     let k = s.paints[id.to_u64()].kind
+    if k == PT_COPY { return true }
     if k == PT_GRID || k == PT_WARP || k == PT_GROW { s.images[s.paints[id.to_u64()].image.to_u64()].sheer } else { false }
 }
 
@@ -340,7 +360,9 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     prof.enter(P_PAINT)
     s.until = if s.deadline == 0 { 0 } else { std.num.max<u64>(s.deadline, std.perf.now_ns() + GRACE_NS) }
     s.finish()
-    let px = s.render(white, mut prof)
+    let deep: Vec<Vec<u16>> = []
+    let px = s.render(white, mut deep, mut prof)
+    s.fine_rows = deep
     prof.leave()
     if s.until != 0 && (std.perf.now_ns() > s.until || std.tasks.scope_cancelled()) { s.late = true }
     // a colour asked for while the page was read may have been cut too
@@ -348,8 +370,9 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     px
 }
 
-/// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha.
-pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+/// All the pixels, as 0xAABBGGRR, in strips of `BAND` rows: over white, or premultiplied with their own alpha. Those of the picture
+/// of a group go to `deep`.
+fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     let w = s.w.to_u64()
     let h = s.h.to_u64()
     let bands = (h + BAND - 1) / BAND
@@ -380,7 +403,7 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
             let list = lists[i * run + j].view_of()
             let (k, n) = s.detail(list, r)
             // the specks and what goes before them, and then the rest over it. If they do not lie apart, all of it again
-            let step = if n == 0 && s.below.len() == 0 { s.slices(list, r, k) } else { 0 }
+            let step = if !s.fine && n == 0 && s.below.len() == 0 { s.slices(list, r, k) } else { 0 }
             if step > 0 {
                 let y = r.y0
                 while y < r.y1 {
@@ -396,6 +419,10 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
             let first = if n > 0 { b.part(s, [], list[0..n], 1, r, i * run + j, bare, true) } else { [] }
             let px = if first.len() == 0 { b.part(s, [], list, k, r, i * run + j, bare, false) } else if n < list.len() { b.part(s, first, list[n..list.len()], k, r, i * run + j, bare, false) } else { first }
             b.prof.turn(T_PAPER)
+            if s.fine {
+                out[j].deep = b.taken(px)
+                continue
+            }
             out[j].px = coarser(px, b.w, b.k.to_u64())
             if white && bare { for k in 0..out[j].px.len() { out[j].px[k] = over(out[j].px[k], 0xffffffff) } }
         }
@@ -407,6 +434,7 @@ pub fn Scene.render(s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> need
     for i in 0..bands {
         all.add(strips[i].prof)
         px.push(std.mem.take(mut strips[i].px))
+        if s.fine { deep.push(std.mem.take(mut strips[i].deep)) }
     }
     prof.join(all, from)
     px
@@ -427,10 +455,22 @@ fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, 
     let ok = b.run(s, list)
     b.settle_all()
     b.specks.on = false
-    b.flatten(0)
+    if !s.fine || b.k > 1 { b.flatten(0) }
     while b.masks.try_pop() is .Some(m) { b.spare.push(m.m) }
     let l = b.layers.try_pop() ?? Layer { px: [], r: Rect {}, op: NONE }
+    b.last = l.deep
     if ok { l.px } else { [] }
+}
+
+/// The band just painted in 16 bits, from its deep layer if that is what there is.
+fn Band.taken(mut b: Band, move px: Vec<u32>) -> Vec<u16> {
+    let deep = std.mem.take(mut b.last)
+    if deep.len() > 0 {
+        deep.truncate(px.len() * 4)
+        return deep
+    }
+    for c in coarser(px, b.w, b.k.to_u64()) { for i in 0u32..4 { deep.push((((c >> (i * 8)) & 255) << 8).to_u16()) } }
+    deep
 }
 
 /// Sides per pixel from which a band is painted on a finer grid.
@@ -458,6 +498,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let long: u64 = 0
     let end: u64 = 0
     let plain = true
+    let copy = false
     for m in s.softs { most = std.num.max<u64>(most, m.level.to_u64() * 2) }
     for i in 0..list.len() {
         let o = s.ops[list[i].to_u64()]
@@ -467,6 +508,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
             most = std.num.max<u64>(most, open)
         }
         if o.kind == O_END && open > 1 { open -= 1 }
+        if s.copies > 1 && s.is_group(o) { copy = true }
         let (a, n) = around(o.r.meet(band))
         work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
         if o.kind == O_DOTS { n = s.dots[o.a.to_u64()].sides[band.y0.to_u64() / BAND].to_u64() }
@@ -480,6 +522,8 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
         if m != clip && m != 0 { sides += around(s.clips[m.to_u64()].r.meet(band)).1 }
         clip = m
     }
+    // blends of copies that lie on each other are only right point by point
+    if copy { return (s.copies, 0) }
     if sides < area * CROWD { return (1, 0) }
     let room = area * most
     // with those apart, there may be nothing that asks for more
@@ -1077,6 +1121,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, r: Rect) {
         }
         if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
         b.clip_row(s, o.clip, m, y, x0, x1)
+        if s.is_group(o) && b.lay_copy(s, o, y, x0, x1) { continue }
         if o.paint == 0 {
             if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.alpha)
                 continue }
@@ -1289,6 +1334,41 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
     }
 }
 
+/// A row of a copy of a group over a deep layer, each point of the grid from its place in the picture and with no rounding on the
+/// way. It says no if there is more to it than that.
+fn Band.lay_copy(mut b: Band, s: Scene, o: Op, y: i32, x0: u64, x1: u64) -> bool {
+    let top = b.layers.len() - 1
+    let group = b.layers[top].op
+    if b.layers[top].deep.len() == 0 || o.replace || (o.blend != 0 && group != NONE && !s.ops[group.to_u64()].isolated) { return false }
+    let paint = (o.paint - 1).to_u64()
+    let inv = s.paints[paint].inv
+    let image = s.paints[paint].image.to_u64()
+    let step = 1.0 / b.k.to_f64()
+    let alpha = std.f32.clamp(o.alpha, 0.0, 1.0) / 255.0
+    let from = (y - b.y0).to_u64() * b.w
+    for x in x0..x1 {
+        if b.cov[x] == 0 { continue }
+        let c = s.images[image].copied(inv, (x.to_f64() + 0.5) * step, (y.to_f64() + 0.5) * step)
+        if c[3] <= 0.0 { continue }
+        let to = b.layers[top].deep.slice_mut((from + x) * 4, (from + x) * 4 + 4)
+        let below = to[3].to_f32()
+        if o.blend != 0 && below > 0.0 {
+            let cs: [f32; 3] = [0.0; 3]
+            let cb: [f32; 3] = [0.0; 3]
+            for i in 0..3 {
+                cs[i] = min32(1.0, c[i] / c[3])
+                cb[i] = min32(1.0, to[i].to_f32() / below)
+            }
+            let r = blended(o.blend, cb, cs)
+            for i in 0..3 { c[i] = std.f32.clamp(cs[i] + below / 65280.0 * (r[i] - cs[i]), 0.0, 1.0) * c[3] }
+        }
+        let k = alpha * b.cov[x].to_f32()
+        let rest = max32(0.0, 1.0 - c[3] / 65280.0 * k)
+        for i in 0..4 { to[i] = min32(to[i].to_f32() * rest + c[i] * k + 0.5, 65280.0).to_i32().to_u16() }
+    }
+    true
+}
+
 /// What an element of the top group is blended with: the group so far, and below it whatever non-isolated groups let show.
 /// An element that replaces the others of its group (`fresh`), or that is in a group that does, does not see them.
 fn Band.backdrop(b: Band, s: Scene, top: u64, at: u64, fresh: bool) -> u32 {
@@ -1313,14 +1393,20 @@ priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
         cs[i.to_u64()] = min32(1.0, ((s >> (i * 8)) & 255).to_f32() / sa)
         cb[i.to_u64()] = min32(1.0, ((d >> (i * 8)) & 255).to_f32() / 255.0 / da)
     }
-    let r: [f32; 3] = [0.0; 3]
-    if mode < 12 { for i in 0..3 { r[i] = separable(mode, cb[i], cs[i]) } } else if mode == 12 { r = set_lum(set_sat(cs, sat(cb)), lum(cb)) } else if mode == 13 { r = set_lum(set_sat(cb, sat(cs)), lum(cb)) } else if mode == 14 { r = set_lum(cs, lum(cb)) } else { r = set_lum(cb, lum(cs)) }
+    let r = blended(mode, cb, cs)
     let out = s & 0xff000000
     for i in 0u32..3 {
         let v = cs[i.to_u64()] + da * (r[i.to_u64()] - cs[i.to_u64()])
         out |= (std.f32.clamp(v, 0.0, 1.0) * sa + 0.5).to_u32() << (i * 8)
     }
     out
+}
+
+/// The colour that a blend gives, where both are whole.
+fn blended(mode: u8, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    let r: [f32; 3] = [0.0; 3]
+    if mode < 12 { for i in 0..3 { r[i] = separable(mode, cb[i], cs[i]) } } else if mode == 12 { r = set_lum(set_sat(cs, sat(cb)), lum(cb)) } else if mode == 13 { r = set_lum(set_sat(cb, sat(cs)), lum(cb)) } else if mode == 14 { r = set_lum(cs, lum(cb)) } else { r = set_lum(cb, lum(cs)) }
+    r
 }
 
 pub const BLENDS: str = "Normal Multiply Screen Overlay Darken Lighten ColorDodge ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity"
