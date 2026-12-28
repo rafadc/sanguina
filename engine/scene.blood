@@ -1365,11 +1365,12 @@ fn Band.lay_copy(mut b: Band, s: Scene, o: Op, y: i32, x0: u64, x1: u64) -> bool
     let inv = s.paints[paint].inv
     let image = s.paints[paint].image.to_u64()
     let step = 1.0 / b.k.to_f64()
+    let n = inv.points(step)
     let alpha = std.f32.clamp(o.alpha, 0.0, 1.0) / 255.0
     let from = (y - b.y0).to_u64() * b.w
     for x in x0..x1 {
         if b.cov[x] == 0 { continue }
-        let c = s.images[image].copied(inv, (x.to_f64() + 0.5) * step, (y.to_f64() + 0.5) * step)
+        let c = s.images[image].copied(inv, x.to_f64() * step, y.to_f64() * step, step, n)
         if c[3] <= 0.0 { continue }
         let to = b.layers[top].deep.slice_mut((from + x) * 4, (from + x) * 4 + 4)
         let below = to[3].to_f32()

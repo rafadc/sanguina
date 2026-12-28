@@ -226,8 +226,9 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         return
     }
     if p.kind == PT_COPY {
+        let n = m.points(1.0)
         for x in x0..x1 {
-            let c = s.images[p.image.to_u64()].copied(m, x.to_f64() + 0.5, py)
+            let c = s.images[p.image.to_u64()].copied(m, x.to_f64(), y.to_f64(), 1.0, n)
             row[x] = 0
             for j in 0u32..4 { row[x] |= (c[j.to_u64()] / 256.0 + 0.5).to_u32() << (j * 8) }
         }
@@ -297,10 +298,30 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     }
 }
 
-/// What a copy of a group has at a point of the device, in the numbers of its picture: between the four nearest. The picture has an
-/// empty pixel all around, so outside there is nothing.
+/// How many points across a square of side `step` see all that a picture has there: each sees two of its pixels, across and down.
+fn Mat.points(m: Mat, step: f64) -> u64 {
+    let across = std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)) * step
+    if across < 2.01 { 1 } else if across < 4.02 { 2 } else { 4 }
+}
+
+/// What a copy of a group has in a square of the device, from its corner: the mean of `n` by `n` points.
 @inline(always)
-fn Image.copied(im: Image, inv: Mat, x: f64, y: f64) -> [f32; 4] {
+fn Image.copied(im: Image, inv: Mat, x: f64, y: f64, step: f64, n: u64) -> [f32; 4] {
+    if n == 1 { return im.between(inv, x + 0.5 * step, y + 0.5 * step) }
+    let c: [f32; 4] = [0.0; 4]
+    let d = step / n.to_f64()
+    for v in 0..n { for u in 0..n {
+        let q = im.between(inv, x + (u.to_f64() + 0.5) * d, y + (v.to_f64() + 0.5) * d)
+        for j in 0..4 { c[j] += q[j] }
+    } }
+    for j in 0..4 { c[j] /= (n * n).to_f32() }
+    c
+}
+
+/// What it has at a point, in the numbers of its picture: between the four nearest. The picture has an empty pixel all around, so
+/// outside there is nothing.
+@inline(always)
+fn Image.between(im: Image, inv: Mat, x: f64, y: f64) -> [f32; 4] {
     let c: [f32; 4] = [0.0; 4]
     let u = inv.x(x, y) - 0.5
     let v = inv.y(x, y) - 0.5

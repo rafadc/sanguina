@@ -894,6 +894,15 @@ test "copies of a group that takes long are blended point by point, and their ed
     }
 }
 
+test "a copy inside a knockout group sees all of each pixel of its picture" {
+    let w = "0 0 .5 .5 re f /F Do"
+    let more = "${dear_group(false)}6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/K true>>/Resources<</XObject<</F 5 0 R>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</F 5 0 R/W 6 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 1 0 0 1 10.25 20 cm /W Do", more)
+        for x in 20u64..60 { assert px[5000 + x] & 255 >= 118 && px[5000 + x] & 255 <= 138 }
+    }
+}
+
 test "the picture of a group keeps what is under a crowd of specks" {
     let s = "/H gs 0 1 0 rg 0 0 64 64 re f /N gs 1 0 0 rg "
     for y in 0..200 { for x in 0..200 { s.push("${x.to_f64() * 0.32} ${y.to_f64() * 0.32} .256 .256 re f ") } }
