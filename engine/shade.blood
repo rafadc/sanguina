@@ -302,8 +302,9 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     }
 }
 
-/// Pixels of a cell under one of the page, each way, up to which all of them are read.
-const MOST_READ: f64 = 14.0
+/// Pixels of a cell under one of the page, each way, up to which all of them are read: small cells, rounded up to 4 pixels, have 16, and skewed ones more.
+/// Under 32 for the sums to fit, and for a pixel not to go out of what `Image.tile_row` adds.
+const MOST_READ: f64 = 30.0
 
 /// A row of cells: each pixel is the mean of all that is under it. A line goes through the middle of each row of the picture, or two if the
 /// pixel has few rows, and what of it is inside the pixel counts, its ends by how much. Points, even many, see some places twice as much as others.
