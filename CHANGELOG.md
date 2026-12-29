@@ -41,8 +41,7 @@ are read by many threads.
   one of 0.2 has from 0.7 to 1.1 times its ink, and one of 0.05 may still have from half to twice. Between two filled cells it is as before: it can still vanish.
 - Curves cover what they should: discs, ellipses and round letters came out a little too small, and their edges are now 2 to 4 times nearer to the exact
   ones, with the same number of sides.
-- The bends of a stroke are not darker than the rest. What both sides of a bend share was painted twice, and so was a stroke that folds back over itself many times,
-  as in scribbles. Pages full of such strokes take up to twice the time.
+- The bends of a stroke are not darker than the rest. What both sides of a bend share was painted twice.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.

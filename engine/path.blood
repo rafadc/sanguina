@@ -136,14 +136,7 @@ priv fn curve_point(k: u64, n: u64, share: f64) -> [f64; 4] {
 
 /// What a run of edges covers.
 @derive(Copy)
-pub struct Bounds {
-    pub x0: f32 = 1e30
-    pub y0: f32 = 1e30
-    pub x1: f32 = -1e30
-    pub y1: f32 = -1e30
-    /// It is a stroke with a turn too sharp for its width, and lies over itself there.
-    pub folds: bool = false
-}
+pub struct Bounds { pub x0: f32 = 1e30, pub y0: f32 = 1e30, pub x1: f32 = -1e30, pub y1: f32 = -1e30 }
 @inline(always)
 pub fn Bounds.add(mut b: Bounds, x: f32, y: f32) {
     if x < b.x0 { b.x0 = x }
@@ -402,9 +395,6 @@ struct Stroker {
     /// So thin that the shape of its joins cannot be told.
     thin: bool = false
     b: Bounds = Bounds {}
-    /// Its bends, and those too sharp for its width.
-    bends: u64 = 0
-    sharp: u64 = 0
     /// Sides worked out, also those that leave nothing: a dashed line can be astronomically long and flat.
     work: u64 = 0
 }
@@ -458,9 +448,6 @@ priv fn Stroker.join(mut s: Stroker, mut out: Vec<Edge>, x: f64, y: f64, ux: f64
     let ay = ux * h
     let bx = -vy * h
     let by = vx * h
-    let room = dot > -0.99 && h * std.f64.abs(cross) <= reach * (1.0 + dot)
-    s.bends += 1
-    if !room { s.sharp += 1 }
     if s.thin || (std.f64.abs(cross) < 1e-9 && dot > 0.0) {
         s.put(mut out, x + ax, y + ay, x + bx, y + by)
         s.put(mut out, x - bx, y - by, x - ax, y - ay)
@@ -469,7 +456,7 @@ priv fn Stroker.join(mut s: Stroker, mut out: Vec<Edge>, x: f64, y: f64, ux: f64
     let left_out = cross < 0.0
     // The inner sides go back to where they cross, and what both segments cover counts once. If they are too short for that, they
     // go through the vertex: the pieces add up too, but a pixel at the rim has more than it should.
-    let c = if room { 1.0 / (1.0 + dot) } else { 0.0 }
+    let c = if dot > -0.99 && h * std.f64.abs(cross) <= reach * (1.0 + dot) { 1.0 / (1.0 + dot) } else { 0.0 }
     let ix = (ax + bx) * c
     let iy = (ay + by) * c
     if left_out {
@@ -804,8 +791,6 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
             if j == q { l.add(x3, y3, false) } else { l.add(c[0] * x0 + c[1] * x1 + c[2] * x2 + c[3] * x3, c[0] * y0 + c[1] * y1 + c[2] * y2 + c[3] * y3, true) }
         }
     }
-    // a few folds are seen less than what looking for them costs
-    s.b.folds = s.sharp > 0 && s.sharp * 16 >= s.bends
     (s.b, s.work)
 }
 
