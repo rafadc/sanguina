@@ -534,8 +534,8 @@ const ENOUGH: u64 = 32000000
 const FULL: u64 = 8000000
 /// Bytes out for each one in from which a stream is nearly all copies.
 const RUNS: u64 = 8
-/// Threads from which a long picture is inflated by strands, that together cost some 1.7 times what one thread does. An estimate: it was only
-/// measured with 3.
+/// Threads from which a long picture is inflated by strands, that together cost some 1.7 times what one thread does. An estimate: with 3
+/// it gives nothing and with 8 it does, and nothing between them was measured.
 const MANY_HANDS: u64 = 6
 /// Words that rows may take once they are squeezed.
 const SQUEEZED: u64 = 8000000
