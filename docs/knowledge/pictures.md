@@ -45,6 +45,14 @@ mask may say a size that it does not have, so `veil_of` scales it. Such a pictur
 stream is kept in the list (`Scene.pack`, up to `MAX_LOADED` bytes, the oldest go first): 300 strips of one took 7.6 s without it. To try this way
 with all the samples, build a copy with a `MAX_WHOLE` of 10: no page may differ.
 
+## Pictures that are turned
+
+A turned picture is first made about as large as it is drawn, if it had more samples, so a pixel covers at most about one of them on each side.
+`Image.warp_row` reads one point for each pixel, between the four nearest samples, but **goes from one to the next in the width of a pixel, not from centre to
+centre**. So each sample keeps its square, as ISO 32000 wants without `/Interpolate`, and a pixel over a border has of both what it covers. With four
+points that took the nearest sample, as before, a border had only four places to be, and it took longer. Going from centre to centre wins in the arena and
+loses to the eye ([left out](left-out.md)). Each side has its own width: a picture of two rows, very stretched, has a sharp border too.
+
 ## JPEG
 
 Three ways, in this order (`jpeg.blood`):
