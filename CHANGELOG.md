@@ -45,7 +45,7 @@ are read by many threads.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.
-- A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole, with 6 threads or more. Before, the
+- A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole, with 4 threads or more. Before, the
   first place where they could not go on left all the rest to one.
 - A long stream that is damaged with a copy from before its beginning says so with many threads too. It could be drawn as if nothing was wrong.
 - Pictures, fonts and contents of 200 KB to 2 MB in Flate are unpacked by many threads too, and not only the longer ones.
@@ -59,8 +59,8 @@ are read by many threads.
 What gets worse:
 
 - A page of 100,000 clips takes 560 MB, and took 330.
-- To unpack a huge picture from many places at once takes more work in all, and up to 1 GB of memory. So it is only done with 6 threads or more,
-  a number that is an estimate; with fewer, one thread unpacks it and the others read its rows. With 8, one of 46341 × 46341 takes 53 s and not 80,
+- To unpack a huge picture from many places at once takes more work in all, and up to 1 GB of memory. So it is only done with 4 threads or more,
+  as measured on an M4; with fewer, one thread unpacks it and the others read its rows. With 8, one of 46341 × 46341 takes 53 s and not 80,
   and 40% more processor time.
 - Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
   drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
