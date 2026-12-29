@@ -41,6 +41,8 @@ const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
 /// Lengths of all the dash patterns of a page: each one that is set is kept, but for those that are there already.
 const MAX_DASHES: u64 = 16000000
+/// Lengths that `d` takes of a pattern: each stroke goes through all of them.
+const MAX_DASH: u64 = 1000
 /// A group whose beginning was painted already with what goes below it.
 const GONE: u64 = 0xffffffffffffffff
 
@@ -993,7 +995,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 if n >= 2 && a[n - 2].k == ARR {
                     let o = a[n - 2]
                     let list: Vec<f64> = []
-                    for i in 0..o.a.to_u64() { list.push(t.items[o.b + i].num()) }
+                    for i in 0..std.num.min<u64>(o.a.to_u64(), MAX_DASH) { list.push(t.items[o.b + i].num()) }
                     g.dash(list, g.n(a, 1))
                 }
             }

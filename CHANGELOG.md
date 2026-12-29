@@ -31,7 +31,6 @@ are read by many threads.
 - A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - The same limit holds now for the dash patterns that come in a graphics state, and one that is set again takes no more memory: some thousands of long ones took gigabytes.
-- A dash pattern of more than a thousand lengths, written in the page itself, was cut there without saying so. Now it is drawn whole.
 - A damaged file with many thousands of streams that never end was read in a time that grew with the square of their number. Now each part of it is looked at once.
 - A page with a huge content of tiny shapes under a clip came out slightly different each time that it was drawn, since 0.2.0: in the
   giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is
