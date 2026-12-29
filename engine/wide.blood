@@ -681,13 +681,15 @@ priv fn stored(mut out: Vec<u8>, letter: u8, n: u64, last: bool) {
 test "what comes after the end of a stream is not of it, though a strand begins just there" {
     for before in 1u64..4 {
         let src: Vec<u8> = []
-        for i in 0..before { stored(mut src, 'a', 20000, i + 1 == before) }
+        for _i in 0..before { stored(mut src, 'a', 40000, false) }
+        // short, so that the strand that begins where it ends has some blocks of its own
+        stored(mut src, 'a', 5000, true)
         for _i in 0..8 { stored(mut src, 'b', 20000, false) }
         stored(mut src, 'b', 20000, true)
         let whole = inflate_all(src, 1000000000)
-        assert whole.len() == before * 20000
+        assert whole.len() == before * 40000 + 5000
         provide { std.tasks.PoolTasks } {
-            for each in [9000u64, 15000, 30000] {
+            for each in [15000u64, 25000, 30000] {
                 let out: Vec<u8> = []
                 if inflate_by(16, each, src, 1000000000, mut out) { assert out.eq(whole) } else { assert out.len() == 0 }
             }
@@ -696,26 +698,37 @@ test "what comes after the end of a stream is not of it, though a strand begins 
 }
 
 test "a copy from before the beginning is seen by many threads too, whoever reads it" {
-    // 20000 letters, and in the next block a copy of 3 from 24577 before
-    let src: Vec<u8> = []
-    stored(mut src, 'a', 20000, false)
-    let bits: u64 = 0
-    let n: u64 = 0
-    // codes that are fixed: the copy, how far, its 13 bits more, and the end; then an empty block that is stored
-    for (v, k) in [(0u64, 1u64), (1, 2), (0x40, 7), (0x17, 5), (0, 13), (0, 7), (0, 3)] {
-        bits |= v << n
-        n += k
-    }
-    for i in 0..(n + 7) / 8 { src.push((bits >> (i * 8)).to_u8()) }
-    for x in [0u8, 0, 255, 255] { src.push(x) }
-    for _i in 0..8 { stored(mut src, 'b', 40000, false) }
-    stored(mut src, 'b', 40000, true)
-    let bad = false
-    assert inflate_told(src, 1000000000, mut bad).len() == 20000 && bad
-    provide { std.tasks.PoolTasks } {
-        for each in [9000u64, 15000, 19000] {
-            let out: Vec<u8> = []
-            assert !inflate_by(16, each, src, 1000000000, mut out) && out.len() == 0
+    // 20000 letters, and in the next block a copy of 3 from 24577 before and some letters more
+    for more in [0u64, 20000] {
+        let src: Vec<u8> = []
+        stored(mut src, 'a', 20000, false)
+        let bits: u64 = 0
+        let n: u64 = 0
+        // codes that are fixed: the copy, how far, its 13 bits more, the letters, and the end; then an empty block that is stored
+        let codes: Vec<(u64, u64)> = [(0, 1), (1, 2), (0x40, 7), (0x17, 5), (0, 13)]
+        for _i in 0..more { codes.push((12, 8)) }
+        codes.push((0, 7))
+        codes.push((0, 3))
+        for (v, k) in codes {
+            bits |= v << n
+            n += k
+            while n >= 8 {
+                src.push((bits & 255).to_u8())
+                bits >>= 8
+                n -= 8
+            }
+        }
+        if n > 0 { src.push(bits.to_u8()) }
+        for x in [0u8, 0, 255, 255] { src.push(x) }
+        for _i in 0..8 { stored(mut src, 'b', 40000, false) }
+        stored(mut src, 'b', 40000, true)
+        let bad = false
+        assert inflate_told(src, 1000000000, mut bad).len() == 20000 && bad
+        provide { std.tasks.PoolTasks } {
+            for each in [9000u64, 15000, 19000] {
+                let out: Vec<u8> = []
+                assert !inflate_by(16, each, src, 1000000000, mut out) && out.len() == 0
+            }
         }
     }
 }
@@ -735,7 +748,7 @@ test "a strand that has all it may hold does not begin again at the next block" 
     let end = src.len() * 8
     let t = Strand {}
     t.begin(src, end / 4, end, false, [], 1000000, std.sync.Atomic.new<i64>(1 << 40))
-    assert t.full && !t.ok && t.from == next_block(src, end / 4, end)
+    assert t.full && !t.ok
 }
 
 test "a strand that began in a false block spoils nothing" {
@@ -771,7 +784,8 @@ test "a strand can do the work of its neighbour too" {
     assert t.ok && t.done && t.m == 0 && t.size() > 4300000
     let less = Strand {}
     less.begin(src, src.len() * 8 / 20, src.len() * 8, false, [], 2000000, std.sync.Atomic.new<i64>(1 << 40))
-    assert less.from > t.from && less.sym.len() < 2000000 + WINDOW * 4
+    // with less room it stops there, and does not begin again further on
+    assert less.full && !less.ok && less.from == t.from && less.sym.len() < 2000000 + WINDOW * 4
 }
 
 test "a block is found wherever it begins" {
