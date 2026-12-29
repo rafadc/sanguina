@@ -101,6 +101,27 @@ with tempfile.TemporaryDirectory() as d:
     kept.tidy(os.path.getsize(now))
     assert os.listdir(kept.KEPT) == [os.path.basename(now)]
 
+    # several at once: never more than there is, one that is too large by itself, and the room that it leaves is used
+    sys.path.insert(0, os.path.join(HERE, 'arena'))
+    import monsters as m
+    import threading, time
+    lock, now, most, order = threading.Lock(), [], [], []
+
+    def work(need):
+        with lock:
+            order.append(need)
+            now.append(need)
+            most.append((sum(t for t, _ in now), sum(g for _, g in now), len(now)))
+        time.sleep(0.05)
+        with lock:
+            now.remove(need)
+        return need
+    needs = [(3, 2.5), (3, 2.0), (3, 0.6), (3, 0.6), (6, 0.6)]
+    assert [f.result(20) for f in m.together(needs, needs, (6, 4), 2, work)] == needs
+    assert max(t for t, *_ in most) == 6 and max(g for _, g, _ in most) <= 4 and set(order[:2]) == {needs[0], needs[2]}, (most, order)
+    most.clear()
+    assert [f.result(20) for f in m.together([(9, 9), (1, 1)], [(9, 9), (1, 1)], (6, 4), 2, work)] == [(9, 9), (1, 1)] and max(n for *_, n in most) == 1
+
     # monsters.py, with an arena of two files, one in four writings
     for v in ('', 'versiones/1', 'versiones/2', 'versiones/3'):
         os.makedirs(os.path.join(d, 'arena/out', v), exist_ok=True)

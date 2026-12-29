@@ -5,7 +5,7 @@ never does. The checkouts have their files written (docs/measuring.md). THREADS 
 gives or the processors and 4, and --each is the threads of each engine. What OLD draws is kept (test/kept.py), and its time is then of
 another day. --time draws all of it one by one, each engine with all the threads."""
 import argparse, glob, json, os, subprocess, sys, threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import kept
 
@@ -13,25 +13,37 @@ LIMIT = 100     # seconds: the engine stops by itself at 80 for each page
 # GB that a page takes, for those that take more than the others: only to choose which are drawn together
 MEMORY = {'gigapixel': 2.5, 'helipuerto': 2, 'abismo': 1.3}
 OTHERS = 0.6
+ALONE = {'firmamento'}      # it takes nearly all of its 80 s with three threads: it has them all
 
 
-class Room:
-    """What is left of the threads and the memory."""
-    def __init__(self, threads, memory):
-        self.left, self.all, self.change = [threads, memory], (threads, memory), threading.Condition()
+def together(jobs, needs, room, workers, work):
+    """Runs work(job) for all, each when what it needs of each thing is left: the first that fits. The results come in the futures."""
+    left, change, waiting, got = list(room), threading.Condition(), list(range(len(jobs))), [Future() for _ in jobs]
+    # one that is larger than everything goes alone
+    needs = [[min(n, r) for n, r in zip(need, room)] for need in needs]
 
-    def run(self, threads, memory, work, *a):
-        # one that is larger than everything goes alone
-        need = min(threads, self.all[0]), min(memory, self.all[1])
-        with self.change:
-            self.change.wait_for(lambda: self.left[0] >= need[0] and self.left[1] >= need[1])
-            self.left = [x - y for x, y in zip(self.left, need)]
-        try:
-            return work(*a)
-        finally:
-            with self.change:
-                self.left = [x + y for x, y in zip(self.left, need)]
-                self.change.notify_all()
+    def fits(i):
+        return all(n <= have for n, have in zip(needs[i], left))
+
+    def worker():
+        while True:
+            with change:
+                change.wait_for(lambda: not waiting or any(map(fits, waiting)))
+                if not waiting:
+                    return
+                i = next(filter(fits, waiting))
+                waiting.remove(i)
+                left[:] = [have - n for n, have in zip(needs[i], left)]
+            try:
+                got[i].set_result(work(jobs[i]))
+            except BaseException as e:
+                got[i].set_exception(e)
+            with change:
+                left[:] = [have + n for n, have in zip(needs[i], left)]
+                change.notify_all()
+    for _ in range(workers):
+        threading.Thread(target=worker, daemon=True).start()
+    return got
 
 
 def draw(exe, pdf, pages, threads, keep):
@@ -94,7 +106,7 @@ def main():
     p.add_argument('--each', type=int, default=3)
     p.add_argument('--time', action='store_true')
     a = p.parse_args()
-    engines, room, bad, again = [os.path.abspath(e) for e in (a.old, a.new)], Room(a.t, a.m), 0, []
+    engines, bad, again = [os.path.abspath(e) for e in (a.old, a.new)], 0, []
     each = a.t if a.time else min(a.each, a.t)
 
     def tell(job, got, last):
@@ -106,19 +118,21 @@ def main():
             print('%-10s writing %d, page %-6d %s %s%s' % (job[0], job[1], n, w or 'ok', far, ', and is drawn again alone' if wait else ''), flush=True)
         return count
     jobs = [j for arena in a.arena for j in find(os.path.abspath(arena))]
-    with ThreadPoolExecutor(1 if a.time else max(1, a.t // each)) as pool:
-        # those that take most memory first: at the end they would be alone
-        order = sorted((j for j in jobs if j[2]), key=lambda j: -MEMORY.get(j[0], OTHERS))
-        going = {j[2]: pool.submit(room.run, each, MEMORY.get(j[0], OTHERS), both, engines, j[2], j[3], each, not a.time) for j in order}
-        for j in jobs:
-            if not j[2]:
-                print('%-10s writing %d is not there' % j[:2])
-                bad += j[4]
-                continue
-            got = going[j[2]].result()
-            bad += tell(j, got, a.time)
-            if not a.time and any(lacks for *_, lacks in got.values()):
-                again.append(j)
+    # those that take most memory first: at the end they would be alone
+    order = sorted((j for j in jobs if j[2]), key=lambda j: -MEMORY.get(j[0], OTHERS))
+    threads = [a.t if j[0] in ALONE else each for j in order]
+    done = together(list(zip(order, threads)), [(t, MEMORY.get(j[0], OTHERS)) for j, t in zip(order, threads)], (a.t, a.m), 1 if a.time else a.t // each,
+                    lambda x: both(engines, x[0][2], x[0][3], x[1], not a.time))
+    going = {j[2]: d for j, d in zip(order, done)}
+    for j in jobs:
+        if not j[2]:
+            print('%-10s writing %d is not there' % j[:2])
+            bad += j[4]
+            continue
+        got = going[j[2]].result()
+        bad += tell(j, got, a.time)
+        if not a.time and any(lacks for *_, lacks in got.values()):
+            again.append(j)
     for j in again:
         bad += tell(j, both(engines, j[2], j[3], a.t, True), True)
     kept.tidy()
