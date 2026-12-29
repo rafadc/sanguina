@@ -430,7 +430,10 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
         let c = s[p]
         // most only go on with a path, or fill it
         if quick == 1 && path && from != r.from && (n >= 2 && (c == 'l' || c == 'm') || c == 'h' || n >= 4 && (c == 'v' || c == 'y') || n >= 6 && c == 'c' || c == 'f' && !first && !clip) {
-            if c == 'm' { r.line = from } else if c == 'f' { path = false }
+            if c == 'm' {
+                r.line = from
+                parts += 1
+            } else if c == 'f' { path = false }
             p += 1
             from = p
             n = 0

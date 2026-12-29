@@ -260,7 +260,8 @@ const BEFORE: u64 = 3
 struct Lump { verb: u64, at: u64, area: f64 = 0.0, box: Box4 = Box4 { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } }
 
 /// Which parts are in each cell of a grid over all of them. `who[from[c]..from[c + 1]]` are those of the cell `c`.
-struct Beside { across: u64, down: u64, x0: f64, y0: f64, kx: f64, ky: f64, from: Vec<u32>, who: Vec<u32> }
+/// `first` is the first cell of each part, by column and row.
+struct Beside { across: u64, down: u64, x0: f64, y0: f64, kx: f64, ky: f64, from: Vec<u32>, who: Vec<u32>, first: Vec<(u32, u32)> = [] }
 
 /// The first and last columns and rows of the grid that a box touches.
 priv fn Beside.cells(g: Beside, b: Box4, wide: f64, high: f64) -> (u64, u64, u64, u64) {
@@ -313,6 +314,7 @@ priv fn beside(parts: [Lump]) -> Option<Beside> {
             g.who[next[y * g.across + x].to_u64()] = k.to_u32()
             next[y * g.across + x] += 1
         } }
+        g.first.push((c0.to_u32(), r0.to_u32()))
     }
     .Some(g)
 }
@@ -445,8 +447,8 @@ priv fn Path.alike_for(p: Path, m: Mat, mut spent: u64) -> Option<Path> {
                     if j == k { continue }
                     if parts[k].box.crosses(parts[j].box, wide, high) {
                         // their shapes cost as much as many boxes, and are looked at only in the first cell that has both
-                        let (j0, _j1, i0, _i1) = g.cells(parts[j].box, 0.0, 0.0)
-                        if x != std.num.max<u64>(c0, j0) || y != std.num.max<u64>(r0, i0) { continue }
+                        let (j0, i0) = g.first[j]
+                        if x != std.num.max<u64>(c0, j0.to_u64()) || y != std.num.max<u64>(r0, i0.to_u64()) { continue }
                         spent += 16
                         if p.overlap(parts, mut corners, k, j, wide, high) { turn = false }
                     }
