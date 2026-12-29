@@ -89,12 +89,12 @@ The page is the first one unless it says another. The last column is of the seed
 | Page | 0.1.9 | 0.2.0 | after it | the other seed, 0.2.0 → after it |
 |---|---|---|---|---|
 | oraculo | 1.136 | 0.500 | the same | |
-| fractal | 0.835 | 0.911 | 0.166 | 0.824 → 0.190 |
-| infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.340, 0.240, 0.334 | 0.485, 0.423, 0.377 → 0.246, 0.301, 0.268 |
-| guiones | 0.408 | 0.251 | 0.121 | 0.276 → 0.116 |
-| babel, page and enlarged | 0.643, 0.452 | the same | 0.399, 0.418 | 0.629, 0.427 → 0.328, 0.333 |
-| ovillo | 0.416 | the same | 0.339 | 0.483 → 0.397 |
-| cebolla | 0.407 | the same | 0.139 | 0.301 → 0.111 |
+| fractal | 0.835 | 0.911 | 0.166 | 0.824 → 0.194 |
+| infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.339, 0.236, 0.330 | 0.485, 0.423, 0.377 → 0.240, 0.297, 0.263 |
+| guiones | 0.408 | 0.251 | 0.120 | 0.276 → 0.115 |
+| babel, page and enlarged | 0.643, 0.452 | the same | 0.393, 0.418 | 0.629, 0.427 → 0.321, 0.332 |
+| ovillo | 0.416 | the same | 0.335 | 0.483 → 0.393 |
+| cebolla | 0.407 | the same | 0.116 | 0.301 → 0.094 |
 | helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same | not measured | |
 
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
@@ -118,6 +118,7 @@ The page is the first one unless it says another. The last column is of the seed
 - **fractal and infinito**: see "Copies of a group" below. What is left of infinito is the noise of its small stars, whose shading is asked once for
   each point of the picture, and the first copies, which are drawn one by one until the group is known to take long.
 - **cebolla**: see "Clips one inside another" below. Its curves were half of what was left after the 64 points (0.262 → 0.137).
+- The last corrections of curves and strokes are in [their card](edges.md): cebolla gains most (0.139 → 0.116, 0.111 → 0.094), and fractal loses a little with one seed (0.190 → 0.194).
 - **ovillo**: its needles are 0.004 pixels wide and what is left is the noise of counting (`Dense`). The points of a row were 0.008 apart, and are
   0.002, in half as many rows: 0.416 → 0.339, in a quarter less time. With 32 rows 0.273, and half as long again. A strip of tiny marks one row
   high can be up to 12 levels off, for its height is seen worse.
