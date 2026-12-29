@@ -229,7 +229,7 @@ fn Gen.clip_path(mut g: Gen, eo: bool) {
     let a = g.s.edges.len()
     // of clips one inside another each leaves a sliver to be seen, and there the straying shows
     let strict = g.s.clips[g.g.clip.to_u64()].mask != 0
-    let b = if g.path.alike() is .Some(p) { p.fill(g.g.m, mut g.s.edges, strict) } else { g.path.fill(g.g.m, mut g.s.edges, strict) }
+    let b = if g.path.alike(g.g.m) is .Some(p) { p.fill(g.g.m, mut g.s.edges, strict) } else { g.path.fill(g.g.m, mut g.s.edges, strict) }
     g.clip_edges(a, b, eo)
 }
 
@@ -1093,7 +1093,7 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
         return
     }
     let a = g.s.edges.len()
-    let b = if g.path.alike() is .Some(p) { p.fill(g.g.m, mut g.s.edges) } else { g.path.fill(g.g.m, mut g.s.edges) }
+    let b = if g.path.alike(g.g.m) is .Some(p) { p.fill(g.g.m, mut g.s.edges) } else { g.path.fill(g.g.m, mut g.s.edges) }
     g.fill_edges(mut d, a, b, eo, false)
 }
 
