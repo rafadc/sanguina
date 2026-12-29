@@ -20,7 +20,7 @@ pub struct Func {
     subs: Vec<u32> = []
     bounds: Vec<f64> = []
     pub code: Vec<Ins> = []
-    /// When a long calculator stops being run: whoever asks for its colours may ask thousands of times without looking. 0 if never.
+    /// When a long calculator, or a table of many inputs, stops being run: whoever asks for its colours may ask thousands of times without looking. 0 if never.
     until: u64 = 0
 }
 
@@ -89,7 +89,7 @@ pub fn Doc.nums(mut d: Doc, o: Obj) -> Vec<f64> {
 /// Samples of all the functions of a page, and steps of its calculators.
 const MAX_SAMPLES: u64 = 64000000
 
-/// From how many steps on a calculator looks at the clock each time it is asked.
+/// From how many steps, or samples around a point, a function looks at the clock each time it is asked.
 const DEAR_STEPS: u64 = 10000
 
 /// Of one calculator. There are valid ones of more than a million.
@@ -159,6 +159,10 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         let want = f.nout
         for s in f.size { want *= s }
         while f.samples.len() < want { f.samples.push(0.0) }
+        // each point may read as many samples as two in each input
+        let around: u64 = 1
+        for v in f.size { if v > 1 { around *= 2 } }
+        if around > DEAR_STEPS && d.until != 0 { f.until = d.until + GRACE_NS }
     } else if f.kind == 2 {
         let c0 = d.get(o, "C0")
         f.c0 = d.nums(c0)
@@ -423,7 +427,7 @@ pub fn ps_two(op: u8, b: f64, a: f64) -> f64 {
 @inline
 priv fn lerp(x: f64, a: f64, b: f64, c: f64, d: f64) -> f64 { if b == a { c } else { c + (x - a) * (d - c) / (b - a) } }
 
-/// Whether there is a long calculator whose time is over: some colour may be missing.
+/// Whether there is a long function whose time is over: some colour may be missing.
 fn any_cut(fns: Vec<Func>) -> bool {
     for f in fns { if f.until != 0 && late(f.until) { return true } }
     false
@@ -512,35 +516,113 @@ pub fn one_piece(fns: Vec<Func>, id: u32, lo: f64, hi: f64) -> bool {
     one_piece(fns, f.subs[k], std.f64.min(a, b), std.f64.max(a, b))
 }
 
+/// Between the samples around the point. An input that falls on a sample takes no part, so there are never more of them than in the table.
 priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
-    let at: [u64; 32] = [0; 32]
+    // of the inputs between two samples, how far from the first and how far apart those are
     let fr: [f64; 32] = [0.0; 32]
-    let m = f.nin
-    for i in 0..m {
+    let step: [u64; 32] = [0; 32]
+    let k: u64 = 0
+    let base: u64 = 0
+    let apart = f.nout
+    // when there is no more time, the nearest sample
+    let near = f.until != 0 && late(f.until)
+    for i in 0..f.nin {
         let top = (f.size[i] - 1).to_f64()
         let e = lerp(x[i], f.domain[i * 2], f.domain[i * 2 + 1], f.encode[i * 2], f.encode[i * 2 + 1])
         e = if !(e > 0.0) { 0.0 } else if e > top { top } else { e }
-        at[i] = e.to_u64()
-        if at[i] + 1 >= f.size[i] && at[i] > 0 { at[i] -= 1 }
-        fr[i] = e - at[i].to_f64()
+        if near { e = std.f64.floor(e + 0.5) }
+        let at = e.to_u64()
+        base += at * apart
+        if e > at.to_f64() {
+            fr[k] = e - at.to_f64()
+            step[k] = apart
+            k += 1
+        }
+        apart *= f.size[i]
     }
     for j in 0..n { out[j] = 0.0 }
-    // with many inputs, only the nearest sample: 2^m corners would never end
-    let corners: u64 = if m > 12 { 1 } else { 1u64 << m }
-    for c in 0..corners {
-        let w: f64 = 1.0
-        let idx: u64 = 0
-        let step: u64 = 1
-        for i in 0..m {
-            let up = c >> i & 1
-            w *= if up == 1 { fr[i] } else if corners == 1 { 1.0 } else { 1.0 - fr[i] }
-            idx += (at[i] + if up == 1 && f.size[i] > 1 { 1 } else { 0 }) * step
-            step *= f.size[i]
+    // the weight and the place of what is chosen of the inputs from each one on: from a corner to the next, only the first ones change
+    let w: [f64; 33] = [1.0; 33]
+    let at: [u64; 33] = [base; 33]
+    let from = k
+    for c in 0..1u64 << k {
+        while from > 0 {
+            from -= 1
+            let up = c >> from & 1 == 1
+            w[from] = w[from + 1] * if up { fr[from] } else { 1.0 - fr[from] }
+            at[from] = at[from + 1] + if up { step[from] } else { 0 }
         }
-        if w == 0.0 { continue }
-        for j in 0..n { out[j] += w * f.samples[idx * f.nout + j].to_f64() }
+        for j in 0..n { out[j] += w[0] * f.samples[at[0] + j].to_f64() }
+        from = 1
+        while from < k && c >> (from - 1) & 1 == 1 { from += 1 }
     }
     for j in 0..n { out[j] = f.decode[j * 2] + out[j] * (f.decode[j * 2 + 1] - f.decode[j * 2]) }
+}
+
+test "tables of many inputs are read between their samples, whatever their sides, and the way they are read" {
+    // the samples are a sum of one part for each input, so what is between them is that sum too
+    for sides in [[2u64, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], [3, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 5]] {
+        let f = Func { kind: 0, nin: 13, nout: 2, range: [0.0, 1.0, -1.0, 1.0], decode: [0.0, 1.0, 1.0, -1.0] }
+        let total: u64 = 1
+        for i in 0u64..13 {
+            f.size.push(sides[i])
+            total *= sides[i]
+            f.domain.append_copy([-1.0, 1.0])
+            let top = (sides[i] - 1).to_f64()
+            // some the other way round, and some past the end of the table
+            f.encode.append_copy(if i % 3 == 1 { [top, 0.0] } else if i % 3 == 2 { [-1.0, top + 1.0] } else { [0.0, top] })
+        }
+        for c in 0..total {
+            let sum: f64 = 0.0
+            let rest = c
+            for i in 0u64..13 {
+                sum += (rest % sides[i]).to_f64() * (i + 1).to_f64() / 1000.0
+                rest = rest / sides[i]
+            }
+            f.samples.push(sum.to_f32())
+            f.samples.push(sum.to_f32())
+        }
+        for turn in 0u64..20 {
+            let x: [f64; 13] = [0.0; 13]
+            let want: f64 = 0.0
+            for i in 0u64..13 {
+                // also at the ends and past them
+                x[i] = ((turn * 7 + i * 5) % 11).to_f64() / 4.0 - 1.25
+                let t = (std.f64.clamp(x[i], -1.0, 1.0) + 1.0) / 2.0
+                let a = f.encode[i * 2]
+                want += std.f64.clamp(a + t * (f.encode[i * 2 + 1] - a), 0.0, (sides[i] - 1).to_f64()) * (i + 1).to_f64() / 1000.0
+            }
+            let out: [f64; 2] = [0.0; 2]
+            eval([f.clone()], 0, x, mut out)
+            assert std.f64.abs(out[0] - want) < 1e-6 && std.f64.abs(out[1] - (1.0 - 2.0 * want)) < 1e-6
+        }
+    }
+}
+
+test "a picture whose colours come from a table of 24 inputs ends with the time of the page" {
+    let ones = ""
+    let twos = ""
+    let names = ""
+    for i in 0..24 {
+        ones.push("0 1 ")
+        twos.push("2 ")
+        names.push("/I$i ")
+    }
+    let v: u32 = 1
+    let data = ""
+    for _i in 0u64..38400 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        data.push(if v >> 30 == 0 { "37" } else if v >> 30 == 1 { "9A" } else if v >> 30 == 2 { "52" } else { "C1" })
+    }
+    // the table is not there, and so it is all zeros
+    let objects = "5 0 obj<</Type/XObject/Subtype/Image/Width 40/Height 40/BitsPerComponent 8/ColorSpace[/DeviceN[$names]/DeviceGray 6 0 R]/Filter/ASCIIHexDecode/Length ${data.len}>>stream\n$data\nendstream endobj\n6 0 obj<</FunctionType 0/Domain[$ones]/Range[0 1]/Size[$twos]/BitsPerSample 1/Length 1>>stream\n0\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", objects))
+        let from = std.perf.now_ns()
+        let got = d.draw(0, 100, from + 1000000000)
+        assert got is .Some(p) && p.partial
+        assert std.perf.now_ns() - from < 5 * GRACE_NS
+    }
 }
 
 test "calculator functions branch and roll" {

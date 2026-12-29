@@ -65,6 +65,8 @@ pub struct Gen {
     knock: bool = false
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
     fixed: bool = false
+    /// A type 3 glyph begins: it has not said yet whether it has colours.
+    glyph: bool = false
     tokens: Store = Store {}
     /// Where the specks of a piece are drawn, if they may be, and whether that is being done: see `Gen.hold`.
     pad: Band = Band {}
@@ -987,7 +989,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
         } else if c0 == 'B' && c1 == 'T' {
             g.tm = Mat {}
             g.tlm = Mat {}
-        } else if c0 == 'E' && c1 == 'T' { g.end_text() } else if c0 == 'd' && c1 == '1' { g.fixed = true }
+        } else if c0 == 'E' && c1 == 'T' { g.end_text() } else if c0 == 'd' && (c1 == '0' || c1 == '1') { g.glyph_kind(c1 == '1') }
         return
     }
     if op == op_code(b"scn") { g.set_color(mut d, a, t, res, false) } else if op == op_code(b"SCN") { g.set_color(mut d, a, t, res, true) } else if op == op_code(b"BDC") || op == op_code(b"BMC") {
@@ -1149,6 +1151,20 @@ pub fn base_spaces(mut all: Vec<Space>) {
     all.push(Space {})
     all.push(Space { kind: CS_RGB, n: 3 })
     all.push(Space { kind: CS_CMYK, n: 4 })
+}
+
+/// `d0` or `d1`. A glyph takes everything from the text, also the pen and the colour of strokes. After `d1` it is only a shape, and all of it
+/// has the colour of the fill. Elsewhere they mean nothing.
+priv fn Gen.glyph_kind(mut g: Gen, shape: bool) {
+    if g.glyph && shape {
+        g.fixed = true
+        g.g.sc = g.g.fc
+        g.g.sc_rest = g.g.fc_rest
+        g.g.sp = g.g.fp
+        g.g.sz = g.g.fz
+        g.g.sa = g.g.fa
+    }
+    g.glyph = false
 }
 
 fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: bool) {
@@ -1537,7 +1553,8 @@ priv fn means(px: [u16], w: u64, k: u64) -> Vec<u16> {
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
     if g.hide > 0 || g.reads { return }
-    let clip = g.clip_now()
+    // its own soft mask takes the place of the one there is
+    let clip = if d.own_opacity(x) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
     let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)

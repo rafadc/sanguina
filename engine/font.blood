@@ -1506,11 +1506,8 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let fixed = g.fixed
     let path = std.mem.take(mut g.path)
     g.g.m = q.m.then(pos).then(g.g.m)
-    g.g.sc = g.g.fc
-    g.g.sc_rest = g.g.fc_rest
-    g.g.sp = g.g.fp
-    g.g.pen = Pen {}
-    g.g.dash1 = g.g.dash0
+    let glyph = g.glyph
+    g.glyph = true
     g.busy.push(p.b)
     let spare = g.spare
     let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
@@ -1519,6 +1516,8 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.apart = true
     // the current font may be used inside: put it back for a moment
     g.stream(mut d, p, res)
+    g.glyph = glyph
+    g.pend = 0
     g.apart = apart
     g.spare = spare
     let _p = g.busy.try_pop()
@@ -1544,6 +1543,21 @@ test "letters of a Type 3 font without resources take those of the form, and the
         for t in [("/G 8 0 R", "", 0xff0000ffu32), ("", "/G 9 0 R", 0xffff0000), ("/G 8 0 R", "/G 9 0 R", 0xff0000ff)] {
             assert drawn("/XObject<</X 5 0 R${t.1}>>", "/X Do", more.replace("HERE", t.0))[5050] == t.2
         }
+    }
+}
+
+test "a letter of a Type 3 font has the pen and the colours of the text, and only that of the fill after d1" {
+    provide { std.tasks.PoolTasks } {
+        // a line through the middle, 40 wide as the text says, with the ends that it says
+        for t in [("d0", 0xff0000ffu32), ("0 0 1 1 d1", 0xffff0000), ("0 0 1 1 d1 0 1 0 RG", 0xffff0000), ("d0 0 1 0 RG", 0xff00ff00)] {
+            let glyph = "1 0 ${t.0} .4 .5 m .6 .5 l S"
+            let font = "5 0 obj<</Type/Font/Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 6 0 R>>/Resources<<>>>>endobj\n6 0 obj<</Length ${glyph.len}>>stream\n$glyph\nendstream endobj\n"
+            let px = drawn("/Font<</F 5 0 R>>", ".4 w 2 J 1 0 0 RG 0 0 1 rg BT /F 100 Tf (a) Tj ET", font)
+            assert px[5050] == t.1 && px[3250] == t.1 && px[6750] == t.1 && px[5022] == t.1 && px[5077] == t.1
+            assert px[2850] == 0xffffffff && px[5018] == 0xffffffff
+        }
+        // on a page they mean nothing
+        assert drawn("", "1 0 0 0 1 1 d1 1 0 0 rg 0 0 100 100 re f", "")[5050] == 0xff0000ff
     }
 }
 
