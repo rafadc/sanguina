@@ -134,8 +134,7 @@ The page is the first one unless it says another. The last column is of the seed
   for each row is enough, but where the cell is only 4 times finer: there two (0.455 → 0.418 enlarged). Two everywhere take up to twice the time in pages full of
   patterns, for 0.01 levels. A page may have hundreds of patterns: past `FINE_PIXELS` no more are drawn so fine, or one of them took 101 MB where it took 40.
   Compare these pages with one thread (`BLOOD_THREADS=1`): with three, the processor time of the same page goes from one to three times from run to run.
-- **`Path.alike` turns a part only when nothing else can change**: not if its box crosses another, for it may be a hole, however thin; nor if one of its own turn in the
-  same pixel has to stay, for then those two would take away from each other, where they did not. Both were wrong at first, and are measured in pixels.
+- `Path.alike`, which turns parts of a path that touch, has a card of its own: [edges](edges.md).
 - **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
   a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read. A cell under 0.13 pixels one way is
   never read whole, for its picture has at least 4 pixels there: it goes back to 6 times, or the other side is spoiled (0.05 x 5.3 pixels: 3.2 levels off, and 11.7 at 1.5 times).

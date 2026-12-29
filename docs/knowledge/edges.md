@@ -20,6 +20,24 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 - **A stroke that folds back over itself still counts the fold twice**, wherever the pixel is not full, unless `piled` sends it to `Dense`. It can be corrected, and it
   takes too long: see [ideas left out](left-out.md).
 
+## Parts of a path that touch
+
+Two parts that turn against each other and share a side take away from one another in the pixels that both have, and paper is seen between them.
+`Path.alike` gives the same path with those parts turned the other way.
+
+- **It turns a part only when nothing else can change**: not if it crosses another, for it may be a hole, however thin; nor if one of its own turn in the
+  same pixel has to stay, for then those two would take away from each other, where they did not. Both were wrong at first, and are measured in pixels.
+- Two parts do not cross if their boxes do not, or if a line along a side of one of them has each on its own side (`Path.apart`). That is looked at for parts
+  with straight sides and up to `MOST_CORNERS` corners; one that fits in a dent of another is taken to cross it. **Others are taken by their boxes**, so
+  countries of a map in one path are left as they are, and so is most of a mesh of cells with dents.
+- Neighbours are looked for in a grid with about as many cells as parts (`beside`). What is compared has a limit, by the number of parts, and past
+  `MANY_PAIRS` in any case the path stays as it was: the grid does not help if all the parts are one over another, or in one corner. The slices of a fan all meet in
+  its middle, so with a limit of 20,000 one of 150 slices was not corrected, and `FEW_PAIRS` is 400,000. A small drawing has less, by its pixels: thousands of tiny fans on a page
+  took 16 to 24 times what they had.
+- **What ordinary pages pay is `turns_both_ways`**: with one part a look at the verbs, with many that turn alike one pass over the points, which keeps nothing.
+  With both turns it ends at the first part of the other one. Copy the path only when something turns, and take boxes with plain comparisons: with `min`
+  and `max`, and a copy each time, it was 7% of a page of long paths.
+
 ## Figures
 
 Mean distance per pixel of the edge, in levels of 255, from the exact areas:
@@ -36,4 +54,4 @@ Of the 28 pages of the sample that change most and can be judged so, 25 are near
 
 To judge a page without an exact answer, draw it 8 times larger and take the mean of each 8 × 8 (not for patterns: see [monsters](monsters.md)).
 
-**Change this card when** `curve_point` or `Stroker` changes.
+**Change this card when** `curve_point`, `Stroker` or `Path.alike` changes.
