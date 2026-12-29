@@ -599,6 +599,45 @@ case('copy masked', laid, 0, .4, 'Difference')
 case('copy stripes', laid, .1, 1, 'Multiply')
 
 
+# ---- PR 61: patches of a mesh, cut in fewer cells across their short way
+
+def patches(wide, tall, bend, tones):
+    """A page full of thin patches of straight sides, but for the short ones, which bend. Colours by corner, or one for each row of patches."""
+    rnd = random.Random(3)
+    xs, ys = ([-8.3 + d * i for i in range(math.ceil(216 / d) + 1)] for d in (wide, tall))
+    sway = [[(rnd.uniform(-bend, bend), rnd.uniform(-bend, bend)) for _ in xs] for _ in ys]
+    ink = np.array([[[rnd.random() for _ in 'rgb'] for _ in xs] for _ in ys]) if tones else np.repeat(np.array([[[rnd.random() for _ in 'rgb']] for _ in ys]), len(xs), 1)
+    d = b''
+    third = lambda a, b, k: a + (b - a) * k / 3
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            (x0, x1), (y0, y1) = xs[i:i + 2], ys[j:j + 2]
+            low, high = ([(third(x0, x1, k), y + sway[n][i][k - 1]) for k in (1, 2)] for y, n in ((y0, j), (y1, j + 1)))
+            at = [(x0, third(y0, y1, k)) for k in range(4)] + high + [(x1, third(y1, y0, k)) for k in range(4)] + low[::-1]
+            c = [ink[j, i], ink[j + 1, i], ink[j + 1, i + 1], ink[j, i + 1]] if tones else [ink[j, 0]] * 4
+            d += b'\0' + struct.pack('>24H', *(round((v + 100) / 400 * 65535) for q in at for v in q)) + struct.pack('>12H', *(round(v * 65535) for q in c for v in q))
+
+    def answer():
+        """The colour in the centre of each pixel. The short sides go from left to right evenly, so they are a height for each x."""
+        x, y = np.meshgrid(np.arange(200) + .5, 199.5 - np.arange(200))
+        i = ((x - xs[0]) // wide).astype(int)
+        t = ((x - xs[0]) / wide - i)
+        s = np.array(sway)
+        if not tones:
+            row = sum((y >= ys[n] + 3 * t * (1 - t) * ((1 - t) * s[n][i, 0] + t * s[n][i, 1])).astype(int) for n in range(len(ys))) - 1
+            return ink[row, 0] * 255
+        j = ((y - ys[0]) // tall).astype(int)
+        t, u = t[..., None], ((y - ys[0]) / tall - j)[..., None]
+        return 255 * ((ink[j, i] * (1 - t) + ink[j, i + 1] * t) * (1 - u) + (ink[j + 1, i] * (1 - t) + ink[j + 1, i + 1] * t) * u)
+    kind = '/ShadingType 6/ColorSpace/DeviceRGB/BitsPerCoordinate 16/BitsPerComponent 16/BitsPerFlag 8/Decode[-100 300 -100 300 0 1 0 1 0 1]'
+    return dict(text='/S sh', res='/Shading<</S 5 0 R>>', more=[(kind, d)], answer=answer)
+
+
+# with cells by the length alone, a bent short side was one straight line, and four colours were joined by two triangles
+case('patches bent', patches, 4.7, 53.9, 4, False)
+case('patches colours', patches, 4.3, 19.7, 0, True)
+
+
 STATES = '''/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</H<</ca .5>>/N<</ca 1/BM/Normal>>/M<</ca .5/BM/Multiply>>/L<</BM/Luminosity/ca .9>>
 /D<</BM/ColorDodge/ca .3>>/Z<</ca 0/CA 0>>/S<</SMask<</S/Alpha/G 7 0 R>>>>/U<</SMask/None>>>>/Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB
 /Coords[0 0 199 199]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>>>'''
