@@ -63,7 +63,8 @@ struct Block {
 struct Tag { v: u32 = 0xffffffff, low: u32 = 0 }
 struct Tree { at: Vec<Tag> = [], w: Vec<u64> = [], h: Vec<u64> = [], from: Vec<u64> = [] }
 
-/// The part of a band that belongs to a precinct: a grid of blocks.
+/// The part of a band that belongs to a precinct: a grid of blocks. The trees are made when a packet brings something: a header of a few
+/// bytes can ask for a million precincts, and they were most of what those cost.
 struct Cell { first: u64 = 0, w: u64 = 0, h: u64 = 0, incl: Tree = Tree {}, zero: Tree = Tree {} }
 
 struct Precinct { c: u64 = 0, r: u64 = 0, x: u64 = 0, y: u64 = 0, layer: u64 = 0, cells: Vec<Cell> = [] }
@@ -710,8 +711,6 @@ priv fn Work.lay(mut k: Work, c: u64, st: Coding, q: Steps, bits: u64, dx: u64, 
                             whole: st.whole
                         })
                     } }
-                    cell.incl = Tree.new(cell.w, cell.h)
-                    cell.zero = Tree.new(cell.w, cell.h)
                 }
                 pre.cells.push(cell)
             }
@@ -742,8 +741,12 @@ priv fn Work.packet(mut k: Work, id: u64, layer: u64, mut h: Head, apart: bool, 
     let got: Vec<u64> = []
     if h.bit() == 1 {
         for c in 0..k.cells[id].cells.len() {
-            let w = k.cells[id].cells[c].w
-            for i in 0..w * k.cells[id].cells[c].h {
+            let (w, high) = (k.cells[id].cells[c].w, k.cells[id].cells[c].h)
+            if w * high > 0 && k.cells[id].cells[c].incl.at.is_empty() {
+                k.cells[id].cells[c].incl = Tree.new(w, high)
+                k.cells[id].cells[c].zero = Tree.new(w, high)
+            }
+            for i in 0..w * high {
                 let n = k.cells[id].cells[c].first + i
                 let x = i % w
                 let y = i / w
@@ -1233,20 +1236,23 @@ test "tiles that are decoded together have the blocks of all among them" {
 }
 
 test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page for all its pictures" {
-    // tiles of 700 by 700 with a precinct for each pixel: eight are as many as there may be
+    // tiles of 70 by 70 with a precinct for each pixel, when the page has had all but 40,000 of those that there may be: eight fit. As one of a
+    // hundred threads they go one at a time, as large ones do
     provide { std.tasks.PoolTasks } {
         for n in [8u8, 12] {
             let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0]
-            for v in [n.to_u32() * 700, 700, 0, 0, 700, 700, 0, 0] { b.push_u32_be(v) }
+            for v in [n.to_u32() * 70, 70, 0, 0, 70, 70, 0, 0] { b.push_u32_be(v) }
             b.append_copy([0, 1, 7, 1, 1, 0xff, 0x52, 0, 13, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0xff, 0x5c, 0, 4, 0x40, 64])
             for i in 0..n { b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 16, 0, 1, 0xff, 0x93, 0, 0]) }
             b.append_copy([0xff, 0xd9])
             let short = false
-            let had: u64 = 0
-            assert jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).w == n.to_u64() * 700 && short == (n == 12)
+            let had: u64 = JP_LAID - 40000
+            assert jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == n.to_u64() * 70 && short == (n == 12)
+            // one more than fits is laid out, and no other
+            assert had == JP_LAID - 40000 + std.num.min<u64>(n.to_u64(), 9) * 4900
             // and for all the pictures of a page
             short = false
-            assert (jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).w == 0) == (n == 12) && short
+            assert (jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12) && short
         }
     }
 }
