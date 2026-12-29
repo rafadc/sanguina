@@ -3,12 +3,14 @@ or in what they say of themselves (`partial`, an error, a crash), and how the ti
 
 Without folders it takes the sample of corpus.txt, or all of its files with --all. They are public test files, downloaded once to
 $XDG_CACHE_HOME/sanguina, or ~/.cache/sanguina, which all the checkouts share. Both drawings of a page that differs are left in
-./compare.noindex. Ends with 1 if something differs. The times are only informative: see docs/testing.md."""
-import argparse, hashlib, json, math, os, shutil, statistics, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+./compare.noindex. Ends with 1 if something differs. What OLD draws is kept in the same cache (kept.py), and the next comparison with
+it draws only NEW, without times: --time draws both by turns. The times are only informative: see docs/testing.md."""
+import argparse, hashlib, math, os, shutil, statistics, sys, tempfile, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
+import kept
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CACHE = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'sanguina')
+CACHE = kept.CACHE
 OUT = 'compare.noindex'
 SIDE, PAGES = 1000, 3   # of the drawings, and how many pages of each file
 LIMIT = 200             # seconds for a file: the engine stops by itself at 80 for each page
@@ -56,28 +58,24 @@ def bring(file):
     return path
 
 
-def draw(exe, pdf, prefix):
-    """{page: (what it says of it, seconds)}; page 0 is the file: how it ended, and how long it took to open."""
-    try:
-        r = subprocess.run([exe, pdf, str(SIDE), prefix, *map(str, range(1, PAGES + 1))], capture_output=True, text=True, errors='replace',
-                           timeout=LIMIT, env={**os.environ, 'BLOOD_THREADS': str(THREADS)})
-        end, said = f'exit {r.returncode}', r.stdout
-    except subprocess.TimeoutExpired:
-        end, said = f'more than {LIMIT} s', ''
+def draw(exe, pdf, keep):
+    """{page: (what it says of it, seconds)}, where page 0 is the file: how it ended, and how long it took to open. And {page: its
+    drawing}, and whether they were kept from before."""
+    end, said, drawn, before = kept.draw(exe, pdf, SIDE, range(1, PAGES + 1), THREADS, LIMIT, keep)
     got = {0: (end, 0)}
-    for step in map(json.loads, filter(None, said.splitlines())):
+    for step in kept.steps(said):
         if step['paso'] == 'abrir':
             got[0] = (f"{end}, {step.get('error') or str(step['paginas']) + ' pages'}", step.get('s', 0))
         elif step['paso'] == 'pagina' and step.get('error') != 'no such page':
             got[step['n']] = (step.get('error') or ('partial' if step.get('parcial') else 'whole'), step.get('s', 0))
-    return got
+    return got, drawn, before
 
 
 def pixels(a, b):
     """What differs between two drawings, and by how much of 255; or None."""
-    a, b = (open(p, 'rb').read() if os.path.exists(p) else b'' for p in (a, b))
-    if a == b:
+    if a and b and a.sum == b.sum or not a and not b:
         return None
+    a, b = (p.ppm() if p else b'' for p in (a, b))
     if not a or not b or a.split(b'\n', 3)[:3] != b.split(b'\n', 3)[:3] or len(a) != len(b):
         return ('another size' if a and b else 'only drawn by one'), 256
     count = most = 0
@@ -90,33 +88,30 @@ def pixels(a, b):
     return f'{count} pixels, by up to {most} of 255', most
 
 
-def compare(engines, folder, job):
-    """The differences of a file, each after how bad it is, and the times of its pages with each engine."""
+def compare(engines, times_too, job):
+    """The differences of a file, each after how bad it is, the times of its pages with each engine, and whether OLD was kept."""
     i, pdf = job
-    prefixes = [os.path.join(folder, f'{i}_{x}') for x in ('old', 'new')]
     # each one goes first half of the times
-    got = [draw(engines[k], pdf, prefixes[k]) for k in ((0, 1) if i % 2 else (1, 0))]
+    got = [draw(engines[k], pdf, k == 0 and not times_too) for k in ((0, 1) if i % 2 else (1, 0))]
     if not i % 2:
         got.reverse()
     found, times = [], []
-    for n in sorted(got[0].keys() | got[1].keys()):
-        old, new = (g.get(n, ('not reached', 0)) for g in got)
-        two = [f'{p}_p{n}.ppm' for p in prefixes]
+    for n in sorted(got[0][0].keys() | got[1][0].keys()):
+        old, new = (g[0].get(n, ('not reached', 0)) for g in got)
+        two = [g[1].get(n) for g in got]
         what, bad = ([f'{old[0]} -> {new[0]}'], 1000) if old[0] != new[0] else ([], 0)
         if n and (seen := pixels(*two)):
             what.append(seen[0])
             bad += seen[1]
             for p, x in zip(two, ('old', 'new')):
-                if os.path.exists(p):
-                    shutil.move(p, os.path.join(OUT, f'{i}_p{n}_{x}.ppm'))
+                if p:
+                    with open(os.path.join(OUT, f'{i}_p{n}_{x}.ppm'), 'wb') as f:
+                        f.write(p.ppm())
         if what:
             found.append((bad, f"{pdf}{f' page {n} ({i}_p{n})' if n else ''}: {'; '.join(what)}"))
         if n and old[1] and new[1]:
             times.append((old[1], new[1], f'{os.path.basename(pdf)} page {n}'))
-        for p in two:
-            if os.path.exists(p):
-                os.remove(p)
-    return found, times
+    return found, times, got[0][2]
 
 
 def main():
@@ -125,6 +120,7 @@ def main():
     p.add_argument('new')
     p.add_argument('folder', nargs='*')
     p.add_argument('--all', action='store_true')
+    p.add_argument('--time', action='store_true')
     a = p.parse_args()
     start, engines = time.time(), [os.path.abspath(x) for x in (a.old, a.new)]
     if a.folder:
@@ -137,17 +133,22 @@ def main():
     ready = time.time()
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
-    found, times = [], []
-    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(AT_ONCE) as pool:
-        for f, t in pool.map(lambda job: compare(engines, folder, job), enumerate(files)):
+    found, times, before = [], [], 0
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        for f, t, k in pool.map(lambda job: compare(engines, a.time, job), enumerate(files)):
             found += f
             times += t
+            before += k
+    kept.tidy()
     # the worst first
     for _, what in sorted(found, key=lambda x: -x[0]):
         print(what)
-    print(f'{len(files)} files, {len(times)} pages timed, {len(found)} differences, in {time.time() - ready:.0f} s'
+    print(f'{len(files)} files, {len(times)} pages{"" if before else " timed"}, {len(found)} differences, in {time.time() - ready:.0f} s'
           + (f' and {ready - start:.0f} s to get the files' if ready - start > 1 else ''))
-    if times:
+    if before:
+        # a time of another day, with other work beside it, is no measure
+        print(f'OLD was kept from before for {before} of the files, and the times are not compared. To draw both by turns: --time')
+    elif times:
         old, new = (sum(t[k] for t in times) for k in (0, 1))
         middle = math.exp(statistics.median(math.log(t[1] / t[0]) for t in times))
         print(f'time of the pages: {old:.1f} s -> {new:.1f} s ({new / old - 1:+.0%}); the page in the middle {middle - 1:+.0%}')

@@ -1,10 +1,12 @@
-"""What compare.py sees between two engines, and what it does not: python3 test/test_compare.py"""
+"""What compare.py and monsters.py see between two engines, what they do not, and what is taken from the drawings kept:
+python3 test/test_compare.py"""
 import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# An engine that draws two pages of 40 x 30, with one of its pixels of the colour that it is given.
+# An engine that draws two pages of 40 x 30, with one of its pixels of the colour that it is given, and notes each time that it runs.
 ENGINE = '''#!%s
 import json, sys
+open(sys.argv[0] + '.runs', 'a').write('x')
 print(json.dumps({'paso': 'abrir', 's': 0.1, 'paginas': 2}))
 for n in sys.argv[4:]:
     if int(n) > 2:
@@ -18,6 +20,7 @@ sys.exit(1)
 '''
 
 with tempfile.TemporaryDirectory() as d:
+    os.environ['XDG_CACHE_HOME'] = os.path.join(d, 'cache')
     for name, colour, partial in (('plain', 0, False), ('other', 7, False), ('less', 0, True), ('dead', None, False)):
         with open(os.path.join(d, name), 'w') as f:
             f.write(ENGINE % (sys.executable, colour, partial) if name != 'dead' else f'#!{sys.executable}\nimport os\nos.abort()\n')
@@ -25,8 +28,8 @@ with tempfile.TemporaryDirectory() as d:
     os.mkdir(os.path.join(d, 'pdfs'))
     open(os.path.join(d, 'pdfs', 'a.pdf'), 'w').close()
 
-    def said(new):
-        r = subprocess.run([sys.executable, os.path.join(HERE, 'compare.py'), './plain', './' + new, 'pdfs'], cwd=d, capture_output=True, text=True)
+    def said(new, *more):
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'compare.py'), './plain', './' + new, 'pdfs', *more], cwd=d, capture_output=True, text=True)
         return r.returncode, r.stdout, sorted(os.listdir(os.path.join(d, 'compare.noindex')))
     code, out, left = said('plain')
     assert (code, left) == (0, []) and '1 files, 2 pages timed, 0 differences' in out, out
@@ -36,4 +39,79 @@ with tempfile.TemporaryDirectory() as d:
     assert (code, left) == (1, []) and 'page 1 (0_p1): whole -> partial\n' in out and '1 differences' in out, out
     code, out, left = said('dead')
     assert code == 1 and 'exit 1, 2 pages -> exit -6' in out and 'only drawn by one' in out, out
-print('compare.py sees what changes')
+
+    # OLD was only drawn the first time, and what is said is the same as drawing both
+    def runs(name):
+        with open(os.path.join(d, name + '.runs')) as f:
+            return len(f.read())
+    assert runs('plain') == 2 and runs('other') == 1        # once as OLD, and once as NEW
+    code, both, _ = said('other', '--time')
+    assert runs('plain') == 3 and 'pages timed' in both, both
+    code, out, left = said('other')
+    assert runs('plain') == 3 and 'kept from before for 1' in out and 'timed' not in out and len(left) == 4, out
+    assert out.splitlines()[:2] == both.splitlines()[:2], (out, both)
+
+    # the drawings kept, one by one
+    import kept
+    pdf, other = os.path.join(d, 'pdfs', 'a.pdf'), os.path.join(d, 'other')
+
+    def was_kept(exe=other, side=100, pages=(1, 2), threads=3, limit=20):
+        kept.engine.cache_clear()       # as another command would
+        first, again = (kept.draw(exe, pdf, side, pages, threads, limit, True) for _ in range(2))
+        assert first[:2] == again[:2] and {n: p.ppm() for n, p in first[2].items()} == {n: p.ppm() for n, p in again[2].items()}
+        return first[3], again[3]
+    new, old, never = (False, True), (True, True), (False, False)
+    assert was_kept() == new and was_kept() == old
+    assert was_kept(side=101) == was_kept(pages=(1,)) == was_kept(threads=4) == new
+    # another engine, or another PDF, in the same place, of the same size and date
+    for path, a, b in ((other, '= 7\n', '= 8\n'), (pdf, '', 'x'), (pdf, 'x', 'y')):
+        date = os.stat(path)
+        with open(path) as f:
+            text = f.read()
+        with open(path, 'w') as f:
+            f.write(text.replace(a, b) if a else b)
+        os.utime(path, ns=(date.st_atime_ns, date.st_mtime_ns))
+        assert was_kept() == new and was_kept() == old, path
+    # what might be otherwise with more time, or with less work beside it
+    assert was_kept(os.path.join(d, 'less')) == was_kept(os.path.join(d, 'dead')) == never
+    for name, change in (('late', ("'s': 0.1, **", "'s': 80.5, **")), ('slow', ('import json, sys\n', 'import json, sys, time\ntime.sleep(9)\n'))):
+        with open(os.path.join(d, name), 'w') as f:
+            f.write((ENGINE % (sys.executable, 0, False)).replace(*change))
+        os.chmod(os.path.join(d, name), 0o755)
+        assert was_kept(os.path.join(d, name), limit=0.5 if name == 'slow' else 20) == never, name
+    # one that was cut is drawn again, and the ones not used for longest go first
+    names = [os.path.join(kept.KEPT, n) for n in os.listdir(kept.KEPT)]
+    for n in names:
+        os.truncate(n, os.path.getsize(n) - 1)
+    assert was_kept() == new
+    now = max(names, key=os.path.getmtime)
+    kept.tidy(sum(map(os.path.getsize, names)) - 1)
+    assert os.path.exists(now) and len(os.listdir(kept.KEPT)) == len(names) - 1
+    kept.tidy(os.path.getsize(now))
+    assert os.listdir(kept.KEPT) == [os.path.basename(now)]
+
+    # monsters.py, with an arena of two files, one in four writings
+    for v in ('', 'versiones/1', 'versiones/2', 'versiones/3'):
+        os.makedirs(os.path.join(d, 'arena/out', v), exist_ok=True)
+        with open(os.path.join(d, 'arena/out', v, 'singularidad_one.pdf'), 'w') as f:
+            f.write(v)
+    open(os.path.join(d, 'arena/out/singularidad_two.pdf'), 'w').close()
+    os.mkdir(os.path.join(d, 'arena/medir'))
+    with open(os.path.join(d, 'arena/medir/arena.py'), 'w') as f:
+        f.write("SESIONES = [('one', 0, [1, 2])]\n")
+
+    def monsters(new, *more):
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'arena/monsters.py'), './plain', './' + new, 'arena', *more], cwd=d, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+    before = runs('plain')
+    code, one = monsters('other', '--time')
+    assert code == 0 and one.count(' ok ') == 9 and one.count('is not there') == 3 and '0 worse' in one and runs('plain') == before + 5, one
+    code, many = monsters('other', '-t', '8', '--each', '2')
+    assert (code, many) == (0, one) and runs('plain') == before + 10, many
+    code, many = monsters('other', '-t', '6', '--each', '2')
+    assert (code, many.replace(' (kept)', '')) == (0, one) and many.count('(kept)') == 9 and runs('plain') == before + 10, many
+    code, many = monsters('less')
+    assert code == 1 and many.count('PARTIAL') == 10 and '5 worse' in many, many
+    code, many = monsters('dead')
+    assert code == 1 and '9 worse' in many, many
+print('compare.py and monsters.py see what changes, and nothing old is taken for new')

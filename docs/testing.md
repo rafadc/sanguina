@@ -67,8 +67,15 @@ time.
     python3 test/compare.py OLD NEW FOLDER...       # PDFs of your own
 
 It draws the first three pages of each file with the two engines, says which ones differ, the worst first, and leaves both drawings
-in `compare.noindex`. A page counts if a pixel changes, or if it says `partial` with only one of them. It says how the times compare
-too, but only to have an idea: on a busy computer they mean nothing.
+in `compare.noindex`. A page counts if a pixel changes, or if it says `partial` with only one of them.
+
+What OLD draws is kept in `drawn`, in the cache below, and the next comparison with the same engine draws only NEW. `monsters.py` does
+the same. The name of what is kept has the sum of the engine, of the PDF and of the fonts of the system, the side, the pages and the
+threads: if any of them changes, it is drawn. A page that came out partial, or over 80 s, or an engine that did not end by itself, is
+never kept. There are 5 GB at most, and what has not been used for longest goes first; the whole folder can be removed at any time.
+
+A time that was kept is of another day, so then it says nothing of times. With `--time` both engines draw by turns, nothing is taken
+or kept, and it says how the times compare, but only to have an idea: on a busy computer they mean nothing.
 
 [corpus.txt](../test/corpus.txt) has the addresses of 1181 public test files, of pdf.js, pypdf and the PDF Association, each at a
 fixed commit and with its sum. They are downloaded once, 75 MB for the sample and 171 MB for all, to `~/.cache/sanguina` (or

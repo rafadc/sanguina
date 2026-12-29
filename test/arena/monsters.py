@@ -1,29 +1,48 @@
-"""monsters.py OLD NEW ARENA...: draws the hard pages of each checkout, in all their writings, with two engines. Says each one, and ends
-with 1 if NEW stops, leaves a page blank or partial, or takes over 80 s, where OLD did not. The checkouts have their files written
-(docs/measuring.md). Run it with a limit of memory on Linux; the times are only informative."""
-import glob, json, os, subprocess, sys, tempfile
+"""monsters.py OLD NEW ARENA... [-t THREADS] [-m GB] [--each 3] [--time]: draws the hard pages of each checkout, in all their writings,
+with two engines, several at once. Says each one, and ends with 1 if NEW stops, leaves a page blank or partial, or takes over 80 s, where
+OLD did not; what may come from the work beside it is drawn again alone before it counts, and on Linux being late never does. The checkouts
+have their files written (docs/measuring.md). THREADS and GB are for all of them, by default what `heavy` gives or the processors and 4,
+and --each is the threads of each engine. What OLD draws is kept (test/kept.py), and its time is then of another day. --time draws all of
+it one by one, each engine with all the threads."""
+import argparse, glob, json, os, subprocess, sys, threading
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import kept
 
 LIMIT = 100     # seconds: the engine stops by itself at 80 for each page
+# GB that a page takes, for those that take more than the others: only to choose which are drawn together
+MEMORY = {'gigapixel': 4, 'helipuerto': 4, 'abismo': 1.5}
 
 
-def draw(exe, pdf, pages, folder):
-    """For each page, None if it did not come out, or (blank, partial, seconds, bytes)."""
-    pre, got = os.path.join(folder, 'p'), {}
-    for f in glob.glob(pre + '*'):
-        os.remove(f)
-    try:
-        r = subprocess.run([exe, pdf, '1000', pre, *map(str, pages)], capture_output=True, text=True, timeout=LIMIT * len(pages))
-    except subprocess.TimeoutExpired:
-        return {n: None for n in pages}
-    said = {s['n']: s for s in map(json.loads, filter(None, r.stdout.splitlines())) if s.get('paso') == 'pagina' and 's' in s}
+class Room:
+    """What is left of the threads and the memory."""
+    def __init__(self, threads, memory):
+        self.left, self.all, self.change = [threads, memory], (threads, memory), threading.Condition()
+
+    def run(self, threads, memory, work, *a):
+        # one that is larger than everything goes alone
+        need = min(threads, self.all[0]), min(memory, self.all[1])
+        with self.change:
+            self.change.wait_for(lambda: self.left[0] >= need[0] and self.left[1] >= need[1])
+            self.left = [x - y for x, y in zip(self.left, need)]
+        try:
+            return work(*a)
+        finally:
+            with self.change:
+                self.left = [x + y for x, y in zip(self.left, need)]
+                self.change.notify_all()
+
+
+def draw(exe, pdf, pages, threads, keep):
+    """For each page, None if it did not come out, or (blank, partial, seconds, bytes); and whether it was kept."""
+    _, out, drawn, before = kept.draw(exe, pdf, 1000, pages, threads, LIMIT * len(pages), keep)
+    said, got = {s['n']: s for s in kept.steps(out) if s.get('paso') == 'pagina' and 's' in s}, {}
     for n in pages:
-        path = '%s_p%d.ppm' % (pre, n)
         got[n] = None
-        if n in said and os.path.exists(path):
-            with open(path, 'rb') as f:
-                px = f.read().split(b'\n', 3)[3]
+        if n in said and n in drawn:
+            px = drawn[n].ppm().split(b'\n', 3)[3]
             got[n] = (all(len(set(px[c::3])) == 1 for c in range(3)), bool(said[n].get('parcial')), said[n]['s'], px)
-    return got
+    return got, before
 
 
 def worse(old, new):
@@ -35,33 +54,76 @@ def worse(old, new):
     return ' '.join(w for w, bad in (('BLANK', new[0] and not old[0]), ('PARTIAL', new[1] and not old[1]), ('LATE', new[2] > 80 >= old[2])) if bad)
 
 
-def main(old, new, arenas):
-    bad = 0
-    for a in arenas:
-        sessions = json.loads(subprocess.run([sys.executable, '-c', 'import json, arena; print(json.dumps(arena.SESIONES))'], check=True, capture_output=True,
-                                             text=True, env={**os.environ, 'PYTHONPATH': os.path.join(a, 'medir')}, cwd=a).stdout)
-        pages = {}
-        for pdf, _, ns in sessions:
-            pages.setdefault(pdf, set()).update(ns)
-        for f in glob.glob(os.path.join(a, 'out/singularidad_*.pdf')):      # one that the arena uses for something else has only one writing
-            pages.setdefault(os.path.basename(f)[13:-4], {1})
-        for pdf, ns in sorted(pages.items()):
-            for v in range(4):
-                path = os.path.join(a, 'out', 'versiones/%d' % v if v else '', 'singularidad_%s.pdf' % pdf)
-                if not os.path.exists(path):
-                    print('%-10s writing %d is not there' % (pdf, v))
-                    bad += pdf in {s[0] for s in sessions}
-                    continue
-                with tempfile.TemporaryDirectory() as folder:
-                    was, now = (draw(e, path, sorted(ns), folder) for e in (old, new))
-                for n in sorted(ns):
-                    w, x = worse(was[n], now[n]), was[n] and now[n]
-                    bad += w != ''
-                    far = 'differs by %.2f of 255, %.1f -> %.1f s' % (sum(abs(p - q) for p, q in zip(x[3][::7], was[n][3][::7])) / len(x[3][::7]), was[n][2], x[2]) if x else ''
-                    print('%-10s writing %d, page %-6d %s %s' % (pdf, v, n, w or 'ok', far), flush=True)
+def both(engines, path, ns, threads, keep):
+    """For each page, what is worse, how far they are, and whether NEW lacks something that the work beside it may have taken: also where
+    OLD lacks it, that may have been for the same."""
+    (was, before), (now, _) = (draw(e, path, ns, threads, keep and e == engines[0]) for e in engines)
+    got = {}
+    for n in ns:
+        x, far = was[n] and now[n], ''
+        if x:
+            far = 'differs by %.2f of 255, %.1f%s -> %.1f s' % (sum(abs(p - q) for p, q in zip(x[3][::7], was[n][3][::7])) / len(x[3][::7]), was[n][2], ' (kept)' if before else '', x[2])
+        w = worse(was[n], now[n])
+        got[n] = w, far, w not in ('', 'LATE') or not now[n] or now[n][1] or (w == 'LATE' and sys.platform != 'linux')
+    return got
+
+
+def find(a):
+    """The hard pages of a checkout: (name, writing, path or None, pages)."""
+    sessions = json.loads(subprocess.run([sys.executable, '-c', 'import json, arena; print(json.dumps(arena.SESIONES))'], check=True, capture_output=True,
+                                         text=True, env={**os.environ, 'PYTHONPATH': os.path.join(a, 'medir')}, cwd=a).stdout)
+    pages, must = {}, {s[0] for s in sessions}
+    for pdf, _, ns in sessions:
+        pages.setdefault(pdf, set()).update(ns)
+    for f in glob.glob(os.path.join(a, 'out/singularidad_*.pdf')):      # one that the arena uses for something else has only one writing
+        pages.setdefault(os.path.basename(f)[13:-4], {1})
+    for pdf, ns in sorted(pages.items()):
+        for v in range(4):
+            path = os.path.join(a, 'out', 'versiones/%d' % v if v else '', 'singularidad_%s.pdf' % pdf)
+            yield pdf, v, path if os.path.exists(path) else None, sorted(ns), pdf in must
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('old')
+    p.add_argument('new')
+    p.add_argument('arena', nargs='+')
+    p.add_argument('-t', type=int, default=int(os.environ.get('HEAVY_THREADS') or os.cpu_count()))
+    p.add_argument('-m', type=float, default=int(os.environ.get('HEAVY_MEMORY') or 4 << 30) / (1 << 30))
+    p.add_argument('--each', type=int, default=3)
+    p.add_argument('--time', action='store_true')
+    a = p.parse_args()
+    engines, room, bad, again = [os.path.abspath(e) for e in (a.old, a.new)], Room(a.t, a.m), 0, []
+    each = a.t if a.time else min(a.each, a.t)
+
+    def tell(job, got, last):
+        """Says it, and how many are worse. The first time, what may be for lack of time waits to be drawn alone."""
+        count = 0
+        for n, (w, far, lacks) in got.items():
+            wait = lacks and not last
+            count += bool(w) and not wait and not (w == 'LATE' and sys.platform == 'linux')
+            print('%-10s writing %d, page %-6d %s %s%s' % (job[0], job[1], n, w or 'ok', far, ', and is drawn again alone' if wait else ''), flush=True)
+        return count
+    jobs = [j for arena in a.arena for j in find(os.path.abspath(arena))]
+    with ThreadPoolExecutor(1 if a.time else max(1, a.t // each)) as pool:
+        # those that take most memory first: at the end they would be alone
+        order = sorted((j for j in jobs if j[2]), key=lambda j: -MEMORY.get(j[0], 1))
+        going = {j[2]: pool.submit(room.run, each, MEMORY.get(j[0], 1), both, engines, j[2], j[3], each, not a.time) for j in order}
+        for j in jobs:
+            if not j[2]:
+                print('%-10s writing %d is not there' % j[:2])
+                bad += j[4]
+                continue
+            got = going[j[2]].result()
+            bad += tell(j, got, a.time)
+            if not a.time and any(lacks for *_, lacks in got.values()):
+                again.append(j)
+    for j in again:
+        bad += tell(j, both(engines, j[2], j[3], each, True), True)
+    kept.tidy()
     print('%d worse' % bad)
     return bad != 0
 
 
 if __name__ == '__main__':
-    sys.exit(main(*map(os.path.abspath, sys.argv[1:3]), [os.path.abspath(a) for a in sys.argv[3:]]))
+    sys.exit(main())

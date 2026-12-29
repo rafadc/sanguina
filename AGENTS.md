@@ -10,7 +10,7 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
 
     blood test --release --timeout 90          # once before handing over, from here on: unit tests, next to the code they test
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
-    python3 test/compare.py OLD NEW            # which pages of a sample of PDFs differ between two engines; --all before a merge
+    python3 test/compare.py OLD NEW            # which pages of a sample of PDFs differ between two engines; --all before a merge. It keeps what OLD draws (--time: no)
     sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
 
 Needs clang 16 or newer.

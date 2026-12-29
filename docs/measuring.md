@@ -67,9 +67,13 @@ was the whole round of v0.2.1:
 
 Before a release, whatever has changed, draw all the hard pages in their four writings with the engine of before and the new one:
 
-    python3 test/arena/monsters.py OLD NEW ARENA ARENA_B
+    python3 test/arena/monsters.py OLD NEW ARENA ARENA_B            # -t THREADS -m GB, for all of them together
 
-It ends with 1 if one is blank, partial or late and was not before. v0.2.0 went out with enigma blank because only two of them had been
+It draws several at once, as many as fit in the threads and the memory, and those that take most memory by themselves. What comes out
+worse, or partial, is drawn again alone before it counts. What OLD draws is kept ([testing.md](testing.md#the-comparator)), and its
+time is then of another day; `--time` draws all of it one by one.
+
+It ends with 1 if one is blank, partial or late and was not before. On Linux it says that one is late, but does not count it. v0.2.0 went out with enigma blank because only two of them had been
 drawn. It needs no judges: with the files written, it can be done on Linux too, under a limit of memory (`systemd-run`).
 
 The arena counts as holding out whatever does not end by a signal, and a trap of Blood (an index out of bounds, an overflow) ends with the
