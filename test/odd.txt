@@ -1,0 +1,201 @@
+disc 0.6	0.134	2
+disc 2	1.01	30
+disc 4	0.457	5
+disc 8	0.226	6
+disc 5000	0.021	12
+oval 1	0.136	8
+oval -1	0.131	8
+ring 0.1	0.034	8
+bend 0.1	0.034	10
+ring 0.3	0.088	8
+bend 0.3	0.085	14
+ring 1	0.209	8
+bend 1	0.254	18
+ring 2	0.275	9
+bend 2	0.287	16
+ring 5	0.061	3
+bend 5	0.149	15
+hoop 1	0.266	7
+widering 12	0.003	2
+widering 45	0.008	3
+flatpen 0.3	0.033	7
+flatpen 1.3	0.057	6
+blob f	0.116	144
+blob f*	0.182	207
+blob W	0.152	152
+blob W*	0.198	225
+corners 0	0.027	1
+corners 1	0.04	7
+corners 2	0.028	1
+many 2	0.022	2
+many 7	0.022	4
+ends 0	0.012	3
+ends 1	0.054	9
+ends 2	0.016	4
+parts hole far	0.002	3
+parts hole farther	0.007	3
+parts slot	0.001	0
+parts seam	0.026	3
+parts seams	0.037	3
+parts seam flat	0.02	3
+parts board	0.014	3
+parts strips	0.006	3
+parts edge	0.017	3
+parts loose 0	0.008	2
+parts loose 1	0.015	4
+parts loose 2	0.089	108
+parts loose 3	0.049	100
+parts loose 4	0.02	25
+parts loose 5	0.096	102
+parts loose 6	0.176	189
+parts loose 7	0.298	204
+parts loose 8	0.344	245
+parts hole far clip	0.002	3
+parts seams clip	0.037	3
+cell hatch 1.05 plain	1.828	8
+cell hatch 1.05 half	1.77	8
+cell hatch 1.05 skew	2.011	8
+cell hatch 1.05 flat	1.828	8
+cell hatch 1.05 narrow	3.867	17
+cell board 1.05	2.19	12
+cell hatch 1.1 plain	1.724	8
+cell hatch 1.1 half	1.789	7
+cell hatch 1.1 skew	1.955	8
+cell hatch 1.1 flat	1.724	8
+cell hatch 1.1 narrow	3.991	21
+cell board 1.1	2.146	11
+cell hatch 1.14 plain	1.764	8
+cell hatch 1.14 half	1.741	10
+cell hatch 1.14 skew	1.887	8
+cell hatch 1.14 flat	1.764	8
+cell hatch 1.14 narrow	3.95	18
+cell board 1.14	2.055	11
+cell hatch 2.1 plain	1.07	8
+cell hatch 2.1 half	1.278	6
+cell hatch 2.1 skew	1.371	6
+cell hatch 2.1 flat	1.07	8
+cell hatch 2.1 narrow	2.947	12
+cell board 2.1	1.501	9
+cell hatch 7.4 plain	0.371	5
+cell hatch 7.4 half	0.408	5
+cell hatch 7.4 skew	0.473	5
+cell hatch 7.4 flat	0.371	5
+cell hatch 7.4 narrow	1.407	8
+cell board 7.4	0.645	7
+cell hatch 11.3 plain	0.316	5
+cell hatch 11.3 half	0.258	5
+cell hatch 11.3 skew	0.32	5
+cell hatch 11.3 flat	0.316	5
+cell hatch 11.3 narrow	1.23	10
+cell board 11.3	0.429	5
+cell hatch 25.3 plain	3.967	117
+cell hatch 25.3 half	0.131	4
+cell hatch 25.3 skew	0.171	4
+cell hatch 25.3 flat	5.244	117
+cell hatch 25.3 narrow	0.614	7
+cell board 25.3	0.237	6
+cell full 1.6	0.0	0
+cell full 4.7	0.0	0
+cell thin 0.05x1.7 plain	5.589	20
+cell thin 0.05x1.7 turn	3.359	24
+cell thin 0.05x1.7 up	5.741	22
+cell thin 0.05x1.7 skew	6.391	31
+cell thin 0.05x5.3 plain	3.683	20
+cell thin 0.05x5.3 turn	2.268	25
+cell thin 0.05x5.3 up	3.365	21
+cell thin 0.05x5.3 skew	4.483	24
+cell thin 0.05x11.9 plain	1.627	24
+cell thin 0.05x11.9 turn	1.582	21
+cell thin 0.05x11.9 up	1.93	27
+cell thin 0.05x11.9 skew	1.713	22
+cell thin 0.05x40.7 plain	1.194	19
+cell thin 0.05x40.7 turn	0.882	20
+cell thin 0.05x40.7 up	1.283	24
+cell thin 0.05x40.7 skew	1.328	23
+cell thin 0.1x5.3 plain	3.608	19
+cell thin 0.1x5.3 turn	2.712	29
+cell thin 0.1x5.3 up	3.33	19
+cell thin 0.1x5.3 skew	3.846	20
+cell thin 0.13x8.2 plain	11.803	132
+cell thin 0.13x8.2 turn	1.147	15
+cell thin 0.13x8.2 up	11.916	135
+cell thin 0.13x8.2 skew	4.685	49
+cell long 2x7000 turn	2.052	10
+cell long 2x7000 half	2.21	12
+cell long 2x7000 skew	1.96	10
+cell long 2x19900 turn	2.052	10
+cell long 2x19900 half	2.21	12
+cell long 2x19900 skew	1.96	10
+cell long 5x7900 turn	0.875	9
+cell long 5x7900 half	1.026	10
+cell long 5x7900 skew	1.008	8
+crowd tiles 0.45	0.118	38
+crowd tiles 1.3	0.287	26
+crowd tiles 2.3	0.282	26
+crowd heat 1.7	0.557	26
+crowd strips 0.1	0.376	28
+crowd strips 0.2	0.589	26
+crowd strips 0.5	0.706	26
+crowd rows 0.2	0.346	26
+crowd bars 0.9	0.869	20
+crowd bars 1.37	0.79	57
+crowd table 0.2	0.208	10
+crowd edge 0.1	0.341	13
+crowd edge 0.3	1.15	26
+crowd edge 0.5	1.517	26
+crowd frame 0.2	0.297	11
+crowd frame 0.5	0.839	48
+crowd specks 0.3	0.53	29
+crowd tiles clip	0.126	38
+nested .05	0.126	5
+nested .2	0.176	6
+copies specks	1.433	43
+copies knockout	1.63	87
+greys Color	0.0	14
+greys Luminosity	0.02	14
+signs scn	0.0	0
+signs g	0.0	0
+signs rg	0.0	0
+signs threads	0.0	0
+stream after 40000 1	0.0	0
+stream after 40000 4	0.0	0
+stream after 60000 2	0.0	0
+stream after 60000 5	0.0	0
+stream too far	0.0	0
+stream too far long	0.0	0
+stream cut 0	0.0	0
+stream cut 1	0.0	0
+stream cut 2	0.0	0
+stream cut 3	0.0	0
+stream cut 4	0.0	0
+stream cut 5	0.0	0
+stream cut 6	0.0	0
+stream cut 7	0.0	0
+stream cut 8	0.0	0
+stream cut 9	0.0	0
+stream cut 10	0.0	0
+stream cut 11	0.0	0
+stream cut 12	0.0	0
+stream cut 13	0.0	0
+stream cut 14	0.0	0
+stream cut 15	0.0	0
+stream picture 0	0.0	0
+stream picture 1	0.0	0
+stream picture 2	0.0	0
+stream picture 3	0.0	0
+stream picture long 0	0.0	0
+stream picture long 1	0.0	0
+extreme 0	0.0	0
+extreme 1	0.0	0
+extreme 2	0.0	0
+extreme 3	0.0	0
+extreme 4	0.0	0
+extreme 5	0.0	0
+extreme 6	0.0	0
+extreme 7	0.0	0
+extreme 8	0.0	0
+extreme 9	0.0	0
+extreme 10	0.0	0
+extreme 11	0.0	0
+again 0	0.0	0
+again 1	0.0	0
