@@ -433,7 +433,10 @@ fn any_cut(fns: Vec<Func>) -> bool {
     false
 }
 
-pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
+pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) { eval_as(fns, id, input, mut out, false) }
+
+/// `few` if a table is to be read from few of the samples around a point where there are very many: see `Func.across`.
+fn eval_as(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64], few: bool) {
     let f = fns[id.to_u64()]
     let x: [f64; 32] = [0.0; 32]
     for i in 0..f.nin {
@@ -454,14 +457,14 @@ pub fn eval(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64]) {
         let lo = if k == 0 { f.domain[0] } else { f.bounds[k - 1] }
         let hi = if k == last { f.domain[1] } else { f.bounds[k] }
         let v: [f64; 1] = [lerp(x[0], lo, hi, f.encode[k * 2], f.encode[k * 2 + 1])]
-        eval(fns, f.subs[k], v, mut out)
+        eval_as(fns, f.subs[k], v, mut out, few)
     } else if f.kind == 4 {
         let st: [f64; 104] = [0.0; 104]
         for i in 0..f.nin { st[i] = x[i] }
         let sp = if f.until != 0 && late(f.until) { 0 } else { run_ps(f.code.view_of(), mut st, f.nin) }
         for i in 0..n { out[i] = if sp >= f.nout { st[sp - f.nout + i] } else { 0.0 } }
     } else {
-        f.sampled(x, mut out, n)
+        f.sampled(x, mut out, n, few)
     }
     if f.range.len() > 0 {
         for i in 0..std.num.min<u64>(n, f.range.len() / 2) {
@@ -516,6 +519,17 @@ pub fn one_piece(fns: Vec<Func>, id: u32, lo: f64, hi: f64) -> bool {
     one_piece(fns, f.subs[k], std.f64.min(a, b), std.f64.max(a, b))
 }
 
+/// What it takes to read a point of a table, at most: the samples around it, two in each input, each of up to four numbers.
+fn Func.around(f: Func) -> u64 {
+    if f.kind != 0 { return 0 }
+    let around: u64 = (f.nout + 3) / 4
+    for v in f.size { if v > 1 { around *= 2 } }
+    around
+}
+
+/// Inputs between two samples that are always read from all the samples around.
+const FEW_BETWEEN: u64 = 6
+
 /// Samples that are weighed together, at most.
 const SIDE_BY_SIDE: u64 = 512
 
@@ -538,6 +552,23 @@ priv fn Func.corners(f: Func, fr: [f64; 32], step: [u64; 32], p: u64, k: u64, ba
     }
 }
 
+/// Only from the samples on the way from the first to the last, the input that is farthest from its first sample before the others: one
+/// more than inputs, and not two to the power of them. The same value if the table is a sum of one part for each input, and near it if not.
+priv fn Func.across(f: Func, fr: [f64; 32], step: [u64; 32], k: u64, base: u64, mut out: [f64]) {
+    let left = fr
+    let at = base
+    let before: f64 = 1.0
+    for _i in 0..k {
+        let most: u64 = 0
+        for i in 1..k { if left[i] > left[most] { most = i } }
+        weigh(f.samples.view_of()[at..at + out.len()], before - left[most], mut out)
+        before = left[most]
+        at += step[most]
+        left[most] = -1.0
+    }
+    weigh(f.samples.view_of()[at..at + out.len()], before, mut out)
+}
+
 @inline
 priv fn weigh(v: [f32], w: f64, mut out: [f64]) {
     // said here, it is not asked again for each one
@@ -547,7 +578,7 @@ priv fn weigh(v: [f32], w: f64, mut out: [f64]) {
 }
 
 /// Between the samples around the point. An input that falls on a sample takes no part, so there are never more of them than in the table.
-priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
+priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64, few: bool) {
     // of the inputs between two samples, how far from the first and how far apart those are
     let fr: [f64; 32] = [0.0; 32]
     let step: [u64; 32] = [0; 32]
@@ -571,6 +602,11 @@ priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
         apart *= f.size[i]
     }
     for j in 0..n { out[j] = 0.0 }
+    if few && k > FEW_BETWEEN {
+        f.across(fr, step, k, base, mut out[0..n])
+        for j in 0..n { out[j] = f.decode[j * 2] + out[j] * (f.decode[j * 2 + 1] - f.decode[j * 2]) }
+        return
+    }
     // while the first inputs have two samples each, those around the point are side by side in the table, and are weighed together
     let p: u64 = 0
     let run = f.nout
@@ -625,13 +661,16 @@ test "tables of many inputs are read between their samples, whatever their sides
                 want += std.f64.clamp(a + t * (f.encode[i * 2 + 1] - a), 0.0, (sides[i] - 1).to_f64()) * (i + 1).to_f64() / 1000.0
             }
             let out: [f64; 2] = [0.0; 2]
-            eval([f.clone()], 0, x, mut out)
-            assert std.f64.abs(out[0] - want) < 1e-6 && std.f64.abs(out[1] - (1.0 - 2.0 * want)) < 1e-6
+            for few in [false, true] {
+                eval_as([f.clone()], 0, x, mut out, few)
+                assert std.f64.abs(out[0] - want) < 1e-6 && std.f64.abs(out[1] - (1.0 - 2.0 * want)) < 1e-6
+            }
         }
     }
 }
 
-test "a picture whose colours come from a table of 24 inputs ends with the time of the page" {
+/// Draws so many pictures of random samples in 24 inks, whose table is not in the file: it is all zeros, which is black.
+priv fn many_inks(side: u64, pictures: u64, ns: u64) -> (u32, bool, u64) needs { std.tasks.Tasks } {
     let ones = ""
     let twos = ""
     let names = ""
@@ -641,19 +680,39 @@ test "a picture whose colours come from a table of 24 inputs ends with the time 
         names.push("/I$i ")
     }
     let v: u32 = 1
-    let data = ""
-    for _i in 0u64..38400 {
-        v = v.wrapping_mul(1103515245).wrapping_add(12345)
-        data.push(if v >> 30 == 0 { "37" } else if v >> 30 == 1 { "9A" } else if v >> 30 == 2 { "52" } else { "C1" })
+    let objects = "6 0 obj<</FunctionType 0/Domain[$ones]/Range[0 1]/Size[$twos]/BitsPerSample 1/Length 1>>stream\n0\nendstream endobj\n"
+    let all = ""
+    let content = ""
+    for k in 0..pictures {
+        let data = ""
+        for _i in 0..side * side * 24 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            data.push(if v >> 30 == 0 { "37" } else if v >> 30 == 1 { "9A" } else if v >> 30 == 2 { "52" } else { "C1" })
+        }
+        let id = k + 7
+        objects.push("$id 0 obj<</Type/XObject/Subtype/Image/Width $side/Height $side/BitsPerComponent 8/ColorSpace[/DeviceN[$names]/DeviceGray 6 0 R]/Filter/ASCIIHexDecode/Length ${data.len}>>stream\n$data\nendstream endobj\n")
+        all.push("/A$k $id 0 R")
+        content.push("q 100 0 0 100 0 0 cm /A$k Do Q ")
     }
-    // the table is not there, and so it is all zeros
-    let objects = "5 0 obj<</Type/XObject/Subtype/Image/Width 40/Height 40/BitsPerComponent 8/ColorSpace[/DeviceN[$names]/DeviceGray 6 0 R]/Filter/ASCIIHexDecode/Length ${data.len}>>stream\n$data\nendstream endobj\n6 0 obj<</FunctionType 0/Domain[$ones]/Range[0 1]/Size[$twos]/BitsPerSample 1/Length 1>>stream\n0\nendstream endobj\n"
+    let d = Doc.open(page_of("/XObject<<$all>>", content, objects))
+    let from = std.perf.now_ns()
+    let got = d.draw(0, 100, from + ns)
+    let took = std.perf.now_ns() - from
+    if got is .Some(p) { (p.px[0][0], p.partial, took) } else { (0, false, took) }
+}
+
+test "a picture whose colours come from a table of 24 inputs is read from few of its samples" {
     provide { std.tasks.PoolTasks } {
-        let d = Doc.open(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", objects))
-        let from = std.perf.now_ns()
-        let got = d.draw(0, 100, from + 1000000000)
-        assert got is .Some(p) && p.partial
-        assert std.perf.now_ns() - from < 5 * GRACE_NS
+        let (c, partial, _took) = many_inks(40, 1, 60000000000)
+        assert c == 0xff000000 && !partial
+    }
+}
+
+test "pictures whose colours come from a table of 24 inputs end with the time of the page" {
+    // each is small enough to be read whole, and all of them would take minutes
+    provide { std.tasks.PoolTasks } {
+        let (_c, partial, took) = many_inks(5, 200, 1000000000)
+        assert partial && took < 5 * GRACE_NS
     }
 }
 

@@ -359,6 +359,18 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
             j.data = all
             j.n = pic.n
         }
+        if pic.space != NONE && pic.n == 3 && j.n == 4 && j.data.len() == j.w * j.h * 4 {
+            // one more than the colours: the opacity, if the picture says that there is one, or nothing
+            let inside = d.smask_in_data(o) != 0
+            let told = pic.alpha.len() > 0
+            let all: Vec<u8> = Vec.with_capacity(j.w * j.h * 3)
+            for i in 0..j.w * j.h {
+                for c in 0u64..3 { all.push(j.data[i * 4 + c]) }
+                if inside && !told { pic.alpha.push(j.data[i * 4 + 3]) }
+            }
+            j.data = all
+            j.n = 3
+        }
         if pic.space == NONE || pic.n != j.n {
             pic.space = if j.n == 1 { 0 } else if j.n == 4 { 2 } else { 1 }
             pic.n = j.n
@@ -408,9 +420,20 @@ struct Convert {
     step: [f64; 32] = [0.0; 32]
     memo_key: Vec<u64> = []
     memo: Vec<u32> = []
+    /// The samples of each colour of the memo, when they do not fit in its key.
+    memo_of: Vec<u32> = []
+    /// The tables of its colours are read from few samples: with all of them it would take more than `MOST_AROUND`.
+    few: bool = false
     seen: u64 = 0
     over: bool = false
 }
+
+/// Samples of tables that a picture may read for its colours, if each of its pixels had another one: about 2 s of a thread or two. What
+/// goes past it is said by the size of the picture and its tables alone, not by the clock: a file has the same pixels everywhere.
+const MOST_AROUND: u64 = 1 << 29
+
+/// Colours kept of those whose samples do not fit in a number.
+const WIDE_MEMO: u64 = 1024
 
 /// The colour of a sample that is not in the memo: a function may have to say it. After the time, none.
 priv fn Convert.ask(mut c: Convert, s: Scene, space: u32, q: [f64; 32]) -> u32 {
@@ -418,11 +441,11 @@ priv fn Convert.ask(mut c: Convert, s: Scene, space: u32, q: [f64; 32]) -> u32 {
         c.over = true
         return 0
     }
-    to_rgb(s.spaces, s.fns, space, q).pack()
+    to_rgb_as(s.spaces, s.fns, space, q, c.few).pack()
 }
 
 priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
-    let c = Convert {}
+    let c = Convert { few: table_work(s.spaces, s.fns, pic.space) > MOST_AROUND / std.num.max<u64>(pic.w * pic.h, 1) }
     let sp = pic.space.to_u64()
     let top = ((1u64 << pic.bits.to_u32()) - 1).to_f64()
     let n = pic.n
@@ -449,6 +472,7 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
         c.memo_key = Vec.filled(4096, 0)
         c.memo_key[0] = 1
         c.memo = Vec.filled(4096, 0)
+        if n * pic.bits > 64 && n <= 32 { c.memo_of = Vec.filled(WIDE_MEMO * n, 0xffffffff) }
     }
     c
 }
@@ -523,7 +547,16 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
             for i in 0..n { h = (h << pic.bits) | v[i].to_u64() }
         }
         let slot = (h.wrapping_mul(0x9e3779b97f4a7c15)) >> 52
-        if c.memo_key[slot] != h || n * pic.bits > 64 {
+        let known = c.memo_key[slot] == h
+        if n * pic.bits > 64 {
+            slot = slot % WIDE_MEMO
+            known = c.memo_of.len() > 0
+            if known { for i in 0..n { if c.memo_of[slot * n + i] != v[i] {
+                known = false
+                c.memo_of[slot * n + i] = v[i]
+            } } }
+        }
+        if !known {
             let q: [f64; 32] = [0.0; 32]
             for i in 0..std.num.min<u64>(n, 32) { q[i] = c.lo[i] + v[i].to_f64() * c.step[i] }
             c.memo[slot] = c.ask(s, pic.space, q)
@@ -1457,6 +1490,11 @@ test "the soft mask of a picture rules over its other mask and over the one of t
         } }
         assert drawn(res, "100 0 0 100 0 0 cm /C Do", objects)[5050] == 0xffffffff
         assert drawn(res, "/G gs 0 0 100 100 re f", objects)[5050] == 0xffffffff
+        // a stencil has no soft mask of its own, whatever it says
+        objects.push("11 0 obj<</Type/XObject/Subtype/Image/ImageMask true/Width 1/Height 1/BitsPerComponent 1/SMask 7 0 R/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n")
+        let stencil = "/XObject<</A 11 0 R>>/ExtGState<</G<</SMask<</S/Luminosity/G 10 0 R>>>>>>"
+        assert drawn(stencil, "/G gs 100 0 0 100 0 0 cm /A Do", objects)[5050] == 0xffffffff
+        assert drawn(stencil, "100 0 0 100 0 0 cm /A Do", objects)[5050] == 0xff000000
     }
 }
 
@@ -1471,10 +1509,79 @@ test "the opacity inside a JPEG 2000 picture counts only if the picture says so"
             let v = px[5050] & 255
             assert v + 1 >= want && v <= want + 1
         }
+        // four of 128 where the colours are three: the last one is not black ink, and is the opacity only if the picture says so
+        let four = "FF4FFF510032000000000008000000080000000000000000000000080000000800000000000000000004070101070101070101070101FF90000A0000000000000001FF93FFD9"
+        for (says, want) in [("", 0xff808080u32), ("/SMaskInData 1", 0xffbfbfbf), ("/SMaskInData 2", 0xffffffff)] {
+            let c = told(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB$says/Filter[/ASCIIHexDecode/JPXDecode]/Length ${four.len}>>stream\n$four\nendstream endobj\n")).0[5050]
+            assert (c & 255) + 1 >= want & 255 && c & 255 <= (want & 255) + 1 && c >> 16 & 255 == c & 255 && c >> 8 & 255 == c & 255
+        }
         // two inks are two colours, and none of them is opacity
         let objects = "5 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace[/DeviceN[/A/B]/DeviceRGB 6 0 R]/Filter[/ASCIIHexDecode/JPXDecode]/Length ${data.len}>>stream\n$data\nendstream endobj\n6 0 obj<</FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1]/Length 3>>stream\n{0}\nendstream endobj\n"
         assert told(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", objects)).0[5050] == 0xff008080
     }
+}
+
+/// A scene with a space of so many inks, 3, whose table has two samples in each and says a sum of them all.
+priv fn inks(n: u64) -> Scene {
+    let s = Scene.new(8, 8)
+    let f = Func { kind: 0, nin: n, nout: 1, range: [0.0, 1.0], decode: [0.0, 1.0] }
+    for _i in 0..n {
+        f.size.push(2)
+        f.domain.append_copy([0.0, 1.0])
+        f.encode.append_copy([0.0, 1.0])
+    }
+    for c in 0..1u64 << n {
+        let sum: f64 = 0.0
+        for i in 0..n { if c >> i & 1 == 1 { sum += (i + 1).to_f64() / 200.0 } }
+        f.samples.push(sum.to_f32())
+    }
+    s.fns.push(f)
+    s.spaces = []
+    base_spaces(mut s.spaces)
+    s.spaces.push(Space { kind: CS_TINT, n, base: 0, fun: [(s.fns.len() - 1).to_u32()] })
+    s
+}
+
+test "a colour of many inks is asked for once, and is not taken for another" {
+    let n: u64 = 12
+    let s = inks(n)
+    let pic = Pic { w: 6000, h: 1, n, space: (s.spaces.len() - 1).to_u32() }
+    let out: Vec<u8> = Vec.filled(pic.w * 4, 0)
+    let flat: Vec<u8> = []
+    let many: Vec<u8> = []
+    let v: u32 = 1
+    for x in 0..pic.w { for i in 0..n {
+        flat.push((90 + i).to_u8())
+        // each colour twice in a row, and more of them than the memo has places for
+        if x % 2 == 1 { many.push(many[many.len() - n]) } else {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            many.push((v >> 23).to_u8())
+        }
+    } }
+    let c = Convert.new(s, pic)
+    c.row(s, pic, flat, mut out)
+    assert c.seen == 1 && out[0] > 0 && out[0] == out[pic.w * 4 - 4]
+    c.row(s, pic, many, mut out)
+    assert c.seen <= 1 + pic.w / 2
+    for x in 0..pic.w {
+        let q: [f64; 32] = [0.0; 32]
+        for i in 0..n { q[i] = many[x * n + i].to_f64() / 255.0 }
+        let want = to_rgb(s.spaces, s.fns, pic.space, q).pack() & 255
+        assert out[x * 4].to_u32() + 1 >= want && out[x * 4].to_u32() <= want + 1
+    }
+}
+
+test "a picture is read from few samples of its table for its size, and not for the time" {
+    let s = inks(12)
+    let space = (s.spaces.len() - 1).to_u32()
+    // 4096 samples around each pixel
+    let most = MOST_AROUND / 4096
+    assert !Convert.new(s, Pic { w: most / 256, h: 256, n: 12, space }).few
+    assert Convert.new(s, Pic { w: most / 256 + 1, h: 256, n: 12, space }).few
+    assert !Convert.new(s, Pic { w: 1000000, h: 1000000, n: 3, space: 1 }).few
+    // the time of the page being over does not change it
+    s.deadline = 1
+    assert !Convert.new(s, Pic { w: most / 256, h: 256, n: 12, space }).few
 }
 
 test "a picture too large to be kept whole is unpacked once" {

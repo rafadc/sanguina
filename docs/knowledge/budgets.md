@@ -27,7 +27,7 @@ Who looks, and at a cancelled drawing too:
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `scene.blood` | every 64 clips of a chain. The mask of a chain that is cut hides all, and is not kept |
-| `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS` is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time it says 0, and `any_cut` makes the page partial |
+| `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS`, or a table with more than that many samples around a point, is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time a calculator says 0 and a table its nearest sample, and `any_cut` makes the page partial |
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
@@ -36,6 +36,19 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - A whole stream in `inflate_told`, and `ascii85`. They only have limits of size.
 - `Scene.func_tiles` (`shade.blood`) looks at the clock but not at whether the drawing was cancelled.
 - With a deadline of 0 there is no limit, and then `Gen.tick` and `Scene.paint` do not look at a cancelled drawing either.
+
+## Tables of many inputs
+
+- A point between the samples of a table has two of them in each input: 65,536 with 16 inks. A picture of 300 by 300 of noise in 16 inks took 20 s.
+- `Convert` (`image.blood`) keeps the last colours by their samples, also when they are too many for a number (`WIDE_MEMO`): one flat colour of 16 inks
+  took 15 s, and is asked for once.
+- A picture whose pixels times the samples around a point (`table_work`) are more than `MOST_AROUND` is read from few of them: one more than inputs
+  (`Func.across`), and only in the points that lie between two samples in more than `FEW_BETWEEN` inputs. An ink that is not there, or is whole, does not
+  count, so real pictures, with some four inks in each place, are read as always. It is exact if the table is a sum of one part for each ink. In a random
+  table, the worst one, it is some 13 levels of 255 away.
+- **That is decided before the picture is read, by its size and its tables, and never by the clock**: the same file has the same pixels on any computer and
+  with any number of threads. Such a page is not partial. The clock is only the last limit, for many pictures, and then the page is partial.
+- Only pictures do it. The colours of fills and shadings are read from all the samples until the time is over.
 
 ## Memory
 

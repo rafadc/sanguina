@@ -395,7 +395,23 @@ pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> Rgb {
 
 fn srgb(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
 
-pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
+pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb { to_rgb_as(all, fns, id, c, false) }
+
+/// What it takes, at most, to read a colour of a space from the tables of its functions: see `Func.around`.
+fn table_work(all: Vec<Space>, fns: Vec<Func>, id: u32) -> u64 {
+    let s = id
+    let sum: u64 = 0
+    for _i in 0..10 {
+        let sp = all[s.to_u64()]
+        if sp.kind != CS_TINT { break }
+        for f in sp.fun { sum += fns[f.to_u64()].around() }
+        s = sp.base
+    }
+    sum
+}
+
+/// `few` as in `eval_as`.
+fn to_rgb_as(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32], few: bool) -> Rgb {
     let s = id
     let v = c
     let hops: u32 = 0
@@ -417,10 +433,10 @@ pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb {
         hops += 1
         if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
         let out: [f64; 32] = [0.0; 32]
-        if sp.fun.len() == 1 { eval(fns, sp.fun[0], v, mut out) } else {
+        if sp.fun.len() == 1 { eval_as(fns, sp.fun[0], v, mut out, few) } else {
             for i in 0..sp.fun.len() {
                 let one: [f64; 1] = [0.0]
-                eval(fns, sp.fun[i], v, mut one)
+                eval_as(fns, sp.fun[i], v, mut one, few)
                 out[i] = one[0]
             }
         }

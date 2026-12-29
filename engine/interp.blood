@@ -1553,14 +1553,14 @@ priv fn means(px: [u16], w: u64, k: u64) -> Vec<u16> {
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
     if g.hide > 0 || g.reads { return }
-    // its own soft mask takes the place of the one there is
-    let clip = if d.own_opacity(x) { g.g.clip } else { g.clip_now() }
+    // its own soft mask takes the place of the one there is. A stencil has none
+    let stencil = d.get2(x, "ImageMask", "IM").truth()
+    let clip = if !stencil && d.own_opacity(x) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
     let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || !(b.x1 - b.x0 < 1e9 && b.y1 - b.y0 < 1e9) { return }
     let under: u32 = 0
-    let stencil = d.get2(x, "ImageMask", "IM").truth()
     if stencil && g.g.fp.k != NULL {
         if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp) ?? return } else {
             // tiles seen through the stencil: it becomes a soft mask, on top of the one there may be already

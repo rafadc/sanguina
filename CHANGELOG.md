@@ -62,7 +62,10 @@ are read by many threads.
 - A picture with a soft mask of its own (`/SMask`) takes no notice of its other mask, also when that one is a range of colours, nor of the soft mask that
   the page had set. The opacity inside a JPEG 2000 picture counts only if the picture says so (`/SMaskInData`), and its colours may come
   mixed with another by it. One of two inks has two colours, and not one and an opacity.
-- Colours that come from a table of more than 12 inputs are read between its samples, as the others, and not from the nearest one.
+- Colours that come from a table of more than 12 inputs are read between its samples, as the others, and not from the nearest one. In large pictures of
+  7 inks or more, where that would take many seconds, they are read from fewer samples, always the same ones: a picture with few inks in each place
+  does not change, and one with many of them mixed may be a little off.
+- A JPEG 2000 picture of four channels in DeviceRGB has three colours, and an opacity if it says so. It was drawn as four inks.
 
 What gets worse:
 
