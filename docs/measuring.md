@@ -69,8 +69,8 @@ Before a release, whatever has changed, draw all the hard pages in their four wr
 
     python3 test/arena/monsters.py OLD NEW ARENA ARENA_B            # -t THREADS -m GB, for all of them together
 
-It draws several at once, as many as fit in the threads and the memory, and those that take most memory by themselves. What comes out
-worse, or partial, is drawn again alone before it counts. What OLD draws is kept ([testing.md](testing.md#the-comparator)), and its
+It draws several at once, as many as fit in the threads and the memory: with 4 GB, never two of the largest together. What comes out
+worse, or partial, is drawn again alone, with all the threads, before it counts. What OLD draws is kept ([testing.md](testing.md#the-comparator)), and its
 time is then of another day; `--time` draws all of it one by one.
 
 It ends with 1 if one is blank, partial or late and was not before. On Linux it says that one is late, but does not count it. v0.2.0 went out with enigma blank because only two of them had been

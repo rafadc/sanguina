@@ -1,9 +1,9 @@
 """monsters.py OLD NEW ARENA... [-t THREADS] [-m GB] [--each 3] [--time]: draws the hard pages of each checkout, in all their writings,
 with two engines, several at once. Says each one, and ends with 1 if NEW stops, leaves a page blank or partial, or takes over 80 s, where
-OLD did not; what may come from the work beside it is drawn again alone before it counts, and on Linux being late never does. The checkouts
-have their files written (docs/measuring.md). THREADS and GB are for all of them, by default what `heavy` gives or the processors and 4,
-and --each is the threads of each engine. What OLD draws is kept (test/kept.py), and its time is then of another day. --time draws all of
-it one by one, each engine with all the threads."""
+OLD did not. What may come from the work beside it is drawn again alone, with all the threads, before it counts, and on Linux being late
+never does. The checkouts have their files written (docs/measuring.md). THREADS and GB are for all of them, by default what `heavy`
+gives or the processors and 4, and --each is the threads of each engine. What OLD draws is kept (test/kept.py), and its time is then of
+another day. --time draws all of it one by one, each engine with all the threads."""
 import argparse, glob, json, os, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -11,7 +11,8 @@ import kept
 
 LIMIT = 100     # seconds: the engine stops by itself at 80 for each page
 # GB that a page takes, for those that take more than the others: only to choose which are drawn together
-MEMORY = {'gigapixel': 4, 'helipuerto': 4, 'abismo': 1.5}
+MEMORY = {'gigapixel': 2.5, 'helipuerto': 2, 'abismo': 1.3}
+OTHERS = 0.6
 
 
 class Room:
@@ -107,8 +108,8 @@ def main():
     jobs = [j for arena in a.arena for j in find(os.path.abspath(arena))]
     with ThreadPoolExecutor(1 if a.time else max(1, a.t // each)) as pool:
         # those that take most memory first: at the end they would be alone
-        order = sorted((j for j in jobs if j[2]), key=lambda j: -MEMORY.get(j[0], 1))
-        going = {j[2]: pool.submit(room.run, each, MEMORY.get(j[0], 1), both, engines, j[2], j[3], each, not a.time) for j in order}
+        order = sorted((j for j in jobs if j[2]), key=lambda j: -MEMORY.get(j[0], OTHERS))
+        going = {j[2]: pool.submit(room.run, each, MEMORY.get(j[0], OTHERS), both, engines, j[2], j[3], each, not a.time) for j in order}
         for j in jobs:
             if not j[2]:
                 print('%-10s writing %d is not there' % j[:2])
@@ -119,7 +120,7 @@ def main():
             if not a.time and any(lacks for *_, lacks in got.values()):
                 again.append(j)
     for j in again:
-        bad += tell(j, both(engines, j[2], j[3], each, True), True)
+        bad += tell(j, both(engines, j[2], j[3], a.t, True), True)
     kept.tidy()
     print('%d worse' % bad)
     return bad != 0
