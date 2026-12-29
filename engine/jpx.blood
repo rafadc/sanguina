@@ -1236,23 +1236,24 @@ test "tiles that are decoded together have the blocks of all among them" {
 }
 
 test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page for all its pictures" {
-    // tiles of 70 by 70 with a precinct for each pixel, when the page has had all but 40,000 of those that there may be: eight fit. As one of a
-    // hundred threads they go one at a time, as large ones do
+    // tiles of 70 by 70 with a precinct for each pixel, when the page has had so many that eight fill it to the last one, and the ninth
+    // still goes; or go over by one. As one of a hundred threads they go one at a time, as large ones do
     provide { std.tasks.PoolTasks } {
-        for n in [8u8, 12] {
+        for (n, over) in [(8u8, 0u64), (8, 1), (12, 0), (12, 1)] {
             let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0]
             for v in [n.to_u32() * 70, 70, 0, 0, 70, 70, 0, 0] { b.push_u32_be(v) }
             b.append_copy([0, 1, 7, 1, 1, 0xff, 0x52, 0, 13, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0xff, 0x5c, 0, 4, 0x40, 64])
             for i in 0..n { b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 16, 0, 1, 0xff, 0x93, 0, 0]) }
             b.append_copy([0xff, 0xd9])
             let short = false
-            let had: u64 = JP_LAID - 40000
+            let begin = JP_LAID - 8 * 4900 + over
+            let had = begin
             assert jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == n.to_u64() * 70 && short == (n == 12)
-            // one more than fits is laid out, and no other
-            assert had == JP_LAID - 40000 + std.num.min<u64>(n.to_u64(), 9) * 4900
+            // the one that goes over is laid out, and no other
+            assert had == begin + std.num.min<u64>(n.to_u64(), 9 - over) * 4900
             // and for all the pictures of a page
             short = false
-            assert (jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12) && short
+            assert (jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12 || over == 1) && short
         }
     }
 }
