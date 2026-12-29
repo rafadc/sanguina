@@ -28,6 +28,8 @@ are read by many threads.
   usual size are drawn as before.
 - A page with more than ten million clips, made to hang the reader, went far past the 80 s of a page, and so did a form of a hundred
   million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
+- A picture written inside the content in ASCII85, as ArcGIS and ReportLab do, ended too soon if one of its lines ended in the letters `EI`, and almost
+  all that came after it was lost in silence.
 - A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
 - A JPEG 2000 picture that is cut short, or that lacks some of its tiles, says that the page is partial. What was missing was left grey or blurred in silence.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.

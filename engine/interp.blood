@@ -1798,13 +1798,16 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let len = ((w * n * bits + 7) / 8 * h).to_u64()
         if len <= data.len() - p { p += len }
     }
+    // a line of ASCII85 may end in these two letters: there they need a space before, or the end that it has of its own
+    let first = if f.k == ARR { d.at(f, 0) } else { f }
+    let letters = d.is(first, "A85") || d.is(first, "ASCII85Decode")
     // up to the next EI that stands alone and is followed by something like content
     let end = data.len()
     while p + 1 < data.len() {
         p = std.bytes.find(data, p, data.len(), b"EI")
         if p >= data.len() { break }
         let after = p + 2
-        if (p == from || is_space(data[p - 1]) || f.k != NULL) && (after >= data.len() || is_space(data[after])) {
+        if (p == from || is_space(data[p - 1]) || (if letters { p > from + 1 && data[p - 1] == '>' && data[p - 2] == '~' } else { f.k != NULL })) && (after >= data.len() || is_space(data[after])) {
             let ok = true
             for i in after..std.num.min<u64>(after + 12, data.len()) { if data[i] > 126 || (data[i] < 32 && !is_space(data[i])) { ok = false } }
             if ok { end = p
@@ -1982,6 +1985,21 @@ test "the page says what its plain greys and colours are" {
                 let px = drawn("/ColorSpace<<${t.0}>>", "$c 0 0 100 100 re f", "")
                 let v = px[5050] & 255
                 assert v + 1 >= t.1 && v <= t.1 + 1
+            }
+        }
+    }
+}
+
+test "the letters EI at the end of a line of an inline image in ASCII85 are part of it" {
+    provide { std.tasks.PoolTasks } {
+        let one = "q 100 0 0 100 0 0 cm BI/W 8/H 1/BPC 8/CS/G/F"
+        let after = " Q 0 0 1 rg 0 0 50 50 re f"
+        // eight greys, and the same in two lines of five letters: > is one more of them
+        for t in [("1f ad 52 09 c9 89 a3 a2", "+0AEI"), ("1f ac fd 5e c9 89 a3 a2", "+0>EI")] {
+            let good = drawn("", "$one/AHx ID ${t.0}> EI$after", "")
+            for name in ["/A85", "[/A85]", "/ASCII85Decode"] {
+                // with a space before the end, without it, and without the mark of the end
+                for end in ["~> EI", "~>EI", " EI"] { assert drawn("", "$one$name ID ${t.1}\nabcde$end$after", "") == good }
             }
         }
     }
