@@ -869,7 +869,18 @@ priv fn Work.once(mut k: Work, id: u64, layer: u64, t: Tile, mut h: Head, apart:
     if k.look() { return false }
     if k.cells[id].layer != layer { return true }
     k.cells[id].layer = layer + 1
-    k.packet(id, layer, mut h, apart, t.body, mut at, t.cod[0].sop, t.cod[0].eph)
+    if k.packet(id, layer, mut h, apart, t.body, mut at, t.cod[0].sop, t.cod[0].eph) { return true }
+    k.cells[id].layer = layer
+    false
+}
+
+/// Whether a packet is missing that has a part of what is drawn: the data ends before, or makes no sense from there on.
+priv fn Work.torn(k: Work, t: Tile, drop: u64) -> bool {
+    for p in k.cells {
+        if p.layer >= t.cod[0].layers || p.r + drop > t.cod[p.c].levels { continue }
+        for c in p.cells { if c.w * c.h > 0 { return true } }
+    }
+    false
 }
 
 /// The blocks of a tile, and four times its precincts: never less than those there are.
@@ -897,7 +908,7 @@ priv fn Jpx.asks(j: Jpx, id: u64) -> u64 {
 }
 
 /// Decodes a tile: its part of each component, or nothing if it is not there or `until` came first.
-priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sync.Atomic<u64>) -> Vec<Sub> needs { std.tasks.Tasks } {
+priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sync.Atomic<u64>, torn: std.sync.Atomic<u64>) -> Vec<Sub> needs { std.tasks.Tasks } {
     let made: Vec<Sub> = []
     if !j.tiles[id].set || late(until) || laid.load(.Relaxed) > JP_LAID { return made }
     let orders: Vec<Order> = []
@@ -922,6 +933,7 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sy
     let at: u64 = 0
     let h = Head { s: if j.tiles[id].heads.len() > 0 { j.tiles[id].heads } else { j.tiles[id].body } }
     for o in orders { if !k.walk(o, j.tiles[id], mut h, mut at) { break } }
+    if k.torn(j.tiles[id], j.drop) { torn.store(1, .Relaxed) }
     let keep: Vec<u64> = []
     for b in k.bands { keep.push(b.px.len()) }
     std.tasks.par_for_chunks_mut(mut k.blocks, 8) { i, mut part =>
@@ -984,7 +996,8 @@ priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Sub>>) needs { std.tasks.Tasks } {
 const TOGETHER: u64 = 16000000
 
 /// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
-/// `share` is how many threads may be doing the same. It stops at `until`, and `short` says so, or that a tile asks for too much.
+/// `share` is how many threads may be doing the same. It stops at `until`, and `short` says so, or that a tile asks for too much
+/// or is not there whole.
 /// `had` goes up with the precincts, and once it is over `JP_LAID` nothing more is decoded.
 pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, mut had: u64, mut short: bool) -> Coded needs { std.tasks.Tasks } {
     let out = Coded {}
@@ -1058,6 +1071,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
     // tiles that are too small to share out go several at a time
     let from_tile: u64 = 0
     let laid: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(had)
+    let torn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     while from_tile < j.tiles.len() {
         let ids: Vec<u64> = []
         let sum: u64 = 0
@@ -1069,12 +1083,13 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
             sum += std.num.min<u64>(j.tw, j.x1 - j.x0) * std.num.min<u64>(j.th, j.y1 - j.y0)
             from_tile += 1
         }
-        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc, share, until, laid) }
-        for i in 0..ids.len() { if made[i].len() == 0 && j.tiles[ids[i]].set { short = true } }
+        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc, share, until, laid, torn) }
+        for i in 0..ids.len() { if made[i].len() == 0 { short = true } }
         j.place(made)
         for i in ids { j.tiles[i] = Tile {} }
     }
     had = laid.load(.Relaxed)
+    if torn.load(.Relaxed) != 0 { short = true }
     let n = j.comps.len()
     let w = up(j.x1 - j.x0, cut)
     let h = up(j.y1 - j.y0, cut)
@@ -1204,7 +1219,9 @@ test "a JPEG 2000 picture of high throughput is not taken for a common one" {
 
 test "a JPEG 2000 picture that asks for a precinct for each pixel, or that has no time left, stops and says so" {
     let siz: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1]
-    let end: Vec<u8> = [0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9]
+    let end: Vec<u8> = [0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 78, 0, 1, 0xff, 0x93]
+    end.append_copy(Vec.filled(64, 0u8))
+    end.append_copy([0xff, 0xd9])
     provide { std.tasks.PoolTasks } {
         // the side of the precincts as a power of two, and until when
         for t in [(0u8, 0u64, true), (0x77, 0, false), (0x77, 1, true)] {
@@ -1215,6 +1232,27 @@ test "a JPEG 2000 picture that asks for a precinct for each pixel, or that has n
             let had: u64 = 0
             let got = jpx(b, JP_MAX, 0, false, 1, t.1, mut had, mut short)
             assert short == t.2 && got.w == 1024
+        }
+    }
+}
+
+test "a JPEG 2000 picture that is not there whole says so, but not for what is not drawn" {
+    // 1024 x 1024 in tiles 1024 high, with two resolutions and precincts of 128 x 128: 16 packets of the small one, and then 64
+    provide { std.tasks.PoolTasks } {
+        // the sides of the tiles, how many come, the packets of each, the pixels wanted, and whether something is missing
+        for t in [(1024u32, 1u8, 80u8, 0u64, false), (1024, 1, 79, 0, true), (1024, 1, 0, 0, true), (1024, 1, 16, 512, false), (1024, 1, 15, 512, true), (512, 4, 20, 0, false), (512, 3, 20, 0, true)] {
+            let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0]
+            for v in [1024u32, 1024, 0, 0, t.0, t.0, 0, 0] { b.push_u32_be(v) }
+            b.append_copy([0, 1, 7, 1, 1, 0xff, 0x52, 0, 14, 1, 0, 0, 1, 0, 1, 4, 4, 0, 1, 0x77, 0x77, 0xff, 0x5c, 0, 7, 0x40, 64, 64, 64, 64])
+            for i in 0u8..t.1 {
+                b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 14 + t.2, 0, 1, 0xff, 0x93])
+                b.append_copy(Vec.filled(t.2.to_u64(), 0u8))
+            }
+            b.append_copy([0xff, 0xd9])
+            let short = false
+            let had: u64 = 0
+            let got = jpx(b, JP_MAX, t.3, false, 1, 0, mut had, mut short)
+            assert short == t.4 && got.w == (if t.3 > 0 { t.3 } else { 1024 })
         }
     }
 }
@@ -1243,7 +1281,11 @@ test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page
             let b: Vec<u8> = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0]
             for v in [n.to_u32() * 70, 70, 0, 0, 70, 70, 0, 0] { b.push_u32_be(v) }
             b.append_copy([0, 1, 7, 1, 1, 0xff, 0x52, 0, 13, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0xff, 0x5c, 0, 4, 0x40, 64])
-            for i in 0..n { b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 0, 16, 0, 1, 0xff, 0x93, 0, 0]) }
+            for i in 0..n {
+                // 14 bytes and an empty packet for each precinct
+                b.append_copy([0xff, 0x90, 0, 10, 0, i, 0, 0, 19, 50, 0, 1, 0xff, 0x93])
+                b.append_copy(Vec.filled(4900, 0u8))
+            }
             b.append_copy([0xff, 0xd9])
             let short = false
             let begin = JP_LAID - 8 * 4900 + over

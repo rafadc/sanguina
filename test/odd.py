@@ -638,6 +638,24 @@ case('patches bent', patches, 4.7, 53.9, 4, False)
 case('patches colours', patches, 4.3, 19.7, 0, True)
 
 
+def packets(tiles, come, n):
+    """A JPEG 2000 picture of 1024 x 1024, grey all over, in `tiles` x `tiles` of them, with 80 packets in all, and only the first `n` of each tile that comes."""
+    t = 1024 // tiles
+    z = b'\xff\x4f\xff\x51' + struct.pack('>HH8I', 41, 0, 1024, 1024, 0, 0, t, t, 0, 0) + bytes([0, 1, 7, 1, 1])
+    z += bytes([0xff, 0x52, 0, 14, 1, 0, 0, 1, 0, 1, 4, 4, 0, 1, 0x77, 0x77, 0xff, 0x5c, 0, 7, 0x40, 64, 64, 64, 64])
+    for i in range(come):
+        z += b'\xff\x90' + struct.pack('>HHIBB', 10, i, 14 + n, 0, 1) + b'\xff\x93' + bytes(n)
+    image = '/Type/XObject/Subtype/Image/Width 1024/Height 1024/ColorSpace/DeviceGray/Filter/JPXDecode'
+    return dict(text='1024 0 0 1024 0 0 cm /I Do', res='/XObject<</I 5 0 R>>', more=[(image, z + b'\xff\xd9')], side=1024, damaged=come < tiles ** 2 or n < 80 // tiles ** 2,
+                answer=lambda: np.full((1024, 1024), 128.))
+
+
+case('jpx whole', packets, 1, 1, 80)
+case('jpx tiles', packets, 2, 4, 20)
+case('jpx cut', packets, 1, 1, 79)
+case('jpx tile lost', packets, 2, 3, 20)
+
+
 STATES = '''/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</H<</ca .5>>/N<</ca 1/BM/Normal>>/M<</ca .5/BM/Multiply>>/L<</BM/Luminosity/ca .9>>
 /D<</BM/ColorDodge/ca .3>>/Z<</ca 0/CA 0>>/S<</SMask<</S/Alpha/G 7 0 R>>>>/U<</SMask/None>>>>/Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB
 /Coords[0 0 199 199]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>>>'''

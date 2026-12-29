@@ -252,6 +252,10 @@ copy masked	0.493	1
 copy stripes	0.404	1
 patches bent	0.241	182
 patches colours	0.713	7
+jpx whole	0.0	0
+jpx tiles	0.0	0
+jpx cut	0.0	0
+jpx tile lost	0.0	0
 extreme 0	0.0	0
 extreme 1	0.0	0
 extreme 2	0.0	0
