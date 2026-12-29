@@ -12,6 +12,9 @@ const STRANDS: u64 = 32
 /// Bytes from which a stream that is read whole goes by many threads, and the least for each strand of it: about a block of the usual writers.
 const MIDDLE: u64 = 200000
 const SHORT: u64 = 50000
+/// How many times its length such a stream may be for many threads: what is more is long runs, or made to be too much, and one thread
+/// would do it all again.
+const SWELLS: u64 = 32
 /// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
 /// false blocks it may meet.
 const MAX_STRAND: u64 = 6400000
@@ -406,8 +409,6 @@ fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks
     w.sum = 0
     let last: u64 = 0
     if !w.strands[0].ok { return false }
-    // nothing can come from before the beginning
-    if !w.begun && any_mark(w.strands[0].sym.view_of()[WINDOW..w.strands[0].n]) { return false }
     for i in 0..count {
         if i > 0 {
             if !w.strands[i].ok { continue }
@@ -421,6 +422,8 @@ fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks
                 let _p = w.place.try_pop()
                 break
             }
+            // it came to the end: what begins there is not of this stream
+            if w.strands[last].done { break }
             // the one before is right, as the first is: this one began where no block does, or is too soon for the next window
             if w.strands[last].to != w.strands[i].from || w.strands[last].size() < WINDOW { continue }
             w.sum += w.strands[last].size()
@@ -434,6 +437,8 @@ fn Wide.batch(mut w: Wide, src: [u8], need: u64) -> bool needs { std.tasks.Tasks
     while w.strands[last].ok && !w.strands[last].done && w.strands[last].size() < WINDOW { w.strands[last].run(src, w.strands[last].to + 1, most, left) }
     if !w.strands[last].ok { return false }
     w.sum = w.place[w.used.len() - 1] + w.strands[last].size()
+    // nothing can come from before the beginning, nor in what the first one did of its neighbours
+    if !w.begun && any_mark(w.strands[0].sym.view_of()[WINDOW..w.strands[0].n]) { return false }
     let done = w.strands[last].done
     if w.strands[last].to >= end && !done { return false }
     let now = w.window.clone()
@@ -489,7 +494,7 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
 fn inflate_middle(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
     if src.len() < MIDDLE { return false }
     let each = std.num.clamp<u64>(src.len() / (std.tasks.Tasks.width() + 1) + 1, SHORT, STRAND)
-    inflate_by(std.num.min<u64>(src.len() / each + 1, STRANDS), each, src, limit, mut out)
+    inflate_by(std.num.min<u64>(src.len() / each + 1, STRANDS), each, src, std.num.min<u64>(limit, src.len() * SWELLS), mut out)
 }
 
 /// The same with batches of so many strands, that begin with `each` bytes.
@@ -659,6 +664,75 @@ test "the end of another stream inside a stream is not its end" {
             out = []
             if inflate_wide(bad, 1000000000, mut out) { assert out.eq(inflate_all(bad, 1000000000)) } else { assert out.len() == 0 }
         }
+    }
+}
+
+/// A block stored as it is, all of the same letter.
+priv fn stored(mut out: Vec<u8>, letter: u8, n: u64, last: bool) {
+    out.push(if last { 1 } else { 0 })
+    let k = n.to_u32()
+    for x in [k & 255, k >> 8, (k & 255) ^ 255, (k >> 8) ^ 255] { out.push(x.to_u8()) }
+    out.append_move(Vec.filled(n, letter))
+}
+
+test "what comes after the end of a stream is not of it, though a strand begins just there" {
+    for before in 1u64..4 {
+        let src: Vec<u8> = []
+        for i in 0..before { stored(mut src, 'a', 20000, i + 1 == before) }
+        for _i in 0..8 { stored(mut src, 'b', 20000, false) }
+        stored(mut src, 'b', 20000, true)
+        let whole = inflate_all(src, 1000000000)
+        assert whole.len() == before * 20000
+        provide { std.tasks.PoolTasks } {
+            for each in [9000u64, 15000, 30000] {
+                let out: Vec<u8> = []
+                if inflate_by(16, each, src, 1000000000, mut out) { assert out.eq(whole) } else { assert out.len() == 0 }
+            }
+        }
+    }
+}
+
+test "a copy from before the beginning is seen by many threads too, whoever reads it" {
+    // 20000 letters, and in the next block a copy of 3 from 24577 before
+    let src: Vec<u8> = []
+    stored(mut src, 'a', 20000, false)
+    let bits: u64 = 0
+    let n: u64 = 0
+    // codes that are fixed: the copy, how far, its 13 bits more, and the end; then an empty block that is stored
+    for (v, k) in [(0u64, 1u64), (1, 2), (0x40, 7), (0x17, 5), (0, 13), (0, 7), (0, 3)] {
+        bits |= v << n
+        n += k
+    }
+    for i in 0..(n + 7) / 8 { src.push((bits >> (i * 8)).to_u8()) }
+    for x in [0u8, 0, 255, 255] { src.push(x) }
+    for _i in 0..8 { stored(mut src, 'b', 40000, false) }
+    stored(mut src, 'b', 40000, true)
+    let bad = false
+    assert inflate_told(src, 1000000000, mut bad).len() == 20000 && bad
+    provide { std.tasks.PoolTasks } {
+        for each in [9000u64, 15000, 19000] {
+            let out: Vec<u8> = []
+            assert !inflate_by(16, each, src, 1000000000, mut out) && out.len() == 0
+        }
+    }
+}
+
+test "a stream of a middle length that swells too much is left to one thread" {
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    for _i in 0..80 {
+        for _j in 0..3000 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            plain.push((v >> 23).to_u8())
+        }
+        plain.resize_u8(plain.len() + 200000, 0)
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let src = packed[10..packed.len()]
+    assert src.len() > MIDDLE && plain.len() > src.len() * SWELLS
+    provide { std.tasks.PoolTasks } {
+        let out: Vec<u8> = [1]
+        assert !inflate_middle(src, 1000000000, mut out) && out.len() == 1
     }
 }
 
