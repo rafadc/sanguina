@@ -28,7 +28,8 @@ description: What each thread copies, what is shared, and what is forgotten when
   inflating added up over the threads where one took 35.5, so 22.4 s on the clock, and the other parts of the page, that shared the processors, ate that gain
   (62 → 61 s in all), and its own memory went from 0.2 to 1 GB. So with fewer than `MANY_HANDS` threads, 6, one inflates and the others have the rows.
   **The 6 is an estimate**: with more than 3 threads nothing has been measured.
-- A stream of a middle length may come out up to `SWELLS` times as long, 32. One that is more is left to one thread before it has all been inflated twice.
+- A strand that has all it may hold (`MAX_STRAND`) stops there. It did not begin in a false block, and to begin again at each block after that one took a
+  content that swells to 1 GB twice the time.
 - `Doc.decode_together` inflates in many threads what is read whole, from `MIDDLE` bytes. Pictures that are read together do it only while they
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in

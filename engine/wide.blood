@@ -12,9 +12,6 @@ const STRANDS: u64 = 32
 /// Bytes from which a stream that is read whole goes by many threads, and the least for each strand of it: about a block of the usual writers.
 const MIDDLE: u64 = 200000
 const SHORT: u64 = 50000
-/// How many times its length such a stream may be for many threads: what is more is long runs, or made to be too much, and one thread
-/// would do it all again.
-const SWELLS: u64 = 32
 /// What a strand may hold: at times one does the part of its neighbour too, and that may be 2 MB in each. And how many
 /// false blocks it may meet.
 const MAX_STRAND: u64 = 6400000
@@ -26,7 +23,7 @@ const STEP: u64 = 131072
 struct Strand {
     /// Of the bytes that the batch may hold, those that it has.
     got: u64 = 0
-    /// It asked for more and there was none.
+    /// It asked for more and there was none, or it has all that a strand may hold.
     full: bool = false
     /// In bits: where it began and where it ended.
     from: u64 = 0
@@ -130,7 +127,10 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64, left: std.syn
         }
         if t.n > WINDOW + t.got && !t.ask(left) { return }
         if t.n + WINDOW * 2 + SLACK > t.sym.len() {
-            if t.n > most { return }
+            if t.n > most {
+                t.full = true
+                return
+            }
             let more: Vec<u16> = Vec.filled(std.num.min<u64>(t.sym.len(), most + WINDOW * 3 + SLACK - t.sym.len()), 0)
             t.sym.append_copy(more)
         }
@@ -172,7 +172,10 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64, left: std.syn
         t.m = z.n
         t.tail = std.mem.take(mut z.buf)
         // no more room
-        if !z.done && (z.mode != 0 || z.at * 8 - z.nbits < stop) { return }
+        if !z.done && (z.mode != 0 || z.at * 8 - z.nbits < stop) {
+            t.full = true
+            return
+        }
     }
     t.to = z.at * 8 - z.nbits
     t.done = z.done
@@ -494,7 +497,7 @@ fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tas
 fn inflate_middle(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
     if src.len() < MIDDLE { return false }
     let each = std.num.clamp<u64>(src.len() / (std.tasks.Tasks.width() + 1) + 1, SHORT, STRAND)
-    inflate_by(std.num.min<u64>(src.len() / each + 1, STRANDS), each, src, std.num.min<u64>(limit, src.len() * SWELLS), mut out)
+    inflate_by(std.num.min<u64>(src.len() / each + 1, STRANDS), each, src, limit, mut out)
 }
 
 /// The same with batches of so many strands, that begin with `each` bytes.
@@ -717,7 +720,7 @@ test "a copy from before the beginning is seen by many threads too, whoever read
     }
 }
 
-test "a stream of a middle length that swells too much is left to one thread" {
+test "a strand that has all it may hold does not begin again at the next block" {
     let plain: Vec<u8> = []
     let v: u32 = 1
     for _i in 0..80 {
@@ -729,11 +732,10 @@ test "a stream of a middle length that swells too much is left to one thread" {
     }
     let packed = std.compress.gzip.compress(plain)
     let src = packed[10..packed.len()]
-    assert src.len() > MIDDLE && plain.len() > src.len() * SWELLS
-    provide { std.tasks.PoolTasks } {
-        let out: Vec<u8> = [1]
-        assert !inflate_middle(src, 1000000000, mut out) && out.len() == 1
-    }
+    let end = src.len() * 8
+    let t = Strand {}
+    t.begin(src, end / 4, end, false, [], 1000000, std.sync.Atomic.new<i64>(1 << 40))
+    assert t.full && !t.ok && t.from == next_block(src, end / 4, end)
 }
 
 test "a strand that began in a false block spoils nothing" {
