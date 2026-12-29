@@ -611,8 +611,10 @@ def look(job):
         if 'twin' in page:
             twin = pdf[:-4] + '-twin.pdf'
             write(twin, {**page, **page['twin']})
-            answer = draw(e, twin, side, 1)[0]
+            answer, wrong, partial = draw(e, twin, side, 1)
             os.remove(twin)
+            if wrong or partial:     # without it nothing would be compared
+                bad.append('written the other way: ' + (wrong or 'partial'))
         far = np.zeros(1)
         if answer is not None and im is not None:
             far = np.abs((im if answer.ndim == 3 else im[..., 0]).astype(np.float32) - answer)
@@ -640,6 +642,8 @@ def main():
             name, mean, most = l.rstrip('\n').split('\t')
             kept[name] = float(mean), int(most), ''
     names = [n for n in CASES if not a.names or n.startswith(tuple(a.names))]
+    if not names:
+        sys.exit('no page has a name that begins so')
     engines = [os.path.abspath(e) for e in (a.engine, a.against) if e]
     with multiprocessing.Pool(min(3, os.cpu_count())) as pool:
         got = dict(pool.imap_unordered(look, [(n, engines) for n in names]))
@@ -655,13 +659,14 @@ def main():
             bad.setdefault(kind, []).append((bool(new[2]), new[0] - old[0], f'{n}: ' + '; '.join(says)))
         else:
             os.remove(path(n))
-        nearer += worse(old, new)
+        nearer += not new[2] and worse(old, new)
     for kind, all_ in bad.items():
         all_.sort(reverse=True)
         print('\n'.join(x[2] for x in all_[:3]) + (f'\n  and {len(all_) - 3} more of "{kind}"' if len(all_) > 3 else ''))
     print(f'{len(names)} pages, {sum(map(len, bad.values()))} wrong or worse, {nearer} nearer than before; {time.time() - begun:.0f} s')
     if a.keep:
-        kept.update({n: got[n][0] for n in names})
+        # one that stops or is partial has no distance to keep
+        kept.update({n: got[n][0] for n in names if not got[n][0][2]})
         with open(KEPT, 'w') as f:
             f.writelines(f'{n}\t{kept[n][0]}\t{kept[n][1]}\n' for n in CASES if n in kept)
     sys.exit(bool(bad))

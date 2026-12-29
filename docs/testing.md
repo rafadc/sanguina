@@ -56,7 +56,7 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
     python3 test/odd.py ENGINE --against OLD        # against another engine
     python3 test/odd.py ENGINE cell 'stream cut'    # only those whose names begin so
 
-These are the pages with which reviewers found faults, or looked where nothing else does. The author runs them before asking for a
+It needs numpy. These are the pages with which reviewers found faults, or looked where nothing else does. The author runs them before asking for a
 review, so that the reviewer can spend the time on new ones, and **a reviewer who finds a fault adds the page that shows it**.
 
 The script makes them, and most have an answer that comes from no engine: the area under the shapes, summed from their numbers, or
@@ -64,7 +64,8 @@ what `zlib` gets of a stream. The others have the same page written in another w
 when one of its pixels is much farther. It also says which ones stop, end partial, change between 1 thread and 3, or take too long or too much memory.
 
 [odd.txt](../test/odd.txt) has how far each page is from its answer: not a mark to reach, only where main is. When a change is accepted, for better
-or worse, write it again with `--keep` in the same pull request.
+or worse, write it again with `--keep` in the same pull request, and say there which lines of it went up. Of a page that you add, or of one that got better,
+`--keep NAME` writes only the lines whose names begin so.
 
 It was tried with the engines that the reviews of PRs 39, 45, 46, 47 and 49 looked at first. It finds the faults of drawing that those reviews
 found, and in the first version of PR 46 also those that only its second and third reviews found.
