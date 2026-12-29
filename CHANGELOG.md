@@ -67,6 +67,8 @@ are read by many threads.
   7 inks or more, where that would take many seconds, they are read from fewer samples, always the same ones: a picture with few inks in each place
   does not change, and one with many of them mixed may be off, by 20 levels of 255 on average in the worst that was made for it.
 - A JPEG 2000 picture of four channels in DeviceRGB has three colours, and an opacity if it says so. It was drawn as four inks.
+- Turned pictures that are not made smaller keep the squares of their samples and have smooth borders between them, where they had steps. Turned QR codes drawn
+  small are read more often, and such a picture as large as the page takes some 30 to 40% less time.
 
 What gets worse:
 

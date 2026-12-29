@@ -21,6 +21,7 @@ or to time.
     blood test --release --timeout 90
     blood build sanguina.main -o sanguina && python3 test/smoke.py ./sanguina
     python3 test/compare.py OLD ./sanguina          # if it touches the engine: OLD is the engine of main
+    python3 test/odd.py ./sanguina                  # if it touches the engine: before asking for a review
     sh reader/build.sh test                         # if it touches the reader, or what it uses of the engine
 
 If it touches what reads a file, also `mix.py` and `extremes.py`; if it touches threads, also the thread sanitizer.
@@ -37,6 +38,7 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `blood test --release --timeout 90` | What each piece must do, next to its code. Numbers that overflow and places out of bounds stop the test | 30 s after a change, 70 s the first time |
 | `test/smoke.py` | Whether the command draws at all: a page, a cut file, passwords, `--profile` | Under 1 s |
 | `test/compare.py` | Pages that change, wanted or not | 30 s to 1 minute; with `--all`, 2 to 5, and less once OLD is kept |
+| `test/odd.py ./sanguina` | Odd shapes, patterns, numbers and streams farther from their exact answer than before, or that depend on the threads | 2 minutes, 0.7 GB |
 | `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
 | `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
@@ -47,6 +49,28 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `test/arena/round.py` | The score, and whether it is faster: the only one that decides about times | see [measuring.md](measuring.md) |
 
 `mix.py` and `extremes.py` need a folder of PDFs: that of `compare.py` serves.
+
+## The odd pages
+
+    python3 test/odd.py ENGINE                      # against what is kept in odd.txt
+    python3 test/odd.py ENGINE --against OLD        # against another engine
+    python3 test/odd.py ENGINE cell 'stream cut'    # only those whose names begin so
+
+It needs numpy. These are the pages with which reviewers found faults, or looked where nothing else does. The author runs them before asking for a
+review, so that the reviewer can spend the time on new ones, and **a reviewer who finds a fault adds the page that shows it**.
+
+The script makes them, and most have an answer that comes from no engine: the area under the shapes, summed from their numbers, or
+what `zlib` gets of a stream. The others have the same page written in another way. A page is worse when it is a tenth farther from its answer than before, or
+when one of its pixels is much farther. It also says which ones stop, end partial, change between 1 thread and 3, or take too long or too much memory.
+
+[odd.txt](../test/odd.txt) has how far each page is from its answer: not a mark to reach, only where main is. When a change is accepted, for better
+or worse, write it again with `--keep` in the same pull request, and say there which lines of it went up. Of a page that you add, or of one that got better,
+`--keep NAME` writes only the lines whose names begin so.
+
+It was tried with the engines that the reviews of PRs 39, 45, 46, 47 and 49 looked at first. It finds the faults of drawing that those reviews
+found, and in the first version of PR 46 also those that only its second and third reviews found.
+
+What it does not look at: how long a page takes, files that are damaged elsewhere than in a stream, text, and pieces of content smaller than the usual.
 
 ## Why the tests go with `--release`
 
@@ -98,7 +122,7 @@ pieces, crowds of shapes smaller than a pixel, JPEG with arithmetic coding or wi
 - With the tag of a version, the files to download are built and tried on macOS, Linux and Windows. It is the only place where the
   unit tests run on Windows.
 
-`compare.py`, `mix.py`, `extremes.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
+`odd.py`, `compare.py`, `mix.py`, `extremes.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
 
 ## When a test passes its time
 

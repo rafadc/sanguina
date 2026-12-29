@@ -106,6 +106,38 @@ priv fn Row.fill(mut r: Row, p: Paint, im: Image, y: u32) {
     }
 }
 
+/// A row of a turned picture that has no more than about one sample for each pixel. Each sample keeps its square, and a pixel over the
+/// border of two has of each what it covers: between them it goes in the width of a pixel, not from centre to centre.
+@overflow(wrap)
+priv fn Image.warp_row(im: Image, m: Mat, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+    let ru = 1.0 / std.f64.clamp(std.f64.hypot(m.a, m.c), 1e-6, 1.0)
+    let rv = 1.0 / std.f64.clamp(std.f64.hypot(m.b, m.d), 1e-6, 1.0)
+    let wide = im.w.to_u64()
+    for x in x0..x1 {
+        let u = m.x(x.to_f64() + 0.5, y.to_f64() + 0.5)
+        let v = m.y(x.to_f64() + 0.5, y.to_f64() + 0.5)
+        let fu = std.f64.floor(u - 0.5)
+        let fv = std.f64.floor(v - 0.5)
+        let ku = (std.f64.clamp((u - 1.0 - fu) * ru + 0.5, 0.0, 1.0) * 256.0 + 0.5).to_u32()
+        let kv = (std.f64.clamp((v - 1.0 - fv) * rv + 0.5, 0.0, 1.0) * 256.0 + 0.5).to_u32()
+        let u0 = texel(fu.to_i64(), im.w, false)
+        let u1 = texel((fu + 1.0).to_i64(), im.w, false)
+        let v0 = texel(fv.to_i64(), im.h, false) * wide
+        let v1 = texel((fv + 1.0).to_i64(), im.h, false) * wide
+        let c = blend(blend(im.px[v0 + u0], im.px[v0 + u1], ku), blend(im.px[v1 + u0], im.px[v1 + u1], ku), kv)
+        row[x] = if im.stencil { mul8(if p.under != 0 { row[x] } else { p.tint }, c) } else { c }
+    }
+}
+
+/// `k` parts of 256 of `b`, and the rest of `a`, in the four channels.
+@inline(always)
+@overflow(wrap)
+priv fn blend(a: u32, b: u32, k: u32) -> u32 {
+    let p = (a & 0xff00ff) * (256 - k) + (b & 0xff00ff) * k + 0x800080
+    let q = ((a >> 8) & 0xff00ff) * (256 - k) + ((b >> 8) & 0xff00ff) * k + 0x800080
+    ((p >> 8) & 0xff00ff) | (q & 0xff00ff00)
+}
+
 /// Column or row `i` of a picture of `n`: tiles go round, the rest end.
 @inline(always)
 priv fn texel(i: i64, n: i32, tile: bool) -> u64 {
@@ -163,6 +195,10 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let taps = side * side
         let n = if fine { taps.to_u32() * 256 } else { 4 }
         let tile = p.kind == PT_TILE
+        if !tile && !fine {
+            im.warp_row(m, p, y, x0, x1, mut row)
+            return
+        }
         let wide = im.w.to_u64()
         let half = n / 2
         // one line goes through each row: where the picture has less than two for each pixel, as in very long cells, it is not enough
@@ -1218,6 +1254,41 @@ test "a pixel over cells is the mean of all that is under it, by how much, also 
                 assert row[x] >> 24 == 255 && std.f64.abs((row[x] & 255).to_f64() - sum / 2304.0) < 3.0
             }
         }
+    }
+}
+
+test "a turned picture keeps the squares of its samples, and a pixel has of each what it covers" {
+    let px: Vec<u32> = []
+    for i in 0u32..225 { px.push(if i * 7919 % 251 < 125 { 0xff000000 } else { 0xffffffff }) }
+    // drawn as large as it is, 1.7 and 5 times larger, and stretched to one side only
+    for (a, b, c, d) in [(0.98f64, 0.17f64, -0.17f64, 0.98f64), (0.5, 0.3, -0.3, 0.5), (0.14, -0.14, 0.14, 0.14), (0.4, 0.004, -0.2, 0.008)] {
+        let s = Scene.new(12, 12)
+        s.images.push(Image { w: 15, h: 15, px: px.clone() })
+        let m = Mat { a, b, c, d, e: 7.5 - 6.0 * (a + c), f: 7.5 - 6.0 * (b + d) }
+        s.paints.push(Paint { kind: PT_WARP, inv: m })
+        let row: Vec<u32> = Vec.filled(12, 0)
+        let off: f64 = 0.0
+        for y in 2i32..10 {
+            s.paint_row(0, y, 2, 10, mut row)
+            for x in 2u64..10 {
+                let sum: f64 = 0.0
+                for k in 0u64..2304 {
+                    let p = x.to_f64() + ((k % 48).to_f64() + 0.5) / 48.0
+                    let q = y.to_f64() + ((k / 48).to_f64() + 0.5) / 48.0
+                    sum += (px[m.y(p, q).to_u64() * 15 + m.x(p, q).to_u64()] & 255).to_f64()
+                }
+                off += std.f64.abs((row[x] & 255).to_f64() - sum / 2304.0)
+            }
+        }
+        assert off / 64.0 < 5.0
+    }
+    // and no matrix stops it
+    for k in [0.0f64, 1e-300, 1e300, -1e300, 1.0 / 0.0, 0.0 / 0.0] {
+        let s = Scene.new(12, 12)
+        s.images.push(Image { w: 15, h: 15, px: px.clone() })
+        s.paints.push(Paint { kind: PT_WARP, inv: Mat { a: k, b: 0.1, c: 0.1, d: k, e: k, f: 0.0 } })
+        let row: Vec<u32> = Vec.filled(12, 0)
+        s.paint_row(0, 3, 0, 12, mut row)
     }
 }
 
