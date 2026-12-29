@@ -200,12 +200,16 @@ The page is the first one unless it says another. The last column is of the seed
 
 Levels of 255 from the new answers of the arena, at 1008 pixels, before and after the eight numbers:
 
-| Page, seed 344430630 | before | after |
-|---|---|---|
-| fractal | 2.451 | 0.562 |
-| infinito, pages 1, 982335 and 999999 | 0.452, 0.281, 0.428 | 0.431, 0.260, 0.408 |
+| Page | 344430630, before | after | 525608750, before | after |
+|---|---|---|---|---|
+| fractal | 2.451 | 0.591 | 2.498 | 0.913 |
+| infinito, page 1 | 0.452 | 0.428 | 0.546 | 0.446 |
+| infinito, page 982335 | 0.281 | 0.259 | 0.589 | 0.492 |
+| infinito, page 999999 | 0.428 | 0.405 | 0.520 | 0.435 |
 
-What is left of fractal is a little too dark, all of it alike (0.28). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
+The answers of 525608750 were made with 12 by 12 points in each pixel, and not with the 29 to 35 of the arena.
+
+What is left of fractal is a little too dark, all of it alike (0.35 and 0.31). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
 
 ## Clips one inside another
 
