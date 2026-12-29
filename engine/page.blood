@@ -840,6 +840,33 @@ test "dash patterns without end do not fill the memory" {
     }
 }
 
+test "the dashes of a graphics state have the limits of those of the operator, and draw the same" {
+    provide { std.tasks.PoolTasks } {
+        let ones = "1 ".repeat(5000)
+        let res = "/ExtGState<</A<</D[[7 3 0 2]4]>>/B<</D[5 0 R 4]>>/C<</D[[]0]>>/L<</D[6 0 R 0]>>>>"
+        let more = "5 0 obj[7 0 R 3 -1 2]endobj\n6 0 obj[$ones]endobj\n7 0 obj 7 endobj\n"
+        // a slanted line, a curve, and one more once the dashes are gone
+        let lines = "3 w 5 5 m 95 80 l S 1 J 5 90 m 20 0 60 99 95 9 c S"
+        let own = told(page_of(res, "[7 3 0 2] 4 d $lines [] 0 d 5 95 m 90 95 l S", more))
+        for name in ["A", "B"] {
+            let px = told(page_of(res, "/$name gs $lines /C gs 5 95 m 90 95 l S", more))
+            assert px.0 == own.0 && !px.1
+        }
+        assert !own.1 && own.0 != told(page_of(res, "$lines 5 95 m 90 95 l S", more)).0
+        let d = Doc.open(page_of(res, "", more))
+        let p = d.page(0) ?? Page {}
+        let g = Gen.new(9, 9, 0)
+        g.run(mut d, b"/L gs /L gs /L gs", p.res)
+        assert g.dashes.len() == 3 * MAX_DASH && !g.stop
+        g.dashes = Vec.filled(MAX_DASHES + 1, 1.0)
+        g.run(mut d, b"/L gs", p.res)
+        assert g.dashes.len() == MAX_DASHES + 1 && g.stop && g.partial
+        // one that is too long is cut, and the page says so
+        let cut = told(page_of(res, "/L gs $lines", more))
+        assert cut.1 && cut == told(page_of(res, "[$ones] 0 d $lines", more))
+    }
+}
+
 test "a form of blanks drawn many times ends with the time of the page" {
     let blanks = ""
     for _i in 0..200000 { blanks.push("                                                  ") }

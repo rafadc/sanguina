@@ -41,6 +41,8 @@ const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
 /// Lengths of all the dash patterns of a page: each one that is set is kept.
 const MAX_DASHES: u64 = 16000000
+/// Lengths of one of them.
+const MAX_DASH: u64 = 1000
 /// A group whose beginning was painted already with what goes below it.
 const GONE: u64 = 0xffffffffffffffff
 
@@ -987,7 +989,14 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             'J' => { g.g.pen.cap = g.n(a, 1).to_i64() }
             'j' => { g.g.pen.join = g.n(a, 1).to_i64() }
             'M' => { g.g.pen.miter = g.n(a, 1) }
-            'd' => { if n >= 2 { g.dash(t, a[n - 2], g.n(a, 1)) } }
+            'd' => {
+                if n >= 2 && a[n - 2].k == ARR {
+                    let o = a[n - 2]
+                    let list: Vec<f64> = []
+                    for i in 0..std.num.min<u64>(o.a.to_u64(), MAX_DASH + 1) { list.push(t.items[o.b + i].num()) }
+                    g.dash(list, g.n(a, 1))
+                }
+            }
             'g' => { g.device(mut d, 0, 1, a, res, false) }
             'G' => { g.device(mut d, 0, 1, a, res, true) }
             'k' => { g.device(mut d, 2, 4, a, res, false) }
@@ -1110,15 +1119,13 @@ priv fn matters(a: u8, b: u8, c: u8) -> bool {
     a == 'T' || (a == 'B' && b == 'T') || (a == 'E' && b == 'T') || (a == 'c' && b == 'm') || (a == 'D' && b == 'o') || (a == 'g' && b == 's')
 }
 
-fn Gen.dash(mut g: Gen, t: Store, o: Obj, phase: f64) {
-    if o.k != ARR { return }
+/// Sets the dashes, for `d` and for the `/D` of a graphics state. Of a pattern that is too long the caller gives one length too many.
+fn Gen.dash(mut g: Gen, list: [f64], phase: f64) {
     if g.dashes.len() > MAX_DASHES { g.give_up()
         return }
     g.g.dash0 = g.dashes.len().to_u32()
-    for i in 0..std.num.min<u64>(o.a.to_u64(), 1000) {
-        let v = t.items[o.b + i].num()
-        g.dashes.push(if v > 0.0 { v } else { 0.0 })
-    }
+    if list.len() > MAX_DASH { g.lost() }
+    for i in 0..std.num.min<u64>(list.len(), MAX_DASH) { g.dashes.push(if list[i] > 0.0 { list[i] } else { 0.0 }) }
     g.g.dash1 = g.dashes.len().to_u32()
     g.g.pen.phase = if std.f64.is_finite(phase) { phase } else { 0.0 }
 }
@@ -1357,11 +1364,15 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
     if v.k == ARR {
         let arr = d.at(v, 0)
         let ph = d.at(v, 1)
-        let list = d.nums(arr)
-        g.g.dash0 = g.dashes.len().to_u32()
-        for x in list { g.dashes.push(if x > 0.0 { x } else { 0.0 }) }
-        g.g.dash1 = g.dashes.len().to_u32()
-        g.g.pen.phase = ph.num()
+        let list: Vec<f64> = []
+        // its lengths may be other objects
+        if arr.k == ARR {
+            for i in 0..std.num.min<u64>(arr.a.to_u64(), MAX_DASH + 1) {
+                let x = d.at(arr, i)
+                list.push(x.num())
+            }
+        }
+        g.dash(list, ph.num())
     }
     v = d.get(e, "Font")
     if v.k == ARR {

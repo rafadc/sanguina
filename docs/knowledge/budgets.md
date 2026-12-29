@@ -93,6 +93,12 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - **Before lowering a limit, look at how near the largest valid files come to it**, the hard pages of the arena too. The one of steps of a
   calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
   long calculator, not that limit.
+- **A limit that an operator has must be in the function that both ways use.** `/D` in an `/ExtGState` kept its dashes by itself, without the limits of `d`, and
+  8,000 `gs` with a pattern of 50,000 lengths took 3 GB or more. Now both go through `Gen.dash`: `MAX_DASH` lengths for a pattern, and past them it is cut and the page is
+  partial, and `MAX_DASHES` for the page.
+- A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
+  80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
+  one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time.
 - A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Gen.forget`), in a form too, and in a group that
   changes nothing (`Op.loose`: opaque, Normal, not isolated, not knockout, without a soft mask). In any other group, or once there is
   a soft mask, the whole list stays in memory up to `MAX_EDGES` (`Gen.may_forget`).

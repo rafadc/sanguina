@@ -78,14 +78,35 @@ pub struct Doc {
     reads: bool = false
     /// Tables of character codes of the Asian collections, unpacked when they are needed.
     tables: Vec<Vec<u8>> = []
-    end_from: u64 = 0
-    end_at: u64 = 0
+    after_stream: Next = Next {}
+    after_object: Next = Next {}
     /// Objects being loaded, one inside the other.
     depth: u32 = 0
     /// Bytes of the file read as objects so far: hostile files make the same ones be read again and again.
     scanned: u64 = 0
     /// Off unless `open_timed` is told otherwise.
     pub prof: Prof = Prof {}
+}
+
+/// The last search of a word: it serves for every place from where it began to where it ended, also if the word is nowhere. Without it a
+/// file of many streams that never end is gone through once for each.
+struct Next {
+    from: u64 = 0
+    at: u64 = 0
+    /// Bytes gone through, for the tests.
+    read: u64 = 0
+}
+
+/// Where the word is, from `p` on, or the end of the file. Always the same word.
+fn Next.find(mut s: Next, file: [u8], p: u64, word: [u8]) -> u64 {
+    if p >= s.from && p <= s.at { return s.at }
+    // going back, only up to where the last search began
+    let to = if p < s.from { std.num.min<u64>(file.len(), s.from + word.len() - 1) } else { file.len() }
+    let e = std.bytes.find(file, p, to, word)
+    s.read += e - p
+    if e < to || to == file.len() { s.at = e }
+    s.from = p
+    s.at
 }
 
 /// All that a document has but the file and the fonts brought with it: what is added to `Doc` goes here and in `trade` too.
@@ -128,8 +149,8 @@ struct Parts {
     watch: Watch = Watch {}
     reads: bool = false
     tables: Vec<Vec<u8>> = []
-    end_from: u64 = 0
-    end_at: u64 = 0
+    after_stream: Next = Next {}
+    after_object: Next = Next {}
     depth: u32 = 0
     scanned: u64 = 0
     prof: Prof = Prof {}
@@ -176,8 +197,8 @@ fn Doc.trade(mut d: Doc, mut b: Parts) {
     std.mem.swap(mut d.watch, mut b.watch)
     std.mem.swap(mut d.reads, mut b.reads)
     std.mem.swap(mut d.tables, mut b.tables)
-    std.mem.swap(mut d.end_from, mut b.end_from)
-    std.mem.swap(mut d.end_at, mut b.end_at)
+    std.mem.swap(mut d.after_stream, mut b.after_stream)
+    std.mem.swap(mut d.after_object, mut b.after_object)
     std.mem.swap(mut d.depth, mut b.depth)
     std.mem.swap(mut d.scanned, mut b.scanned)
     std.mem.swap(mut d.prof, mut b.prof)
@@ -444,12 +465,7 @@ fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
     }
     if !ok {
         // the length lies: up to the keyword that closes it
-        if !(d.end_at > 0 && p >= d.end_from && p <= d.end_at) {
-            d.end_from = p
-            let e = std.bytes.find(d.file, p, d.file.len(), b"endstream")
-            d.end_at = std.bytes.find(d.file, p, e, b"endobj")
-        }
-        n = d.end_at - p
+        n = std.num.min<u64>(d.after_stream.find(d.file, p, b"endstream"), d.after_object.find(d.file, p, b"endobj")) - p
         if n > 0 && d.file[p + n - 1] == 10 { n -= 1 }
         if n > 0 && d.file[p + n - 1] == 13 { n -= 1 }
     }
@@ -1348,4 +1364,46 @@ test "ASCII85 stops at its limit, and has the zeros of each z" {
     assert ascii85(zs, 4000).len() == 4000 && ascii85(zs, 1000).len() < 1008 && ascii85(zs, 0).len() == 0
     let words: Vec<u8> = Vec.filled(1000, '5')
     assert ascii85(words, 100).len() == 100
+}
+
+test "the ends of streams whose lengths lie are looked for once, in any order" {
+    let n: u64 = 400
+    // how each one ends: with nothing at all, with one of the words, or with both, and a last part where there is none
+    for kind in 0u64..4 {
+        let file = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages<</Type/Pages/Count 0/Kids[]>>>>endobj\n"
+        let sizes: Vec<u64> = []
+        for i in 0..n {
+            file.push("${i + 2} 0 obj<</Length 99999999>>stream\n${"x".repeat(i % 7)}")
+            sizes.push(i % 7)
+            if kind == 1 || (kind == 3 && i < n / 2 && i % 3 == 0) { file.push("\nendobj\n") } else if kind == 2 || (kind == 3 && i < n / 2) { file.push("\nendstream\n") } else { file.push(" ") }
+        }
+        file.push("trailer<</Root 1 0 R>>\n")
+        let bytes = std.bytes.of_str(file)
+        let forth = Doc.open(bytes)
+        let back = Doc.open(bytes)
+        let mixed = Doc.open(bytes)
+        assert forth.repaired && back.repaired
+        for i in 0..n {
+            let _a = forth.load((i + 2).to_u32())
+            let _b = back.load((n + 1 - i).to_u32())
+            let _c = mixed.load((i * 157 % n + 2).to_u32())
+        }
+        for i in 0..n {
+            let num = (i + 2).to_u32()
+            let o = forth.load(num)
+            assert o.k == STREAM
+            let s = forth.st.streams[o.b]
+            // what the words say, with nothing remembered
+            let e = std.bytes.find(bytes, s.off, bytes.len(), b"endstream")
+            e = std.bytes.find(bytes, s.off, e, b"endobj")
+            if e < bytes.len() { assert s.len == sizes[i] } else { assert s.off + s.len + 1 == e }
+            let b = back.load(num)
+            let c = mixed.load(num)
+            assert back.st.streams[b.b].off == s.off && back.st.streams[b.b].len == s.len
+            assert mixed.st.streams[c.b].off == s.off && mixed.st.streams[c.b].len == s.len
+        }
+        // each word goes through the file once, and a few bytes more for each step back
+        let most = bytes.len() * 2 + n * 20
+        assert forth.after_stream.read + forth.after_object.read <= most && back.after_stream.read + back.after_object.read <= most
+    }
 }
