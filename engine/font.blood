@@ -269,6 +269,11 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
             if symbolic && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, 0xf000 + c.to_u32())
                 if g == 0 { g = q.face.look(q.face.sym, c.to_u32()) }
+                // unless it gives a glyph with nothing in it, and the name that the document gives to the code one that is seen
+                if g != 0 && differ[c] && uni[c] != 0 && !blank(uni[c]) && q.face.kind == FACE_TT && q.face.tt_place(g.to_u64()) is .None {
+                    let by = q.face.look(q.face.sym, uni[c])
+                    if by != 0 && q.face.tt_place(by.to_u64()) is .Some(_) { g = by }
+                }
                 named = named && g == 0
             }
             if g != 0 { } else if named || (known && q.face.sym == 0 && q.face.mac == 0) {
@@ -487,6 +492,19 @@ fn file_of(name: [u8]) -> str {
         if w.view_of().eq(f.0) { return "${f.1}${if style[0] { " Bold" } else { "" }}${if style[1] || style[2] { " Italic" } else { "" }}" }
     }
     ""
+}
+
+test "a symbolic font goes by its own map, but not to an empty glyph if the name of the code has one that is seen" {
+    // three glyphs: a square for the letters that the font lacks, nothing, and a square. The map takes G to the second and U+00C7 and a space to the
+    // last. Another map, of the Macintosh, takes È to the last too, but it is not the one that counts
+    let file = "000100000005000000000000636d6170000000000000005c00000050676c796600000000000000ac000000446865616400000000000000f0000000366c6f63610000000000000126000000086d617870000000000000012e00000006000000020001000000000044000300000000001400040030000000080000000000000020004700c7ffff00000020004700c7ffffffe2ffbaff3b000100000000000000000006000c000000e90001000200010000000003e803e800030000010101010000000003e80000000003e80000fc1800010000000003e803e800030000010101010000000003e80000000003e80000fc180000000000000000000000005f0f3cf5000003e8000000000000000000000000000000000000000000000000000000000000000000000000001100110022000100000003>"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/Ccedilla", true), ("/Egrave", false), ("/space", false)] {
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 71/LastChar 71/Widths[1000]/Encoding<</Differences[71${t.0}]>>/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
+            let px = drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td (G) Tj ET", more)
+            assert (px[5050] == 0xff000000) == t.1
+        }
+    }
 }
 
 test "names of fonts and their files" {

@@ -93,6 +93,8 @@ are read by many threads.
 - A page with thousands of small pictures in CCITT fax takes less time: the tables of its codes are filled once for the document, and not for each picture.
 - The value of a text field or of a list was not seen if the form asks for its drawings to be made again (`NeedAppearances`) and the one it has is only the
   background, as OpenOffice writes them. Nor were the boxes and circles of buttons that are off, in forms that bring only the drawing of when they are on, or one without a box.
+- A sign of a symbolic TrueType font was not seen if the map of the font takes its code to an empty glyph and the document names the
+  right one, as with the diameter sign of a technical drawing.
 
 What gets worse:
 
