@@ -332,6 +332,24 @@ test "cells far thinner than a pixel one way are still seen well the other way" 
     }
 }
 
+test "very long cells, turned, are not further off than with a few points" {
+    provide { std.tasks.PoolTasks } {
+        // lines 2 apart in cells of 7000, turned by 45 degrees: the picture has a row for each two pixels
+        let cell = "0 g 0 0 .6 7000 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 2 7000]/XStep 2/YStep 7000/Matrix[.707106781 .707106781 -.707106781 .707106781 0 0]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+        let off: f64 = 0.0
+        for y in 40u64..60 { for x in 40u64..60 {
+            let ink: f64 = 0.0
+            for k in 0u64..1024 {
+                let u = (x.to_f64() + (k * 32 % 1024 + k / 32).to_f64() / 1024.0 + 100.0 - y.to_f64() - ((k / 32).to_f64() + 0.5) / 32.0) * 0.707106781 / 2.0
+                if u - std.f64.floor(u) < 0.3 { ink += 1.0 }
+            }
+            off += std.f64.abs((px[y * 100 + x] & 255).to_f64() - 255.0 * (1.0 - ink / 1024.0))
+        } }
+        assert off / 400.0 < 5.0
+    }
+}
+
 test "a content that cannot be unpacked leaves the page partial, one without its last mark does not" {
     // black everywhere: a whole block, the last or not; one that lacks a byte; and rubbish
     let ink = "302030203130302031303020726520662020"

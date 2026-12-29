@@ -375,8 +375,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let usual = std.f64.min(fine, 6.0)
         let last = false
         while true {
-            w = std.f64.clamp(std.f64.ceil((sx * fine - 0.01) / 4.0) * 4.0, 4.0, top)
-            h = std.f64.clamp(std.f64.ceil((sy * fine - 0.01) / 4.0) * 4.0, 4.0, top)
+            let even = if last { 1.0 } else { 4.0 }
+            w = std.f64.clamp(std.f64.ceil((sx * fine - 0.01) / even) * even, 4.0, top)
+            h = std.f64.clamp(std.f64.ceil((sy * fine - 0.01) / even) * even, 4.0, top)
             // skewed ones have more under each pixel, and past what is read whole they are better with less
             let across = std.f64.max(std.f64.hypot(inv.a * w / xs, inv.b * h / ys), std.f64.hypot(inv.c * w / xs, inv.d * h / ys))
             if across <= MOST_READ || last { break }

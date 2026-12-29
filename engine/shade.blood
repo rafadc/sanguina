@@ -165,7 +165,8 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let tile = p.kind == PT_TILE
         let wide = im.w.to_u64()
         let half = n / 2
-        if tile && fine && step <= MOST_READ && std.f64.abs(m.det()) > 1.0 {
+        // one line goes through each row: where the picture has less than two for each pixel, as in very long cells, it is not enough
+        if tile && fine && step <= MOST_READ && std.f64.abs(m.det()) > 1.0 && std.f64.hypot(m.b, m.d) > 1.9 {
             im.tile_row(m, y, x0, x1, mut row)
             return
         }

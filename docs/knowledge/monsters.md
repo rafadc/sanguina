@@ -139,6 +139,8 @@ The page is the first one unless it says another. The last column is of the seed
 - **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
   a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read. A cell under 0.13 pixels one way is
   never read whole, for its picture has at least 4 pixels there: it goes back to 6 times, or the other side is spoiled (0.05 x 5.3 pixels: 3.2 levels off, and 11.7 at 1.5 times).
+  There the size is not rounded to 4 pixels. And in a cell longer than some 2500 pixels the picture has less than two rows for each pixel, for it has at most 4000: one
+  line through each is not enough, and the points are read (2 x 7000 pixels turned by 45 degrees: 2.2 levels off, and 10.7 with the lines).
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
   the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there the cells are painted one by one, and their seams are up to 4 levels off on average. Take the
