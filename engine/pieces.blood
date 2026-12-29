@@ -187,7 +187,7 @@ priv fn skip_numbers(s: [u8], mut p: u64, mut n: u64, mut a1: u64, mut a2: u64) 
     while q + 32 <= s.len() {
         let v = std.simd.u8x32.load_slice(s, q)
         let blank = (v == std.simd.u8x32.splat(32)) | (v == std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat(13)) | (v == std.simd.u8x32.splat(9))
-        let digit = (v - std.simd.u8x32.splat(48) < std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat('.')) | (v == std.simd.u8x32.splat('-'))
+        let digit = (v - std.simd.u8x32.splat(48) < std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat('.')) | (v == std.simd.u8x32.splat('-')) | (v == std.simd.u8x32.splat('+'))
         let space = std.simd.boolx32.bitmask(blank)
         let other = ~(space | std.simd.boolx32.bitmask(digit))
         let starts = ~space & ~((~space << 1) | on)
@@ -248,7 +248,7 @@ priv fn kinds_of(s: [u8], at: u64, begins: u64) -> Kinds {
     for i in 0u64..2 {
         let v = std.simd.u8x32.load_slice(s, at + i * 32)
         let blank = (v == std.simd.u8x32.splat(32)) | (v == std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat(13)) | (v == std.simd.u8x32.splat(9))
-        let digit = (v - std.simd.u8x32.splat(48) < std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat('.')) | (v == std.simd.u8x32.splat('-'))
+        let digit = (v - std.simd.u8x32.splat(48) < std.simd.u8x32.splat(10)) | (v == std.simd.u8x32.splat('.')) | (v == std.simd.u8x32.splat('-')) | (v == std.simd.u8x32.splat('+'))
         let space = std.simd.boolx32.bitmask(blank)
         k.space |= space.to_u64() << (i * 32)
         k.other |= (~(space | std.simd.boolx32.bitmask(digit))).to_u64() << (i * 32)
@@ -256,6 +256,9 @@ priv fn kinds_of(s: [u8], at: u64, begins: u64) -> Kinds {
     k.starts = ~k.space & ((k.space << 1) | begins)
     k
 }
+
+/// Bytes of the longest list of a text that is gone over at once.
+const MAX_LIST: u64 = 4096
 
 /// The next operator from `p` on, which is where one ended, if its operands are numbers, names and strings written as nearly all are.
 /// `n` is how many they are and `a1` where the last one begins. It gives its length, and `p` is its place; or 0, and nothing is
@@ -325,6 +328,21 @@ priv fn next_op(s: [u8], mut k: Kinds, mut p: u64, mut n: u64, mut a1: u64) -> u
             if q >= s.len() || s[q] != ')' { return 0 }
             q += 1
             ended = true
+        } else if c == '[' {
+            // numbers and strings, as those of a text are. A long one is not looked at here to be read again after
+            let end = std.num.min<u64>(s.len(), q + MAX_LIST)
+            q += 1
+            while q < end && s[q] != ']' {
+                if s[q] == '(' {
+                    q += 1
+                    while q < end && s[q] != ')' && s[q] != '(' && s[q] != '\\' { q += 1 }
+                    if q >= end || s[q] != ')' { return 0 }
+                } else if !(is_digit(s[q]) || is_space(s[q]) || s[q] == '-' || s[q] == '.') { return 0 }
+                q += 1
+            }
+            if q >= end { return 0 }
+            q += 1
+            ended = true
         } else { return 0 }
         count += 1
         if q + 64 > s.len() { return 0 }
@@ -385,7 +403,7 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
         if quick == 0 {
             skip_ws(s, mut p)
             if p >= s.len() { break }
-            if is_digit(s[p]) || s[p] == '-' {
+            if is_digit(s[p]) || s[p] == '-' || s[p] == '+' || s[p] == '.' {
                 let before = p
                 skip_numbers(s, mut p, mut n, mut a1, mut a2)
                 if p > before { continue }
@@ -401,9 +419,9 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
         }
         let at = p
         let c = s[p]
-        // most only go on with a path
-        if quick == 1 && path && from != r.from && (n >= 2 && (c == 'l' || c == 'm') || c == 'h' || n >= 6 && c == 'c') {
-            if c == 'm' { r.line = from }
+        // most only go on with a path, or fill it
+        if quick == 1 && path && from != r.from && (n >= 2 && (c == 'l' || c == 'm') || c == 'h' || n >= 4 && (c == 'v' || c == 'y') || n >= 6 && c == 'c' || c == 'f' && !first && !clip) {
+            if c == 'm' { r.line = from } else if c == 'f' { path = false }
             p += 1
             from = p
             n = 0
@@ -1132,6 +1150,51 @@ test "a page run in pieces is the same page" {
     }
 }
 
+test "operators written as nearly all are do the same as those that are read one operand at a time" {
+    let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ColorSpace<</N[/Indexed/DeviceRGB 1<ff000000ff00>]/T[/Separation/A/DeviceRGB<</FunctionType 2/Domain[0 1]/N 1/C0[1 1 1]/C1[1 0 .5]>>]/DefaultCMYK[/DeviceN[/A/B/C/D]/DeviceRGB<</FunctionType 4/Domain[0 1 0 1 0 1 0 1]/Range[0 1 0 1 0 1]/Length 5>>]>>/Pattern<</P 8 0 R>>"
+    let more = "8 0 obj<</Type/Pattern/PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 99 0]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[0 0 1]>>>>>>endobj\n"
+    let box = "10 10 m +60 +20.5 l 30 70 l h f 5 5 m 90 9 l S "
+    let all = [
+        "1 0 0 rg BOX 0 .5 1 rg 0 1 0 RG BOX .5 g .2 G BOX .3 g .7 G BOX 0 1 1 0 k 1 0 0 0 K BOX 0 0 1 0 k 0 1 0 0 K BOX",
+        "/DeviceRGB cs BOX .1 .9 .4 sc BOX /DeviceRGB cs BOX .9 .1 .4 scn BOX /DeviceRGB CS BOX .9 .1 .4 SCN BOX /DeviceRGB CS .1 .9 .4 SC BOX",
+        "/T cs BOX /T cs BOX .5 scn BOX .1 .9 scn BOX /N cs 1 sc BOX /N cs BOX 1 sc BOX 0 sc BOX /No cs BOX /N CS 1 SC /N CS BOX",
+        "/Pattern cs /P scn BOX .5 scn BOX /Pattern cs BOX 1 0 0 rg BOX /Pattern cs /P scn 0 0 1 rg BOX",
+        "BT/F +20 Tf 1 +0 +0. 1 5 +.5 Tm(ab)Tj ET BT /F 12 Tf +10 40 Td[(cd)]TJ[ (ef) ]TJ ET BT/F 9 Tf 5 70 Td(gh)Tj ET",
+        "1 0 rg BOX 1 0 0 1 rg BOX /T cs 1 0 0 rg /T cs BOX 1 2 g BOX",
+    ]
+    provide { std.tasks.PoolTasks } {
+        for s in all {
+            let page = s.replace("BOX", box)
+            // nothing is written so if there are comments in between
+            let slow = page.replace(" ", " %\n")
+            assert in_pieces(page_of(res, page, more), 4000000, 1 << 40).0 == in_pieces(page_of(res, slow, more), 4000000, 1 << 40).0
+        }
+    }
+}
+
+test "a zero with a sign is the same colour written in any way, for functions that see the sign too" {
+    // the named one apart: it ends in a grey, which the others change again
+    let named = "/ColorSpace<</T[/Separation/A/DeviceGray 8 0 R]>>"
+    let plain = "/ColorSpace<</DefaultGray[/Separation/A/DeviceGray 8 0 R]/DefaultRGB[/DeviceN[/A/B/C]/DeviceGray 9 0 R]/DefaultCMYK[/DeviceN[/A/B/C/D]/DeviceGray 10 0 R]>>"
+    // -1 exp: endless, up or down
+    let more = "8 0 obj<</FunctionType 4/Domain[0 1]/Range[0 1]/Length 8>>stream\n{-1 exp}\nendstream endobj\n9 0 obj<</FunctionType 4/Domain[0 1 0 1 0 1]/Range[0 1]/Length 16>>stream\n{pop pop -1 exp}\nendstream endobj\n10 0 obj<</FunctionType 4/Domain[0 1 0 1 0 1 0 1]/Range[0 1]/Length 20>>stream\n{pop pop pop -1 exp}\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for (how, op) in [("", "g"), ("", "G"), ("/T cs ", "sc"), ("/T cs ", "scn"), ("/T CS ", "SC"), ("/T CS ", "SCN"), ("", "rg"), ("", "RG"), ("", "k"), ("", "K")] {
+            let rest = if op.eq("rg") || op.eq("RG") { "1 1 " } else if op.eq("k") || op.eq("K") { "1 1 1 " } else { "" }
+            let res = if how.len > 0 { named } else { plain }
+            let seen: Vec<Vec<u32>> = []
+            for zero in ["0", "-0", "-0."] {
+                // the first one makes the space known, so that the second goes the quick way
+                let page = "9 w ${how}1 $rest$op 5 5 9 9 re f $zero $rest$op 20 20 60 20 re f 20 70 m 80 70 l S "
+                let quick = in_pieces(page_of(res, page, more), 4000000, 1 << 40).0
+                assert quick == in_pieces(page_of(res, page.replace(" ", " %\n"), more), 4000000, 1 << 40).0
+                seen.push(quick)
+            }
+            assert seen[0] == seen[1] && seen[0] != seen[2]
+        }
+    }
+}
+
 test "what a piece adds up at once does not depend on the pieces that its thread had before" {
     let text = ""
     for i in 0..3000 { text.push("${60 + i % 60} ${60 + i / 60} .2 .2 re f\n") }
@@ -1313,7 +1376,7 @@ test "large functions are not copied for each thread nor for each cell, and the 
 
 test "a piece says the same whether its operators are found at once or an operand at a time" {
     // numbers and white space of every kind, texts, names, and operators at the very beginning
-    let odd = ["1.5 -2 m 3 4.25 l .5 +6 l h f\n", "0.12 0.5 1 RG 0.25 w\n", "q 1 0 0 1 20.5\t7.25 cm\r\n0 0 m 5 0 l 5 5 l b Q\n", "S 10 20 m 11 20 11 21 10 21 c 4 5 l S\n", "1 2 3 4 re W n\n", "BT/F 1 Tf(a b)Tj(c\\)d)Tj ET\n", "BT /F 12 Tf 1 0 0 1 5 5 Tm[(ab)-20(c)]TJ ET %l m\n1 2m 3 4 l S\n"]
+    let odd = ["1.5 -2 m 3 4.25 l .5 +6 l h f\n", "0.12 0.5 1 RG 0.25 w\n", "q 1 0 0 1 20.5\t7.25 cm\r\n0 0 m 5 0 l 5 5 l b Q\n", "S 10 20 m 11 20 11 21 10 21 c 4 5 l S\n", "1 2 3 4 re W n\n", "BT/F 1 Tf(a b)Tj(c\\)d)Tj ET\n", "BT /F 12 Tf 1 0 0 1 5 5 Tm[(ab)-20(c)]TJ ET %l m\n1 2m 3 4 l S\n", "BT/F +1 Tf 1 +0 +0. 1 5 +.5 Tm[ (a) -3 .5( b)]TJ[(a]) /b]TJ[1]0 d ET\n", "+1 2 m +3 +4 l [(\\))]TJ [[1] 2]TJ + .5 l 1+2 3 l S\n", "[${"(ab) -3 ".repeat(600)}]TJ 1 2 m\n"]
     let read: u64 = 0
     for k in 0..odd.len() + 12 {
         let s = if k < odd.len() { odd[k].repeat(12) } else { jumble((k * 7919).to_u32(), 60) }
