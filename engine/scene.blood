@@ -878,7 +878,7 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
         }
         // ponytail: a group takes the place of others only where it painted; its shape is not kept apart from its alpha
         if o.replace { for x in x0..x1 { if l.px[at + x] == 0 { b.cov[x] = 0 } } }
-        b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, o.alpha, o.replace)
+        b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, o.alpha, o.replace, o.clip)
     }
     if own { b.spare_deep.push(l.deep) }
     b.spare_px.push(l.px)
@@ -1272,7 +1272,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             continue
         }
         if o.paint == 0 {
-            if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.rest, o.alpha)
+            if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.rest, o.alpha, s.clips[o.clip.to_u64()].sheer)
                 continue }
             if b.k == 1 { fill(mut b.row.slice_mut(x0, x1), o.color) } else { fill(mut b.wide.slice_mut(x0, x1), o.color) }
         } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if wide != y / b.k {
@@ -1284,7 +1284,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             for x in from..to { b.wide[x] = b.row[x / n] }
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
-        b.blend(s, y, x0, x1, row, o.blend, o.alpha, o.replace)
+        b.blend(s, y, x0, x1, row, o.blend, o.alpha, o.replace, o.clip)
         if b.k == 1 { b.row = row } else { b.wide = row }
     }
 }
@@ -1296,11 +1296,11 @@ fn Band.colours(mut b: Band, s: Scene, paint: u32, y: i32, x0: u64, x1: u64) {
 }
 
 @overflow(wrap)
-fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alpha: f32) {
+fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alpha: f32, soft: bool) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
     if b.layers[top].deep.len() > 0 {
-        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], alpha, false) }
+        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], alpha, false, soft) }
         lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], [color], rest, alpha, false)
         return
     }
@@ -1437,13 +1437,13 @@ priv fn four(d: simd<u16, 16>, px: [u32; 4], one: bool, color: simd<u16, 16>, co
 
 /// A row of premultiplied colours over the top layer.
 @overflow(wrap)
-fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, opacity: f32, replace: bool) {
+fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, opacity: f32, replace: bool, clip: u32) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
     if b.layers[top].deep.len() > 0 {
         let own = b.layers[top].spread.len() > 0
         if own && mode != 0 {
-            let o = Op { kind: O_ALL, alpha: opacity, blend: mode, replace }
+            let o = Op { kind: O_ALL, alpha: opacity, blend: mode, replace, clip }
             for x in x0..x1 { if b.cov[x] != 0 && src[x] >> 24 != 0 { b.join(s, at + x, Moments.flat(src[x], 1.0), o, b.cov[x]) } }
             return
         }
@@ -1455,7 +1455,7 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
                 if b.cov[x] != 0 { b.mixed[x] = mix(mode, src[x], b.backdrop(s, top, at + x, replace)) }
             }
         }
-        if own { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], src[x0..x1], opacity, replace) }
+        if own { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], src[x0..x1], opacity, replace, !replace && s.clips[clip.to_u64()].sheer) }
         lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], if mode != 0 { b.mixed.view_of()[x0..x1] } else { src[x0..x1] }, 0, opacity, replace)
         return
     }
@@ -1521,7 +1521,10 @@ fn Band.widen(mut b: Band, s: Scene) {
 /// deep; without a spread it keeps only the means.
 fn Band.join(mut b: Band, s: Scene, at: u64, move q: Moments, o: Op, cov: u8) {
     let top = b.layers.len() - 1
-    if o.alpha < 1.0 { q = q.faint(std.f32.clamp(o.alpha, 0.0, 1.0)) }
+    // a soft mask lets less of it through in all of the pixel, and is not a side that cuts it
+    let soft = !o.replace && s.clips[o.clip.to_u64()].sheer
+    let k = std.f32.clamp(o.alpha, 0.0, 1.0) * (if soft { cov.to_f32() / 255.0 } else { 1.0 })
+    if k < 1.0 { q = q.faint(k) }
     if q.alpha() <= FAINTEST { return }
     let mode = o.blend
     let group = b.layers[top].op
@@ -1530,7 +1533,7 @@ fn Band.join(mut b: Band, s: Scene, at: u64, move q: Moments, o: Op, cov: u8) {
         q = q.mixed(b.behind(s, top, at, o.replace), mode)
         mode = 0
     }
-    if cov != 255 { q = q.times(cov.to_f32() / 255.0) }
+    if cov != 255 && !soft { q = q.times(cov.to_f32() / 255.0) }
     let m = b.layers[top].moments(at)
     let out = if o.replace { m.times(1.0 - q.part().1).plus(q) } else if mode == 0 { m.over(q) } else { m.under(q, mode) }
     b.layers[top].put(at, out)
@@ -1674,20 +1677,43 @@ priv fn blend_of(m: Moments, q: Moments, mode: u8, ab: f32, t: f32) -> Moments {
     // to one side and to the other, unless it is all of a colour. The three colours go together, as from light to dark
     let first: u64 = if (vb > all4(0.000016)).bitmask() != 0 { 2 } else { 1 }
     let n = if (vs > all4(0.000016)).bitmask() != 0 { first * 2 } else { first }
-    let db = if first > 1 { std.simd.f32x4.sqrt(vb) } else { zero }
-    let ds = if n > first { std.simd.f32x4.sqrt(vs) } else { zero }
+    let (b0, b1, wb) = if first > 1 { two_of(cb, vb, mode) } else { (cb, cb, one) }
+    let (s0, s1, ws) = if n > first { two_of(cs, vs, mode) } else { (cs, cs, one) }
     let out = Moments.none()
     for j in 0..n {
-        let b = min4(max4(if j % first == 0 { cb + db } else { cb - db }, zero), one)
-        let c = min4(max4(if j < first { cs + ds } else { cs - ds }, zero), one)
+        let (b, w) = if j % first == 0 { (b0, wb) } else { (b1, one - wb) }
+        let (c, v) = if j < first { (s0, ws) } else { (s1, one - ws) }
         let r = min4(max4(blend_row(mode, b, c), zero), one)
         let x = b * all4(1.0 - t) + (c * all4(1.0 - ab) + r * all4(ab)) * all4(t)
-        out.m = out.m + x
-        out.v = out.v + x * x
+        out.m = out.m + x * w * v
+        out.v = out.v + x * x * w * v
     }
-    let k = 1.0 / n.to_f32()
     let last = rgb_a(0.0, 1.0)
-    Moments { m: out.m * rgb_a(k, 0.0) + last, v: out.v * rgb_a(k, 0.0) + last }
+    let k = rgb_a(1.0, 0.0)
+    Moments { m: out.m * k + last, v: out.v * k + last }
+}
+
+/// Two colours with this mean and this square of the deviation, the lighter one first and how much there is of it. They are one deviation to each
+/// side, or if that is out of black or white, one of these and another nearer: cut there without more, the mean would be another. The modes that mix
+/// the three colours need as much of each, and there all three go nearer.
+@inline(always)
+priv fn two_of(c: simd<f32, 4>, v: simd<f32, 4>, mode: u8) -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let zero = all4(0.0)
+    let one = all4(1.0)
+    let few = all4(0.00001)
+    let d = std.simd.f32x4.sqrt(v)
+    if mode > 11 {
+        let k: f32 = 1.0
+        let room = std.simd.f32x4.to_array(min4(c, one - c))
+        let far = std.simd.f32x4.to_array(d)
+        for i in 0u64..3 { if far[i] * k > room[i] { k = max32(room[i], 0.0) / far[i] } }
+        return (c + d * all4(k), c - d * all4(k), all4(0.5))
+    }
+    let up = std.simd.f32x4.select(c - d < zero, v / max4(c, few), min4(d, one - c))
+    let down = std.simd.f32x4.select(c + d > one, v / max4(one - c, few), min4(d, c))
+    up = min4(up, one - c)
+    down = min4(down, c)
+    (c + up, c - down, std.simd.f32x4.select(up + down > few, down / max4(up + down, few), one))
 }
 
 /// `blended`, the simple ones at once. The fourth number is not looked at.
@@ -1721,7 +1747,8 @@ pub fn spread_of(deep: [u16]) -> Vec<u16> {
 }
 
 /// What a row of colours, or one for all, does to the spread from pixel `at` on: `lay` does the rest, and has to come after it.
-fn Layer.spreads(mut l: Layer, at: u64, cov: [u8], from: [u32], alpha: f32, replace: bool) {
+/// With `soft`, `cov` has a soft mask in it, and is taken as opacity.
+fn Layer.spreads(mut l: Layer, at: u64, cov: [u8], from: [u32], alpha: f32, replace: bool, soft: bool) {
     let one = from.len() == 1
     let q = Moments.flat(from[0], std.f32.clamp(alpha, 0.0, 1.0))
     // most of a big shape
@@ -1736,7 +1763,7 @@ fn Layer.spreads(mut l: Layer, at: u64, cov: [u8], from: [u32], alpha: f32, repl
         if !one { q = Moments.flat(from[x], std.f32.clamp(alpha, 0.0, 1.0)) }
         let k = cov[x].to_f32() / 255.0
         let m = l.moments(at + x)
-        let r = if replace { m.times(1.0 - k).plus(q.times(k)) } else { m.over(q.times(k)) }
+        let r = if replace { m.times(1.0 - k).plus(q.times(k)) } else { m.over(if soft { q.faint(k) } else { q.times(k) }) }
         round_to(r.v, r.alpha(), mut l.spread.slice_mut((at + x) * 4, (at + x) * 4 + 4))
     }
 }

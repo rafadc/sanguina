@@ -248,6 +248,8 @@ stream picture 2	0.0	0
 stream picture 3	0.0	0
 stream picture long 0	0.0	0
 stream picture long 1	0.0	0
+copy masked	0.493	1
+copy stripes	0.404	1
 extreme 0	0.0	0
 extreme 1	0.0	0
 extreme 2	0.0	0

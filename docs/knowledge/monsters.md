@@ -171,6 +171,10 @@ The page is the first one unless it says another. The last column is of the seed
   square of alpha. All of them average as they are. Each side is then taken as part of the pixel with one alpha, and colours at one deviation to
   each side of their mean, and the blend is worked out there: in two or four points. Black and white stripes under one colour are exact in the 16 modes.
 - What is below and what is laid are taken as not tied to each other, for nothing says how they fall inside the pixel. Copies exactly one over another are tied.
+- **A soft mask is opacity, in all of the pixel, and not a part of it** (`Band.join`, `Layer.spreads`). Taken as a part, as the side of a shape is, a flat colour got a spread:
+  a copy in Difference with a mask of 0.4, laid twice over one colour, was 6 levels off, and 0.5 without the spread. The sides of a shape under a soft mask are taken as opacity too.
+- **Where one deviation goes out of 0 to 1 the points are not at the same distance** (`two_of`): cut there, the mean would be another, and nine white stripes for each
+  black one under Multiply were 4.5 levels off. The four modes that mix colours need as much of each point, and there the three colours only go nearer.
 - The three colours go together, to one side or to the other. With signs that set them apart, in eight points, the four modes that mix colours were no nearer (Luminosity
   0.824 and 0.837, Saturation 1.223 and 1.197), grey stripes were wrong, and it took a quarter longer.
 - A group with copies goes on its parent with its eight numbers (`Band.close`), and one that is not isolated is blended with all that shows from below (`Band.behind`).
@@ -191,6 +195,8 @@ The page is the first one unless it says another. The last column is of the seed
   With 60 copies it takes the same.
 - **Known:** large copies of a cheap group that lie exactly one over another keep the error of blending each side by its mean, as in 0.2.1
   (7.5 levels in a page made for it; from pictures it would be 0.9).
+- **Known:** Luminosity over copies of groups of half transparent shapes is farther than with the means alone: 1.8 levels (rms) and not 1.0 in a page made for it.
+  Difference over the same shapes is nearer, 2.4 and not 4.8.
 
 Levels of 255 from the new answers of the arena, at 1008 pixels, before and after the eight numbers:
 

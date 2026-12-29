@@ -574,6 +574,31 @@ for i in range(2):
 
 # ---- PR 39 and 42: pages without an answer, that stopped the engine or changed from one drawing to the next
 
+# ---- PR 59: copies of a group, blended by all that is in each pixel
+
+def laid(marks, soft, mode):
+    """A group that comes from a picture, all of it alike to the eye, and a flat one over it, twice, in a blend mode: one colour in all the page."""
+    many = '0 0 64 .001 re ' * 17000
+    stripes = '1 g 0 0 64 64 re f 0 g ' + ' '.join(f'{x / 4} 0 {marks / 4} 64 re' for x in range(256)) + ' f'
+    form = lambda s: ('/Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>', f'0 g {many} f {s}')
+    c = np.array([.8, .3, .6])
+    text = 'q .1 0 0 .1 0 0 cm' + ' /F Do /E Do' * 8 + ' Q 1 g 0 0 60 60 re f q 1 0 0 1 -2 -2 cm /F Do /B gs /E Do /E Do Q'
+    blend = {'Difference': lambda b, s: abs(b - s), 'Multiply': lambda b, s: b * s}[mode]
+    tone = 0
+    for part, v in (marks, 0.), (1 - marks, 1.):
+        for _ in '12':
+            v = v * (1 - soft) + soft * blend(v, c)
+        tone = tone + part * v
+    mask = '/SMask<</S/Luminosity/G 7 0 R>>' if soft < 1 else ''
+    return dict(text=text, res=f'/XObject<</F 5 0 R/E 6 0 R>>/ExtGState<</B<</BM/{mode}{mask}>>>>', side=60, answer=lambda: np.zeros((60, 60, 3)) + tone * 255,
+                more=[form(stripes), form('.8 .3 .6 rg 0 0 64 64 re f'), ('/Type/XObject/Subtype/Form/BBox[-9 -9 99 99]/Group<</S/Transparency/CS/DeviceGray>>', f'{soft} g -9 -9 108 108 re f')])
+
+
+# a soft mask was taken as a part of the pixel, and a mean near white was cut at white
+case('copy masked', laid, 0, .4, 'Difference')
+case('copy stripes', laid, .1, 1, 'Multiply')
+
+
 STATES = '''/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</H<</ca .5>>/N<</ca 1/BM/Normal>>/M<</ca .5/BM/Multiply>>/L<</BM/Luminosity/ca .9>>
 /D<</BM/ColorDodge/ca .3>>/Z<</ca 0/CA 0>>/S<</SMask<</S/Alpha/G 7 0 R>>>>/U<</SMask/None>>>>/Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB
 /Coords[0 0 199 199]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>>>'''
