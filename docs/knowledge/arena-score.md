@@ -32,20 +32,46 @@ results.
 
 ## Where the margin is
 
-With v0.2.1 and seed 525608750, notes for the arena's M1 Pro, as `round.py` estimates them:
+What each part takes from the overall score, in thousandths. The first column is what the arena published of 0.1.9 (cbeed07, M1 Pro, 27 and 28
+December 2026), with its own sums. The second is an **estimate** for 0.2.1: those same pages, with what changed from 0.1.9 to 0.2.1 here.
 
-| Part | Note | What the overall score gains if it were 1 |
+| Part | 0.1.9, published | 0.2.1, estimate |
 |---|---|---|
-| Fidelity | 0.978 | 0.004 |
-| Giant page | 0.739 | 0.003 |
-| Turning pages | 0.987 | 0.0007 |
-| Enlarging | 0.990 | 0.0005 |
-| Opening, scroll, jump, zoom | 1.0 | nothing |
-| Everything else | 1, but for one real page | under 0.001 |
+| Overall | 0.9878 | 0.992 |
+| Fidelity | 5.8 | 5.1 |
+| Hostile files | 3.0 | 0 |
+| Giant page | 2.6 | 2.7 |
+| Real pages | 0.5 | 0.15 |
+| Enlarging | 0.14 | 0.09 |
+| Turning pages | 0.12 | 0.12 |
+| Opening, scroll, jump, zoom | 0 | under 0.01 |
+| Monsters in time, conformance, everyday pages | 0 | 0 |
 
-The last column is computed from the sums above: a fifth for each part, a quarter of it for each of the internet tests and a
-sixteenth for each fixed one. The estimate of the overall score is 0.991; measured on the M4 it is 0.993
-([results.md](../results.md)).
+A level of 255 in one of the 14 pages with a computed answer is 0.9 thousandths. 10% less time in the giant page is 0.34. The slowest hard
+page took 16 s of the 90 it has, so none of them takes anything for its time, but abismo as the giant page.
+
+## The arena's machine against ours
+
+`SLOWER` in [slowest.py](../../test/arena/slowest.py) has what its M1 Pro takes for each time of our M4, for the estimates of `slowest.py` and
+`round.py`. It comes from the published times of 0.1.9 and the median of our four runs of 0.1.9 in `results.jsonl` (f781af3); turning, opening
+and enlarging are geometric means of all their pages in both.
+
+| Kind | M1 Pro, ms | M4, ms, four runs | Factor | From run to run | How sure |
+|---|---|---|---|---|---|
+| Turning | 1.77 | 1.68 to 2.02 | 1.0 | 0.88 to 1.06 | little: the runs differ by 20% |
+| Opening | 3.74 | 2.67 to 2.73, and one of 3.61 | 1.38 | 1.37 to 1.40, and 1.04 | fairly, without the noisy run |
+| Enlarging | 6.36 | 4.92 to 5.31 | 1.27 | 1.20 to 1.29 | fairly |
+| Scroll | 1.46 | 0.85 to 1.17 | 1.35 | 1.25 to 1.72 | little, and it does not matter: far under its limit |
+| Jump | 1.65 | 1.23 to 1.31 | 1.31 | 1.26 to 1.34 | fairly |
+| Zoom | 4.19 | 2.98 to 3.59 | 1.31 | 1.17 to 1.41 | little, and it does not matter |
+| Giant page | 681.5 | 568 to 606 | 1.19 | 1.12 to 1.20 | fairly |
+| Hard pages, each | 0.04 to 16 s | 0.05 to 14 s | 1.22, the median | 0.77 to 1.45 from page to page | only as an order of size |
+
+- There is **one** published run, so nothing says how much that side moves. The seed is another too, which changes the hard pages and the giant one.
+- A factor is a mean: one page may be far from it, and half of a note is the worst tenth. We store only means of our pages, so it
+  cannot be looked at page by page. With the published times a page is known, and that is better than any factor.
+- Before, it was 1.45 for everything. That made turning and enlarging take 0.7 and 0.5 thousandths, five times too much, and the giant page 3.3
+  and not 2.7. The lines of `results.jsonl` without `slower` in `strict` are from then, and the tables say so.
 
 - Making fast pages faster gives nothing. Neither do the monsters, but for abismo ([monsters](monsters.md)).
 - The clock is noisy: interactivity moved from 0.951 to 0.960 with the same program on the same day (results.jsonl, seed

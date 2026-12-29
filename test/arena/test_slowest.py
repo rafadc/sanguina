@@ -10,6 +10,7 @@ mean, worst = sum(notes.values()) / 30, (0.5 + 0.8 + 1) / 3
 assert abs(sum(lost.values()) - (1 - (mean + worst) / 2)) < 1e-12
 assert max(lost, key=lost.get) == 3 and lost[0] == 0 and T.losses({}) == {}
 assert T.note(8, 4) == 1 and T.note(20, 60) == 1 and abs(T.note(160, 4)) < 1e-12 and 0 < T.note(30, 4) < 1
+assert {n for n, _ in T.KINDS.values()} | {'gigante'} <= set(T.SLOWER)
 assert T.giant_note(200) == 1 and T.giant_note(20000) == 0
 
 if len(sys.argv) > 1:

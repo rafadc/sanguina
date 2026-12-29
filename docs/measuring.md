@@ -95,9 +95,11 @@ measuring.
 The judges draw again only if they or the lists change. The suites without a clock run at the same time; those with one run
 alone, and the command does not start if another measurement is running.
 
-The table also has an estimate of the score on the arena's own Mac, an M1 Pro: the times measured here, 1.45 times longer,
-with the arena's own sums and the times of the judges that it publishes. It takes for granted that every page slows down the
-same and that nothing else changes, so it is good to choose what to work on, not to announce. `--table` with the arenas
+The table also has an estimate of the score on the arena's own Mac, an M1 Pro: the times measured here, made longer by what that Mac takes in
+each kind of page (`SLOWER` in `slowest.py`: from 1.0 to turn a page to 1.38 to open one), with the arena's own sums and the times of the judges
+that it publishes. It takes for granted that all the pages of a kind slow down the same, and some of the numbers are not sure
+([which](knowledge/arena-score.md#the-arenas-machine-against-ours)), so it is good to choose what to work on, not to announce. Older results say
+"as if all took 1.45 times longer", which was too much, and are not put beside new ones. `--table` with the arenas
 gives it for older results too, while the checkouts keep them.
 
 A seed that was never run is for the last check before a release, because after that it is not new: other seeds need
@@ -158,6 +160,7 @@ another kind. On or off, it makes no difference that can be told from the noise 
     python3 test/arena/slowest.py ENGINE ARENA --only hard      # or turn, open, enlarge
     python3 test/arena/slowest.py NEW ARENA --before OLD        # by turns, and which parts changed
 
-It draws the pages that the arena times, without `--profile`, and once more with it. The loss is that of the arena's own sums, for a computer `--slower`
-times slower than this one. It also gives what a process takes outside its pages, its processor time, and `--json` for the rest. A page of `turn` is
+It draws the pages that the arena times, without `--profile`, and once more with it. The loss is that of the arena's own sums, for the arena's M1 Pro
+if this is our M4; `--slower 1` is for this computer as it is, and another number for one that many times slower. It also
+gives what a process takes outside its pages, its processor time, and `--json` for the rest. A page of `turn` is
 profiled by itself, with its fonts not read yet. Where other programs run, only the processor time says something.

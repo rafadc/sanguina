@@ -19,6 +19,7 @@ import argparse, ast, collections, ctypes, datetime, glob, hashlib, json, math, 
 import subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import traps
+from slowest import SLOWER       # the arena's M1 Pro against this machine, for the estimate: by kind of page
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -31,7 +32,6 @@ CORPORA = ('reales_corpus.json', 'internet_corpus.json')
 ROOM = 20               # GB that the files of a checkout may take: 13 of monsters, in their four writings, and the answers
 CAP = 8 << 30           # bytes that one process of the engine may use
 PASSES = 4              # of the check of the clock
-SLOWER = 1.45           # what a page takes on the arena's M1 Pro, against this machine: for the estimate, not measured here
 NOISE = 0.05            # two whole runs of one engine, on the same day, differ by up to this (26 Dec 2026)
 TOO_NOISY = 0.10        # if the passes of the check differ by more than this, the machine is busy
 
@@ -335,12 +335,13 @@ def overall(scores):
 
 
 def slowed(reg, by):
-    """A result of internet.py or of interactividad.py, as if every page had taken `by` times longer."""
-    out = {k: v * by if k.endswith('_ms') and v is not None else v for k, v in reg.items()}
+    """A result of internet.py or of interactividad.py, as if each page had taken longer, by what `by` says of its kind."""
+    kinds = {'scroll_ms': 'scroll', 'zoom_ms': 'zoom', 'gigante_ms': 'gigante'}
+    out = {k: v * by[kinds[k]] if k in kinds and v is not None else v for k, v in reg.items()}
     if reg.get('salto_muestras'):
-        out['salto_muestras'] = [v if v is None else v * by for v in reg['salto_muestras']]
+        out['salto_muestras'] = [v if v is None else v * by['salto'] for v in reg['salto_muestras']]
     if 'ms' in reg:
-        out['ms'] = {p: {q: v * by for q, v in pages.items()} for p, pages in reg['ms'].items()}
+        out['ms'] = {p: {q: v * by[p] for q, v in pages.items()} for p, pages in reg['ms'].items()}
     return out
 
 
@@ -359,14 +360,14 @@ def strict(arena, line, by=SLOWER, corpus=None):
     corpus = corpus or json.loads(out('git', 'show', 'HEAD:medir/internet_corpus.json', cwd=arena))     # the working file is ours
     parts, inter = interactividad.puntuar(slowed(last['interactividad'], by), internet.puntuar(slowed(last['internet'], by), corpus))
     return {'interactivity': round(inter, 5), 'overall': round(overall({**line['scores'], 'interactivity': inter}), 5),
-            'parts': {k: round(v, 4) for k, v in parts.items()}}
+            'parts': {k: round(v, 4) for k, v in parts.items()}, 'slower': by}
 
 
 def with_strict(arena, line):
-    if 'strict' in line:
+    if line.get('strict', {}).get('slower') == SLOWER:      # the older ones took 1.45 for everything
         return line
     own = json.loads(read(arena, 'medir/internet_corpus.json'))
-    if not (same := strict(arena, line, 1, own)):
+    if not (same := strict(arena, line, dict.fromkeys(SLOWER, 1), own)):
         return line
     if abs(same['overall'] - line['overall']) > 0.0002:     # the sums above must give the score itself with nothing changed
         raise SystemExit('the estimate does not follow the sums of the arena: %s, %s' % (same, line['overall']))
@@ -497,12 +498,14 @@ def table(after, before=None, short=False):
     for name, f in (('Fidelity', lambda l: '%.3f' % l['scores']['fidelity']), ('Interactivity', lambda l: '%.3f' % l['scores']['interactivity']),
                     ('**Overall, as the arena computes it**', lambda l: '%.3f' % l['overall'])):
         rows.append((name, map(cell, pair(f))))
-    if all('strict' in l for l in after + (before or [])):
+    by = [l['strict'].get('slower', 1.45) if 'strict' in l else None for l in every]
+    if by[0] and all(b == by[0] for b in by):       # two estimates made in different ways are not compared
+        how = 'as if all took 1.45 times longer' if by[0] == 1.45 else 'estimate for the arena\'s M1 Pro'
         for name, k in (('Interactivity', 'interactivity'), ('Overall', 'overall')):
-            rows.append(('%s, estimate for the arena\'s M1 Pro' % name, map(cell, pair(lambda l: '%.4f' % l['strict'][k]))))
+            rows.append(('%s, %s' % (name, how), map(cell, pair(lambda l: '%.4f' % l['strict'][k]))))
         if not short:
             for k in after[0]['strict']['parts']:
-                rows.append(('Estimate, %s' % PARTS.get(k, k), map(cell, pair(lambda l: '%.3f' % l['strict']['parts'][k]))))
+                rows.append(('%s, %s' % (PARTS.get(k, k).capitalize(), how), map(cell, pair(lambda l: '%.3f' % l['strict']['parts'][k]))))
     if not short:
         t = lambda k: lambda l: '%.1f' % l['times'][k]
         rows += [('Internet: turn a page / open / zoom, ms', map(cell, pair(lambda l: ' / '.join(t(k)(l) for k in ('turn_ms', 'open_ms', 'zoom_ms'))))),

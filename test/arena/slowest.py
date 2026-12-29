@@ -7,8 +7,9 @@
     python3 test/arena/slowest.py NEW ARENA --before OLD           # the two by turns, and what changed in each part
 
 A page is drawn --rounds times without --profile, which gives its time, and once with it, which says why. The table goes by what a page
-takes from the overall score, and then by its time. The loss is with the arena's own sums, as if every page took --slower times
-more than here (1.45 is its M1 Pro against an M4). Times of a busy computer mean nothing: there look at the column of processor time.
+takes from the overall score, and then by its time. The loss is with the arena's own sums, as if each page took longer than here, by
+what its M1 Pro takes against our M4 in that kind of page (SLOWER), or --slower times for all of them: 1 is this computer. Times of a busy
+computer mean nothing: there look at the column of processor time.
 
 The time outside the page is what the process takes to start and to end, seen from here. It needs only Python. --pdfs says where the
 PDFs of the internet are, if it is not ARENA/out/internet; those that are not there are left out, and it says how many."""
@@ -16,6 +17,9 @@ import argparse, json, math, os, statistics, subprocess, sys, tempfile, time
 
 FLUID, WORST = 8.0, 0.1         # of the arena's medir/internet.py
 KINDS = {'turn': ('pasar', 1000), 'open': ('abrir', 1000), 'enlarge': ('ampliar', 4000)}
+# What the arena's M1 Pro takes for each time of our M4: its published times of 0.1.9 against the median of our four runs of 0.1.9 in
+# results.jsonl. How sure each one is: docs/knowledge/arena-score.md.
+SLOWER = {'pasar': 1.0, 'abrir': 1.38, 'ampliar': 1.27, 'scroll': 1.35, 'salto': 1.31, 'zoom': 1.31, 'gigante': 1.19}
 GIANT = (300.0, 15000.0)        # ms for a note of 1 and of 0, of its medir/interactividad.py
 
 
@@ -129,10 +133,11 @@ def main():
     ap.add_argument('--pages', nargs='+', metavar='FILE:PAGE[@SIDE]')
     ap.add_argument('--pdfs')
     ap.add_argument('--rounds', type=int, default=3)
-    ap.add_argument('--slower', type=float, default=1.45)
+    ap.add_argument('--slower', type=float, help='one number for every page, and not that of its kind')
     ap.add_argument('--top', type=int, default=25)
     ap.add_argument('--json', metavar='FILE', help='a line for each page of the table, for another script')
     a = ap.parse_args()
+    slower = dict.fromkeys(SLOWER, a.slower) if a.slower else SLOWER
     if a.pages:
         todo, missing = [], 0
         for x in a.pages:
@@ -161,13 +166,13 @@ def main():
                 b = [statistics.median(x) for x in zip(*old[p])] if p in old else None
                 rows.append({'kind': s[0], 'pdf': s[1], 'side': s[2], 'page': p, 'ms': v[0], 'cpu': v[1], 'outside': v[2], 'before': b, 'loss': 0.0})
                 if s[4].get(p):
-                    notes.setdefault(s[0], {})[(s[1], p)] = note(v[0] * a.slower, s[4][p])
+                    notes.setdefault(s[0], {})[(s[1], p)] = note(v[0] * slower[KINDS[s[0]][0]], s[4][p])
         lost = {k: losses(n) for k, n in notes.items()}
         for r in rows:
             # a fifth of the overall is interactivity: a quarter of it for each kind, and a sixteenth for the giant page
             r['loss'] = lost.get(r['kind'], {}).get((r['pdf'], r['page']), 0) / 20
             if r['kind'] == 'hard' and 'abismo' in r['pdf']:
-                r['loss'] = (1 - giant_note(r['ms'] * a.slower)) / 80
+                r['loss'] = (1 - giant_note(r['ms'] * slower['gigante'])) / 80
         rows.sort(key=lambda r: (-round(r['loss'], 6), -r['ms']))
         print('%8s %9s %9s %8s %7s %6s  %-34s %s' % ('loss', 'ms', 'cpu ms', 'outside', 'threads', 'alone', 'page', 'what holds it up'))
         for r in rows[:a.top]:

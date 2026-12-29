@@ -30,11 +30,11 @@ further down. v0.2.0 was not measured on macOS.
 | Fidelity | 0.974 → 0.978 | 0.969 → 0.972 | 0.968 → 0.972 |
 | Interactivity | 0.988 → 0.989 | 0.987 → 0.988 | 0.989 |
 | **Overall, as the arena computes it** | 0.988 → 0.993 | 0.987 → 0.992 | 0.987 → 0.992 |
-| Interactivity, estimate for the arena's M1 Pro | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
-| Overall, estimate for the arena's M1 Pro | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
-| Estimate, turn a page | 0.988 → 0.987 | 0.980 → 0.986 | 0.985 → 0.988 |
-| Estimate, zoom | 0.992 → 0.990 | 0.979 → 0.991 | 0.994 → 0.992 |
-| Estimate, giant page | 0.725 → 0.739 | 0.741 → 0.729 | 0.742 → 0.744 |
+| Interactivity, as if all took 1.45 times longer | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
+| Overall, as if all took 1.45 times longer | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
+| Turn a page, as if all took 1.45 times longer | 0.988 → 0.987 | 0.980 → 0.986 | 0.985 → 0.988 |
+| Zoom, as if all took 1.45 times longer | 0.992 → 0.990 | 0.979 → 0.991 | 0.994 → 0.992 |
+| Giant page, as if all took 1.45 times longer | 0.725 → 0.739 | 0.741 → 0.729 | 0.742 → 0.744 |
 | Internet: turn a page / open / zoom, ms | 1.7 / 2.7 / 5.0 → 1.8 / 2.7 / 5.0 | 2.0 / 3.6 / 5.3 → 1.8 / 2.7 / 5.0 | 1.9 / 2.7 / 4.9 → 1.7 / 2.7 / 5.0 |
 | Slowest monster, s | 12.8 gigapixel → 12.9 gigapixel | 13.9 gigapixel → 13.8 gigapixel | 13.6 gigapixel → 13.5 gigapixel |
 | All the monsters, s | 40.6 → 41.0 | 42.7 → 43.8 | 43.5 → 44.1 |
@@ -51,8 +51,10 @@ further down. v0.2.0 was not measured on macOS.
   with 929882226, v0.1.9 opened pages in 3.6 ms and not in 2.7: that is noise, and most of what interactivity gains there is that.
 - gigapixel takes 13 to 14 s with both, and 4 before: the arena's file is another.
 - helipuerto, written inside a form, takes 7.1 to 7.9 GB with what macOS compresses, just under the limit of 8 GB that is set here.
-- What is left, in the estimate for the arena's M1 Pro with 525608750 (0.9910): fidelity takes away 0.0044, the giant page 0.0033, turning
-  pages 0.0007 and enlarging 0.0005.
+- What is left, as if all took 1.45 times longer, with 525608750 (0.9910): fidelity takes away 0.0044, the giant page 0.0033, turning
+  pages 0.0007 and enlarging 0.0005. That is too much time: the published times of v0.1.9 say that the arena's M1 Pro takes 1.0 to 1.4 times
+  ours, by the kind of page. So the giant page takes about 0.0027, and turning and enlarging 0.0001 each
+  ([how the arena scores](knowledge/arena-score.md#where-the-margin-is)).
 
 ### v0.1.9 and before
 

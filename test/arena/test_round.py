@@ -27,10 +27,11 @@ assert T.same_speed([T.drift(steady, stored)]) is True
 assert T.same_speed([T.drift(steady, stored), T.drift(slower, stored)]) is False
 assert T.same_speed([T.drift(shaky, stored)]) is None
 
-# The estimate for a slower machine: every time, and nothing else.
+# The estimate for a slower machine: every time by the number of its kind, and nothing else.
 reg = {'lector': 'x', 'scroll_ms': 2, 'zoom_ms': None, 'gigante_ms': 100, 'salto_muestras': [1, None, 3], 'ms': {'abrir': {'p|1': 4}}, 'lado': 1000}
-assert T.slowed(reg, 1.5) == {'lector': 'x', 'scroll_ms': 3, 'zoom_ms': None, 'gigante_ms': 150, 'salto_muestras': [1.5, None, 4.5],
-                              'ms': {'abrir': {'p|1': 6}}, 'lado': 1000} and reg['scroll_ms'] == 2
+by = {'scroll': 1.5, 'zoom': 9, 'gigante': 2, 'salto': 1.5, 'abrir': 3}
+assert T.slowed(reg, by) == {'lector': 'x', 'scroll_ms': 3, 'zoom_ms': None, 'gigante_ms': 200, 'salto_muestras': [1.5, None, 4.5],
+                              'ms': {'abrir': {'p|1': 12}}, 'lado': 1000} and reg['scroll_ms'] == 2
 for l in T.lines():
     assert abs(T.overall(l['scores']) - l['overall']) < 0.0001, l['commit']
 
@@ -44,6 +45,12 @@ assert T.check(log('2026-01-01T02'), [one, again]) == [] and T.check(log('2026-0
 writings = dict(one, suites={**one['suites'], 'versions': [47, 48]}, times={**one['times'], 'versions_s': {'babel, writing 2': 3.25}})
 assert '| The monsters in other writings | 47 / 48 |' in T.table([writings]) and '3.2 babel, writing 2' in T.table([writings])
 assert 'writing' not in T.table([writings], [one])
+
+# An old estimate, with one number for everything, says so, and is not put beside a new one.
+new = dict(one, strict=dict(one['strict'], slower=T.SLOWER))
+older = dict(one, strict={k: v for k, v in one['strict'].items() if k != 'slower'})
+assert "Overall, estimate for the arena's M1 Pro" in T.table([new]) and 'Overall, as if all took 1.45 times longer' in T.table([older])
+assert 'estimate' not in T.table([new], [older]) and '1.45' not in T.table([new], [older]) and T.with_strict(None, new) is new
 
 # A checkout of the arena that goes to another commit keeps our results, and what was changed in it stays aside.
 with tempfile.TemporaryDirectory() as t:

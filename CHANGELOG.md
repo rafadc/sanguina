@@ -89,8 +89,8 @@ With the arena's files of 28 December 2026 (f390635b), which are not those of th
 | Fidelity | 0.974 → 0.978 | 0.969 → 0.972 | 0.968 → 0.972 |
 | Interactivity | 0.988 → 0.989 | 0.987 → 0.988 | 0.989 |
 | **Overall, as the arena computes it** | 0.988 → 0.993 | 0.987 → 0.992 | 0.987 → 0.992 |
-| Interactivity, estimate for the arena's M1 Pro | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
-| Overall, estimate for the arena's M1 Pro | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
+| Interactivity, as if all took 1.45 times longer | 0.9777 → 0.9778 | 0.9701 → 0.9774 | 0.9785 → 0.9790 |
+| Overall, as if all took 1.45 times longer | 0.9862 → 0.9910 | 0.9837 → 0.9896 | 0.9852 → 0.9900 |
 
 Full before and after: everyday pages, conformance, monsters, the monsters in other writings, mutations, internet.
 
@@ -171,8 +171,8 @@ Against 0.1.8. Measured at aeccfb3; only texts, results and the number of the ve
 | Fidelity | 0.974 |
 | Interactivity | 0.982 → 0.991 |
 | **Overall, as the arena computes it** | 0.991 → 0.993 |
-| Interactivity, estimate for the arena's M1 Pro | 0.9722 → 0.9805 |
-| Overall, estimate for the arena's M1 Pro | 0.9891 → 0.9908 |
+| Interactivity, as if all took 1.45 times longer | 0.9722 → 0.9805 |
+| Overall, as if all took 1.45 times longer | 0.9891 → 0.9908 |
 
 Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
 
@@ -261,8 +261,8 @@ Against 0.1.7. Measured at b6847b5; only texts and results changed after it.
 | Fidelity | 0.974 |
 | Interactivity | 0.983 → 0.985 |
 | **Overall, as the arena computes it** | 0.991 → 0.992 |
-| Interactivity, estimate for the arena's M1 Pro | 0.9659 → 0.9755 |
-| Overall, estimate for the arena's M1 Pro | 0.9879 → 0.9898 |
+| Interactivity, as if all took 1.45 times longer | 0.9659 → 0.9755 |
+| Overall, as if all took 1.45 times longer | 0.9879 → 0.9898 |
 
 Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
 
@@ -360,8 +360,8 @@ Against 0.1.6. Measured at 47e085b; only texts and results changed after it.
 | Fidelity | 0.974 | 0.972 | 0.972 |
 | Interactivity | 0.974 → 0.983 | 0.971 → 0.983 | 0.974 → 0.982 |
 | **Overall, as the arena computes it** | 0.990 → 0.991 | 0.988 → 0.991 | 0.989 → 0.991 |
-| Interactivity, estimate for the arena's M1 Pro | 0.9568 → 0.9659 | 0.9533 → 0.9653 | 0.9568 → 0.9647 |
-| Overall, estimate for the arena's M1 Pro | 0.9861 → 0.9879 | 0.9849 → 0.9873 | 0.9856 → 0.9872 |
+| Interactivity, as if all took 1.45 times longer | 0.9568 → 0.9659 | 0.9533 → 0.9653 | 0.9568 → 0.9647 |
+| Overall, as if all took 1.45 times longer | 0.9861 → 0.9879 | 0.9849 → 0.9873 | 0.9856 → 0.9872 |
 
 Full before and after: everyday pages, conformance, monsters, hostile files, mutations, internet.
 
