@@ -20,12 +20,14 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 - **A marked stroke lies over itself**, and its areas add the ink of the fold twice wherever the pixel is not full. `Dense.thin_out` keeps the exact areas and multiplies them, in the pixels
   that a side goes through, by the points covered over the turns counted at the same points. Where nothing is folded that is 1, whatever the points are: a thin line
   keeps its exact ink. Painting such strokes only from the points is as good on average, but leaves noise in lines almost flat.
-  It costs: a page of 960 zigzags takes twice the processor time, and is twice as near. By the number of such bends it cannot be told from the
+  It costs: a page of 960 zigzags takes twice the processor time. With more points and every fold it was twice as near (3.23 to 1.56 levels); with these it has not been measured. By the number of such bends it cannot be told from the
   flowers of infinito (0.23 of them, and 0.15 to 0.40).
 - Not covered: two different parts of one stroke that cross far from any sharp turn, unless `piled` sends it to `Dense`; the parts that
   `pieces.blood` joins; and fills that lie over themselves.
 
 ## Figures
+
+Measured before the rebase on f07821e, the last with the rule of one bend in 16 and the others with more points for the folds.
 
 Mean distance per pixel of the edge, in levels of 255, from the exact areas:
 
