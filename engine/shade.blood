@@ -367,6 +367,15 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
     let twice = tall < 3.0 && half[0] < 1e9 && half[1] < 1e9
     let part = if twice { 0.5 } else { 1.0 }
     let skip = past.to_i32()
+    // straight cells: what is the same in all the row is added up once, if the row is not too short for it
+    if m.b == 0.0 && m.c == 0.0 && (x1 - x0) * 16 >= wide {
+        im.straight_row(m, y, x0, x1, tall, half[0], mut row)
+        return
+    }
+    if m.a == 0.0 && m.d == 0.0 && (x1 - x0) * 16 >= high {
+        im.upright_row(m, y, x0, x1, tall, half[1], mut row)
+        return
+    }
     for x in x0..x1 {
         let u = m.x(x.to_f64() + 0.5, y.to_f64() + 0.5)
         let v = m.y(x.to_f64() + 0.5, y.to_f64() + 0.5)
@@ -427,11 +436,132 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
             acc[3] += ((q >> 16) * 64 - (c0 >> 24) * head - (c1 >> 24) * tail) * much
             all += long * much
         }
-        if all == 0 { row[x] = 0
+        row[x] = mean_of(acc, all)
+    }
+}
+
+/// The mean of what is added in `acc`, which weighs `all`.
+@inline(always)
+priv fn mean_of(acc: [u32; 4], all: u32) -> u32 {
+    if all == 0 { return 0 }
+    let one = 1.0 / all.to_f32()
+    let v: u32 = 0
+    for c in 0u32..4 { v |= (acc[c.to_u64()].to_f32() * one + 0.5).to_u32() << (c * 8) }
+    v
+}
+
+/// `at` in a picture that repeats each `n`, and at least 32 after its beginning.
+@inline(always)
+priv fn past_it(at: f64, n: f64) -> f64 { at + (n * (std.f64.floor(32.0 / n) + 1.0) - n * std.f64.floor(at / n)) }
+
+/// `tile_row` with the lines of the picture along those of the page, and the same sums: each column is added up first.
+@overflow(wrap)
+priv fn Image.straight_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, tall: f64, half: f64, mut row: Vec<u32>) {
+    let w = im.w.to_f64()
+    let wide = im.w.to_u64()
+    let high = im.h.to_u64()
+    let v = past_it(m.y(0.0, y.to_f64() + 0.5), im.h.to_f64())
+    let col: Vec<[u32; 4]> = Vec.filled(wide, [0; 4])
+    let rows: u32 = 0
+    let j = (v - tall).to_u64()
+    while j.to_f64() < v + tall {
+        let top = if j.to_f64() > v - tall { j.to_f64() } else { v - tall }
+        let end = if j.to_f64() + 1.0 < v + tall { j.to_f64() + 1.0 } else { v + tall }
+        let much = if end > top { ((end - top) * 64.0 + 0.5).to_u32() } else { 0 }
+        let line = j % high * wide
+        j += 1
+        if much == 0 { continue }
+        rows += much
+        let from = im.px[line..line + wide]
+        for k in 0..wide {
+            let c = from[k]
+            col[k][0] += (c & 255) * much
+            col[k][1] += ((c >> 8) & 255) * much
+            col[k][2] += ((c >> 16) & 255) * much
+            col[k][3] += (c >> 24) * much
+        }
+    }
+    // all that there is before each column: the sums may go round, and what is between two of them does not
+    let before: Vec<[u32; 4]> = Vec.with_capacity(wide + 1)
+    let sum: [u32; 4] = [0; 4]
+    before.push(sum)
+    for c in col {
+        for i in 0..4 { sum[i] += c[i] }
+        before.push(sum)
+    }
+    let skip = past_it(0.0, w).to_i32()
+    for x in x0..x1 {
+        let u = past_it(m.x(x.to_f64() + 0.5, 0.0), w)
+        let from = ((u - half) * 64.0 + 0.5).to_i32()
+        let long = (((u + half) * 64.0 + 0.5).to_i32() - from).to_u32()
+        if long == 0 { row[x] = 0
             continue }
-        let one = 1.0 / all.to_f32()
-        row[x] = 0
-        for c in 0u32..4 { row[x] |= (acc[c.to_u64()].to_f32() * one + 0.5).to_u32() << (c * 8) }
+        let head = (from & 63).to_u32()
+        let at = (from >> 6) - skip
+        while at < 0 { at += im.w }
+        while at >= im.w { at -= im.w }
+        let k = at.to_u64()
+        let last = (head + long - 1) / 64
+        let tail = (last + 1) * 64 - head - long
+        // the last one, going round the picture as many times as it takes
+        let z = k + last.to_u64()
+        let turns: u32 = 0
+        while z >= wide { z -= wide
+            turns += 1 }
+        let acc: [u32; 4] = [0; 4]
+        for i in 0..4 { acc[i] = (before[z + 1][i] - before[k][i] + sum[i] * turns) * 64 - col[k][i] * head - col[z][i] * tail }
+        row[x] = mean_of(acc, long * rows)
+    }
+}
+
+/// `tile_row` with the lines of the picture down the page, and the same sums: each line is added up first.
+@overflow(wrap)
+priv fn Image.upright_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, tall: f64, half: f64, mut row: Vec<u32>) {
+    let w = im.w.to_f64()
+    let wide = im.w.to_u64()
+    let high = im.h.to_u64()
+    let u = past_it(m.x(0.0, y.to_f64() + 0.5), w)
+    let from = ((u - half) * 64.0 + 0.5).to_i32()
+    let long = (((u + half) * 64.0 + 0.5).to_i32() - from).to_u32()
+    let head = (from & 63).to_u32()
+    let first = (from >> 6).to_u64() % wide
+    let lines: Vec<[u32; 4]> = Vec.with_capacity(high)
+    for j in 0..high {
+        let t: [u32; 4] = [0; 4]
+        let k = first
+        let left = long
+        let part = 64 - head
+        while left > 0 {
+            let much = std.num.min<u32>(part, left)
+            let c = im.px[j * wide + k]
+            t[0] += (c & 255) * much
+            t[1] += ((c >> 8) & 255) * much
+            t[2] += ((c >> 16) & 255) * much
+            t[3] += (c >> 24) * much
+            left -= much
+            part = 64
+            k += 1
+            if k == wide { k = 0 }
+        }
+        lines.push(t)
+    }
+    for x in x0..x1 {
+        let v = past_it(m.y(x.to_f64() + 0.5, 0.0), im.h.to_f64())
+        let acc: [u32; 4] = [0; 4]
+        let all: u32 = 0
+        let j = (v - tall).to_u64().to_f64()
+        let next = (v - tall).to_u64() % high
+        while j < v + tall {
+            let top = if j > v - tall { j } else { v - tall }
+            let end = if j + 1.0 < v + tall { j + 1.0 } else { v + tall }
+            let much = if end > top { ((end - top) * 64.0 + 0.5).to_u32() } else { 0 }
+            for i in 0..4 { acc[i] += lines[next][i] * much }
+            all += long * much
+            j += 1.0
+            next += 1
+            if next == high { next = 0 }
+        }
+        row[x] = mean_of(acc, all)
     }
 }
 

@@ -316,9 +316,13 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.
 const CELLS_ROOM: u64 = 32000000
 /// Pixels of the page in a cell under which its picture is 12 times finer than the page.
 const SMALL_CELL: f64 = 400.0
+/// And from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
+const LARGE_CELL: f64 = 40000.0
 /// Shared pictures, and pixels in them, from which no more are drawn so fine: a page may have thousands of patterns.
 const FINE_CELLS: u64 = 256
 const FINE_PIXELS: u64 = 400000
+/// In the place of a shared picture: this cell has nothing in the pixels of its joints, and they are painted one by one.
+const APART: u32 = NONE - 1
 
 fn Gen.few_pics(g: Gen) -> bool {
     if g.pics.len() >= FINE_CELLS { return false }
@@ -365,12 +369,16 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     let ny = std.f64.ceil((y1 - y0) / ys - 1e-6)
     // Turned cells side by side would show the page along their joints.
     let turned = std.f64.min(std.f64.abs(m.a) + std.f64.abs(m.d), std.f64.abs(m.b) + std.f64.abs(m.c)) > 1e-6 * m.scale()
-    if (count > 16.0 && (count > 4000.0 || area < 400.0)) || (turned && nx * ny <= 1.0 && count > 1.0 && area < 1e6) {
+    let whole = (count > 16.0 && (count > 4000.0 || area < 400.0)) || (turned && nx * ny <= 1.0 && count > 1.0 && area < 1e6)
+    // and so would straight ones, where a joint is not between two pixels and there is something in the pixel that it cuts
+    let one = !whole && !turned && nx * ny <= 1.0 && area < LARGE_CELL
+    let split = [one && m.splits(true, x0, xs, i0, i1), one && m.splits(false, y0, ys, j0, j1)]
+    if whole || split[0] || split[1] {
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
         // small ones cost little: each side is seen better the finer they are. One inside another would not get smaller
-        let fine = if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < 40000.0 { 6.0 } else { 4.0 }
+        let fine = if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
         // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
         let held: u64 = 0
         if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
@@ -379,13 +387,22 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let w: f64 = 0.0
         let h: f64 = 0.0
         let usual = std.f64.min(fine, 6.0)
+        // where a pixel has many cells across, all of it is as their mean, and the picture may be as wide as it is best read
+        let many_x = std.f64.hypot(inv.a, inv.c) / xs
+        let many_y = std.f64.hypot(inv.b, inv.d) / ys
+        let flat_x = 4.0 * many_x > MOST_READ
+        let flat_y = 4.0 * many_y > MOST_READ
+        let rw: f64 = 0.0
+        let rh: f64 = 0.0
         let last = false
         while true {
             let even = if last { 1.0 } else { 4.0 }
             w = std.f64.clamp(std.f64.ceil((sx * fine - 0.01) / even) * even, 4.0, top)
             h = std.f64.clamp(std.f64.ceil((sy * fine - 0.01) / even) * even, 4.0, top)
             // skewed ones have more under each pixel, and past what is read whole they are better with less
-            let across = std.f64.max(std.f64.hypot(inv.a * w / xs, inv.b * h / ys), std.f64.hypot(inv.c * w / xs, inv.d * h / ys))
+            rw = if flat_x { 2.0 / many_x } else { w }
+            rh = if flat_y { 2.0 / many_y } else { h }
+            let across = std.f64.max(std.f64.hypot(inv.a * rw / xs, inv.b * rh / ys), std.f64.hypot(inv.c * rw / xs, inv.d * rh / ys))
             if across <= MOST_READ || last { break }
             // when none is read whole, as those far thinner than a pixel, less would only spoil the other side
             last = fine < 3.0
@@ -397,6 +414,10 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         if plain { key = (key ^ color.to_u64()).wrapping_mul(0x9e3779b97f4a7c15) }
         let small = sx < 1.0 && sy < 1.0
         if small { key ^= 1 }
+        if flat_x { key ^= 2 }
+        if flat_y { key ^= 4 }
+        if split[0] { key ^= 8 }
+        if split[1] { key ^= 16 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
         if made == NONE {
@@ -428,22 +449,32 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             }
             j += 1.0
         }
-        // the threads are worth it for a large one
         let px: Vec<u32> = []
-        if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        // the threads are worth it for a large one
+        if !whole && !(split[0] && sub.s.beside(true, w / sx)) && !(split[1] && sub.s.beside(false, h / sy)) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         g.take_back(mut sub)
-        // of a cell smaller than a pixel only its mean is seen
-        if small { px = Vec.filled(1, mean(px)) }
-        made = g.pics.len().to_u32()
-        g.pics.push(Image { w: if small { 1 } else { w.to_i32() }, h: if small { 1 } else { h.to_i32() }, px })
+        if made != APART {
+            // of a cell smaller than a pixel only its mean is seen
+            let iw = if small || flat_x { 1u64 } else { w.to_u64() }
+            let ih = if small || flat_y { 1u64 } else { h.to_u64() }
+            if iw * ih < px.len() { px = flatten(px, w.to_u64(), iw, ih) }
+            made = g.pics.len().to_u32()
+            g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px })
+        }
         g.pic_ids.insert(key, made)
         }
-        let q = o
-        let image = g.pic(made)
-        g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
-        q.paint = g.s.paints.len().to_u32()
-        g.push(q)
-        return
+        if made != APART {
+            let q = o
+            let image = g.pic(made)
+            if flat_x { cm.a = rw / xs
+                cm.e = 0.0 }
+            if flat_y { cm.d = rh / ys
+                cm.f = 0.0 }
+            g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
+            q.paint = g.s.paints.len().to_u32()
+            g.push(q)
+            return
+        }
     }
     // the shape becomes a clip and the cells are painted inside, all of them one object
     let save = g.g
@@ -496,13 +527,40 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     if group { g.end(open) }
 }
 
-priv fn mean(px: Vec<u32>) -> u32 {
-    let t: [u64; 4] = [0; 4]
-    for c in px { for i in 0u32..4 { t[i.to_u64()] += ((c >> (i * 8)) & 255).to_u64() } }
-    let n = std.num.max<u64>(px.len(), 1)
-    let out: u32 = 0
-    for i in 0u32..4 { out |= ((t[i.to_u64()] + n / 2) / n).to_u32() << (i * 8) }
+/// A picture `w` wide made of `iw` by `ih` pixels, which are its size or 1: the mean of all that is under each.
+priv fn flatten(px: Vec<u32>, w: u64, iw: u64, ih: u64) -> Vec<u32> {
+    let t: Vec<[u64; 4]> = Vec.filled(iw * ih, [0; 4])
+    for k in 0..px.len() {
+        let at = (if ih == 1 { 0 } else { k / w * iw }) + if iw == 1 { 0 } else { k % w }
+        for i in 0u32..4 { t[at][i.to_u64()] += ((px[k] >> (i * 8)) & 255).to_u64() }
+    }
+    let n = std.num.max<u64>(px.len() / (iw * ih), 1)
+    let out: Vec<u32> = []
+    for c in t {
+        let v: u32 = 0
+        for i in 0u32..4 { v |= ((c[i.to_u64()] + n / 2) / n).to_u32() << (i * 8) }
+        out.push(v)
+    }
     out
+}
+
+/// Whether some joint of straight cells falls inside a pixel: those `step` apart from `at`, from cell `from` to `to`, across or down the cell.
+priv fn Mat.splits(m: Mat, across: bool, at: f64, step: f64, from: f64, to: f64) -> bool {
+    if !(to > from) { return false }
+    let k = if across { m.a + m.b } else { m.c + m.d }
+    let shift = if (std.f64.abs(m.a) > std.f64.abs(m.b)) == across { m.e } else { m.f }
+    let first = k * (at + (from + 1.0) * step) + shift
+    let each = k * step
+    std.f64.abs(first - std.f64.round(first)) > 0.02 || std.f64.abs(each - std.f64.round(each)) * (to - from) > 0.02
+}
+
+/// Whether something is painted less than `near` away from two sides: the left and the right, or the top and the bottom.
+priv fn Scene.beside(s: Scene, across: bool, near: f64) -> bool {
+    for o in s.ops {
+        let (a, b, n) = if across { (o.r.x0, o.r.x1, s.w) } else { (o.r.y0, o.r.y1, s.h) }
+        if a.to_f64() < near || (n - b).to_f64() < near { return true }
+    }
+    false
 }
 
 /// Clips to a rectangle of user space, turned or not.

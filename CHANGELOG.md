@@ -35,6 +35,8 @@ are read by many threads.
 - `-0` is the same colour as `0`, for functions that tell them apart too. After the first colour of a page, `-0 0 0 rg` could be another.
 - Patterns of small cells, straight or turned, are drawn much nearer to what they say: a pixel takes all that is under it, each part by how much of it is seen, and not
   a few points. Hatches and boards came out uneven, up to 5 levels of 255 off on average, and are now from 1.6 to 9 times nearer.
+- The cells of a pattern that repeats a few times no longer leave a pale line where they meet inside a pixel, if they are up to some 200 pixels a side. Cells
+  far thinner than a pixel, as in very fine hatches, have their right shade: some were up to 135 levels of 255 off, and are now up to 25.
 - Shapes of one path that touch, some drawn clockwise and others not, no longer leave a faint line where they meet, as in boards, meshes, maps of cells and clips
   made of many pieces. It is so in paths of up to 65,536 shapes with straight sides and up to 12 corners, if a straight line can part each from the next, and for others where the
   boxes around them do not overlap. If one of them covers part of another, that one and those beside it that lead to it are left as they were.

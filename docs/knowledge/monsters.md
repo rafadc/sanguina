@@ -137,12 +137,19 @@ The page is the first one unless it says another. The last column is of the seed
 - `Path.alike`, which turns parts of a path that touch, has a card of its own: [edges](edges.md).
 - **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
   a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read. A cell under 0.13 pixels one way is
-  never read whole, for its picture has at least 4 pixels there: it goes back to 6 times, or the other side is spoiled (0.05 x 5.3 pixels: 3.2 levels off, and 11.7 at 1.5 times).
+  never read whole, for its picture has at least 4 pixels there: that way all the picture is one pixel, its mean (`flatten`), and the other way it is as fine as ever.
+  With 16 points of it, cells of 0.13 x 8.2 pixels were up to 132 levels off.
   There the size is not rounded to 4 pixels. And in a cell longer than some 2500 pixels the picture has less than two rows for each pixel, for it has at most 4000: one
   line through each is not enough, and the points are read (2 x 7000 pixels turned by 45 degrees: 2.2 levels off, and 10.7 with the lines).
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
   the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
-- Hatches drawn 8 times larger by this engine are not an exact answer: there the cells are painted one by one, and their seams are up to 4 levels off on average. Take the
+- **Straight cells of which there are few** are painted one by one, but a joint inside a pixel was seen there: it gets 0.3 of one cell over 0.7 of the next, and the page
+  through both, and a shape that ends with its cell is cut twice (up to 143 levels in one row of pixels). They come from a picture too, if a joint is inside a pixel
+  (`Mat.splits`) and something is painted in the pixel next to it (`Scene.beside`; `APART` remembers that there is nothing). From `LARGE_CELL` on they are still painted one
+  by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
+  as in any picture, some 5 to 14 levels off at worst where they were exact.
+- `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
+- Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.
 - To see how a page differs, make a model of its way of drawing in a few lines of numpy, and trust it only when it gives the same figure as the engine: the
   first one of babel took its cells for a picture, and what it promised was not there.

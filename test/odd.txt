@@ -134,38 +134,53 @@ cell hatch 11.3 skew	0.32	5
 cell hatch 11.3 flat	0.316	5
 cell hatch 11.3 narrow	1.23	10
 cell board 11.3	0.429	5
-cell hatch 25.3 plain	3.967	117
+cell hatch 25.3 plain	0.125	5
 cell hatch 25.3 half	0.131	4
 cell hatch 25.3 skew	0.171	4
-cell hatch 25.3 flat	5.244	117
+cell hatch 25.3 flat	0.125	5
 cell hatch 25.3 narrow	0.614	7
 cell board 25.3	0.237	6
+cell joint 20.7 plain	0.739	22
+cell joint 20.7 up	0.745	21
+cell joint 20.7 mirror	0.744	25
+cell gap 20.7	0.49	19
+cell joint 60.45 plain	0.272	17
+cell joint 60.45 up	0.257	19
+cell joint 60.45 mirror	0.286	17
+cell gap 60.45	0.149	18
+cell joint 151.3 plain	0.153	19
+cell joint 151.3 up	0.125	18
+cell joint 151.3 mirror	0.164	24
+cell gap 151.3	0.089	16
+cell thin 0.02x30.3	5.357	26
+cell thin 0.12x25.3	5.206	25
+cell thin 41.7x0.08	4.56	25
 cell full 1.6	0.0	0
 cell full 4.7	0.0	0
-cell thin 0.05x1.7 plain	5.589	20
-cell thin 0.05x1.7 turn	3.359	24
-cell thin 0.05x1.7 up	5.741	22
-cell thin 0.05x1.7 skew	6.391	31
-cell thin 0.05x5.3 plain	3.683	20
-cell thin 0.05x5.3 turn	2.268	25
-cell thin 0.05x5.3 up	3.365	21
-cell thin 0.05x5.3 skew	4.483	24
-cell thin 0.05x11.9 plain	1.627	24
-cell thin 0.05x11.9 turn	1.582	21
-cell thin 0.05x11.9 up	1.93	27
-cell thin 0.05x11.9 skew	1.713	22
-cell thin 0.05x40.7 plain	1.194	19
-cell thin 0.05x40.7 turn	0.882	20
-cell thin 0.05x40.7 up	1.283	24
-cell thin 0.05x40.7 skew	1.328	23
-cell thin 0.1x5.3 plain	3.608	19
-cell thin 0.1x5.3 turn	2.712	29
-cell thin 0.1x5.3 up	3.33	19
-cell thin 0.1x5.3 skew	3.846	20
-cell thin 0.13x8.2 plain	11.803	132
-cell thin 0.13x8.2 turn	1.147	15
-cell thin 0.13x8.2 up	11.916	135
-cell thin 0.13x8.2 skew	4.685	49
+cell thin 0.05x1.7 plain	2.397	14
+cell thin 0.05x1.7 turn	2.354	17
+cell thin 0.05x1.7 up	2.285	15
+cell thin 0.05x1.7 skew	2.404	16
+cell thin 0.05x5.3 plain	1.546	21
+cell thin 0.05x5.3 turn	1.61	20
+cell thin 0.05x5.3 up	1.606	19
+cell thin 0.05x5.3 skew	1.561	17
+cell thin 0.05x11.9 plain	0.997	24
+cell thin 0.05x11.9 turn	1.245	17
+cell thin 0.05x11.9 up	1.17	27
+cell thin 0.05x11.9 skew	1.062	22
+cell thin 0.05x40.7 plain	0.854	19
+cell thin 0.05x40.7 turn	0.802	19
+cell thin 0.05x40.7 up	0.927	24
+cell thin 0.05x40.7 skew	0.908	23
+cell thin 0.1x5.3 plain	1.462	18
+cell thin 0.1x5.3 turn	1.562	17
+cell thin 0.1x5.3 up	1.571	20
+cell thin 0.1x5.3 skew	1.427	21
+cell thin 0.13x8.2 plain	1.241	22
+cell thin 0.13x8.2 turn	1.141	15
+cell thin 0.13x8.2 up	1.279	25
+cell thin 0.13x8.2 skew	1.24	20
 cell long 2x7000 turn	2.052	10
 cell long 2x7000 half	2.21	12
 cell long 2x7000 skew	1.96	10

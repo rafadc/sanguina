@@ -368,11 +368,19 @@ def turned(a, sx=1, sy=1, skew=0):
     return c * sx, s * sx, c * sx * skew - s * sy, s * sx * skew + c * sy, .3, .7
 
 
-WAYS = dict(plain=turned(0), turn=turned(30), half=turned(45), up=turned(90), skew=turned(0, skew=.7), flat=turned(0, 1, .4), narrow=turned(0, .2))
+WAYS = dict(plain=turned(0), turn=turned(30), half=turned(45), up=turned(90), skew=turned(0, skew=.7), flat=turned(0, 1, .4), narrow=turned(0, .2), mirror=turned(0, -1))
 for p in 1.05, 1.1, 1.14, 2.1, 7.4, 11.3, 25.3:
     for way in ('plain', 'half', 'skew', 'flat', 'narrow'):
         case(f'cell hatch {p} {way}', cells, p, p, [(0, 0, p * .3, p, BLACK)], WAYS[way])
     case(f'cell board {p}', cells, p, p, [(0, 0, p / 2, p / 2, BLACK), (p / 2, p / 2, p / 2, p / 2, RED)], WAYS['half'])
+# plain cells painted one by one let the page be seen at their joints: both ways, with halves that meet, and with a gap that has to stay
+for p in 20.7, 60.45, 151.3:
+    for way in 'plain', 'up', 'mirror':
+        case(f'cell joint {p} {way}', cells, p, p, [(0, 0, p * .3, p, BLACK), (p * .3, p * .2, p * .7, p * .5, RED)], WAYS[way], side=170, n=8)
+    case(f'cell gap {p}', cells, p, p, [(0, p * .1, p * .97, p * .3, BLACK)], WAYS['plain'], side=170, n=8)
+# the mean of many thin ones, down and across
+for w, h in (.02, 30.3), (.12, 25.3), (41.7, .08):
+    case(f'cell thin {w}x{h}', cells, w, h, [(0, 0, w * .4, h * .6, BLACK), (w * .5, h * .5, w * .5, h * .5, RED)], WAYS['plain'])
 for p in 1.6, 4.7:
     case(f'cell full {p}', cells, p, p, [(0, 0, p / 2, p, BLACK), (p / 2, 0, p / 2, p, BLACK)], WAYS['turn'])
 for w, h in (.05, 1.7), (.05, 5.3), (.05, 11.9), (.05, 40.7), (.1, 5.3), (.13, 8.2):
