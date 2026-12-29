@@ -28,7 +28,20 @@ description: What each thread copies, what is shared, and what is forgotten when
   inflating added up over the threads where one took 35.5, so 22.4 s on the clock, and the other parts of the page, that shared the processors, ate that gain
   (62 → 61 s in all), and its own memory went from 0.2 to 1 GB. So with fewer than `MANY_HANDS` threads, 4, one inflates and the others have the rows.
   With 8 threads on 8 busy processors, one round: 80 → 53 s on the clock, 137 → 191 s of processor and 0.2 → 1 GB of its own.
-  **The 4 was measured** on an M4: by turns, many strands take 7% less than one with 3 threads, 21% with 4, 32% with 6, and no less past that. `Doc.cells` asks for it, and not `wide_rows`, so
+  **The 4 was measured** on an M4: gigapixel by turns with two engines that only differ in that, three turns each, one strand → many:
+
+  | Threads | s | s of processor |
+  |---|---|---|
+  | 3 | 8.05 → 7.48 (−7%) | 14.5 → 19.5 |
+  | 4 | 8.36 → 6.60 (−21%) | 14.8 → 20.5 |
+  | 5 | 8.39 → 6.02 (−28%) | 14.9 → 21.4 |
+  | 6 | 8.42 → 5.70 (−32%) | 14.9 → 22.4 |
+  | 8 | 8.63 → 5.58 (−35%) | 15.1 → 24.5 |
+  | 10 | 8.44 → 5.70 (−32%) | 14.9 → 25.4 |
+
+  Its own memory goes from 45 MB to 1 GB with any of them. A computer that has only 4 processors has not been measured.
+  With the bound at 4 (PR 53) and 4 threads, gigapixel went from 8.16 to 6.40 s, and another huge picture, of 13000 × 13000 in RGB, from 0.81 to 0.29 s, with 459 MB
+  of its own and not 44. With 1, 3 and 8 threads nothing changed. `Doc.cells` asks for it, and not `wide_rows`, so
   that the tests use the strands with 3 threads too.
 - A strand that has all it may hold (`MAX_STRAND`) stops there. It did not begin in a false block, and to begin again at each block after that one took a
   content that swells to 1 GB twice the time.

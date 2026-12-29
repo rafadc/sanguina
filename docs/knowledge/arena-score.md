@@ -34,18 +34,19 @@ results.
 
 What each part takes from the overall score, in thousandths. The first column is what the arena published of 0.1.9 (cbeed07, M1 Pro, 27 and 28
 December 2026), with its own sums. The second is an **estimate** for 0.2.1: those same pages, with what changed from 0.1.9 to 0.2.1 here.
+The third is the estimate of `round.py` for 5e55e98, with another seed, so it is not compared line by line.
 
-| Part | 0.1.9, published | 0.2.1, estimate |
-|---|---|---|
-| Overall | 0.9878 | 0.992 |
-| Fidelity | 5.8 | 5.1 |
-| Hostile files | 3.0 | 0 |
-| Giant page | 2.6 | 2.7 |
-| Real pages | 0.5 | 0.15 |
-| Enlarging | 0.14 | 0.09 |
-| Turning pages | 0.12 | 0.12 |
-| Opening, scroll, jump, zoom | 0 | under 0.01 |
-| Monsters in time, conformance, everyday pages | 0 | 0 |
+| Part | 0.1.9, published | 0.2.1, estimate | 5e55e98, estimate |
+|---|---|---|---|
+| Overall | 0.9878 | 0.992 | 0.9941 |
+| Fidelity | 5.8 | 5.1 | 2.7 |
+| Hostile files | 3.0 | 0 | 0 |
+| Giant page | 2.6 | 2.7 | 2.6 |
+| Real pages | 0.5 | 0.15 | 0.15 |
+| Enlarging | 0.14 | 0.09 | 0.03 |
+| Turning pages | 0.12 | 0.12 | 0.06 |
+| Opening, scroll, jump, zoom | 0 | under 0.01 | 0.36, which was noise |
+| Monsters in time, conformance, everyday pages | 0 | 0 | 0 |
 
 A level of 255 in one of the 14 pages with a computed answer is 0.9 thousandths. 10% less time in the giant page is 0.34. The slowest hard
 page took 16 s of the 90 it has, so none of them takes anything for its time, but abismo as the giant page.

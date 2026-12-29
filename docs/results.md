@@ -11,6 +11,82 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### After v0.2.1
+
+Main at 5e55e98, measured on 29 December 2026 beside v0.2.1 (v0.2.1 → 5e55e98), with the arena at f390635b and only the published seed. It is not a version:
+that is measured with the other seeds and a new one.
+
+| Suite | 525608750 |
+|---|---|
+| Everyday pages | 320 / 320 |
+| Conformance | 101 / 101 |
+| Performance (monsters drawn and accepted) | 16 / 16 |
+| The monsters in other writings | 48 / 48 |
+| Stability, hostile files | 199 / 199 |
+| Stability, mutations | 150 / 150 |
+| Real pages, pdf.js | 791 / 792 |
+| Real pages, internet | 2433 / 2433 |
+| Fidelity | 0.978 → 0.987 |
+| Interactivity | 0.989 |
+| **Overall, as the arena computes it** | 0.993 → 0.995 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9848 → 0.9846 |
+| Overall, estimate for the arena's M1 Pro | 0.9924 → 0.9941 |
+| Internet: turn a page / open / zoom, ms | 1.8 / 2.7 / 5.0 → 1.7 / 3.6 / 5.1 |
+| Slowest monster, s | 12.9 gigapixel → 7.9 gigapixel |
+| All the monsters, s | 41.0 → 29.0 |
+| Most memory, monsters / hostile, MB | 2670 / 3351 → 3425 / 2336 |
+
+No page is partial and nothing stops by a trap. Opening pages in 3.6 ms and not in 2.7 is noise: by turns it is the same (below).
+
+**The hard pages, by turns**, 1008 pixels: the median, and from the least to the most where it matters. The memory is what the process holds, without the pages of the
+file. The load of the computer was under 5 before starting, and up to 15 with the work itself. Distances are in levels of 255.
+
+| Page | Turns | s | s of processor | MB | Distance |
+|---|---|---|---|---|---|
+| abismo | 10 | 0.54 (0.52 to 0.57) → 0.43 (0.42 to 0.45) | 4.24 → 3.66 | 1712 → 1627 | no answer |
+| malla | 5 | 3.13 → 0.36 | 3.17 → 2.72 | 304 → 398 | no answer |
+| oraculo | 5 | 1.49 → 1.31 | 12.8 → 11.2 | 26 → 33 | 0.318 |
+| ovillo | 5 | 1.86 → 1.72 | 16.0 → 14.7 | 1245 → 1334 | 0.483 → 0.397 |
+| babel | 5 | 0.03 | 0.23 | 15 → 14 | 0.629 → 0.328 |
+| babel, enlarged | 5 | 0.42 → 0.28 | 2.20 → 1.59 | 229 → 221 | 0.427 → 0.333 |
+| cebolla | 3 | 4.34 → 2.03 | 36.9 → 8.9 | 715 → 1140 | 0.301 → 0.111 |
+| helipuerto | 3 | 1.81 → 1.56 | 14.9 → 13.7 | 2170 → 2150 | 0.157 |
+| enigma | 3 | 2.43 → 2.41 | 21.2 | 77 → 71 | 0.052 |
+| fractal | 3 | 0.48 → 0.11 | 1.18 → 0.79 | 60 → 208 | 0.824 → 0.190 |
+| infinito | 3 | 0.15 → 0.05 | 0.39 → 0.30 | 217 → 320 | 0.485 → 0.246 |
+| guiones | 3 | 0.04 | 0.34 → 0.35 | 13 | 0.276 → 0.116 |
+| firmamento, in its four writings | 2 | 6.6 to 7.3 → 6.5 to 6.9 | 61 to 66 → 59 to 62 | 36 to 50 → 40 to 43 | 0.056 |
+| gigapixel, in its four writings | 2 | 9.4 to 15.5 → 5.1 to 8.2 | 16 to 17 → 26 | 83 to 248 → 990 to 1140 | 0.106 |
+
+- The giant page came out in ten ways in ten turns with v0.2.1, and in one now.
+- The times of gigapixel spread because its file, of 2.5 GB, is not always in memory: the least ones say more, 9.4 → 5.1 s.
+
+**Pages of the internet, by turns**, three series of six rounds, the geometric mean against v0.2.1: turning, 576 pages of about 2.2 ms, +0.7%, −2.3% and +2.1%;
+opening, 60 pages of 2.8 ms, −0.3%, −0.5% and −0.6%; enlarging, 60 pages of 5.0 ms, −0.9%, −1.9% and −1.0%. So they are the same.
+
+**Slower:** six pages of the eleven that looked so, drawn 30 times each by turns, with the same pixels as before:
+
+| Page | ms |
+|---|---|
+| 3949439, page 11, enlarged | 9.96 → 11.38 (+14%) |
+| 5163761, page 1, enlarged | 3.98 → 4.36 (+9%) |
+| 7719563, page 2, enlarged | 7.04 → 7.64 (+8%) |
+| 5612918, page 15 | 6.36 → 6.76 (+6%) |
+| 1811171, page 2 | 1.95 → 2.04 (+5%) |
+| 1716169, page 4 | 1.39 → 1.46 (+5%) |
+
+In the first two the profile says where: "paths: long ones" takes 2.6 times as long, 0.88 → 2.27 ms and 0.24 → 0.67. The others were not looked into.
+
+PR 53 gives back about half of that. By turns again, 30 times each, at 1000 pixels, with the same pixels:
+
+| Page | v0.2.1, ms | Before PR 53 | With PR 53 |
+|---|---|---|---|
+| 3949439, page 11 | 4.12 | 5.65 (+37%) | 4.86 (+18%) |
+| 5163761, page 1 | 2.17 | 2.64 (+21%) | 2.34 (+8%) |
+| 7719563, page 2 | 4.86 | 5.40 (+11%) | 5.06 (+4%) |
+
+Enlarged, 4 to 5% is left in the three. "paths: long ones" still takes about twice what it did in v0.2.1, 0.59 → 1.09 ms and 0.24 → 0.49.
+
 ### v0.2.1
 
 Measured on 28 December 2026 with the arena at f390635b, beside v0.1.9 (v0.1.9 → v0.2.1). Since 3377830 the arena has more hostile

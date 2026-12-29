@@ -9,24 +9,23 @@ description: What each hard page of the arena is, which part of the engine draws
 The arena makes these files with a seed. The engine must not recognise them (AGENTS.md, "Rules"): each way here checks its own
 conditions, and serves any file that meets them.
 
-Seconds with v0.2.1 on an M4, seed 525608750 and the arena at f390635b ([results.jsonl](../../test/arena/results.jsonl)). Each is measured once, so
-small differences are noise.
+Seconds at 5e55e98 on an M4, seed 525608750 and the arena at f390635b, the median by turns ([results](../results.md#after-v021)); the other pages of infinito, once.
 
 | Page | What it has | What draws it | s |
 |---|---|---|---|
-| firmamento | a sky computed by calculator functions | `batch.blood`, tiles of 16 × 16 | 7.1 |
-| cebolla | 100,000 clips, one inside another | chains of clips, `nest.blood` | 4.5 |
-| gigapixel | a picture of 46341 × 46341, in Flate | `wide_rows`, `image.blood`: never whole in memory | 13, and 4 with the file of before |
-| malla | 36 million shaded triangles | `shade.blood` | 3.3, and 2.9 with v0.1.9 |
+| firmamento | a sky computed by calculator functions | `batch.blood`, tiles of 16 × 16 | 6.9 |
+| cebolla | 100,000 clips, one inside another | chains of clips, `nest.blood` | 2.0 |
+| gigapixel | a picture of 46341 × 46341, in Flate | `wide_rows`, `image.blood`: never whole in memory | 5 to 8 |
+| malla | 36 million shaded triangles | `shade.blood` | 0.4 |
 | enigma | whole numbers of 32 bits in functions | `batch.blood` | 2.4 |
-| ovillo | a path of a million sides | `raster.blood` | 2.0 |
-| helipuerto | 22 million lines without length | batches, then `pieces.blood` | 1.9 |
-| infinito | a million pages, in a very deep tree | `doc.blood`, page tree | 0.2 to 1.9 |
-| oraculo | calculator functions | `batch.blood` | 1.4 |
-| **abismo, the giant page** | 1.4 million blocks, a million buildings and as many labels | `pieces`, `wide`, `speck`, `Gen.smear` | 0.8 |
-| fractal | forms, groups and blends, nested | `Gen.group_picture`, `interp.blood` | 0.5 |
-| babel | 42 patterns, nested | cells drawn once, larger | 0.04, enlarged 0.4 |
-| guiones | 10^13 dashes | `Stroker.dashes`, `path.blood` | 0.06 |
+| ovillo | a path of a million sides | `raster.blood` | 1.7 |
+| helipuerto | 22 million lines without length | batches, then `pieces.blood` | 1.6 |
+| infinito | a million pages, in a very deep tree | `doc.blood`, page tree | 0.05 to 1.7 |
+| oraculo | calculator functions | `batch.blood` | 1.3 |
+| **abismo, the giant page** | 1.4 million blocks, a million buildings and as many labels | `pieces`, `wide`, `speck`, `Gen.smear` | 0.4 |
+| fractal | forms, groups and blends, nested | `Gen.group_picture`, `interp.blood` | 0.1 |
+| babel | 42 patterns, nested | cells drawn once, larger | 0.03, enlarged 0.3 |
+| guiones | 10^13 dashes | `Stroker.dashes`, `path.blood` | 0.04 |
 
 With another seed the same page may take longer: with 759649128 cebolla took 7.4 s and babel, enlarged, 2.8.
 
