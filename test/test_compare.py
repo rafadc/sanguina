@@ -51,8 +51,19 @@ with tempfile.TemporaryDirectory() as d:
     assert runs('plain') == 3 and 'kept from before for 1' in out and 'timed' not in out and len(left) == 4, out
     assert out.splitlines()[:2] == both.splitlines()[:2], (out, both)
 
+    # the pixels that differ, by the plain way
+    import compare, kept, random
+    for seed in range(40):
+        r = random.Random(seed)
+        one = bytearray(r.choices(range(256), k=30000 + 3 * r.randrange(400)))
+        two = bytearray(one)
+        for _ in range(r.choice((1, 20, 9000))):
+            two[r.randrange(29990, len(one)) if r.random() < .1 else r.randrange(len(one))] ^= r.choice((0, 1, 200))
+        each = [max(abs(one[i + c] - two[i + c]) for c in range(3)) for i in range(0, len(one), 3)]
+        got = compare.pixels(*(kept.Page(b'P6\n1 1\n255\n' + bytes(p)) for p in (one, two)))
+        assert got == (one != two and (f'{sum(map(bool, each))} pixels, by up to {max(each)} of 255', max(each)) or None), (seed, got)
+
     # the drawings kept, one by one
-    import kept
     pdf, other = os.path.join(d, 'pdfs', 'a.pdf'), os.path.join(d, 'other')
 
     def was_kept(exe=other, side=100, pages=(1, 2), threads=3, limit=20):

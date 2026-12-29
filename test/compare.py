@@ -5,8 +5,8 @@ Without folders it takes the sample of corpus.txt, or all of its files with --al
 $XDG_CACHE_HOME/sanguina, or ~/.cache/sanguina, which all the checkouts share. Both drawings of a page that differs are left in
 ./compare.noindex. Ends with 1 if something differs. What OLD draws is kept in the same cache (kept.py), and the next comparison with
 it draws only NEW, without times: --time draws both by turns. The times are only informative: see docs/testing.md."""
-import argparse, hashlib, math, os, shutil, statistics, sys, tempfile, time, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import argparse, functools, hashlib, math, os, re, shutil, statistics, sys, tempfile, time, urllib.parse, urllib.request
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import kept
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +14,7 @@ CACHE = kept.CACHE
 OUT = 'compare.noindex'
 SIDE, PAGES = 1000, 3   # of the drawings, and how many pages of each file
 LIMIT = 200             # seconds for a file: the engine stops by itself at 80 for each page
+APART = re.compile(rb'[^\0]+')
 AT_ONCE, THREADS = 2, 4     # files at the same time, and threads of each engine: fewer than 3 would leave out what many threads do
 
 
@@ -79,12 +80,14 @@ def pixels(a, b):
     if not a or not b or a.split(b'\n', 3)[:3] != b.split(b'\n', 3)[:3] or len(a) != len(b):
         return ('another size' if a and b else 'only drawn by one'), 256
     count = most = 0
-    for i in range(len(a) % 3, len(a), 3000):
-        x, y = a[i:i + 3000], b[i:i + 3000]
+    for i in range(len(a) % 3, len(a), 30000):
+        x, y = a[i:i + 30000], b[i:i + 30000]
         if x != y:
-            apart = [abs(p - q) for p, q in zip(x, y)]
-            each = [max(p) for p in zip(apart[::3], apart[1::3], apart[2::3])]
-            count, most = count + sum(map(bool, each)), max(most, *each)
+            last = -1       # the pixel where the run before ended: this one may begin in it
+            for run in APART.finditer((int.from_bytes(x, 'big') ^ int.from_bytes(y, 'big')).to_bytes(len(x), 'big')):
+                first, end = run.start() // 3, (run.end() - 1) // 3
+                count, last = count + end - first + (first != last), end
+                most = max(most, *(abs(p - q) for p, q in zip(x[run.start():run.end()], y[run.start():run.end()])))
     return f'{count} pixels, by up to {most} of 255', most
 
 
@@ -134,8 +137,9 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     found, times, before = [], [], 0
-    with ThreadPoolExecutor(AT_ONCE) as pool:
-        for f, t, k in pool.map(lambda job: compare(engines, a.time, job), enumerate(files)):
+    # processes, for the pixels are compared in Python
+    with ProcessPoolExecutor(AT_ONCE) as pool:
+        for f, t, k in pool.map(functools.partial(compare, engines, a.time), enumerate(files)):
             found += f
             times += t
             before += k
