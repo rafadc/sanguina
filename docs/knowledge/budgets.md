@@ -85,7 +85,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   cells of 4 by 4 or less in an A0 at 600 dots per inch does not fit, and its page is partial.
 - Threads that unpack at the same time share these limits (`Doc.share`): blocks and precincts of JPEG 2000 (`JP_BLOCKS`, `JP_PRECINCTS`, for the tiles
   that go together, `Jpx.asks`) and the bitmaps of JBIG2. `JP_LAID` is work: the precincts of all
-  the tiles of all the pictures of a page. What does not fit in a part is read again by the thread that has it all.
+  the tiles of all the pictures of a page. A header of a few bytes can ask for all of them, so an empty one has to be cheap: its trees are made
+  when a packet brings something (3,000 of the 4,800 instructions that each took were for them). What does not fit in a part is read again by the thread that has it all.
 - Limit the work, not only the memory: a picture drawn 4,095 times took 378 s before it looked at the clock
   ([PR 14](https://github.com/rafadc/sanguina/pull/14)), and a progressive JPEG up to 4.4 GB
   ([PR 16](https://github.com/rafadc/sanguina/pull/16), 259ebe7).
