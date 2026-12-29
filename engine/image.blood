@@ -534,6 +534,9 @@ const ENOUGH: u64 = 32000000
 const FULL: u64 = 8000000
 /// Bytes out for each one in from which a stream is nearly all copies.
 const RUNS: u64 = 8
+/// Threads from which a long picture is inflated by strands, that together cost some 1.7 times what one thread does. An estimate: it was only
+/// measured with 3.
+const MANY_HANDS: u64 = 6
 /// Words that rows may take once they are squeezed.
 const SQUEEZED: u64 = 8000000
 
@@ -558,8 +561,8 @@ priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows,
     // long strands for a long stream, but short ones where it unpacks to much more
     let grows = pic.h * full / (src.len() + 1) + 1
     let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
-    // long runs of the same are copies, that one thread does as fast
-    if grows > RUNS || !alone || src.len() < WIDE {
+    // long runs of the same are copies, that one thread does as fast. And with few threads, the rows already keep the others busy
+    if grows > RUNS || !alone || src.len() < WIDE || std.tasks.Tasks.width() < MANY_HANDS {
         g.one = true
         return g
     }
