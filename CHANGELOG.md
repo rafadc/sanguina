@@ -59,9 +59,10 @@ are read by many threads.
 What gets worse:
 
 - A page of 100,000 clips takes 560 MB, and took 330.
-- To unpack a huge picture from many places at once takes more work in all, and up to 1 GB of memory. So it is only done with 4 threads or more,
-  as measured on an M4; with fewer, one thread unpacks it and the others read its rows. With 8, one of 46341 × 46341 takes 53 s and not 80,
-  and 40% more processor time.
+- To unpack a huge picture from many places at once takes more work in all. So it is only done with 4 threads or more; with fewer, one thread
+  unpacks it and the others read its rows. With 8, one of 46341 × 46341 takes 53 s and not 80, and 40% more processor time.
+  From 4 threads such a picture takes some 1 GB of memory of its own, and not 45 MB. The 4 was measured on an M4 of 10 cores, not on a computer
+  with only 4.
 - Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
   drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
   other proportions, take up to three times the processor time.
