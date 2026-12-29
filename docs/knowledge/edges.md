@@ -30,10 +30,22 @@ Two parts that turn against each other and share a side take away from one anoth
 - Two parts do not cross if their boxes do not, or if a line along a side of one of them has each on its own side (`Path.apart`). That is looked at for parts
   with straight sides and up to `MOST_CORNERS` corners; one that fits in a dent of another is taken to cross it. **Others are taken by their boxes**, so
   countries of a map in one path are left as they are, and so is most of a mesh of cells with dents.
+- Up to a hundredth of a pixel, and of the smaller part, is not a crossing: numbers rounded to three places overlap by some 0.002 pixels, and with less room one such
+  pair left the whole mesh as it was. A part that is only a line covers nothing, so it crosses nothing.
+- A hole is most often written beside its outline, or is one of thousands in one large part, as in clips that leave letters out. So the largest part and those just
+  before and after are looked at first, and if that settles all of them there is no grid. A box inside a part that fills its own box needs no test of shapes.
+  Three pages of the internet with paths of 1,900 to 5,700 parts took 4.3 to 4.8% more instructions than without `alike` for long paths, and take 2.3 to 2.9%.
 - Neighbours are looked for in a grid with about as many cells as parts (`beside`). What is compared has a limit, by the number of parts, and past
   `MANY_PAIRS` in any case the path stays as it was: the grid does not help if all the parts are one over another, or in one corner. The slices of a fan all meet in
-  its middle, so with a limit of 20,000 one of 150 slices was not corrected, and `FEW_PAIRS` is 400,000. A small drawing has less, by its pixels: thousands of tiny fans on a page
-  took 16 to 24 times what they had.
+  its middle, so with a limit of 20,000 one of 150 slices was not corrected, and `FEW_PAIRS` is 400,000. A small drawing has less, by its pixels: thousands of tiny
+  fans on a page took 16 to 24 times what they had.
+- **The answer may depend on the path and the scale, and on nothing else.** A limit for all the paths of a page would be simpler for a form that is drawn thousands of
+  times, but each piece of a cut content would have its own, and the pixels would change with the threads. So the last answers that took long are kept
+  (`Path.alike_again`), and the same path again costs only to see that it is the same: a fan of 640 slices drawn 1000 times took 37 s, 11 without
+  `alike`, and 8 now.
+- **A path that is cut in pieces (`pieces.blood`) is judged whole.** No thread sees it all, and at first a board in a content of 4 MB came out right with one thread and
+  not with two. A piece only begins with a new part, so each says which ways its parts turn; if there are both in the whole path, and no more than
+  `MOST_PARTS`, the thread that joins them reads that path again. The scan knows the number before anything is drawn, so longer paths pay nothing.
 - **What ordinary pages pay is `turns_both_ways`**: with one part a look at the verbs, with many that turn alike one pass over the points, which keeps nothing.
   With both turns it ends at the first part of the other one. Copy the path only when something turns, and take boxes with plain comparisons: with `min`
   and `max`, and a copy each time, it was 7% of a page of long paths.

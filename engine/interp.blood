@@ -136,6 +136,10 @@ pub struct Gen {
     /// Matrix that patterns hang from: the one of the page, or of the form.
     base: Mat = Mat {}
     ticks: u64 = 0
+    /// Paths whose parts took long to join.
+    joined: Vec<Answer> = []
+    /// Which ways the parts of the last stretch of a cut path turn (`pieces`).
+    ways: [bool; 2] = [false; 2]
     pub deadline: u64 = 0
     /// Something was left undrawn because of a limit.
     pub partial: bool = false
@@ -231,7 +235,7 @@ fn Gen.clip_path(mut g: Gen, eo: bool) {
     let a = g.s.edges.len()
     // of clips one inside another each leaves a sliver to be seen, and there the straying shows
     let strict = g.s.clips[g.g.clip.to_u64()].mask != 0
-    let b = if g.path.alike(g.g.m) is .Some(p) { p.fill(g.g.m, mut g.s.edges, strict) } else { g.path.fill(g.g.m, mut g.s.edges, strict) }
+    let b = if g.path.alike_again(g.g.m, mut g.joined) is .Some(p) { p.fill(g.g.m, mut g.s.edges, strict) } else { g.path.fill(g.g.m, mut g.s.edges, strict) }
     g.clip_edges(a, b, eo)
 }
 
@@ -529,6 +533,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.decoded = std.mem.take(mut g.decoded)
     c.s.space_ids = std.mem.replace(mut g.s.space_ids, Map.new())
     c.pics = std.mem.take(mut g.pics)
+    c.joined = std.mem.take(mut g.joined)
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
     c.busy = g.busy.clone()
@@ -551,6 +556,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.decoded = std.mem.take(mut c.decoded)
     g.s.space_ids = std.mem.replace(mut c.s.space_ids, Map.new())
     g.pics = std.mem.take(mut c.pics)
+    g.joined = std.mem.take(mut c.joined)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
     if c.partial || c.s.late { g.partial = true }
@@ -1108,8 +1114,13 @@ fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
         return
     }
     let a = g.s.edges.len()
-    let b = if g.path.alike(g.g.m) is .Some(p) { p.fill(g.g.m, mut g.s.edges) } else { g.path.fill(g.g.m, mut g.s.edges) }
+    let b = g.fill_now()
     g.fill_edges(mut d, a, b, eo, false)
+}
+
+/// The sides of the path, with its parts that touch turning the same way, and what they cover.
+fn Gen.fill_now(mut g: Gen) -> Bounds {
+    if g.path.alike_again(g.g.m, mut g.joined) is .Some(p) { p.fill(g.g.m, mut g.s.edges) } else { g.path.fill(g.g.m, mut g.s.edges) }
 }
 
 // ---------------------------------------------------------------- colour

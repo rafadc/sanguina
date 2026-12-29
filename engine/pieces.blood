@@ -67,6 +67,11 @@ struct Reach {
     lead: bool = false
     /// What paints the path open at the end.
     ends: u8 = J_NONE
+    /// Parts of the path that it goes on with, and of the one open at the end, and whether the whole of each has few enough for `Path.alike`.
+    head_parts: u64 = 0
+    tail_parts: u64 = 0
+    head_few: bool = false
+    tail_few: bool = false
 }
 
 struct Piece {
@@ -95,6 +100,9 @@ struct Made {
     tail_sums: Vec<Sums> = []
     head_box: Bounds = Bounds {}
     tail_box: Bounds = Bounds {}
+    /// Which ways their parts turn.
+    head_ways: [bool; 2] = [false; 2]
+    tail_ways: [bool; 2] = [false; 2]
     ops: Vec<Op> = []
     dots: Vec<Dots> = []
     clips: Vec<Clip> = []
@@ -382,6 +390,7 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
     let from = p
     let path = false
     let clip = false
+    let parts: u64 = 0
     // nothing but path since the piece began
     let first = true
     let texts = false
@@ -447,15 +456,20 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
                 // the first point may come from the path before
                 if c == 'v' { return }
                 path = true
+                parts = 0
                 r.tail_from = from
                 r.whole = begins
             }
-            if begins { r.line = from }
+            if begins {
+                r.line = from
+                parts += 1
+            }
         } else if one && (c == 'f' || c == 'F' || c == 'S' || c == 's' || c == 'B' || c == 'b' || c == 'n') || two && c1 == '*' && (c == 'f' || c == 'B' || c == 'b') {
             if first {
                 r.head = if clip { J_BAD } else if c == 'n' { J_NONE } else if c == 'S' { J_STROKE } else if c == 'F' || c == 'f' && one { J_FILL } else if c == 'f' { J_EO } else { J_BAD }
                 r.head_at = at
                 r.head_to = p
+                r.head_parts = parts
             }
             first = false
             if clip && path {
@@ -541,8 +555,10 @@ priv fn Piece.scan(mut q: Piece, s: [u8], known: Vec<Vec<u8>>) {
         r.head = if clip { J_BAD } else { J_ON }
         r.head_at = r.to
         r.head_to = r.to
+        r.head_parts = parts
     }
     r.tail = path
+    r.tail_parts = if path { parts } else { 0 }
     r.whole = r.whole && !clip
     r.meets = from == r.to || r.to == s.len()
     r.never = false
@@ -598,6 +614,20 @@ priv fn cut(s: [u8], size: u64, known: Vec<Vec<u8>>) -> Vec<Piece> needs { std.t
         ends = if r.head == J_ON { r.ends } else { r.head }
         if !out[i - 1].r.whole || !r.fresh || ends == J_BAD { return [] }
         out[i].r.lead = true
+    }
+    // from the end too, how many parts are left of each; and then from the beginning, whether the whole of it has few
+    for k in 1..out.len() {
+        let i = out.len() - k
+        if out[i].r.lead {
+            if out[i].r.head == J_ON { out[i].r.head_parts = out[i].r.tail_parts }
+            out[i - 1].r.tail_parts += out[i].r.head_parts
+        }
+    }
+    let few = false
+    for i in 0..out.len() {
+        if out[i].r.lead { out[i].r.head_few = few }
+        if !(out[i].r.lead && out[i].r.head == J_ON) { few = out[i].r.tail && out[i].r.tail_parts <= MOST_PARTS }
+        out[i].r.tail_few = few
     }
     out
 }
@@ -658,9 +688,11 @@ priv fn Gen.replay(mut g: Gen, mut d: Doc, s: [u8], res: Obj, all: Vec<Piece>) -
     out
 }
 
-/// The edges of a piece of a path, and what they cover. `line` is where the last line before it begins.
-priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: u64, to: u64, how: u8) -> Bounds needs { std.tasks.Tasks } {
+/// The edges of a piece of a path, and what they cover. `line` is where the last line before it begins. `few` is whether to look which ways its
+/// parts turn, for `Gen.ways`.
+priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: u64, to: u64, how: u8, few: bool) -> Bounds needs { std.tasks.Tasks } {
     let b = Bounds {}
+    g.ways = [false; 2]
     if how == J_NONE { return b }
     g.path.clear()
     if how == J_STROKE {
@@ -689,6 +721,7 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
         }
     } else {
         g.steps(mut d, s[from..to], res, 0)
+        if few { g.ways = g.path.ways() }
         b = g.path.fill(g.g.m, mut g.s.edges)
     }
     g.path.clear()
@@ -728,7 +761,8 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     for i in 0..g.stack.len() { if g.stack[i].font > 0 { g.stack[i].font = d.font(asked[(g.stack[i].font - 1).to_u64()], mut g.fonts) + 1 } }
     let from = r.from
     if r.lead {
-        m.head_box = g.stretch(mut d, s, res, line, r.from, r.head_at, if r.head == J_ON { r.ends } else { r.head })
+        m.head_box = g.stretch(mut d, s, res, line, r.from, r.head_at, if r.head == J_ON { r.ends } else { r.head }, r.head_few)
+        m.head_ways = g.ways
         from = r.head_to
     }
     if r.lead && (if r.head == J_ON { r.ends } else { r.head }) == J_STROKE { g.add_up(0) }
@@ -741,7 +775,10 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         m.dots = std.mem.take(mut g.s.dots)
         m.edges = std.mem.take(mut g.s.edges)
         m.same = g.same_clips(base, next)
-        if r.tail { m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+        if r.tail {
+            m.tail_box = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends, r.tail_few)
+            m.tail_ways = g.ways
+        }
         if r.tail && r.ends == J_STROKE { g.add_up(0) }
         m.tail = std.mem.take(mut g.s.edges)
         m.tail_sums = std.mem.take(mut g.fresh)
@@ -910,9 +947,11 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
     for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
     let size = g.s.w.to_u64() * g.s.h.to_u64()
     let dotted = size <= MAX_DOTTED && size * many * d.dotted <= s.len() && !g.knock
-    // the path that is open: where its edges begin and what they cover
+    // the path that is open: where its edges begin and what they cover, where it is in the content and which ways its parts turn
     let open: u64 = 0
     let cover = Bounds {}
+    let begun: u64 = 0
+    let ways: [bool; 2] = [false; 2]
     g.arm(mut hands, d, clips, sides)
     // they make the pieces while this one joins those that are ready, and joining changes the document and the list: they look at
     // neither. Each piece that is joined lets them take one more
@@ -946,10 +985,21 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
                 g.s.edges.append_copy(m.head)
                 g.join_sums(m.head_sums)
                 cover.meet_all(m.head_box)
+                ways = [ways[0] || m.head_ways[0], ways[1] || m.head_ways[1]]
                 if g.s.edges.len() + g.s.room > MAX_EDGES || m.stop { g.give_up() }
                 if r.head == J_ON { continue }
                 g.back_to(snaps[i])
                 g.fill_sums(mut d, cover)
+                // no thread has seen it whole, and those of its parts that touch may be in two pieces: it is read again, as one thread would
+                if ways[0] && ways[1] && r.head_few && !g.stop {
+                    // what is before it may be painted and forgotten meanwhile
+                    g.s.edges.truncate(open)
+                    g.path.clear()
+                    g.steps(mut d, s[begun..r.head_at], res, 0)
+                    open = g.s.edges.len()
+                    cover = g.fill_now()
+                    g.path.clear()
+                }
                 if how != J_NONE && g.s.edges.len() > open { g.fill_edges(mut d, open, cover, how == J_EO, how == J_STROKE) }
                 if g.long_enough(d, 0, 0) { g.forget(mut d) }
                 begin = r.head_to
@@ -968,7 +1018,8 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
                     }
                 }
                 open = g.s.edges.len()
-                if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends) }
+                if r.tail { cover = g.stretch(mut d, s, res, r.tail_from, r.tail_from, r.to, r.ends, r.tail_few) }
+                if r.tail { ways = g.ways }
                 if r.tail && r.ends == J_STROKE { g.add_up(open) }
                 g.join_sums(std.mem.take(mut g.fresh))
             } else {
@@ -977,9 +1028,11 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
                 g.s.edges.append_copy(m.tail)
                 g.join_sums(m.tail_sums)
                 cover = m.tail_box
+                ways = m.tail_ways
                 g.partial = g.partial || m.partial
                 if m.stop { g.give_up() }
             }
+            begun = r.tail_from
             if g.s.edges.len() + g.s.room > MAX_EDGES || g.s.ops.len() > MAX_OPS { g.give_up() }
         }
         std.sync.Channel.close(todo)
@@ -1395,6 +1448,35 @@ test "a piece says the same whether its operators are found at once or an operan
         }
     }
     assert read > 1000
+}
+
+test "a cut path whose parts touch is drawn as if it was whole, however many pieces it is in" {
+    // a board whose squares turn each its own way; strips, slanted, that go on to the end; and one with a hole, all of it in one turn but that
+    let board = ""
+    for i in 0u64..400 {
+        let (x, y) = ((i % 20).to_f64() * 4.3 + 5.15, (i / 20).to_f64() * 4.3 + 5.15)
+        if (i / 20 + i) % 2 == 0 { board.push("$x $y 4.3 4.3 re\n") } else { board.push("$x ${y + 4.3} 4.3 -4.3 re\n") }
+    }
+    let strips = ""
+    for i in 0u64..150 {
+        let x = i.to_f64() * 0.5 + 5.15
+        if i % 2 == 0 { strips.push("$x 5 m ${x + 0.5} 5 l ${x + 9.5} 90 l ${x + 9.0} 90 l h\n") } else { strips.push("${x + 9.0} 90 m ${x + 9.5} 90 l ${x + 0.5} 5 l $x 5 l h\n") }
+    }
+    let before = "0.5 g 1 1 2 2 re f\n".repeat(40)
+    provide { std.tasks.PoolTasks } {
+        for page in ["$before 0 g ${board}f\n$before", "$before 1 0 0 rg ${board}f*\n0 0 1 rg ${strips}f\n", "0 g ${board}30.2 30.2 20 20 re f\n$before", "0 g ${strips}S\n$before 0 0 1 rg ${strips}f $before"] {
+            let file = page_of("", page, "")
+            let one = in_pieces(file, 4000000, 1 << 40).0
+            // a list that is painted before the path has ended, too
+            for (batch, size) in [(4000000u64, 300u64), (4000000, 1000), (4000000, 3000), (500, 1000)] {
+                let (px, did) = in_pieces(file, batch, size)
+                assert px == one && (did || std.tasks.Tasks.width() < 2)
+            }
+        }
+        // and that is all covered
+        let px = in_pieces(page_of("", "0 g ${board}f\n", ""), 4000000, 500).0
+        for y in 10u64..85 { for x in 10u64..85 { assert px[y * 100 + x] & 0xffffff == 0 } }
+    }
 }
 
 test "a page with more pieces than may wait to be joined is the same page" {

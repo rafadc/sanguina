@@ -248,10 +248,12 @@ pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>, strict: bool = false) -> B
 
 /// Parts of a path up to which `Path.alike` looks at how they lie, and pairs of them that it compares: for each part, at least if the drawing
 /// is not small, and at most.
-const MOST_PARTS: u64 = 65536
+pub const MOST_PARTS: u64 = 65536
 const PAIRS_EACH: u64 = 256
 const FEW_PAIRS: u64 = 400000
 const MANY_PAIRS: u64 = 4000000
+/// How many parts before one are looked at first for what it is a hole of.
+const BEFORE: u64 = 3
 
 /// A part of a path: where it begins, in verbs and points, its signed area, and the box of its points.
 @derive(Copy)
@@ -319,6 +321,38 @@ priv fn beside(parts: [Lump]) -> Option<Beside> {
 /// the sum of the areas with their sign: where two parts that turn against each other share a side, they would take away from one another.
 /// The boxes are along the axes of the path, and `m` says how large a pixel is there.
 pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
+    let spent: u64 = 0
+    p.alike_for(m, mut spent)
+}
+
+/// An answer of `Path.alike` that took long. The path and the scale decide it, so it is the same whoever keeps it and whenever it is asked.
+pub struct Answer { path: Path, m: Mat, out: Option<Path> }
+/// How many are kept, from how many pairs on, and up to how many numbers in the path.
+const KEPT_PATHS: u64 = 4
+const LONG_LOOK: u64 = 5000
+const LONG_KEPT: u64 = 400000
+
+/// The same, with what is kept of before: a form can be drawn thousands of times.
+pub fn Path.alike_again(p: Path, m: Mat, mut kept: Vec<Answer>) -> Option<Path> {
+    for k in 0..kept.len() {
+        let c = kept[k].m
+        if c.a != m.a || c.b != m.b || c.c != m.c || c.d != m.d || kept[k].path.verbs.len() != p.verbs.len() { continue }
+        if kept[k].path.pts == p.pts && kept[k].path.verbs == p.verbs {
+            return match kept[k].out { .Some(q) => .Some(Path { verbs: q.verbs.clone(), pts: q.pts.clone() }), .None => .None }
+        }
+    }
+    let spent: u64 = 0
+    let out = p.alike_for(m, mut spent)
+    if spent > LONG_LOOK && p.pts.len() <= LONG_KEPT {
+        if kept.len() == KEPT_PATHS { kept.clear() }
+        let copy: Option<Path> = match out { .Some(q) => .Some(Path { verbs: q.verbs.clone(), pts: q.pts.clone() }), .None => .None }
+        kept.push(Answer { path: Path { verbs: p.verbs.clone(), pts: p.pts.clone() }, m, out: copy })
+    }
+    out
+}
+
+/// `spent` is how many pairs of parts it had to compare.
+priv fn Path.alike_for(p: Path, m: Mat, mut spent: u64) -> Option<Path> {
     if p.verbs.len() < 6 || !p.turns_both_ways() { return .None }
     let parts: Vec<Lump> = []
     let i: u64 = 0
@@ -333,6 +367,8 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
     }
     let plus: f64 = 0.0
     let minus: f64 = 0.0
+    // the one with the largest box
+    let (largest, size): (u64, f64) = (0, 0.0)
     for k in 0..parts.len() {
         let a = parts[k].at
         let b = if k + 1 < parts.len() { parts[k + 1].at } else { i }
@@ -355,6 +391,10 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
         }
         parts[k].area = area
         parts[k].box = Box4 { x0, y0, x1, y1 }
+        if (x1 - x0) * (y1 - y0) > size {
+            size = (x1 - x0) * (y1 - y0)
+            largest = k
+        }
         if area > 0.0 { plus += area } else { minus -= area }
     }
     if !(plus > 0.0 && minus > 0.0) || !std.f64.is_finite(plus + minus) { return .None }
@@ -363,21 +403,32 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
     let wide = std.f64.hypot(m.c, m.d) / det
     let high = std.f64.hypot(m.a, m.b) / det
     if !(wide + high < 1e100) { return .None }
+    // those of the lesser turn: one that crosses another has to stay, for it may be a hole. A hole is most often written beside what it is in, or is
+    // one of many in the largest part, and in most paths that is all that there is to see
+    let more = plus >= minus
+    let corners: Vec<u8> = Vec.filled(parts.len(), NOT_ASKED)
+    let stay: Vec<u64> = []
+    let ask: Vec<u64> = []
+    for k in 0..parts.len() {
+        if parts[k].area == 0.0 || (parts[k].area > 0.0) == more { continue }
+        let hole = k != largest && p.overlap(parts, mut corners, k, largest, wide, high)
+        let j = k.saturating_sub(BEFORE)
+        while !hole && j < parts.len() && j <= k + 1 {
+            hole = j != k && p.overlap(parts, mut corners, k, j, wide, high)
+            j += 1
+        }
+        if hole { stay.push(k) } else { ask.push(k) }
+    }
+    if ask.is_empty() { return .None }
     let g = beside(parts) ?? return .None
     // a small drawing with few parts is painted soon, and there may be thousands of them
     let pixels = (if g.kx > 0.0 { g.across.to_f64() / g.kx / wide } else { 0.0 }) * (if g.ky > 0.0 { g.down.to_f64() / g.ky / high } else { 0.0 })
-    let left = std.num.min<u64>(MANY_PAIRS, std.num.max<u64>(FEW_PAIRS, parts.len() * PAIRS_EACH))
-    if pixels * 256.0 < left.to_f64() { left = std.num.max<u64>(5000, (pixels * 256.0).to_u64()) }
-    // those of the lesser turn: one that crosses another has to stay, for it may be a hole
-    let more = plus >= minus
+    let most = std.num.min<u64>(MANY_PAIRS, std.num.max<u64>(FEW_PAIRS, parts.len() * PAIRS_EACH))
+    if pixels * 256.0 < most.to_f64() { most = std.num.max<u64>(5000, (pixels * 256.0).to_u64()) }
     let turns: Vec<bool> = Vec.filled(parts.len(), false)
-    let stay: Vec<u64> = []
     let any = false
-    for k in 0..parts.len() {
-        if parts[k].area == 0.0 || (parts[k].area > 0.0) == more { continue }
+    for k in ask {
         let turn = true
-        let its: ([f64; 24], u64) = ([0.0; 24], 0)
-        let known = false
         let (c0, c1, r0, r1) = g.cells(parts[k].box, 0.0, 0.0)
         let y = r0
         while turn && y <= r1 {
@@ -389,17 +440,15 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
                 while turn && q < end {
                     let j = g.who[q].to_u64()
                     q += 1
-                    if left == 0 { return .None }
-                    left -= 1
+                    if spent >= most { return .None }
+                    spent += 1
                     if j == k { continue }
                     if parts[k].box.crosses(parts[j].box, wide, high) {
                         // their shapes cost as much as many boxes, and are looked at only in the first cell that has both
                         let (j0, _j1, i0, _i1) = g.cells(parts[j].box, 0.0, 0.0)
                         if x != std.num.max<u64>(c0, j0) || y != std.num.max<u64>(r0, i0) { continue }
-                        left = left.saturating_sub(16)
-                        if !known { its = p.corners(parts, k, p.pts[parts[k].at], p.pts[parts[k].at + 1]) }
-                        known = true
-                        if !p.apart(parts, its, k, j, wide, high) { turn = false }
+                        spent += 16
+                        if p.overlap(parts, mut corners, k, j, wide, high) { turn = false }
                     }
                 }
                 x += 1
@@ -424,8 +473,8 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
                 while !touch && q < end {
                     let j = g.who[q].to_u64()
                     q += 1
-                    if left == 0 { return .None }
-                    left -= 1
+                    if spent >= most { return .None }
+                    spent += 1
                     touch = parts[j].area != 0.0 && (parts[j].area > 0.0) == more && parts[k].box.near(parts[j].box, wide, high)
                 }
             } }
@@ -440,8 +489,8 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
             let c = y * g.across + x
             for q in g.from[c].to_u64()..g.from[c + 1].to_u64() {
                 let j = g.who[q].to_u64()
-                if left == 0 { return .None }
-                left -= 1
+                if spent >= most { return .None }
+                spent += 1
                 if turns[j] && parts[j].box.near(parts[k].box, wide, high) {
                     turns[j] = false
                     stay.push(j)
@@ -484,6 +533,12 @@ priv fn Path.turns_both_ways(p: Path) -> bool {
     let k: u64 = 1
     while k < p.verbs.len() && p.verbs[k] != P_MOVE { k += 1 }
     if k >= p.verbs.len() { return false }
+    let w = p.ways()
+    w[0] && w[1]
+}
+
+/// Whether it has parts that turn one way, and the other. It looks no further once it has seen both.
+fn Path.ways(p: Path) -> [bool; 2] {
     let (plus, minus) = (false, false)
     let (ox, oy, u, v, area): (f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0)
     let i: u64 = 0
@@ -491,7 +546,7 @@ priv fn Path.turns_both_ways(p: Path) -> bool {
         if t == P_CLOSE { continue }
         if t == P_MOVE {
             if area > 0.0 { plus = true } else if area < 0.0 { minus = true }
-            if plus && minus { return true }
+            if plus && minus { return [true; 2] }
             ox = p.pts[i]
             oy = p.pts[i + 1]
             i += 2
@@ -508,56 +563,68 @@ priv fn Path.turns_both_ways(p: Path) -> bool {
             v = nv
         }
     }
-    (plus || area > 0.0) && (minus || area < 0.0)
+    [plus || area > 0.0, minus || area < 0.0]
 }
 
-/// The corners of a part with straight sides, from the point (`ox`, `oy`), and how many there are, or 0.
-priv fn Path.corners(p: Path, parts: [Lump], k: u64, ox: f64, oy: f64) -> ([f64; 24], u64) {
-    let c: [f64; 24] = [0.0; 24]
+/// The corners of a part that has straight sides and few of them: how many there are, 1 if it is only a line, or 0 if only its box is looked at.
+priv fn Path.corners(p: Path, parts: [Lump], k: u64) -> u8 {
     let a = parts[k].at
     let (to, b) = if k + 1 < parts.len() { (parts[k + 1].verb, parts[k + 1].at) } else { (p.verbs.len(), p.pts.len()) }
     // it may come back to where it began before it is closed
     if b >= a + 8 && p.pts[b - 2] == p.pts[a] && p.pts[b - 1] == p.pts[a + 1] { b -= 2 }
     let n = (b - a) / 2
-    if n < 3 || n > MOST_CORNERS || to > parts[k].verb + MOST_CORNERS + 2 { return (c, 0) }
-    for v in parts[k].verb..to { if p.verbs[v] == P_CURVE { return (c, 0) } }
-    for v in 0..n {
-        c[v * 2] = p.pts[a + v * 2] - ox
-        c[v * 2 + 1] = p.pts[a + v * 2 + 1] - oy
-    }
-    (c, n)
+    if n > MOST_CORNERS || to > parts[k].verb + MOST_CORNERS + 2 { return 0 }
+    for v in parts[k].verb..to { if p.verbs[v] == P_CURVE { return 0 } }
+    if n == 2 { 1 } else { n.to_u8() }
+}
+const NOT_ASKED: u8 = 255
+
+/// Whether two parts are one over the other, or have to be taken so. `corners` keeps those of the parts that were asked for.
+priv fn Path.overlap(p: Path, parts: [Lump], mut corners: Vec<u8>, k: u64, j: u64, wide: f64, high: f64) -> bool {
+    if !parts[k].box.crosses(parts[j].box, wide, high) { return false }
+    if parts[j].holds(parts[k]) || parts[k].holds(parts[j]) { return true }
+    if corners[k] == NOT_ASKED { corners[k] = p.corners(parts, k) }
+    if corners[k] == 0 { return true }
+    if corners[j] == NOT_ASKED { corners[j] = p.corners(parts, j) }
+    !p.apart(parts, k, corners[k].to_u64(), j, corners[j].to_u64(), wide, high)
 }
 
-/// Whether a line along a side of one of these two parts has each of them on its own side, as in a triangle beside another. `its` are the corners of `k`. As with boxes,
-/// a hundredth of a pixel is not an overlap. A part may have a dent: with another inside it no line does, and they are taken to cross.
-priv fn Path.apart(p: Path, parts: [Lump], its: ([f64; 24], u64), k: u64, j: u64, wide: f64, high: f64) -> bool {
-    let (ox, oy) = (p.pts[parts[k].at], p.pts[parts[k].at + 1])
-    let (a, na) = its
-    if na == 0 { return false }
-    let (b, nb) = p.corners(parts, j, ox, oy)
-    if nb == 0 { return false }
+/// Whether it fills its box, and the other, which is not only a line, is in there.
+priv fn Lump.holds(a: Lump, b: Lump) -> bool {
+    a.box.x0 <= b.box.x0 && a.box.x1 >= b.box.x1 && a.box.y0 <= b.box.y0 && a.box.y1 >= b.box.y1 && b.area != 0.0
+        && std.f64.abs(a.area) >= 1.98 * (a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0)
+}
+
+/// Whether a line along a side of one of these two parts, `k` with `na` corners and `j` with `nb`, has each of them on its own side, as in a
+/// triangle beside another. As with boxes, a hundredth of a pixel is not an overlap. A part may have a dent: with another inside it no line does,
+/// and they are taken to cross. A part that is only a line covers nothing.
+priv fn Path.apart(p: Path, parts: [Lump], k: u64, na: u64, j: u64, nb: u64, wide: f64, high: f64) -> bool {
+    if na == 0 || nb == 0 { return false }
+    if na == 1 || nb == 1 { return true }
+    let (a, b) = (parts[k].at, parts[j].at)
+    let (ox, oy) = (p.pts[a], p.pts[a + 1])
     for s in 0..na + nb {
-        let (x0, y0, x1, y1) = if s < na { (a[s * 2], a[s * 2 + 1], a[(s + 1) % na * 2], a[(s + 1) % na * 2 + 1]) } else {
-            let v = s - na
-            (b[v * 2], b[v * 2 + 1], b[(v + 1) % nb * 2], b[(v + 1) % nb * 2 + 1])
-        }
-        let long = std.f64.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
-        if !(long > 0.0) { continue }
-        let (nx, ny) = ((y0 - y1) / long, (x1 - x0) / long)
-        let (a0, a1) = reach(a, na, nx, ny)
-        let (b0, b1) = reach(b, nb, nx, ny)
+        let (at, n, v) = if s < na { (a, na, s) } else { (b, nb, s - na) }
+        let (c, d) = (at + v * 2, at + (if v + 1 < n { v + 1 } else { 0 }) * 2)
+        // as long as the side is
+        let (nx, ny) = (p.pts[c + 1] - p.pts[d + 1], p.pts[d] - p.pts[c])
+        if nx == 0.0 && ny == 0.0 { continue }
+        let (a0, a1) = p.reach(a, na, ox, oy, nx, ny)
+        let (b0, b1) = p.reach(b, nb, ox, oy, nx, ny)
         let over = std.f64.min(a1, b1) - std.f64.max(a0, b0)
-        if over <= std.f64.min(std.f64.min(a1 - a0, b1 - b0) * 1e-4, std.f64.min(wide, high) * 0.01) { return true }
+        if over <= 0.0 { return true }
+        if over <= std.f64.min(a1 - a0, b1 - b0) * 1e-2 && over <= std.f64.min(wide, high) * 0.01 * std.f64.sqrt(nx * nx + ny * ny) { return true }
     }
     false
 }
 
-/// From where to where these corners go along a direction.
-priv fn reach(c: [f64; 24], n: u64, nx: f64, ny: f64) -> (f64, f64) {
-    let lo = c[0] * nx + c[1] * ny
+/// How far the `n` corners from `at` on go along (`nx`, `ny`), from the point (`ox`, `oy`).
+@inline(always)
+priv fn Path.reach(p: Path, at: u64, n: u64, ox: f64, oy: f64, nx: f64, ny: f64) -> (f64, f64) {
+    let lo = (p.pts[at] - ox) * nx + (p.pts[at + 1] - oy) * ny
     let hi = lo
     for v in 1..n {
-        let d = c[v * 2] * nx + c[v * 2 + 1] * ny
+        let d = (p.pts[at + v * 2] - ox) * nx + (p.pts[at + v * 2 + 1] - oy) * ny
         if d < lo { lo = d } else if d > hi { hi = d }
     }
     (lo, hi)
@@ -567,7 +634,7 @@ priv fn reach(c: [f64; 24], n: u64, nx: f64, ny: f64) -> (f64, f64) {
 priv fn Box4.crosses(a: Box4, b: Box4, wide: f64, high: f64) -> bool {
     let w = std.f64.min(a.x1, b.x1) - std.f64.max(a.x0, b.x0)
     let h = std.f64.min(a.y1, b.y1) - std.f64.max(a.y0, b.y0)
-    w > std.f64.min(std.f64.min(a.x1 - a.x0, b.x1 - b.x0) * 1e-4, wide * 0.01) && h > std.f64.min(std.f64.min(a.y1 - a.y0, b.y1 - b.y0) * 1e-4, high * 0.01)
+    w > std.f64.min(std.f64.min(a.x1 - a.x0, b.x1 - b.x0) * 1e-2, wide * 0.01) && h > std.f64.min(std.f64.min(a.y1 - a.y0, b.y1 - b.y0) * 1e-2, high * 0.01)
 }
 
 /// Whether two boxes may have something in the same pixel, whose corners are up to 1.42 apart.
@@ -1329,4 +1396,46 @@ test "among thousands of parts a hole is not turned, and what overlaps by a corn
         }
     }
     assert q.alike(Mat {}) is .None
+}
+
+test "neighbours that overlap by a trifle are joined, and those of a path with parts that are only a line; the answer is kept for the next time" {
+    // slanted, so that only their shapes tell them apart: each goes 0.002 pixels over the next, or half of one
+    for (over, lines, right) in [(0.002f64, false, true), (0.0, true, true), (0.5, false, false)] {
+        let p = Path {}
+        for i in 0u64..200 {
+            let x = i.to_f64() * 3.0
+            let c = [x, 0.0, x + 3.0 + over, 0.0, x + 43.0 + over, 40.0, x + 40.0, 40.0]
+            for v in 0u64..4 {
+                let w = if i % 2 == 1 { 3 - v } else { v }
+                if v == 0 { p.move_to(c[w * 2], c[w * 2 + 1]) } else { p.line_to(c[w * 2], c[w * 2 + 1]) }
+            }
+            p.close()
+            if lines {
+                p.move_to(x, 10.0)
+                p.line_to(x + 40.0, 13.0)
+                p.close()
+            }
+        }
+        let kept: Vec<Answer> = []
+        let one = p.alike_again(Mat {}, mut kept)
+        assert one.is_some() == right && (!right || kept.len() == 1)
+        // the same again, moved: nothing is searched
+        let n = kept.len()
+        let two = p.alike_again(Mat { e: 7.0 }, mut kept)
+        assert kept.len() == n
+        if one is .Some(a) {
+            let b = two ?? Path {}
+            assert a.verbs == b.verbs && a.pts == b.pts
+            let e: Vec<Edge> = []
+            let _b = a.fill(Mat {}, mut e)
+            let c = cover(e, Rect { x1: 600, y1: 40 }, false)
+            for y in 1u64..39 { for x in 45u64..595 { assert c[y * 600 + x] >= 253 } }
+        }
+        // another scale, or another path of as many points, is another question
+        let _r = p.alike_again(Mat { a: 2.0, d: 2.0 }, mut kept)
+        p.pts[0] = p.pts[0] + 0.25
+        assert p.alike_again(Mat {}, mut kept).is_some() == p.alike(Mat {}).is_some()
+        for i in 0u64..9 { let _q = p.alike_again(Mat { a: 1.0 + i.to_f64() }, mut kept) }
+        assert kept.len() <= KEPT_PATHS
+    }
 }

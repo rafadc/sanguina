@@ -257,6 +257,93 @@ for n in 'hole far', 'seams':
     case(f'parts {n} clip', parts, n, 'W')
 
 
+# ---- PR 57: the same in long paths, slanted, in clips, and in contents cut in pieces
+
+TURNED = (.96, .28, -.28, .96, 28, 2)
+
+
+def grown(q, d):
+    """A convex part with its sides moved out by `d`, or in if it is negative."""
+    q = np.array(q, float)
+    a = np.roll(q, -1, 0) - q
+    way = 1 if (q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum() > 0 else -1
+    k = q + np.column_stack([a[:, 1], -a[:, 0]]) / np.hypot(*a.T)[:, None] * way * d
+    return [tuple(k[i - 1] + a[i - 1] * np.linalg.solve(np.column_stack([a[i - 1], -a[i]]), k[i] - k[i - 1])[0]) for i in range(len(q))]
+
+
+def mesh(kind, step, rnd):
+    """Parts that cover a square and only share sides."""
+    n, j = int(min(170, step * 60) / step), step * .22
+    at = {(x, y): (15 + x * step + rnd.uniform(-j, j), 15 + y * step + rnd.uniform(-j, j)) for x in range(n + 1) for y in range(n + 1)}
+    out = []
+    for x in range(n):
+        for y in range(n):
+            a, b, c, d = at[x, y], at[x + 1, y], at[x + 1, y + 1], at[x, y + 1]
+            if kind == 'triangles':
+                out += [[a, b, c], [a, c, d]] if rnd.random() < .5 else [[a, b, d], [b, c, d]]
+            elif kind == 'bricks':
+                u, v = 15 + x * step + y % 2 * step / 2, 15 + y * step
+                out.append([(u, v), (u + step, v), (u + step, v + step), (u, v + step)])
+            else:
+                out.append([a, b, c, d])
+    return out
+
+
+def touching(kind, how='f', m=TURNED, step=11.3, d=0, keep=1):
+    rnd = random.Random(f'{kind} {step}')
+    turn = lambda q: lines(q[::rnd.choice([1, -1])])
+    q = [p for p in mesh(kind, step, rnd) if rnd.random() < keep]
+    path = [turn(grown(p, d) if d else p) for p in q]
+    if kind == 'holes':    # half of them are
+        path += [turn(grown(p, -step * .2)) for p in q if rnd.random() < .3]
+    if kind == 'over':
+        path += [turn([(60.3, 70.2), (120.7, 61), (99, 131.1)]), box(20.3, 20.3, 9, 30, -1)]
+    if kind == 'lines':    # parts that cover nothing
+        path += [lines([p[0], p[1]]) for p in q[::2]] + [lines([p[1], p[2], p[1]]) for p in q[::3]]
+    return drawn([(how, path, m)])
+
+
+def many(n, far=0, side=200, before=0, after=0):
+    """A board of n x n, and `far` squares more where they are not seen. With `before` and `after`, among so many bytes that draw nothing: pieces are
+    of 1,000,000 bytes, and contents of 4,000,000 are cut. Here it falls inside the board."""
+    k = side * .9 / n
+    page = drawn([('f', [box(10.3 + i * k, 10.2 + j * k, k, k, 1 - (i + j) % 2 * 2) for i in range(n) for j in range(n)] + [box(-500 - i * 3, -50, 2, 2) for i in range(far)], ONE)], side)
+    return {**page, 'raw': zlib.compress(('q Q ' * (before // 4) + page['text'] + ' q Q' * (after // 4)).encode())} if before else page
+
+
+def fan(n, r):
+    p = lambda i: (100 + r * math.cos(math.tau * i / n), 100 + r * math.sin(math.tau * i / n))
+    return drawn([('f', [lines([(100, 100), p(i), p(i + 1)][::1 - i % 2 * 2]) for i in range(n)], ONE)])
+
+
+def huge(v):
+    b = [box(10.3 + i * 20, 10.3 + j * 20, 20, 20, 1 - (i + j) % 2 * 2) for i in range(5) for j in range(5)]
+    return drawn([('f', b + [box(-v, -v, v * .5, v * .5, 1), box(-v, 150.3, 2 * v, 20, -1)], ONE)])
+
+
+for k in 'triangles', 'quads', 'bricks':
+    for how in 'f', 'f*', 'W', 'W*':
+        case(f'touch {k} {how}', touching, k, how)
+    case(f'touch {k} gaps', touching, k, keep=.6)
+    case(f'touch {k} flat', touching, k, m=(1, 0, 0, .06, 0, 90))
+    case(f'touch {k} tiny', touching, k, step=.6, keep=.8)
+for k in 'holes', 'over', 'lines':
+    for how in 'f', 'W*':
+        case(f'touch {k} {how}', touching, k, how)
+for d in .001, -.001, .02, -.1:    # neighbours that overlap by 0.002 of a pixel left it all as it was
+    for k in 'triangles', 'bricks':
+        case(f'touch {k} moved {d}', touching, k, d=d)
+for n in 8, 250:
+    case(f'touch fan {n}', fan, n, 80)
+for v in 1e4, 1e9:
+    case(f'touch huge {v:g}', huge, v)
+case('touch many 80', many, 80, 65536 - 6400)
+case('touch many 256', many, 256)
+# the path was judged whole with one thread, and not at all with more
+for n, side, before in (80, 200, 1800000), (120, 400, 1600000), (160, 400, 1500000), (257, 400, 1500000):
+    case(f'touch cut {n}', many, n, 0, side, before, 3000000)
+
+
 # ---- PR 46: patterns with cells near a pixel, skewed, far thinner than a pixel, or very long
 
 def cells(w, h, rects, m, side=40, n=16):
