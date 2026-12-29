@@ -699,6 +699,8 @@ struct Stroker {
     b: Bounds = Bounds {}
     /// Sides worked out, also those that leave nothing: a dashed line can be astronomically long and flat.
     work: u64 = 0
+    /// Where in the dashes a line begins, and what is left of that one.
+    begun: Option<(u64, f64)> = .None
 }
 
 @inline
@@ -928,19 +930,26 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
         f = 0.5 / main / total
         cycle *= f
         s.pen.phase = 0.0
+        s.begun = .None
     }
     let i: u64 = 0
     let left = s.pen.phase
     if dash.len() & 1 == 1 { cycle *= 2.0 }
-    left = left - cycle * std.f64.floor(left / cycle)
-    // a dash of no length at the very start is a point to draw
-    while left > dash[i % dash.len()] * f || (left == dash[i % dash.len()] * f && left > 0.0) {
-        left -= dash[i % dash.len()] * f
-        i += 1
-        if i > dash.len() * 2 { break }
+    if f == 1.0 && s.begun is .Some(b) {
+        i = b.0
+        left = b.1
+    } else {
+        left = left - cycle * std.f64.floor(left / cycle)
+        // a dash of no length at the very start is a point to draw
+        while left > dash[i % dash.len()] * f || (left == dash[i % dash.len()] * f && left > 0.0) {
+            left -= dash[i % dash.len()] * f
+            i += 1
+            if i > dash.len() * 2 { break }
+        }
+        // it may be far, and is the same for all the lines
+        s.work += i / 16
+        if f == 1.0 { s.begun = .Some((i, left)) }
     }
-    // it may be far
-    s.work += i / 16
     let on = i & 1 == 0
     left = dash[i % dash.len()] * f - left
     let part = Line {}
