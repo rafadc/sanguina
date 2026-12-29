@@ -854,8 +854,10 @@ struct Canvas {
     lut: Vec<u32>
     /// What has been painted.
     used: Rect = Rect {}
-    /// Triangles left before giving up.
+    /// Cells of patches left before giving up.
     fuel: u64 = 60000000
+    /// A patch was left out because there were too few.
+    short: bool = false
     /// 1 where something has been painted, if it matters.
     on: Vec<u8> = []
 }
@@ -981,8 +983,10 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
     let b = Bounds {}
     for v in p { b.add(v.x.to_f32(), v.y.to_f32()) }
     if b.x1 < q.r.x0.to_f32() || b.y1 < q.r.y0.to_f32() || b.x0 > q.r.x1.to_f32() || b.y0 > q.r.y1.to_f32() { return }
-    // the grid follows the length of the control polygon
-    let len: f64 = 0.0
+    // the cells follow the length of the control polygon, each way its own: a mesh may have thousands of strips as tall as the page and a
+    // pixel wide
+    let down: f64 = 0.0
+    let across: f64 = 0.0
     for i in 0..4 {
         let l: f64 = 0.0
         let k: f64 = 0.0
@@ -990,11 +994,21 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
             l += std.f64.hypot(p[i * 4 + j + 1].x - p[i * 4 + j].x, p[i * 4 + j + 1].y - p[i * 4 + j].y)
             k += std.f64.hypot(p[j * 4 + 4 + i].x - p[j * 4 + i].x, p[j * 4 + 4 + i].y - p[j * 4 + i].y)
         }
-        len = std.f64.max(len, std.f64.max(l, k))
+        across = std.f64.max(across, l)
+        down = std.f64.max(down, k)
     }
-    let n = std.f64.clamp(std.f64.ceil(len / 5.0), 1.0, 128.0).to_u64()
-    if q.fuel < n * n { return }
-    q.fuel -= n * n
+    let n = std.f64.clamp(std.f64.ceil(down / 5.0), 1.0, 128.0).to_u64()
+    let w = std.f64.clamp(std.f64.ceil(across / 5.0), 1.0, 128.0).to_u64()
+    if q.fuel < n * w {
+        q.short = true
+        return
+    }
+    q.fuel -= n * w
+    q.cells(p, c, n, w)
+}
+
+/// A patch as `n` rows of `w` cells, of two triangles each.
+priv fn Canvas.cells(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4], n: u64, w: u64) {
     let prev: Vec<Vert> = []
     for i in 0..n + 1 {
         let u = i.to_f64() / n.to_f64()
@@ -1007,8 +1021,8 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
         let line: Vec<Vert> = []
         let ca = mixv(c[0], c[3], u.to_f32())
         let cb = mixv(c[1], c[2], u.to_f32())
-        for j in 0..n + 1 {
-            let v = j.to_f64() / n.to_f64()
+        for j in 0..w + 1 {
+            let v = j.to_f64() / w.to_f64()
             let bv = bern(v)
             let z = Vert { c: mixv(ca, cb, v.to_f32()) }
             for k in 0..4 {
@@ -1018,7 +1032,7 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
             line.push(z)
         }
         if i > 0 {
-            for j in 0..n {
+            for j in 0..w {
                 q.tri(prev[j], prev[j + 1], line[j])
                 q.tri(prev[j + 1], line[j + 1], line[j])
             }
@@ -1314,7 +1328,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
             q.patch(g, c)
         }
     }
-    if s.tired() { s.late = true }
+    if s.tired() || q.short { s.late = true }
     let back = p.back
     let image = s.store(q.cut())
     if !s.late && s.meshes.len() < MESHES {
@@ -1485,6 +1499,52 @@ test "a lattice by many threads is the same as one triangle after another" {
                 many.lattice(f, s, data, per, size, rows, at_once, mut off)
                 assert many.px == one.px && many.used.x0 == one.used.x0 && many.used.y0 == one.used.y0 && many.used.x1 == one.used.x1 && many.used.y1 == one.used.y1
             }
+        }
+    }
+}
+
+test "a patch has as many cells each way as its own length asks for, and paints what smaller cells paint" {
+    let square: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+    let c: [[f32; 4]; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 1.0, 0.0, 0.0]]
+    let r = Rect { x0: 0, y0: 0, x1: 100, y1: 600 }
+    let blank = Canvas { r, px: Vec.filled(60000, 5), lut: [], on: Vec.filled(60000, 0) }
+    // wide, tall, how much it leans, twists and bends, and the most cells that it may have
+    for (wide, tall, lean, twist, bend, most) in [(1.5f64, 590.0f64, 0.0f64, 0.0f64, 0.0f64, 128u64), (90.0, 1.5, 0.0, 0.0, 0.0, 18), (3.0, 500.0, 60.0, 0.0, 0.0, 128),
+        (12.0, 500.0, 0.0, 0.0, 60.0, 384), (20.0, 500.0, 0.0, 1.0, 0.0, 512), (90.0, 90.0, 0.0, 0.0, 0.0, 324), (70.0, 300.0, 0.0, 1.0, 20.0, 1500), (0.0, 400.0, 0.0, 0.0, 0.0, 80), (0.0, 0.0, 0.0, 0.0, 0.0, 1)] {
+        for turned in [false, true] {
+            let p: [Vert; 16] = [Vert {}; 16]
+            for i in 0..4 { for j in 0..4 {
+                // the upper end is turned over in one that twists, and the middle goes to a side in one that bends
+                let x = (square[j] - 0.5) * wide * (1.0 - 2.0 * twist * square[i]) + wide * 0.5
+                let side = if i == 1 || i == 2 { bend } else { 0.0 }
+                p[if turned { j * 4 + i } else { i * 4 + j }] = Vert { x: 4.3 + x + side + lean * square[i], y: 3.2 + tall * square[i] }
+            } }
+            let k = if turned { [c[0], c[3], c[2], c[1]] } else { c }
+            let one = blank.clone()
+            one.patch(p, k)
+            let spent = blank.fuel - one.fuel
+            assert spent > 0 && spent <= most && !one.short
+            let fine = blank.clone()
+            fine.cells(p, k, 128, 128)
+            let other: u64 = 0
+            let all: u64 = 0
+            for i in 0..60000 {
+                all += fine.on[i].to_u64()
+                if one.on[i] != fine.on[i] {
+                    other += 1
+                    continue
+                }
+                // where it folds over itself, which side is above is another matter
+                if twist == 0.0 { for z in 0u32..3 {
+                    let (a, b) = ((one.px[i] >> (z * 8)) & 255, (fine.px[i] >> (z * 8)) & 255)
+                    assert a <= b + 6 && b <= a + 6
+                } }
+            }
+            assert other * 50 <= all
+            // and one that there are no cells for is not left out in silence
+            let poor = Canvas { fuel: spent - 1, ..blank.clone() }
+            poor.patch(p, k)
+            assert poor.short && poor.px == blank.px
         }
     }
 }

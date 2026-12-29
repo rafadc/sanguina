@@ -31,6 +31,10 @@ Who looks, and at a cancelled drawing too:
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
+A mesh of patches has a limit of its own besides the clock: 60 million cells (`Canvas.fuel`, `shade.blood`). A patch that does not fit in what is left of them is
+not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. With one count for both, 3,500 strips a pixel
+wide and as tall as the page spent 57 million of the 60, and 12 s.
+
 Who does **not** look, as read in the code and not measured with a hostile file:
 
 - A whole stream in `inflate_told`, and `ascii85`. They only have limits of size.
