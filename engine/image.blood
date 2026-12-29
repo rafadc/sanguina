@@ -561,8 +561,8 @@ priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows,
     // long strands for a long stream, but short ones where it unpacks to much more
     let grows = pic.h * full / (src.len() + 1) + 1
     let each = std.num.min<u64>(std.num.clamp<u64>(src.len() / 256, STRAND / 2, STRAND * 4), std.num.max<u64>(FULL / 2 / grows, STRAND / 4))
-    // long runs of the same are copies, that one thread does as fast. And with few threads, the rows already keep the others busy
-    if grows > RUNS || !alone || src.len() < WIDE || std.tasks.Tasks.width() < MANY_HANDS {
+    // long runs of the same are copies, that one thread does as fast
+    if g.one || grows > RUNS || !alone || src.len() < WIDE {
         g.one = true
         return g
     }
@@ -938,7 +938,8 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let src = d.raw_stream(o)
         let z = Inflate.zlib(src)
-        let all = Flow { z: z.pause(), above: Vec.filled(rows.row, 0) }
+        // with few threads, the rows already keep the others busy
+        let all = Flow { z: z.pause(), above: Vec.filled(rows.row, 0), one: std.tasks.Tasks.width() < MANY_HANDS }
         let rest = wide_rows(src, mut prof, move all, s, rows, pic, r, d.alone, d.until, mut k)
         if d.alone && rows.row * (pic.h - rest.y) > BATCH {
             long_rows(src, mut prof, move rest, s, rows, pic, r, d.until, AGAIN, mut k)
