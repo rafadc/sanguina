@@ -26,9 +26,9 @@ description: What each thread copies, what is shared, and what is forgotten when
 - When the first strand of a batch of a huge picture cannot go on, one thread goes on for `AGAIN` bytes and they try again (`long_rows`).
 - **A strand from the middle costs about 1.7 times what the same bytes cost in order**: gigapixel whole, with 3 threads on a shared x86-64, 59.6 s of
   inflating added up over the threads where one took 35.5, so 22.4 s on the clock, and the other parts of the page, that shared the processors, ate that gain
-  (62 → 61 s in all), and its own memory went from 0.2 to 1 GB. So with fewer than `MANY_HANDS` threads, 6, one inflates and the others have the rows.
+  (62 → 61 s in all), and its own memory went from 0.2 to 1 GB. So with fewer than `MANY_HANDS` threads, 4, one inflates and the others have the rows.
   With 8 threads on 8 busy processors, one round: 80 → 53 s on the clock, 137 → 191 s of processor and 0.2 → 1 GB of its own.
-  **The 6 is an estimate**: nothing between 3 and 8 has been measured, nor anything on a Mac. `Doc.cells` asks for it, and not `wide_rows`, so
+  **The 4 was measured** on an M4: by turns, many strands take 7% less than one with 3 threads, 21% with 4, 32% with 6, and no less past that. `Doc.cells` asks for it, and not `wide_rows`, so
   that the tests use the strands with 3 threads too.
 - A strand that has all it may hold (`MAX_STRAND`) stops there. It did not begin in a false block, and to begin again at each block after that one took a
   content that swells to 1 GB twice the time.

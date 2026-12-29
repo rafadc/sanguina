@@ -272,22 +272,35 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
     for k in 0..parts.len() {
         let a = parts[k].1
         let b = if k + 1 < parts.len() { parts[k + 1].1 } else { i }
-        let box = Box4 { x0: p.pts[a], y0: p.pts[a + 1], x1: p.pts[a], y1: p.pts[a + 1] }
+        let (ox, oy) = (p.pts[a], p.pts[a + 1])
         let area: f64 = 0.0
         let x = p.pts[b - 2]
         let y = p.pts[b - 1]
         while a < b {
-            area += (x - p.pts[parts[k].1]) * (p.pts[a + 1] - p.pts[parts[k].1 + 1]) - (p.pts[a] - p.pts[parts[k].1]) * (y - p.pts[parts[k].1 + 1])
-            x = p.pts[a]
-            y = p.pts[a + 1]
-            box = Box4 { x0: std.f64.min(box.x0, x), y0: std.f64.min(box.y0, y), x1: std.f64.max(box.x1, x), y1: std.f64.max(box.y1, y) }
+            let (nx, ny) = (p.pts[a], p.pts[a + 1])
+            area += (x - ox) * (ny - oy) - (nx - ox) * (y - oy)
+            x = nx
+            y = ny
             a += 2
         }
         parts[k].2 = area
-        parts[k].3 = box
         if area > 0.0 { plus += area } else { minus -= area }
     }
     if !(plus > 0.0 && minus > 0.0) || !std.f64.is_finite(plus + minus) { return .None }
+    for k in 0..parts.len() {
+        let a = parts[k].1
+        let b = if k + 1 < parts.len() { parts[k + 1].1 } else { i }
+        let (x0, y0) = (p.pts[a], p.pts[a + 1])
+        let (x1, y1) = (x0, y0)
+        // no point is a NaN, or the areas would be: `min` and `max` ask that for each
+        while a < b {
+            let (x, y) = (p.pts[a], p.pts[a + 1])
+            if x < x0 { x0 = x } else if x > x1 { x1 = x }
+            if y < y0 { y0 = y } else if y > y1 { y1 = y }
+            a += 2
+        }
+        parts[k].3 = Box4 { x0, y0, x1, y1 }
+    }
     // how far apart two upright lines of the path are, and two flat ones, for a pixel to be between them
     let det = std.f64.abs(m.det())
     let wide = std.f64.hypot(m.c, m.d) / det
@@ -300,7 +313,11 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
     for k in 0..parts.len() {
         let turn = parts[k].2 != 0.0 && (parts[k].2 > 0.0) != (plus >= minus)
         lesser.push(turn)
-        for j in 0..parts.len() { if turn && j != k && parts[k].3.crosses(parts[j].3, wide, high) { turn = false } }
+        let j: u64 = 0
+        while turn && j < parts.len() {
+            if j != k && parts[k].3.crosses(parts[j].3, wide, high) { turn = false }
+            j += 1
+        }
         turns.push(turn)
         if lesser[k] && !turn { stay.push(k) }
     }
@@ -311,8 +328,9 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
             stay.push(j)
         } }
     }
+    // most paths with holes end here: a copy of a long one costs more than all the rest
+    if !turns.contains(true) { return .None }
     let out = Path {}
-    let some = false
     for k in 0..parts.len() {
         let (from, a, _area, _box) = parts[k]
         let (to, b) = if k + 1 < parts.len() { (parts[k + 1].0, parts[k + 1].1) } else { (p.verbs.len(), i) }
@@ -321,7 +339,6 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
             for v in a..b { out.pts.push(p.pts[v]) }
             continue
         }
-        some = true
         // from its last point to the first one. Whether it is closed is the same for what it covers
         out.verbs.push(P_MOVE)
         let v = to
@@ -336,7 +353,7 @@ pub fn Path.alike(p: Path, m: Mat) -> Option<Path> {
             out.pts.push(p.pts[b + 1])
         }
     }
-    if some { .Some(out) } else { .None }
+    .Some(out)
 }
 
 /// Whether two boxes have more in common than a side. What is lost in the numbers is not an overlap: a hundredth of a pixel, if both are much larger.

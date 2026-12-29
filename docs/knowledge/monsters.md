@@ -258,7 +258,7 @@ with other work, so they are approximate.
 - cebolla in a form that is one Flate stream takes 454 MB, and in 0.2.0 325: `inflate_wide` needs about 120 MB to work in, and now forms
   use it too. Without it, 202 MB and not 326 at 100 pixels; the drawing itself takes the same.
 - One in ASCII85 over Flate, as some of those writings, is unpacked by one thread ([ideas left out](left-out.md)).
-- gigapixel is one Flate stream with a predictor. With fewer than 6 threads a single one inflates it, and that is most of its time; with more, many do
+- gigapixel is one Flate stream with a predictor. With fewer than 4 threads a single one inflates it, and that is most of its time; with more, many do
   (`MANY_HANDS`, in [threads](threads.md)).
 
 **Change this card when** the way of one of these pages changes, or after a round whose times are far from the table.
