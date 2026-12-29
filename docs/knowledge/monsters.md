@@ -137,7 +137,8 @@ The page is the first one unless it says another. The last column is of the seed
 - **`Path.alike` turns a part only when nothing else can change**: not if its box crosses another, for it may be a hole, however thin; nor if one of its own turn in the
   same pixel has to stay, for then those two would take away from each other, where they did not. Both were wrong at first, and are measured in pixels.
 - **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
-  a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read.
+  a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read. A cell under 0.13 pixels one way is
+  never read whole, for its picture has at least 4 pixels there: it goes back to 6 times, or the other side is spoiled (0.05 x 5.3 pixels: 3.2 levels off, and 11.7 at 1.5 times).
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
   the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there the cells are painted one by one, and their seams are up to 4 levels off on average. Take the

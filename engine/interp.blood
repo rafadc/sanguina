@@ -372,13 +372,17 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         // the halves and quarters of a cell end where a pixel does, or the page would be seen between them
         let w: f64 = 0.0
         let h: f64 = 0.0
+        let usual = std.f64.min(fine, 6.0)
+        let last = false
         while true {
             w = std.f64.clamp(std.f64.ceil((sx * fine - 0.01) / 4.0) * 4.0, 4.0, top)
             h = std.f64.clamp(std.f64.ceil((sy * fine - 0.01) / 4.0) * 4.0, 4.0, top)
             // skewed ones have more under each pixel, and past what is read whole they are better with less
             let across = std.f64.max(std.f64.hypot(inv.a * w / xs, inv.b * h / ys), std.f64.hypot(inv.c * w / xs, inv.d * h / ys))
-            if across <= MOST_READ || fine < 3.0 { break }
-            fine /= 2.0
+            if across <= MOST_READ || last { break }
+            // when none is read whole, as those far thinner than a pixel, less would only spoil the other side
+            last = fine < 3.0
+            fine = if last { usual } else { fine / 2.0 }
         }
         let cm = Mat { a: w / xs, d: h / ys, e: -x0 * w / xs, f: -y0 * h / ys }
         // the same cell at the same size comes out the same
