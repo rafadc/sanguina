@@ -840,11 +840,12 @@ test "dash patterns without end do not fill the memory" {
     }
 }
 
-test "the dashes of a graphics state have the limits of those of the operator, and draw the same" {
+test "the dashes of a graphics state draw as those of the operator, also long ones, and are kept once" {
     provide { std.tasks.PoolTasks } {
-        let ones = "1 ".repeat(5000)
-        let res = "/ExtGState<</A<</D[[7 3 0 2]4]>>/B<</D[5 0 R 4]>>/C<</D[[]0]>>/L<</D[6 0 R 0]>>>>"
-        let more = "5 0 obj[7 0 R 3 -1 2]endobj\n6 0 obj[$ones]endobj\n7 0 obj 7 endobj\n"
+        // its end is not as its beginning: 1200 lengths and then 200 of others
+        let long = "${"5 3 ".repeat(600)}${"1 9 ".repeat(100)}"
+        let res = "/ExtGState<</A<</D[[7 3 0 2]4]>>/B<</D[5 0 R 4]>>/C<</D[[]0]>>/L<</D[6 0 R 0]>>/M<</D[6 0 R 2]>>>>"
+        let more = "5 0 obj[7 0 R 3 -1 2]endobj\n6 0 obj[$long]endobj\n7 0 obj 7 endobj\n"
         // a slanted line, a curve, and one more once the dashes are gone
         let lines = "3 w 5 5 m 95 80 l S 1 J 5 90 m 20 0 60 99 95 9 c S"
         let own = told(page_of(res, "[7 3 0 2] 4 d $lines [] 0 d 5 95 m 90 95 l S", more))
@@ -853,18 +854,37 @@ test "the dashes of a graphics state have the limits of those of the operator, a
             assert px.0 == own.0 && !px.1
         }
         assert !own.1 && own.0 != told(page_of(res, "$lines 5 95 m 90 95 l S", more)).0
+        // a line as long as the whole pattern
+        let turns = "0 0 m "
+        for k in 1..70 { turns.push("${k % 2 * 100} ${k} l ") }
+        let whole = told(page_of(res, "[$long] 0 d $turns S", more))
+        let set = told(page_of(res, "/L gs /A gs /L gs $turns S", more))
+        assert !whole.1 && !set.1 && set.0 == whole.0
+        assert whole.0 != told(page_of(res, "[${"5 3 ".repeat(500)}] 0 d $turns S", more)).0
+        assert told(page_of(res, "/L gs /A gs /M gs $turns S", more)).0 == told(page_of(res, "[$long] 2 d $turns S", more)).0
         let d = Doc.open(page_of(res, "", more))
         let p = d.page(0) ?? Page {}
         let g = Gen.new(9, 9, 0)
-        g.run(mut d, b"/L gs /L gs /L gs", p.res)
-        assert g.dashes.len() == 3 * MAX_DASH && !g.stop
-        g.dashes = Vec.filled(MAX_DASHES + 1, 1.0)
-        g.run(mut d, b"/L gs", p.res)
-        assert g.dashes.len() == MAX_DASHES + 1 && g.stop && g.partial
-        // one that is too long is cut, and the page says so
-        let cut = told(page_of(res, "/L gs $lines", more))
-        assert cut.1 && cut == told(page_of(res, "[$ones] 0 d $lines", more))
+        g.run(mut d, b"/L gs /L gs /A gs /L gs /M gs /C gs /A gs /L gs", p.res)
+        assert g.dashes.len() == 1404 && !g.stop
+        g.run(mut d, b"[1 2] 0 d [1 2] 1 d [1 2] 0 d", p.res)
+        assert g.dashes.len() == 1406 && !g.stop
+        g.dashes = Vec.filled(MAX_DASHES, 1.0)
+        g.run(mut d, b"/B gs", p.res)
+        assert g.dashes.len() == MAX_DASHES && g.stop && g.partial
     }
+}
+
+test "a long pattern counts as work for each short line" {
+    let p = Path {}
+    for i in 0..100 {
+        p.move_to(i.to_f64(), 0.0)
+        p.line_to(i.to_f64(), 1.0)
+    }
+    let e: Vec<Edge> = []
+    let long: Vec<f64> = Vec.filled(16000, 1.0)
+    let (_b, work) = p.stroke(Mat {}, Pen { width: 1.0 }, long, Rect { x1: 100, y1: 10 }, mut e)
+    assert work >= 100000
 }
 
 test "a form of blanks drawn many times ends with the time of the page" {

@@ -909,6 +909,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
         s.line(l, mut out)
         return
     }
+    // a long pattern is gone through for each line, however short
+    s.work += pattern.len() / 16
     let total: f64 = 0.0
     let gap: f64 = 0.0
     let dash: Vec<f64> = []

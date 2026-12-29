@@ -93,9 +93,10 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - **Before lowering a limit, look at how near the largest valid files come to it**, the hard pages of the arena too. The one of steps of a
   calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
   long calculator, not that limit.
-- **A limit that an operator has must be in the function that both ways use.** `/D` in an `/ExtGState` kept its dashes by itself, without the limits of `d`, and
-  each `gs` with a pattern of 50,000 lengths took 0.4 MB: 0.8 GB for 2,000 of them, where it takes 24 MB now. Both go through `Gen.dash`: `MAX_DASH` lengths for a pattern, and past them it is cut and the page is
-  partial, and `MAX_DASHES` for the page.
+- **What is set again must not be kept again.** Each `gs` with a `/D` of 50,000 lengths took 0.4 MB: 0.8 GB for 2,000 of them. Now the pattern of a list is
+  read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`). `MAX_DASHES` is the limit of the page, for both.
+  One pattern has no limit of its own: with 1,000 lengths, valid pages of longer ones were cut. A long one is work for each line that it is used in, so
+  the stroke counts it.
 - A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
   80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
   one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time. `endobj` is looked for
