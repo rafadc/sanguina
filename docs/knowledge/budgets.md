@@ -95,8 +95,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   long calculator, not that limit.
 - **What is set again must not be kept again.** Each `gs` with a `/D` of 50,000 lengths took 0.4 MB: 0.8 GB for 2,000 of them. Now the pattern of a list is
   read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`). `MAX_DASHES` is the limit of the page, for both.
-  One pattern has no limit of its own: with 1,000 lengths, valid pages of longer ones were cut. A long one is work for each line that it is used in, so
-  the stroke counts it.
+  One pattern has no limit of its own: with 1,000 lengths, valid pages of longer ones were cut. It is
+  gone through once for each stroke, and not for each of its lines: 300,000 strokes with one of 50,000 lengths passed the 80 s of a page.
 - A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
   80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
   one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time. `endobj` is looked for

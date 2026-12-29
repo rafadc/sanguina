@@ -875,7 +875,7 @@ test "the dashes of a graphics state draw as those of the operator, also long on
     }
 }
 
-test "a long pattern counts as work for each short line" {
+test "a long pattern is work once for a path, and for each line only what it goes through" {
     let p = Path {}
     for i in 0..100 {
         p.move_to(i.to_f64(), 0.0)
@@ -884,7 +884,10 @@ test "a long pattern counts as work for each short line" {
     let e: Vec<Edge> = []
     let long: Vec<f64> = Vec.filled(16000, 1.0)
     let (_b, work) = p.stroke(Mat {}, Pen { width: 1.0 }, long, Rect { x1: 100, y1: 10 }, mut e)
-    assert work >= 100000
+    assert work >= 1000 && work < 3000
+    // each line begins at the end of the pattern
+    let (_c, far) = p.stroke(Mat {}, Pen { width: 1.0, phase: 15999.5 }, long, Rect { x1: 100, y1: 10 }, mut e)
+    assert far >= 90000
 }
 
 test "a form of blanks drawn many times ends with the time of the page" {

@@ -1189,15 +1189,17 @@ fn Gen.blur_dashes(mut g: Gen) {
     let on: f64 = 0.0
     let all: f64 = 0.0
     let n = (g.g.dash1 - g.g.dash0).to_u64()
+    let m = g.g.m
+    let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
+    if n == 0 || g.g.pen.cap != 0 || g.knock { return }
     // an odd pattern swaps its dashes and gaps every time: half and half
     for i in 0..n {
         let v = g.dashes[g.g.dash0.to_u64() + i]
         all += v
+        if !(all * most < 0.25) { return }
         if n & 1 == 1 { on += v * 0.5 } else if i & 1 == 0 { on += v }
     }
-    let m = g.g.m
-    let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
-    if g.g.pen.cap != 0 || g.knock || !(all > 0.0 && all * most < 0.25) { return }
+    if !(all > 0.0) { return }
     g.g.dash1 = g.g.dash0
     g.g.sa *= (on / all).to_f32()
 }

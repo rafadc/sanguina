@@ -902,23 +902,16 @@ priv fn Stroker.seen(s: Stroker, x0: f64, y0: f64, x1: f64, y1: f64, len: f64, v
     (lo * len, hi * len)
 }
 
-/// Cuts a polyline into dashes.
-priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut out: Vec<Edge>) {
+/// Cuts a polyline into dashes. The pattern may be very long and the lines many: what is the same for all of them comes in `total`, the sum
+/// of its lengths, and `gap`, the longest that may be a gap.
+priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f64, view: Rect, mut out: Vec<Edge>) {
     let n = l.x.len()
     if n < 2 {
         s.line(l, mut out)
         return
     }
-    // a long pattern is gone through for each line, however short
-    s.work += pattern.len() / 16
-    let total: f64 = 0.0
-    let gap: f64 = 0.0
-    let dash: Vec<f64> = []
-    for i in 0..pattern.len() {
-        total += pattern[i]
-        dash.push(pattern[i])
-        if i & 1 == 1 || pattern.len() & 1 == 1 { gap = std.f64.max(gap, pattern[i]) }
-    }
+    let cycle = total
+    let f: f64 = 1.0
     // Dashes far smaller than a pixel only show as a proportion: the same one with a period of half a pixel, measured
     // along the main axis of the line so that every pixel holds two whole periods.
     let far: u64 = 1
@@ -932,23 +925,24 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
             s.line(l, mut out)
             return
         }
-        let f = 0.5 / main / total
-        for i in 0..dash.len() { dash[i] = dash[i] * f }
-        total *= f
+        f = 0.5 / main / total
+        cycle *= f
         s.pen.phase = 0.0
     }
     let i: u64 = 0
     let left = s.pen.phase
-    let cycle = if dash.len() & 1 == 1 { total * 2.0 } else { total }
+    if dash.len() & 1 == 1 { cycle *= 2.0 }
     left = left - cycle * std.f64.floor(left / cycle)
     // a dash of no length at the very start is a point to draw
-    while left > dash[i % dash.len()] || (left == dash[i % dash.len()] && left > 0.0) {
-        left -= dash[i % dash.len()]
+    while left > dash[i % dash.len()] * f || (left == dash[i % dash.len()] * f && left > 0.0) {
+        left -= dash[i % dash.len()] * f
         i += 1
         if i > dash.len() * 2 { break }
     }
+    // it may be far
+    s.work += i / 16
     let on = i & 1 == 0
-    left = dash[i % dash.len()] - left
+    left = dash[i % dash.len()] * f - left
     let part = Line {}
     let first = Line {}
     let whole = l.closed && on
@@ -1001,7 +995,7 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, pattern: [f64], view: Rect, mut 
             } else { part.add(x, y, false) }
             on = !on
             i += 1
-            left = dash[i % dash.len()]
+            left = dash[i % dash.len()] * f
             s.work += 1
             if s.work > MAX_EDGES { return }
         }
@@ -1035,7 +1029,12 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
     let i: u64 = 0
     let use_dash = false
     let sum: f64 = 0.0
-    for v in dash { if v > 0.0 { sum += v } }
+    let gap: f64 = 0.0
+    for i in 0..dash.len() {
+        sum += dash[i]
+        if i & 1 == 1 || dash.len() & 1 == 1 { gap = std.f64.max(gap, dash[i]) }
+    }
+    s.work += dash.len() / 16
     if sum * k > 0.0 { use_dash = true }
     let last = Line {}
     let n = p.verbs.len()
@@ -1050,7 +1049,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
             if l.x.len() > 1 || (l.x.len() == 1 && (ends || l.closed)) {
                 // the same line over itself adds nothing
                 if !(l.x == last.x && l.y == last.y && l.soft == last.soft && l.closed == last.closed) {
-                    if use_dash { s.dashes(l, dash, view, mut out) } else { s.line(l, mut out) }
+                    if use_dash { s.dashes(l, dash, sum, gap, view, mut out) } else { s.line(l, mut out) }
                     last.x.clear()
                     last.y.clear()
                     last.soft.clear()
@@ -1118,7 +1117,7 @@ test "a flat dashed line without end stops" {
     let e: Vec<Edge> = []
     // near the limit: all the way to it takes many seconds
     let s = Stroker { m: Mat {}, h: 5e29, pen: Pen { width: 1e30 }, step: 0.01, thin: false, flip: false, work: MAX_EDGES - 1000000 }
-    s.dashes(l, [6.0, 3.0], Rect { x1: 10, y1: 10 }, mut e)
+    s.dashes(l, [6.0, 3.0], 9.0, 3.0, Rect { x1: 10, y1: 10 }, mut e)
     assert s.work > MAX_EDGES && s.work < MAX_EDGES + 100
 }
 
