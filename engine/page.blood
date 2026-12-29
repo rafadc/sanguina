@@ -192,9 +192,17 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
         return
     }
     let n = d.appearance(a)
-    if n.k != STREAM { return }
+    if n.k != STREAM {
+        // a button that brings only the drawing of when it is on
+        let kind = d.look_up(a, "FT")
+        if d.is(kind, "Btn") && d.has(a, "Subtype", "Widget") && d.wants_drawings() { g.invent(mut d, a, r) }
+        return
+    }
+    let had = g.g
     let bo = d.get(n, "BBox")
-    let b = d.rect_of(bo) ?? return
+    let had_box = d.rect_of(bo)
+    if had_box is .None && d.has(a, "Subtype", "Widget") && d.wants_drawings() { g.invent(mut d, a, r) }
+    let b = had_box ?? return
     let mo = d.get(n, "Matrix")
     let q = (d.matrix(mo) ?? Mat {}).box(b)
     if q.empty() { return }
@@ -203,6 +211,25 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     g.g.m = Mat { a: sx, d: sy, e: r.x0 - q.x0 * sx, f: r.y0 - q.y0 * sy }.then(g.g.m)
     g.base = g.g.m
     g.form(mut d, n, Obj {}, false)
+    if d.unwritten(a, n) {
+        g.g = had
+        g.base = had.m
+        g.invent(mut d, a, r)
+    }
+}
+
+/// Whether the form asks for the drawings of its fields to be made again.
+fn Doc.wants_drawings(mut d: Doc) -> bool { d.get(d.get(d.trail("Root"), "AcroForm"), "NeedAppearances").truth() }
+
+/// Whether the drawing of a field leaves out its value, in a form that asks for its drawings to be made again. Programs that fill in forms leave
+/// there only the background. One that has a text is taken as it is: it was made with the fonts of its author.
+fn Doc.unwritten(mut d: Doc, a: Obj, n: Obj) -> bool {
+    if !d.has(a, "Subtype", "Widget") || !d.wants_drawings() { return false }
+    let kind = d.look_up(a, "FT")
+    let v = d.look_up(a, "V")
+    if !(d.is(kind, "Tx") || d.is(kind, "Ch")) || v.k == NULL || (v.k == STR && v.a == 0) || d.raw_stream(n).len() > 4096 { return false }
+    let c = d.decode(n).data
+    !within(b"BT", c) && !within(b"Do", c)
 }
 
 /// A page of 100 by 100 points. `objects` starts at object 5; `res` is its resources.
@@ -233,6 +260,34 @@ fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
         partial = p.partial
     }
     (out, partial)
+}
+
+test "a field whose drawing lacks its value has it written, if the form asks for that" {
+    provide { std.tasks.PoolTasks } {
+        // what the form says, what the drawing has, the value, and whether something black is seen over its yellow. An empty value leaves the drawing alone,
+        // though there is another background to paint
+        for t in [("/NeedAppearances true", "", "(III)", true), ("", "", "(III)", false), ("/NeedAppearances false", "", "(III)", false), ("/NeedAppearances true", "BT ET ", "(III)", false), ("/NeedAppearances true", "", "()/MK<</BG[0 0 1]>>", false)] {
+            let look = "1 1 0 rg 0 0 80 20 re f /Tx BMC ${t.1}EMC"
+            let more = "5 0 obj<</Type/Annot/Subtype/Widget/FT/Ch/Ff 131072/V${t.2}/Opt[(HHH)(III)]/DA(/Helv 12 Tf 0 g)/Rect[10 40 90 60]/AP<</N 6 0 R>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 80 20]/Length ${look.len}>>stream\n$look\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]${t.0}>>>>endobj\n"
+            let file = page_of(">>/Annots[5 0 R]/X<<", "", more)
+            let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
+            let px = pixels(std.bytes.of_str(text), 4000000)
+            let ink: u64 = 0
+            for c in px { if c & 0xff00 < 0x8000 { ink += 1 } }
+            assert px[4200 + 85] == 0xff00ffff && (ink > 15) == t.3
+        }
+    }
+}
+
+test "a button without a drawing that can be used has its box, if the form asks for that" {
+    provide { std.tasks.PoolTasks } {
+        // what the form says, the state, and the colour in the middle. The drawing of On cannot be placed: it has no box
+        for t in [("true", "/AS/Off", 0xff00ff00u32), ("true", "/V/Other", 0xff00ff00), ("true", "/AS/On", 0xff0000ff), ("false", "/AS/Off", 0xffffffff), ("false", "/AS/On", 0xffffffff)] {
+            let more = "5 0 obj<</Type/Annot/Subtype/Widget/FT/Btn${t.1}/MK<</BG[0 1 0]/CA(n)>>/DA(/ZaDb 0 Tf 1 0 0 rg)/Rect[10 10 90 90]/AP<</N<</On 6 0 R>>>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/Length 0>>stream\n\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/NeedAppearances ${t.0}>>>>endobj\n"
+            let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
+            assert pixels(std.bytes.of_str(text), 4000000)[5050] == t.2
+        }
+    }
 }
 
 test "a layer that depends on itself is drawn, and the page says so" {

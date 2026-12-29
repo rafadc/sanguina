@@ -297,7 +297,9 @@ fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } 
     let radio = button && !push && flags & 0x8000 != 0
     let back = d.ink(mk, "BG", false) ?? ""
     let edge = d.ink(mk, "BC", true) ?? ""
-    let round = if radio { std.f64.min(b.x1, b.y1) / 2.0 } else { 0.0 }
+    // only those with a disc for a mark are round
+    let mark = d.get(mk, "CA")
+    let round = if radio && (mark.k != STR || mark.a == 0 || d.st.bytes(mark)[0] == 'l') { std.f64.min(b.x1, b.y1) / 2.0 } else { 0.0 }
     let c = "q "
     if back.len() > 0 { c.push("$back${rounded(b, round, round)}f ") }
     let deep = e.style == 'B' || e.style == 'I'
@@ -333,6 +335,8 @@ fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } 
         let st = d.get(a, "AS")
         if st.k != NAME { st = d.look_up(a, "V") }
         if st.k != NAME || d.is(st, "Off") { return }
+        // the names of the states that have a drawing say which one is on
+        if d.get(d.get(a, "AP"), "N").k == DICT && d.appearance(a).k != STREAM { return }
         let ca = d.get(mk, "CA")
         let code: u8 = if ca.k == STR && ca.a > 0 { d.st.bytes(ca)[0] } else if radio { 'l' } else { '4' }
         g.typed(mut d, [0xf0000 + code.to_u32()], da, inner, 1, false, 0)

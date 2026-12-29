@@ -91,6 +91,8 @@ are read by many threads.
 - Turned pictures that are not made smaller keep the squares of their samples and have smooth borders between them, where they had steps. Turned QR codes drawn
   small are read more often, and such a picture as large as the page takes some 30 to 40% less time.
 - A page with thousands of small pictures in CCITT fax takes less time: the tables of its codes are filled once for the document, and not for each picture.
+- The value of a text field or of a list was not seen if the form asks for its drawings to be made again (`NeedAppearances`) and the one it has is only the
+  background, as OpenOffice writes them. Nor were the boxes and circles of buttons that are off, in forms that bring only the drawing of when they are on, or one without a box.
 
 What gets worse:
 
