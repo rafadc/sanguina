@@ -31,6 +31,8 @@ Before trying one of these again, see whether its reason is still true.
 | 64 samples for each pixel of a pattern | babel goes from 0.643 to 0.613 levels off in four times the time, and enlarged from 0.452 to 0.508. With cells twice as large as well it does not end in 80 s | [monsters](monsters.md) |
 | A picture for every isolated group from its first copy | infinito goes from 0.356 to 0.318, in 2.5 times the processor time | the same |
 | Closer points in the pictures of large copies | infinito goes from 0.340 to 0.28, but copies of small text go from 0.91 to 1.54, in up to twice the time | the same |
+| Pictures of groups with 8 points across each pixel, of up to 4096 | infinito is nearer to the exact page (0.47 to 0.34, 0.28 to 0.23, 0.43 to 0.32) and farther from the arena's answer (0.34 to 0.52, 0.24 to 0.31, 0.33 to 0.50), which mixes textures of its own and is 0.31 to 0.58 from the exact page | [monsters](monsters.md) |
+| Two lines at least for each curve, however short | Letters of radius 1 go from 1.05 to 0.05 levels, from radius 2 on nothing changes, and small text has more sides. Its time was not measured | [edges](edges.md) |
 | Pictures for all large copies | Nearer only where they lie exactly one over another (0.9 and not 7.5). Apart they are 0.03 to 1.6 levels further, in 2 to 3 times the time | the same |
 | Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
 | Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |

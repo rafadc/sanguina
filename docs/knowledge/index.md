@@ -18,6 +18,7 @@ a small header, of which only `type` is required. There is nothing to run.
 * [Budgets of time and memory](budgets.md) - Which limits there are, who looks at the clock, and which parts do not look.
 * [When a page is partial](partial.md) - The flags that say that a page is not whole, how they reach the page, and what does not count.
 * [Threads](threads.md) - What each thread copies, what is shared, and what is forgotten when a field is added to Doc.
+* [Curves and strokes](edges.md) - How a curve becomes lines and a stroke becomes sides without losing area or counting ink twice.
 * [Fonts that the file lacks](missing-fonts.md) - Which font is used instead, in which order, and why the same PDF differs between machines.
 * [Colour](colour.md) - Why CMYK has a formula of its own, what is done with ICC profiles, and that all blending is in RGB.
 * [Pictures that wait, and JPEG from the middle](pictures.md) - Which pictures are unpacked together, which are not, and the trap of reading a JPEG from the middle.

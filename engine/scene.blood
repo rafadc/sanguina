@@ -18,6 +18,8 @@ pub struct Op {
     pub eo: bool = false
     /// Its sides are of the outline of a stroke, whose parts all turn the same way.
     pub stroke: bool = false
+    /// That stroke lies over itself somewhere, by a turn too sharp for its width.
+    pub folds: bool = false
     pub blend: u8 = 0
     pub knock: bool = false
     pub isolated: bool = true
@@ -1201,7 +1203,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         b.acc.add(edges, k)
         if deep && b.acc.faint() { deep = false }
     }
-    if deep { b.dense.begin(edges, r, k) }
+    let folds = o.folds && !deep && crossings(edges, r, k) < MOST_CROSSINGS
+    if deep { b.dense.begin(edges, r, k) } else if folds { b.dense.begin_folds(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
     // what a speck covers may be less than a byte can say: up or down by turns, a crowd of them adds up to what it is
@@ -1213,7 +1216,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
         if deep { b.dense.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) } else if o.kind == O_FILL {
-            let (lo, hi) = b.acc.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1))
+            let (lo, hi) = if folds { b.dense.thin_out(mut b.acc, (y - r.y0).to_u64(), mut b.cov.slice_mut(x0, x1)) } else { b.acc.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) }
             if hi <= lo { continue }
             x1 = x0 + hi
             x0 += lo
