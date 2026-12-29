@@ -36,11 +36,11 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 |---|---|---|
 | `blood test --release --timeout 90` | What each piece must do, next to its code. Numbers that overflow and places out of bounds stop the test | 30 s after a change, 70 s the first time |
 | `test/smoke.py` | Whether the command draws at all: a page, a cut file, passwords, `--profile` | Under 1 s |
-| `test/compare.py` | Pages that change, wanted or not | 30 s to 1 minute; with `--all`, 2 to 3 |
+| `test/compare.py` | Pages that change, wanted or not | 30 s to 1 minute; with `--all`, 2 to 5, and less once OLD is kept |
 | `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
 | `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
-| `test/arena/monsters.py OLD NEW ARENA...` | A hard page that is blank, partial or late and was not before, in its four writings | some minutes for each checkout |
+| `test/arena/monsters.py OLD NEW ARENA...` | A hard page that is blank, partial or late and was not before, in its four writings | 40 minutes for a checkout one page at a time, with 3 threads. Several at once: not measured whole |
 | `test/arena/traps.py ENGINE FOLDER...` | A hostile file that stops the engine by a trap, which the arena does not count | 1 minute for each seed |
 | `test/arena/test_slowest.py [ENGINE]` | Whether the sums of `slowest.py` are those of the arena, and `--profile` can be read by it | Under 1 s |
 | `test/arena/round.py --check` | Figures in CHANGELOG.md that are not those stored | Under 1 s |
@@ -73,6 +73,9 @@ What OLD draws is kept in `drawn`, in the cache below, and the next comparison w
 the same. The name of what is kept has the sum of the engine, of the PDF and of the fonts of the system, the side, the pages and the
 threads: if any of them changes, it is drawn. A page that came out partial, or over 80 s, or an engine that did not end by itself, is
 never kept. There are 5 GB at most, and what has not been used for longest goes first; the whole folder can be removed at any time.
+
+Measured on 29 December 2026 with `--all`, two engines that differ in 953 pages and other work beside it: 332 s before anything was kept,
+248 s the first time and 154 s the second, with the same differences and the same drawings. They take 121 MB.
 
 A time that was kept is of another day, so then it says nothing of times. With `--time` both engines draw by turns, nothing is taken
 or kept, and it says how the times compare, but only to have an idea: on a busy computer they mean nothing.
