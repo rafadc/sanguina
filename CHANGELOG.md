@@ -32,6 +32,7 @@ are read by many threads.
   made for this, a map and a plan, take 9% and 7% less.
 - Huge drawings that choose their colours by the name of a space, or write numbers with a plus sign, are read with less work: the giant page of the arena takes some 7% less
   processor time on a server, with the same pixels.
+- `-0` is the same colour as `0`, for functions that tell them apart too. After the first colour of a page, `-0 0 0 rg` could be another.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 
 What gets worse:

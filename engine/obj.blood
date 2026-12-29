@@ -170,7 +170,8 @@ fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
     }
     let digits = i - from
     let after: u64 = 0
-    if i < s.len() && s[i] == '.' {
+    let dot = i < s.len() && s[i] == '.'
+    if dot {
         i += 1
         from = i
         while i < s.len() && s[i] - '0' < 10 {
@@ -182,7 +183,8 @@ fn plain_real(s: [u8], mut p: u64) -> Option<f64> {
     if digits + after == 0 || digits + after > 17 || i >= s.len() || !is_space(s[i]) { return .None }
     p = i
     let f = m.to_f64() / POW10[after]
-    .Some(if neg { -f } else { f })
+    // without a dot it is a whole number, and its zero has no sign: some functions tell -0.0 from 0
+    .Some(if neg && (dot || m != 0) { -f } else { f })
 }
 
 /// Reads a number at `p`; tolerant like the big readers (`--5`, `1.2.3`, `5-3`). Junk reads as 0.
@@ -524,9 +526,23 @@ test "plain numbers are read as the others" {
         let p: u64 = 0
         let o = read_number(std.bytes.of_str(t), mut p)
         assert(o.num() == v)
-        p = 0
-        if plain_real(std.bytes.of_str(t), mut p) is .Some(x) { assert x == v }
     }
+}
+
+test "the quick way to read a number gives the very same as the lexer, the sign of a zero too" {
+    let read: u64 = 0
+    for sign in ["", "-", "+"] {
+        for digits in ["0", "00", "7", "0.", "0.0", ".0", ".00", ".5", "12.", "12.375", "0.1", "12345678901234567", "1234567890.1234567"] {
+            let t = "$sign$digits "
+            let p: u64 = 0
+            let q: u64 = 0
+            let a = plain_real(std.bytes.of_str(t), mut p) ?? 0.25
+            let b = read_number(std.bytes.of_str(t), mut q).num()
+            assert p == q && a.to_bits() == b.to_bits()
+            read += 1
+        }
+    }
+    assert read == 39
 }
 
 test "a reference may have comments inside" {
