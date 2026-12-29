@@ -24,7 +24,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Encryption with a password | yes | RC4 and AES of 128 and 256 bits, revisions 2 to 6, user's or owner's password, `/Crypt` in a stream |
 | Permissions of an encrypted document | no | They are not enforced. The engine only draws |
 | Encryption with certificates | no | The page is partial |
-| Functions of types 0, 2, 3 and 4 | yes | Samples between points are linear also if `/Order` asks for cubic. A large picture whose colours come from a table of 7 inputs or more is read from fewer of the samples around each point: exact or near it, and the page is not partial |
+| Functions of types 0, 2, 3 and 4 | yes | Samples between points are linear also if `/Order` asks for cubic. A large picture whose colours come from a table of 7 inputs or more is read from fewer of the samples around each point: exact where few inks are mixed or the table is a plain sum, near it if not, and the page is not partial |
 
 ## Graphics (clause 8)
 

@@ -64,7 +64,7 @@ are read by many threads.
   mixed with another by it. One of two inks has two colours, and not one and an opacity.
 - Colours that come from a table of more than 12 inputs are read between its samples, as the others, and not from the nearest one. In large pictures of
   7 inks or more, where that would take many seconds, they are read from fewer samples, always the same ones: a picture with few inks in each place
-  does not change, and one with many of them mixed may be a little off.
+  does not change, and one with many of them mixed may be off, by 20 levels of 255 on average in the worst that was made for it.
 - A JPEG 2000 picture of four channels in DeviceRGB has three colours, and an opacity if it says so. It was drawn as four inks.
 
 What gets worse:

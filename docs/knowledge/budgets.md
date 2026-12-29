@@ -45,7 +45,7 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - A picture whose pixels times the samples around a point (`table_work`) are more than `MOST_AROUND` is read from few of them: one more than inputs
   (`Func.across`), and only in the points that lie between two samples in more than `FEW_BETWEEN` inputs. An ink that is not there, or is whole, does not
   count, so real pictures, with some four inks in each place, are read as always. It is exact if the table is a sum of one part for each ink. In a random
-  table, the worst one, it is some 13 levels of 255 away.
+  table, the worst one, noise in 13 and 16 inks is some 20 levels of 255 away on average.
 - **That is decided before the picture is read, by its size and its tables, and never by the clock**: the same file has the same pixels on any computer and
   with any number of threads. Such a page is not partial. The clock is only the last limit, for many pictures, and then the page is partial.
 - Only pictures do it. The colours of fills and shadings are read from all the samples until the time is over.
