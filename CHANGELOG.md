@@ -35,9 +35,10 @@ are read by many threads.
 - `-0` is the same colour as `0`, for functions that tell them apart too. After the first colour of a page, `-0 0 0 rg` could be another.
 - Patterns of small cells, straight or turned, are drawn much nearer to what they say: a pixel takes all that is under it, each part by how much of it is seen, and not
   a few points. Hatches and boards came out uneven, up to 5 levels of 255 off on average, and are now from 1.6 to 9 times nearer.
-- Shapes of one path that touch, some drawn clockwise and others not, no longer leave a faint line where they meet.
-- On a crowded page a rule under 0.3 pixels beside a filled cell could vanish or be up to three times too dark. Now one of 0.2 has from 0.7 to 1.1
-  times its ink, and one of 0.05 may still have from half to twice.
+- Shapes of one path that touch along a side that is straight in the drawing's own axes, some drawn clockwise and others not, no longer leave a faint line where
+  they meet. It is so in paths of up to 128 shapes, and where the boxes around them do not overlap: along a slanted side the line is still seen.
+- On a crowded page a rule under 0.3 pixels with a fill at one of its sides, and paper at the other, could vanish or be up to three times too dark. Now
+  one of 0.2 has from 0.7 to 1.1 times its ink, and one of 0.05 may still have from half to twice. Between two filled cells it is as before: it can still vanish.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.

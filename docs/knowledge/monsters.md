@@ -134,6 +134,10 @@ The page is the first one unless it says another. The last column is of the seed
   for each row is enough, but where the cell is only 4 times finer: there two (0.455 → 0.418 enlarged). Two everywhere take up to twice the time in pages full of
   patterns, for 0.01 levels. A page may have hundreds of patterns: past `FINE_PIXELS` no more are drawn so fine, or one of them took 101 MB where it took 40.
   Compare these pages with one thread (`BLOOD_THREADS=1`): with three, the processor time of the same page goes from one to three times from run to run.
+- **`Path.alike` turns a part only when nothing else can change**: not if its box crosses another, for it may be a hole, however thin; nor if one of its own turn in the
+  same pixel has to stay, for then those two would take away from each other, where they did not. Both were wrong at first, and are measured in pixels.
+- **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
+  a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read.
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
   the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there the cells are painted one by one, and their seams are up to 4 levels off on average. Take the
