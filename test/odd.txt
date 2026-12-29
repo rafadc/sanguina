@@ -88,7 +88,8 @@ touch bricks moved 0.02	6.413	244
 touch triangles moved -0.1	0.073	5
 touch bricks moved -0.1	0.034	1
 touch fan 8	0.004	1
-touch fan 250	0.004	2
+touch fan 150	0.004	4
+touch fan 250	53.718	255
 touch huge 10000	0.053	4
 touch huge 1e+09	0.053	4
 touch many 80	0.033	3

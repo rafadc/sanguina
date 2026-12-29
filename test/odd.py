@@ -333,7 +333,7 @@ for k in 'holes', 'over', 'lines':
 for d in .001, -.001, .02, -.1:    # neighbours that overlap by 0.002 of a pixel left it all as it was
     for k in 'triangles', 'bricks':
         case(f'touch {k} moved {d}', touching, k, d=d)
-for n in 8, 250:
+for n in 8, 150, 250:
     case(f'touch fan {n}', fan, n, 80)
 for v in 1e4, 1e9:
     case(f'touch huge {v:g}', huge, v)

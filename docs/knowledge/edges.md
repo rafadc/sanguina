@@ -37,13 +37,15 @@ Two parts that turn against each other and share a side take away from one anoth
   Three pages of the internet with paths of 1,900 to 5,700 parts took 4.3 to 4.8% more instructions than without `alike` for long paths, and take 2.3 to 2.9%.
 - Neighbours are looked for in a grid with about as many cells as parts (`beside`). What is compared has a limit, by the number of parts, and past
   `MANY_PAIRS` in any case the path stays as it was: the grid does not help if all the parts are one over another, or in one corner. The slices of a fan all meet in
-  its middle, so with a limit of 20,000 one of 150 slices was not corrected, and `FEW_PAIRS` is 400,000. A small drawing has less, by its pixels: thousands of tiny
+  its middle, so with a limit of 20,000 one of 150 slices was not corrected. `FEW_PAIRS` is 100,000, and those of up to
+  some 180 are; with 400,000 one of 250 was too, but one of 640 at 2000 scales took 73 s, 27 without `alike`. The boxes to compare are counted from the grid before
+  comparing any, so a path with too many costs little more than the grid. A small drawing has less, by its pixels: thousands of tiny
   fans on a page took 16 to 24 times what they had.
 - **The answer may depend on the path and the scale, and on nothing else.** A limit for all the paths of a page would be simpler for a form that is drawn thousands of
   times, but each piece of a cut content would have its own, and the pixels would change with the threads. So the last answers that took long are kept
-  (`Path.alike_again`), and the same path again costs only to see that it is the same: a fan of 640 slices drawn 1000 times took 37 s, 11 without
-  `alike`, and 8 now. The same fan each time at another scale finds nothing kept: 30 s where it took 8 without `alike`, on a busy server. `FEW_PAIRS` bounds
-  what each one costs.
+  (`Path.alike_again`), and the same path again costs only to see that it is the same: a fan of 150 slices drawn 3000 times took 22 s, 13
+  without `alike`, and 7 so. Each time at another scale nothing kept serves, and `FEW_PAIRS` bounds what each one costs: a fan of 640 at 2000 scales takes 40 s of
+  processor, 38 without `alike`, and one of 150 at 3000 scales 24, 20 without.
 - **A path that is cut in pieces (`pieces.blood`) is judged whole.** No thread sees it all, and at first a board in a content of 4 MB came out right with one thread and
   not with two. A piece only begins with a new part, so each says which ways its parts turn; if there are both in the whole path, and no more than
   `MOST_PARTS`, the thread that joins them reads that path again. The scan knows the number before anything is drawn, so longer paths pay nothing.

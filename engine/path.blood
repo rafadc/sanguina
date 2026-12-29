@@ -250,8 +250,10 @@ pub fn Path.fill(p: Path, m: Mat, mut out: Vec<Edge>, strict: bool = false) -> B
 /// is not small, and at most.
 pub const MOST_PARTS: u64 = 65536
 const PAIRS_EACH: u64 = 256
-const FEW_PAIRS: u64 = 400000
+const FEW_PAIRS: u64 = 100000
 const MANY_PAIRS: u64 = 4000000
+/// Places that the parts may take in the cells of the grid, or eight for each part if that is more.
+const FEW_PLACES: u64 = 400000
 /// How many parts before one are looked at first for what it is a hole of.
 const BEFORE: u64 = 3
 
@@ -297,7 +299,7 @@ priv fn beside(parts: [Lump]) -> Option<Beside> {
     if !std.f64.is_finite(g.kx + g.ky) { return .None }
     let cells = g.across * g.down
     g.from = Vec.filled(cells + 1, 0)
-    let most = std.num.max<u64>(FEW_PAIRS, parts.len() * 8)
+    let most = std.num.max<u64>(FEW_PLACES, parts.len() * 8)
     let sum: u64 = 0
     for q in parts {
         let (c0, c1, r0, r1) = g.cells(q.box, 0.0, 0.0)
@@ -427,6 +429,13 @@ priv fn Path.alike_for(p: Path, m: Mat, mut spent: u64) -> Option<Path> {
     let pixels = (if g.kx > 0.0 { g.across.to_f64() / g.kx / wide } else { 0.0 }) * (if g.ky > 0.0 { g.down.to_f64() / g.ky / high } else { 0.0 })
     let most = std.num.min<u64>(MANY_PAIRS, std.num.max<u64>(FEW_PAIRS, parts.len() * PAIRS_EACH))
     if pixels * 256.0 < most.to_f64() { most = std.num.max<u64>(5000, (pixels * 256.0).to_u64()) }
+    // the boxes that this will compare are known before: a path with too many is left now, and not after most of the work
+    let all: u64 = 0
+    for k in ask {
+        let (c0, c1, r0, r1) = g.cells(parts[k].box, 0.0, 0.0)
+        for y in r0..r1 + 1 { all += (g.from[y * g.across + c1 + 1] - g.from[y * g.across + c0]).to_u64() }
+        if all > most { return .None }
+    }
     let turns: Vec<bool> = Vec.filled(parts.len(), false)
     let any = false
     for k in ask {
@@ -1345,9 +1354,9 @@ test "thousands of squares, triangles, slanted strips and cells of six sides tha
                     p.pts.push(six[z * 2 + 1])
                 }
             }
-            // thin triangles round one point: the boxes of all of them cross there
-            if kind == 4 && y < 5 {
-                let t = ((x * 5 + y).to_f64() * 0.031415926535897934, (x * 5 + y + 1).to_f64() * 0.031415926535897934)
+            // thin triangles round one point: the boxes of all of them cross there. With some 180 there are too many to compare
+            if kind == 4 && y < 5 && x < 30 {
+                let t = ((x * 5 + y).to_f64() * 0.041887902047863905, (x * 5 + y + 1).to_f64() * 0.041887902047863905)
                 quads.push([27.0, 25.0, 27.0 + 90.0 * std.f64.cos(t.0), 25.0 + 90.0 * std.f64.sin(t.0), 27.0 + 90.0 * std.f64.cos(t.1), 25.0 + 90.0 * std.f64.sin(t.1), 27.0, 25.0])
             }
             for q in 0..quads.len() {
