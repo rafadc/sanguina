@@ -55,6 +55,8 @@ are read by many threads.
   a path of a million sides 43 where it took 63.
 - `--profile` says why a page takes that long, and not only where: the three parts that hold it up most in words, what each thread worked and
   waited, and where memory grew. The last line is the same in JSON.
+- The edges of a picture that is drawn smaller than it is were faded twice where they cover only part of a pixel. White scans in greys had a grey line
+  around them, and letters that are small pictures had their edges too faint.
 
 What gets worse:
 

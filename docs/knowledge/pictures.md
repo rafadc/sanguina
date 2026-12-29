@@ -29,6 +29,13 @@ What follows from it:
 - Pictures of the same stream go together, and the longest group goes first: if not, one long picture is left alone at the
   end.
 
+## Pictures that are made smaller
+
+Each pixel is the average of the samples under it (`Shrink`). **At an edge it is the average of what the picture has there**, and how much of the pixel the
+picture covers is said only once, by the rectangle that paints it (`Band.paint`). So the weights of a cell always add up to one: `span` gives those
+of its two ends and `part_of` that of the ones between, both over what is inside the picture. Until 0.2.1 the ones between were shared over the
+whole cell: at 3/4 of cover black over white was 96 and not 64, and a white scan in greys, which have no alpha, had a line of 223 around it.
+
 ## Pictures that are magnified
 
 A picture that is not made smaller is kept at its own size, up to `MAX_WHOLE` samples (`image.blood`). A larger one keeps only what

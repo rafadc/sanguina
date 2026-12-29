@@ -28,6 +28,19 @@ with tempfile.TemporaryDirectory() as d:
         look = lambda x, y: tuple(px[(y * 200 + x) * 3:][:3])
         assert (look(50, 50), look(150, 50), look(100, 150)) == ((0, 0, 255), (255, 255, 255), (255, 0, 0))
 
+    # scans of one colour, made smaller, whose edges cover three quarters of a pixel: white stays white, and black is faded once
+    for space, sample, edge in ((b"Gray", b"\xff", 255), (b"RGB", b"\xff" * 3, 255), (b"Gray", b"\0", 64), (b"RGB", b"\0" * 3, 64)):
+        scan, page = sample * 400 * 400, os.path.join(d, "scan.pdf")
+        place = b"q 50.5 0 0 50.5 20.25 20.25 cm /I Do Q"
+        open(page, "wb").write(b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>endobj\n"
+            b"4 0 obj<</Length %d>>stream\n%s\nendstream endobj\n5 0 obj<</Type/XObject/Subtype/Image/Width 400/Height 400/BitsPerComponent 8"
+            b"/ColorSpace/Device%s/Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R>>" % (len(place), place, space, len(scan), scan))
+        subprocess.run([sys.argv[1], page, "100", os.path.join(d, "scan"), "1"], capture_output=True, timeout=30, check=True)
+        got = open(os.path.join(d, "scan_p1.ppm"), "rb").read()[-100 * 100 * 3:]
+        for x, y in ((20, 50), (70, 50), (50, 29), (50, 79)):       # left, right, top and bottom
+            assert all(abs(v - edge) < 2 for v in got[(y * 100 + x) * 3:][:3]), (space, sample[0], x, y, got[(y * 100 + x) * 3:][:3])
+
     # a password that is not needed changes nothing
     out = subprocess.run([sys.argv[1], "--password", "x", src, "200", os.path.join(d, "open"), "1"], capture_output=True, timeout=30, check=True)
     assert "parcial" not in out.stdout.decode() and open(os.path.join(d, "open_p1.ppm"), "rb").read().endswith(px)

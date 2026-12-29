@@ -43,9 +43,10 @@ struct Shrink {
     y0: f64
     sx: f64
     sy: f64
-    /// For each cell: first sample, how many, and the weight of the first and last ones.
+    /// For each cell: first sample, how many, and the weights of the first one, of the last one and of each one between them.
     from: Vec<u32> = []
     upto: Vec<u32> = []
+    mid: Vec<f32> = []
     wa: Vec<f32> = []
     wb: Vec<f32> = []
     line: Vec<f32> = []
@@ -63,8 +64,15 @@ priv fn Shrink.new(w: u64, h: u64, ch: u64, dw: u64, dh: u64, x0: f64, y0: f64, 
         s.upto.push(b)
         s.wa.push(p)
         s.wb.push(q)
+        s.mid.push(part_of(x0 + i.to_f64() * sx, sx, w))
     }
     s
+}
+
+/// The weight of a sample that is whole under [at, at + size): a cell that is partly out of the picture has fewer, so each one counts more.
+priv fn part_of(at: f64, size: f64, n: u64) -> f32 {
+    let some = std.f64.min(at + size, n.to_f64()) - std.f64.max(at, 0.0)
+    (1.0 / if some > 1e-9 && some < size * (1.0 - 1e-9) { some } else { size }).to_f32()
 }
 
 /// Samples under [at, at + size) and the weights of both ends, adding up to one.
@@ -107,7 +115,7 @@ priv fn Shrink.pile(mut s: Shrink, y: u64, line: [f32]) {
     for j in std.f64.max(a, 0.0).to_u64()..std.num.min<u64>(b.to_u64(), s.dh) {
         let (p, q, wa, wb) = span(s.y0 + j.to_f64() * s.sy, s.sy, s.h)
         if y < p.to_u64() || y >= q.to_u64() { continue }
-        let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { std.f64.abs(1.0 / s.sy).to_f32() }
+        let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { part_of(s.y0 + j.to_f64() * s.sy, s.sy, s.h) }
         let n = s.dw * s.ch
         let at = j * n
         let dst = s.out.slice_mut(at, at + n)
@@ -117,7 +125,6 @@ priv fn Shrink.pile(mut s: Shrink, y: u64, line: [f32]) {
 
 @overflow(wrap)
 priv fn Shrink.squash(mut s: Shrink, src: [u8]) {
-    let mid = (1.0 / s.sx).to_f32()
     for i in 0..s.dw {
         let a = s.from[i].to_u64()
         let b = s.upto[i].to_u64()
@@ -131,14 +138,13 @@ priv fn Shrink.squash(mut s: Shrink, src: [u8]) {
         }
         let t: u32 = 0
         for v in src[a + 1..b - 1] { t += v.to_u32() }
-        s.line[i] = src[a].to_f32() * s.wa[i] + src[b - 1].to_f32() * s.wb[i] + t.to_f32() * mid
+        s.line[i] = src[a].to_f32() * s.wa[i] + src[b - 1].to_f32() * s.wb[i] + t.to_f32() * s.mid[i]
     }
 }
 
 /// The same for four channels, all at once.
 @overflow(wrap)
 priv fn Shrink.squash4(mut s: Shrink, src: [u8]) {
-    let mid = std.simd.f32x4.splat((1.0 / s.sx).to_f32())
     if s.wide.len() < src.len() { s.wide = Vec.filled(src.len(), 0.0) }
     let wide = s.wide.slice_mut(0, src.len())
     for i in 0..std.num.min<u64>(wide.len(), src.len()) { wide[i] = src[i].to_f32() }
@@ -149,6 +155,7 @@ priv fn Shrink.squash4(mut s: Shrink, src: [u8]) {
         let v = std.simd.f32x4.load_slice(from, a * 4)
         if b > a + 1 {
             v = v * std.simd.f32x4.splat(s.wa[i])
+            let mid = std.simd.f32x4.splat(s.mid[i])
             for k in a + 1..b - 1 { v = v + std.simd.f32x4.load_slice(from, k * 4) * mid }
             v = v + std.simd.f32x4.load_slice(from, (b - 1) * 4) * std.simd.f32x4.splat(s.wb[i])
         }
@@ -1234,6 +1241,16 @@ fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pi
 }
 
 priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }
+
+test "a cell that is partly out of a picture is the average of what it has of it" {
+    // five samples in each cell, from two and a half before the picture to as many after it
+    for ch in [1u64, 4] {
+        let k = Shrink.new(20, 20, ch, 5, 5, -2.5, -2.5, 5.0, 5.0)
+        let line: Vec<u8> = Vec.filled(20 * ch, 200)
+        for y in 0u64..20 { k.add(y, line) }
+        for v in k.out { assert std.f32.abs(v - 200.0) < 0.01 }
+    }
+}
 
 test "a byte for each bit, whatever the width" {
     let s: [u8; 3] = [0xa5, 0x0f, 0x81]
