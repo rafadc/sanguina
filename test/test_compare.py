@@ -90,6 +90,24 @@ with tempfile.TemporaryDirectory() as d:
             f.write((ENGINE % (sys.executable, 0, False)).replace(*change))
         os.chmod(os.path.join(d, name), 0o755)
         assert was_kept(os.path.join(d, name), limit=0.5 if name == 'slow' else 20) == never, name
+    # one that could not write a page, as with a full disk, ends as one that has no such page
+    text = (ENGINE % (sys.executable, 0, False)).replace("    px = ", "    import os\n    if os.path.exists(sys.argv[0] + '.full'): sys.exit(1)\n    px = ")
+    room = os.path.join(d, 'room')
+    with open(room, 'w') as f:
+        f.write(text)
+    os.chmod(room, 0o755)
+    open(room + '.full', 'w').close()
+    assert was_kept(room) == never
+    os.remove(room + '.full')
+    assert was_kept(room) == new and was_kept(room, pages=(1, 2, 3)) == new
+    os.environ['SANGUINA_PASSWORD'] = 'x'
+    assert was_kept(room) == new
+    del os.environ['SANGUINA_PASSWORD']
+    # an engine built again while it draws
+    with open(os.path.join(d, 'built'), 'w') as f:
+        f.write((ENGINE % (sys.executable, 0, False)).replace('import json, sys\n', "import json, sys\nopen(sys.argv[0], 'a').write('#')\n"))
+    os.chmod(os.path.join(d, 'built'), 0o755)
+    assert was_kept(os.path.join(d, 'built')) == never
     # one that was cut is drawn again, and the ones not used for longest go first
     names = [os.path.join(kept.KEPT, n) for n in os.listdir(kept.KEPT)]
     for n in names:
@@ -144,6 +162,13 @@ with tempfile.TemporaryDirectory() as d:
     assert (code, many.replace(' (kept)', '')) == (0, one) and many.count('(kept)') == 9 and runs('plain') == before + 10, many
     code, many = monsters('less')
     assert code == 1 and many.count('PARTIAL') == 10 and '5 worse' in many, many
+    # OLD fails beside others, and NEW is blank: it is seen when they are drawn alone
+    page = lambda s: (False, False, s, b'x' * 9)
+    drawn = {'old': None, 'new': (True, False, 1, b'\0' * 9)}
+    m.draw = lambda exe, *_: ({1: drawn[exe]}, False)
+    assert m.both(('old', 'new'), '', [1], 3, True)[1][2]
+    drawn.update(old=page(85), new=page(90))
+    assert m.both(('old', 'new'), '', [1], 3, True)[1][2] == (sys.platform != 'linux')
     code, many = monsters('dead')
     assert code == 1 and '9 worse' in many, many
 print('compare.py and monsters.py see what changes, and nothing old is taken for new')

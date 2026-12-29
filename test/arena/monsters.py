@@ -68,8 +68,8 @@ def worse(old, new):
 
 
 def both(engines, path, ns, threads, keep):
-    """For each page, what is worse, how far they are, and whether NEW lacks something that the work beside it may have taken: also where
-    OLD lacks it, that may have been for the same."""
+    """For each page, what is worse, how far they are, and whether one lacks something that the work beside it may have taken: also OLD,
+    for then nothing of NEW would count as worse."""
     (was, before), (now, _) = (draw(e, path, ns, threads, keep and e == engines[0]) for e in engines)
     got = {}
     for n in ns:
@@ -77,7 +77,10 @@ def both(engines, path, ns, threads, keep):
         if x:
             far = 'differs by %.2f of 255, %.1f%s -> %.1f s' % (sum(abs(p - q) for p, q in zip(x[3][::7], was[n][3][::7])) / len(x[3][::7]), was[n][2], ' (kept)' if before else '', x[2])
         w = worse(was[n], now[n])
-        got[n] = w, far, w not in ('', 'LATE') or not now[n] or now[n][1] or (w == 'LATE' and sys.platform != 'linux')
+        if not was[n]:
+            far = 'OLD does not come out'
+        late = sys.platform != 'linux' and any(y and y[2] > 80 for y in (was[n], now[n]))
+        got[n] = w, far, w not in ('', 'LATE') or not was[n] or was[n][1] or not now[n] or now[n][1] or late
     return got
 
 
