@@ -20,12 +20,15 @@ description: What each thread copies, what is shared, and what is forgotten when
 - In `wide.blood` two batches (`Wide`) take turns: one is written while the next is inflated. The last 32 KB of each go on to the next before the rest is written.
 - **A strand of `wide.blood` that began in a false block costs only itself.** The first of a batch knows where it begins, so it is right; each one
   that is used begins where a right one ended, so it is right too. One that does not fit had begun where no block does: it is skipped, and
-  the one before does its part. Before, that threw away the batch, and 88% of gigapixel was left to one thread. After stored data a block begins
+  the one before does its part, or the stream had ended there, and then nothing after it counts. What comes from before the beginning of the stream is
+  looked for when the first strand has done all its part, also that of its neighbours. Before, that threw away the batch, and 88% of gigapixel was left to one thread. After stored data a block begins
   in a whole byte, and a strand may begin there.
 - When the first strand of a batch of a huge picture cannot go on, one thread goes on for `AGAIN` bytes and they try again (`long_rows`).
 - **A strand from the middle costs about 1.7 times what the same bytes cost in order**: gigapixel whole, with 3 threads on a shared x86-64, 59.6 s of
   inflating added up over the threads where one took 35.5, so 22.4 s on the clock, and the other parts of the page, that shared the processors, ate that gain
-  (62 → 61 s in all). What it gives with more threads has not been measured.
+  (62 → 61 s in all), and its own memory went from 0.2 to 1 GB. So with fewer than `MANY_HANDS` threads, 6, one inflates and the others have the rows.
+  **The 6 is an estimate**: with more than 3 threads nothing has been measured.
+- A stream of a middle length may come out up to `SWELLS` times as long, 32. One that is more is left to one thread before it has all been inflated twice.
 - `Doc.decode_together` inflates in many threads what is read whole, from `MIDDLE` bytes. Pictures that are read together do it only while they
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
