@@ -52,8 +52,8 @@ are read by many threads.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.
-- A mesh of patches (ShadingType 6 and 7) with thousands of thin and long ones is drawn sooner: each patch is cut finely only along its long side. A page
-  of 3,500 strips a pixel wide and as tall as the page takes some 0.5 s of processor time on a server where it took 12, with the same pixels. A mesh with so many
+- A mesh of patches (ShadingType 6 and 7) with thousands of thin and long ones is drawn sooner: each patch is cut finely only along its long side, and across it as much as its curves and colours ask for. A page
+  of 3,500 strips a pixel wide and as tall as the page takes some 0.5 s of processor time on a server where it took 12. A mesh with so many
   patches that some are left out says now that the page is partial.
 - A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole, with 4 threads or more. Before, the
   first place where they could not go on left all the rest to one.

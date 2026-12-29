@@ -32,7 +32,9 @@ Who looks, and at a cancelled drawing too:
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
 A mesh of patches has a limit of its own besides the clock: 60 million cells (`Canvas.fuel`, `shade.blood`). A patch that does not fit in what is left of them is
-not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. With one count for both, 3,500 strips a pixel
+not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. A way that bends, or four colours
+out of one plane, ask for more, up to the count of the longest way: by the length alone, thin patches with curved short sides left ten times more seams
+between neighbours, and the colours of a function across them were wrong by more than 8 levels in 60 times more pixels. With one count for both, 3,500 strips a pixel
 wide and as tall as the page spent 57 million of the 60, and 12 s.
 
 Who does **not** look, as read in the code and not measured with a hostile file:

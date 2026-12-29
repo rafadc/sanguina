@@ -987,6 +987,8 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
     // pixel wide
     let down: f64 = 0.0
     let across: f64 = 0.0
+    let bent_down: f64 = 0.0
+    let bent_across: f64 = 0.0
     for i in 0..4 {
         let l: f64 = 0.0
         let k: f64 = 0.0
@@ -996,9 +998,22 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
         }
         across = std.f64.max(across, l)
         down = std.f64.max(down, k)
+        for j in 0..2 {
+            bent_across = std.f64.max(bent_across, bend(p[i * 4 + j], p[i * 4 + j + 1], p[i * 4 + j + 2]))
+            bent_down = std.f64.max(bent_down, bend(p[j * 4 + i], p[j * 4 + 4 + i], p[j * 4 + 8 + i]))
+        }
     }
-    let n = std.f64.clamp(std.f64.ceil(down / 5.0), 1.0, 128.0).to_u64()
-    let w = std.f64.clamp(std.f64.ceil(across / 5.0), 1.0, 128.0).to_u64()
+    // a short side that bends needs more, or it is far from that of its neighbour, cut in other places; and so do four colours that are not
+    // in one plane, for a cell is two triangles. Never more than the longest way asks for
+    let top = std.f64.clamp(std.f64.ceil(std.f64.max(down, across) / 5.0), 1.0, 128.0)
+    let tall = std.f64.clamp(std.f64.ceil(std.f64.max(down / 5.0, std.f64.sqrt(bent_down * BENDS))), 1.0, top)
+    let wide = std.f64.clamp(std.f64.ceil(std.f64.max(across / 5.0, std.f64.sqrt(bent_across * BENDS))), 1.0, top)
+    let twist: f64 = 0.0
+    for i in 0..4 { twist = std.f64.max(twist, std.f64.abs((c[0][i] - c[1][i] + c[2][i] - c[3][i]).to_f64())) }
+    let cells = std.f64.min(twist, 4.0) * TWISTS
+    if tall < wide { tall = std.f64.clamp(std.f64.ceil(cells / wide), tall, top) } else { wide = std.f64.clamp(std.f64.ceil(cells / tall), wide, top) }
+    let n = tall.to_u64()
+    let w = wide.to_u64()
     if q.fuel < n * w {
         q.short = true
         return
@@ -1040,6 +1055,14 @@ priv fn Canvas.cells(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4], n: u64, w: 
         prev = line
     }
 }
+
+/// A curve is no further from its `n` chords than 3/4 of its largest bend over n^2: with so many times the bend, 0.05 pixels.
+const BENDS: f64 = 15.0
+/// The colours of a cell are off by a quarter of what they are out of one plane: with so many cells for all of it, half a level of 255.
+const TWISTS: f64 = 128.0
+
+/// How far three points of a side are from being in line and at the same distance.
+priv fn bend(a: Vert, b: Vert, c: Vert) -> f64 { std.f64.hypot(a.x - 2.0 * b.x + c.x, a.y - 2.0 * b.y + c.y) }
 
 priv fn bern(t: f64) -> [f64; 4] {
     let u = 1.0 - t
@@ -1509,8 +1532,9 @@ test "a patch has as many cells each way as its own length asks for, and paints 
     let r = Rect { x0: 0, y0: 0, x1: 100, y1: 600 }
     let blank = Canvas { r, px: Vec.filled(60000, 5), lut: [], on: Vec.filled(60000, 0) }
     // wide, tall, how much it leans, twists and bends, and the most cells that it may have
-    for (wide, tall, lean, twist, bend, most) in [(1.5f64, 590.0f64, 0.0f64, 0.0f64, 0.0f64, 128u64), (90.0, 1.5, 0.0, 0.0, 0.0, 18), (3.0, 500.0, 60.0, 0.0, 0.0, 128),
-        (12.0, 500.0, 0.0, 0.0, 60.0, 384), (20.0, 500.0, 0.0, 1.0, 0.0, 512), (90.0, 90.0, 0.0, 0.0, 0.0, 324), (70.0, 300.0, 0.0, 1.0, 20.0, 1500), (0.0, 400.0, 0.0, 0.0, 0.0, 80), (0.0, 0.0, 0.0, 0.0, 0.0, 1)] {
+    // the colours are far from one plane, and ask for 256 cells
+    for (wide, tall, lean, twist, bend, most) in [(1.5f64, 590.0f64, 0.0f64, 0.0f64, 0.0f64, 384u64), (90.0, 1.5, 0.0, 0.0, 0.0, 324), (3.0, 500.0, 60.0, 0.0, 0.0, 384),
+        (12.0, 500.0, 0.0, 0.0, 60.0, 384), (20.0, 500.0, 0.0, 1.0, 0.0, 512), (90.0, 90.0, 0.0, 0.0, 0.0, 324), (70.0, 300.0, 0.0, 1.0, 20.0, 1500), (0.0, 400.0, 0.0, 0.0, 0.0, 320), (0.0, 0.0, 0.0, 0.0, 0.0, 1)] {
         for turned in [false, true] {
             let p: [Vert; 16] = [Vert {}; 16]
             for i in 0..4 { for j in 0..4 {
