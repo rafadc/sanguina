@@ -152,6 +152,8 @@ cell joint 151.3 plain	0.153	19
 cell joint 151.3 up	0.125	18
 cell joint 151.3 mirror	0.164	24
 cell gap 151.3	0.089	16
+cell behind Multiply	0.0	0
+cell behind Luminosity	0.0	0
 cell thin 0.02x30.3	5.357	26
 cell thin 0.12x25.3	5.206	25
 cell thin 41.7x0.08	4.56	25

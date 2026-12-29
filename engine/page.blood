@@ -315,6 +315,19 @@ test "plain cells of a pattern meet with nothing of the page between them, and t
     }
 }
 
+test "cells of a pattern blend with the page behind them, and thousands of patterns do not fill the memory" {
+    provide { std.tasks.PoolTasks } {
+        let cell = "/B gs 0 1 1 rg 0 0 25.3 25.3 re f"
+        let px = drawn("/Pattern<</P 5 0 R>>", "1 1 0 rg 0 0 100 100 re f /Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 25.3 25.3]/XStep 25.3/YStep 25.3/Resources<</ExtGState<</B<</BM/Multiply>>>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+        // cyan over yellow
+        assert px[50 * 100 + 12] & 0xffffff == 0x00ff00
+    }
+    let g = Gen.new(10, 10, 0)
+    assert g.joint_room()
+    g.pics.push(Image { w: 4000, h: 2000, px: Vec.filled(8000000, 0) })
+    assert !g.joint_room()
+}
+
 test "cells of which a pixel has many across are their mean" {
     provide { std.tasks.PoolTasks } {
         // 0.13 wide: black below, and half as wide above

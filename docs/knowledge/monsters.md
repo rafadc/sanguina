@@ -145,7 +145,8 @@ The page is the first one unless it says another. The last column is of the seed
   the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
 - **Straight cells of which there are few** are painted one by one, but a joint inside a pixel was seen there: it gets 0.3 of one cell over 0.7 of the next, and the page
   through both, and a shape that ends with its cell is cut twice (up to 143 levels in one row of pixels). They come from a picture too, if a joint is inside a pixel
-  (`Mat.splits`) and something is painted in the pixel next to it (`Scene.beside`; `APART` remembers that there is nothing). From `LARGE_CELL` on they are still painted one
+  (`Mat.splits`) and something is painted in the pixel next to it (`Scene.beside`; `APART` remembers that there is nothing). Not if something in the cell has a blend mode: in a picture there is no page behind to blend with (45 levels off
+  on average, over a coloured page). Nor once the pictures hold `JOINT_PIXELS`: 3000 patterns of 25.3 pixels took 524 MB, and 20 MB one by one. From `LARGE_CELL` on they are still painted one
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.

@@ -321,7 +321,10 @@ const LARGE_CELL: f64 = 40000.0
 /// Shared pictures, and pixels in them, from which no more are drawn so fine: a page may have thousands of patterns.
 const FINE_CELLS: u64 = 256
 const FINE_PIXELS: u64 = 400000
-/// In the place of a shared picture: this cell has nothing in the pixels of its joints, and they are painted one by one.
+/// Shared pictures, and pixels in them, from which straight cells that are few get no more: they are painted one by one, which holds nothing.
+const JOINT_CELLS: u64 = 1024
+const JOINT_PIXELS: u64 = 8000000
+/// In the place of a shared picture: this cell has nothing in the pixels of its joints, or blends with what is behind, and they are painted one by one.
 const APART: u32 = NONE - 1
 
 fn Gen.few_pics(g: Gen) -> bool {
@@ -329,6 +332,14 @@ fn Gen.few_pics(g: Gen) -> bool {
     let held: u64 = 0
     for i in 0..g.pics.len() { held += g.pics[i].px.len() }
     held < FINE_PIXELS
+}
+
+/// Whether there is room for a picture of a cell only for the sake of its joints.
+fn Gen.joint_room(g: Gen) -> bool {
+    if g.pics.len() >= JOINT_CELLS { return false }
+    let held: u64 = 0
+    for i in 0..g.pics.len() { held += g.pics[i].px.len() }
+    held < JOINT_PIXELS
 }
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
@@ -420,6 +431,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         if split[1] { key ^= 16 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
+        if made == NONE && !whole && !g.joint_room() { made = APART }
         if made == NONE {
         // each one takes a while
         if !g.tick(2048) { return }
@@ -451,7 +463,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         }
         let px: Vec<u32> = []
         // the threads are worth it for a large one
-        if !whole && !(split[0] && sub.s.beside(true, w / sx)) && !(split[1] && sub.s.beside(false, h / sy)) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
+        if !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         g.take_back(mut sub)
         if made != APART {
             // of a cell smaller than a pixel only its mean is seen
@@ -560,6 +573,12 @@ priv fn Scene.beside(s: Scene, across: bool, near: f64) -> bool {
         let (a, b, n) = if across { (o.r.x0, o.r.x1, s.w) } else { (o.r.y0, o.r.y1, s.h) }
         if a.to_f64() < near || (n - b).to_f64() < near { return true }
     }
+    false
+}
+
+/// Whether something is blended with what is behind it: a picture of its own has nothing there.
+priv fn Scene.blends(s: Scene) -> bool {
+    for o in s.ops { if o.blend != 0 { return true } }
     false
 }
 

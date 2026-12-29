@@ -378,6 +378,21 @@ for p in 20.7, 60.45, 151.3:
     for way in 'plain', 'up', 'mirror':
         case(f'cell joint {p} {way}', cells, p, p, [(0, 0, p * .3, p, BLACK), (p * .3, p * .2, p * .7, p * .5, RED)], WAYS[way], side=170, n=8)
     case(f'cell gap {p}', cells, p, p, [(0, p * .1, p * .97, p * .3, BLACK)], WAYS['plain'], side=170, n=8)
+
+
+def behind(mode):
+    """Cells that blend with what is behind them, over a coloured page, with a joint inside a pixel: the same as each cell put by hand."""
+    text = '/B gs .8 .5 .6 rg 0 0 25.3 14 re f .5 .7 .8 rg 5 5 12 20.3 re f'
+    state = f'/ExtGState<</B<</BM/{mode}>>>>'
+    back = '.9 .8 .3 rg 0 0 170 170 re f .2 .6 .9 rg 0 0 80 170 re f '
+    by_hand = ' '.join(f'q 1 0 0 1 {i * 25.3 + .3:.1f} {j * 25.3 + .7:.1f} cm 0 0 25.3 25.3 re W n {text} Q' for j in range(-1, 7) for i in range(-1, 7))
+    cell = f'/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 25.3 25.3]/XStep 25.3/YStep 25.3/Matrix[1 0 0 1 .3 .7]/Resources<<{state}>>'
+    return dict(text=back + '/Pattern cs /P scn 0 0 170 170 re f', res='/Pattern<</P 5 0 R>>' + state, more=[(cell, text)], side=170, twin=dict(text=back + by_hand))
+
+
+# the picture of such a cell knew nothing of the page
+for mode in 'Multiply', 'Luminosity':
+    case(f'cell behind {mode}', behind, mode)
 # the mean of many thin ones, down and across
 for w, h in (.02, 30.3), (.12, 25.3), (41.7, .08):
     case(f'cell thin {w}x{h}', cells, w, h, [(0, 0, w * .4, h * .6, BLACK), (w * .5, h * .5, w * .5, h * .5, RED)], WAYS['plain'])
