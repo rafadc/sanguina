@@ -98,7 +98,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   partial, and `MAX_DASHES` for the page.
 - A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
   80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
-  one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time.
+  one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time. `endobj` is looked for
+  only up to the next `endstream`: without that, 160,000 streams that end well, with one `endobj` half way, took 48 s instead of 0.5.
 - A page of millions of elements is painted and forgotten every `Doc.batch` elements (`Gen.forget`), in a form too, and in a group that
   changes nothing (`Op.loose`: opaque, Normal, not isolated, not knockout, without a soft mask). In any other group, or once there is
   a soft mask, the whole list stays in memory up to `MAX_EDGES` (`Gen.may_forget`).

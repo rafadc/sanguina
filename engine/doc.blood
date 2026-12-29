@@ -465,7 +465,9 @@ fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
     }
     if !ok {
         // the length lies: up to the keyword that closes it
-        n = std.num.min<u64>(d.after_stream.find(d.file, p, b"endstream"), d.after_object.find(d.file, p, b"endobj")) - p
+        let e = d.after_stream.find(d.file, p, b"endstream")
+        // no further than that, or the other word is looked for past all the streams that end well
+        n = std.num.min<u64>(e, d.after_object.find(d.file[0..e], p, b"endobj")) - p
         if n > 0 && d.file[p + n - 1] == 10 { n -= 1 }
         if n > 0 && d.file[p + n - 1] == 13 { n -= 1 }
     }
@@ -1406,4 +1408,21 @@ test "the ends of streams whose lengths lie are looked for once, in any order" {
         let most = bytes.len() * 2 + n * 20
         assert forth.after_stream.read + forth.after_object.read <= most && back.after_stream.read + back.after_object.read <= most
     }
+}
+
+test "a word that is far away is not looked for past the other one" {
+    // streams that end well but never say endobj, read by turns from two stretches with one endobj between them
+    let n: u64 = 400
+    let file = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n"
+    for i in 0..n {
+        if i == n / 2 { file.push("endobj\n") }
+        file.push("${i + 2} 0 obj<</Length 99999999>>stream\nabc\nendstream\n")
+    }
+    let bytes = std.bytes.of_str(file)
+    let d = Doc.open(bytes)
+    for i in 0..n {
+        let o = d.load((i / 2 + i % 2 * (n / 2) + 2).to_u32())
+        assert o.k == STREAM && d.st.streams[o.b].len == 3
+    }
+    assert d.after_stream.read + d.after_object.read <= bytes.len() * 3
 }
