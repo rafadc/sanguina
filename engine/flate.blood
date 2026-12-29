@@ -137,7 +137,8 @@ priv fn short_letters(lens: [u8]) -> bool {
     sum >= 16
 }
 
-/// Where the bits of an entry have room for another letter, it has both: the second in the high byte, and 1 as its extra bits.
+/// Where the bits of an entry have room for another letter, it has both: the second in the high byte, 1 as its
+/// extra bits, and after that the length of the first.
 @overflow(wrap)
 priv fn two_letters(mut t: Vec<u32>) {
     let n: u64 = 1u64 << LIT_BITS
@@ -150,7 +151,7 @@ priv fn two_letters(mut t: Vec<u32>) {
         if a & 0xe000 != 0 { continue }
         let b = t[i >> (a & 31).to_u64()]
         let l = (a & 255) + (b & 255)
-        if b & 0xe000 == 0 && l <= LIT_BITS { t[i] = (((b >> 16) << 8 | (a >> 16)) << 16) | 256 | l }
+        if b & 0xe000 == 0 && l <= LIT_BITS { t[i] = (((b >> 16) << 8 | (a >> 16)) << 16) | (a & 255) << 9 | 256 | l }
     }
 }
 
@@ -468,8 +469,15 @@ priv fn huffman(src: [u8], lit: [u32], dist: [u32], mut out: [u8], mut z: Regs, 
             kind = (e >> 13) & 7
         }
         let l = (e & 255).to_u64()
-        if l > nb || kind == K_BAD { state = 3
-            break }
+        if l > nb || kind == K_BAD {
+            // of two letters the first may still be whole
+            if kind == K_LIT && (e >> 8) & 1 == 1 && ((e >> 9) & 15).to_u64() <= nb {
+                out[n] = ((e >> 16) & 255).to_u8()
+                n += 1
+            }
+            state = 3
+            break
+        }
         bits >>= l
         nb -= l
         if kind == K_LIT {
@@ -556,6 +564,36 @@ test "a stream handed over piece by piece is the same" {
         z.fill(at + 40000)
     }
     assert got == plain
+}
+
+test "a stream cut between two letters of an entry keeps the first" {
+    let plain: Vec<u8> = []
+    let v: u32 = 1
+    while plain.len() < 14000 {
+        v = v.wrapping_mul(1103515245).wrapping_add(12345)
+        let x = v >> 16
+        plain.push(if x & 1 == 0 { 7 } else if x & 2 == 0 { 9 } else { ((x >> 2) & 63).to_u8() })
+    }
+    let packed = std.compress.gzip.compress(plain)
+    let pairs: u64 = 0
+    for cut in 9u64..300 {
+        let src = packed[10..packed.len() - cut]
+        let two = Inflate { src }
+        two.block()
+        let one = Inflate { src }
+        one.block()
+        // the same table with only the first of each two
+        for i in 0..1u64 << LIT_BITS {
+            let e = one.lit[i]
+            if e & 0xe100 != 256 { continue }
+            one.lit[i] = entry(K_LIT, (e >> 16) & 255, 0, (e >> 9) & 15)
+            pairs += 1
+        }
+        one.fill(1000000)
+        two.fill(1000000)
+        assert one.bad && two.bad && one.n == two.n && one.n > 10000 && plain[0..one.n].eq(two.buf[0..two.n])
+    }
+    assert pairs > 1000
 }
 
 test "letters two at a time and copies from near are as they were written" {
