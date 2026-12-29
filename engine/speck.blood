@@ -76,8 +76,16 @@ priv fn Band.settle_one(mut b: Band, at: u64, c: Share) {
     }
     if !(c.all() > 0.0) { return }
     let top = b.layers.len() - 1
+    if b.k == 1 && b.layers[top].spread.len() == 0 {
+        b.layers[top].set(at, settle(c, b.layers[top].get(at)), 0, 0.0)
+        return
+    }
+    // the colour as if it covered everything
+    let v = std.simd.f32x4.to_array(c.sum * std.simd.f32x4.splat(255.0 / c.all()))
+    let full: u32 = 0
+    for i in 0u32..4 { full |= min32(v[i.to_u64()] + 0.5, 255.0).to_u32() << (i * 8) }
     if b.k == 1 {
-        b.layers[top].set(at, settle(c, b.layers[top].get(at)))
+        b.layers[top].set(at, settle(c, b.layers[top].get(at)), full, c.all())
         return
     }
     // each point of the grid has its part of it; if they are all too small to be noted, it is the same for all
@@ -87,10 +95,6 @@ priv fn Band.settle_one(mut b: Band, at: u64, c: Share) {
     let all: u64 = 0
     for i in 0u64..16 { all += (c.parts >> (i * 4)) & 15 }
     let a = min32(c.all(), 255.0)
-    // the colour as if it covered everything
-    let v = std.simd.f32x4.to_array(c.sum * std.simd.f32x4.splat(255.0 / c.all()))
-    let full: u32 = 0
-    for i in 0u32..4 { full |= min32(v[i.to_u64()] + 0.5, 255.0).to_u32() << (i * 8) }
     let each = if all == 0 { a } else { a * (k * k).to_f32() / all.to_f32() }
     let n = 4 / k
     for y in 0..k { for x in 0..k {
@@ -98,7 +102,8 @@ priv fn Band.settle_one(mut b: Band, at: u64, c: Share) {
         for i in y * n..(y + 1) * n { for j in x * n..(x + 1) * n { sum += (c.parts >> ((i * 4 + j) * 4)) & 15 } }
         if sum == 0 { continue }
         let q = first + y * b.w + x
-        b.layers[top].set(q, over(mul8(full, min32(sum.to_f32() * each + 0.5, 255.0).to_u32()), b.layers[top].get(q)))
+        let part = min32(sum.to_f32() * each + 0.5, 255.0)
+        b.layers[top].set(q, over(mul8(full, part.to_u32()), b.layers[top].get(q)), full, part)
     } }
 }
 
@@ -606,7 +611,7 @@ fn Band.sums(mut b: Band, s: Scene, id: u32, r: Rect) {
         b.acc.hi[y] = b.acc.stride - 1
     }
     let m = b.clip_mask(s, o.clip, id)
-    b.deepen(s, o.sheer)
+    b.deepen(s, o.sheer, false)
     let n = k.to_u64()
     let line: Vec<u8> = Vec.filled(b.w / n + 64, 0)
     for y in page.y0..page.y1 {

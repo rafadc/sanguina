@@ -109,8 +109,12 @@ pub struct Gen {
     /// Pictures of cells and of groups that repeat, shared by all the lists, and where each one is in this list.
     pics: Vec<Image> = []
     pic_ids: Map<u64, u32> = Map.new()
+    /// Those of `Scene.groups`.
+    group_ids: Map<u64, u32> = Map.new()
     /// What the pictures of groups take, in words.
     grouped: u64 = 0
+    /// Pixels drawn to make small ones of them. See `EXTRA`.
+    enlarged: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
     /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
     /// the specks and lines that were added up as they were read.
@@ -595,7 +599,7 @@ fn Gen.clip_box_of(mut g: Gen, b: Box4) {
 fn Gen.pic(mut g: Gen, id: u32) -> u32 {
     if g.used_pics.get_cloned(id.to_u64()) is .Some(k) { return k }
     let p = g.pics[id.to_u64()]
-    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone(), deep: p.deep.clone() })
+    let k = g.s.store(Image { w: p.w, h: p.h, px: p.px.clone() })
     g.used_pics.insert(id.to_u64(), k)
     k
 }
@@ -605,6 +609,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     let c = Gen.new(w, h, g.deadline)
     c.s.fns = std.mem.take(mut g.s.fns)
     c.s.spaces = std.mem.take(mut g.s.spaces)
+    c.s.groups = std.mem.take(mut g.s.groups)
+    c.group_ids = std.mem.replace(mut g.group_ids, Map.new())
     c.fonts = std.mem.take(mut g.fonts)
     c.streams = std.mem.replace(mut g.streams, Map.new())
     c.decoded = std.mem.take(mut g.decoded)
@@ -622,12 +628,15 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.near = g.near
     c.spare = g.spare
     c.grouped = g.grouped
+    c.enlarged = g.enlarged
     c
 }
 /// After painting the list: what it needs goes away.
 fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.s.fns = std.mem.take(mut c.s.fns)
     g.s.spaces = std.mem.take(mut c.s.spaces)
+    g.s.groups = std.mem.take(mut c.s.groups)
+    g.group_ids = std.mem.replace(mut c.group_ids, Map.new())
     g.fonts = std.mem.take(mut c.fonts)
     g.streams = std.mem.replace(mut c.streams, Map.new())
     g.decoded = std.mem.take(mut c.decoded)
@@ -639,6 +648,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
     g.grouped = c.grouped
+    g.enlarged = c.enlarged
 }
 
 /// Opens a group and returns its op, or 0 plus nothing if it cannot be seen.
@@ -1555,11 +1565,16 @@ fn Gen.group_key(g: Gen, x: Obj) -> u64 {
 const DEAR: u64 = 100000
 /// The longest side of such a picture, and the shortest from which a smaller one is made.
 const LARGEST: f64 = 2048.0
-const SHORTEST: f64 = 64.0
+const SHORTEST: f64 = 256.0
+/// Pixels that the page may draw for the larger ones: past them they are half as large, and past twice as many a quarter. It goes by what
+/// there is to draw and never by the clock, so a file has the same pixels on any computer.
+const EXTRA: u64 = 32000000
 /// Pixels of the page across a copy from which laying it may take longer than drawing the group again, which is more exact.
 const SMALL: f64 = 160.0
-/// Words that these pictures take from which the next are small, `MODEST` pixels across.
+/// Pixels in these pictures, four times, from which the next are small, `MODEST` pixels across; and from which there are no more, and the
+/// copies are drawn one by one: 1 GB.
 const GROUP_ROOM: u64 = 32000000
+const GROUP_MOST: u64 = 256000000
 const MODEST: f64 = 512.0
 
 /// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
@@ -1588,11 +1603,12 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
     let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
     let key = cm.key(group)
     let made: u32 = NONE
-    if g.pic_ids.get_cloned(key) is .Some(n) { made = n }
+    if g.group_ids.get_cloned(key) is .Some(n) { made = n }
     if made == NONE {
+        if g.grouped > GROUP_MOST { return false }
         if !g.tick(2048) { return true }
         // a very small one is the mean of a larger one: with so few points, blends would be of means
-        let more = std.f64.max(1.0, SHORTEST / side)
+        let more = std.f64.max(1.0, shortest(g.enlarged) / side)
         let big = cm.then(Mat { a: more, d: more })
         let sub = g.child(((w + 2.0) * more).to_i32(), ((h + 2.0) * more).to_i32())
         sub.s.fine = true
@@ -1611,32 +1627,45 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.clip_box(big.box(box))
         sub.stream(mut d, x, res)
         if side <= 256.0 { let _px = serial(mut sub.s, mut d.prof) } else { let _px = sub.s.paint(false, mut d.prof) }
-        let deep: Vec<u16> = Vec.with_capacity(sub.s.w.to_u64() * sub.s.h.to_u64() * 4)
-        for rows in sub.s.fine_rows { deep.append_copy(rows) }
-        if more > 1.0 { deep = means(deep, w.to_u64() + 2, more.to_u64()) }
+        let k = more.to_u64()
+        let deep: Vec<u16> = Vec.with_capacity(((w + 2.0) * (h + 2.0)).to_u64() * 8)
+        let sums: Vec<u32> = Vec.filled((w.to_u64() + 2) * 8, 0)
+        let row: u64 = 0
+        for px in sub.s.fine_rows { if k == 1 { deep.append_copy(px) } else { smaller(px, k, mut sums, mut row, mut deep) } }
         g.take_back(mut sub)
-        made = g.pics.len().to_u32()
+        made = g.s.groups.len().to_u32()
         g.grouped += deep.len() / 2
-        g.pics.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, deep })
-        g.pic_ids.insert(key, made)
+        if k > 1 { g.enlarged += deep.len() / 8 * k * k }
+        g.s.groups.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, deep })
+        g.group_ids.insert(key, made)
     }
-    let image = g.pic(made)
     g.laid += around(r).0
-    g.s.paints.push(Paint { kind: PT_COPY, inv: inv.then(cm), image })
+    g.s.paints.push(Paint { kind: PT_COPY, inv: inv.then(cm), image: made })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
 }
 
-/// The mean of each `k` by `k` pixels of 16 bits, in rows of `w` once done.
-priv fn means(px: [u16], w: u64, k: u64) -> Vec<u16> {
-    let out: Vec<u16> = Vec.with_capacity(px.len() / (k * k))
+/// The shortest side of the picture from which a small one is made, once so many pixels were drawn for others.
+fn shortest(enlarged: u64) -> f64 { if enlarged < EXTRA { SHORTEST } else if enlarged < EXTRA * 2 { SHORTEST / 2.0 } else { SHORTEST / 4.0 } }
+
+/// Rows of a picture of eight numbers for each pixel, that is made `k` times smaller. The next ones go on from `sums` and `row`. `k` is 256 at
+/// most, or a sum would not fit.
+priv fn smaller(px: [u16], k: u64, mut sums: Vec<u32>, mut row: u64, mut out: Vec<u16>) {
     let n = (k * k).to_u32()
-    for y in 0..px.len() / (w * k * k * 4) { for x in 0..w { for j in 0u64..4 {
-        let sum = n / 2
-        for v in 0..k { for u in 0..k { sum += px[((y * k + v) * w * k + x * k + u) * 4 + j].to_u32() } }
-        out.push((sum / n).to_u16())
-    } } }
-    out
+    let w = sums.len() * k
+    for y in 0..px.len() / w {
+        for x in 0..sums.len() / 8 {
+            let from = px[y * w + x * k * 8..y * w + (x + 1) * k * 8]
+            let s: [u32; 8] = [0; 8]
+            for u in 0..k { for j in 0u64..8 { s[j] += from[u * 8 + j].to_u32() } }
+            for j in 0u64..8 { sums[x * 8 + j] += s[j] }
+        }
+        row += 1
+        if row % k == 0 { for i in 0..sums.len() {
+            out.push(((sums[i] + n / 2) / n).to_u16())
+            sums[i] = 0
+        } }
+    }
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {

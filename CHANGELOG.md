@@ -12,6 +12,10 @@ are read by many threads.
 
 - A group that is copied many times is drawn once, larger and in 16 bits, and its copies are blended at 16 points of each pixel. Before, it was
   blended once in each pixel, with colours in bytes, and the edge of each copy came out a little too faint.
+- Copies of a group in a blend mode, such as Difference or Luminosity, are blended by all that is inside each pixel, and not by its average: fine detail over
+  fine detail came out too dark or too light, and more in each level of groups inside groups. It is so in groups of every kind and with soft masks. In one of the arena's hard
+  pages the distance to the exact answer goes from 2.45 levels of 255 to 0.56.
+- In a knockout group, a copy takes the place of what was there only where it paints.
 - Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
   page of 100,000 clips takes about a third of the processor time.
 - The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
@@ -82,6 +86,8 @@ What gets worse:
 - Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
   drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
   other proportions, take up to three times the processor time.
+- A page with many small copies of groups takes up to twice the processor time: 19 s and not 10 in the worst one seen, 4.8 and not 2.4 with 4,000 copies
+  that all have other proportions. It takes some more memory: 210 MB and not 140 in that worst one.
 - A page of more than 50 MB of tiny shapes under 30 to 60 clips as wide as the page takes about twice the processor time, and may take more memory:
   721 MB and not 421 in one made for it. It is the price of drawing it the same each time.
 - Where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page

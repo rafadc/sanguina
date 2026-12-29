@@ -48,7 +48,19 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   table, the worst one, noise in 13 and 16 inks is some 20 levels of 255 away on average.
 - **That is decided before the picture is read, by its size and its tables, and never by the clock**: the same file has the same pixels on any computer and
   with any number of threads. Such a page is not partial. The clock is only the last limit, for many pictures, and then the page is partial.
-- Only pictures do it. The colours of fills and shadings are read from all the samples until the time is over.
+- Only pictures of samples do it. The colours of fills and shadings are read from all the samples until the time is over.
+
+## Pictures of groups
+
+- A small picture of a group is made from a larger one ([monsters](monsters.md#copies-of-a-group)). A page may ask for a picture for each shape of each group, and
+  each costs some 70,000 pixels where it cost 4,000. `Gen.enlarged` counts them: up to `EXTRA` they come from 256 pixels across, up to twice as many from 128, and
+  then from 64, as all did before. **It counts pixels and never time**, so a file has the same pixels on any computer and with any threads, and the page
+  is not partial.
+- It goes down by steps so that the change is not seen, and far away: some 400 pictures. With all of it spent from the start no pixel of fractal changes by more than 2 levels, and pages
+  of copies of crowded groups not at all, for there the grid is finer already. Only a group with detail thinner than a 64th of it, and not crowded, would change.
+- At the most it adds some 3 s of processor: a page of 4,000 copies, all of other proportions, takes 4.8 s and not 2.4.
+- What each pixel has in it is kept always, before and after: it costs the same in all, and without it the change would be seen.
+- `GROUP_MOST` is the end of all of them: 1 GB. There was none, and 20,000 copies of one small group, each with other proportions, passed 2 GB.
 
 ## Memory
 

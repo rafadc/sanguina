@@ -51,7 +51,7 @@ pub struct Image {
     pub px: Vec<u32> = []
     /// Instead of `px`, opaque greys for `PT_GRID`.
     grey: Vec<u8> = []
-    /// Instead of `px`, four numbers of 16 bits for each pixel, as in `Layer.deep`.
+    /// Instead of `px`, eight numbers of 16 bits for each pixel: four as in `Layer.deep` and four as in `Layer.spread`.
     pub deep: Vec<u16> = []
     pub stencil: bool = false
     /// A picture with a soft mask.
@@ -269,9 +269,9 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     if p.kind == PT_COPY {
         let n = m.points(1.0)
         for x in x0..x1 {
-            let c = s.images[p.image.to_u64()].copied(m, x.to_f64(), y.to_f64(), 1.0, n)
+            let c = std.simd.f32x4.to_array(s.groups[p.image.to_u64()].copied(m, x.to_f64(), y.to_f64(), 1.0, n).m)
             row[x] = 0
-            for j in 0u32..4 { row[x] |= (c[j.to_u64()] / 256.0 + 0.5).to_u32() << (j * 8) }
+            for j in 0u32..4 { row[x] |= (c[j.to_u64()] * 255.0 + 0.5).to_u32() << (j * 8) }
         }
         return
     }
@@ -573,36 +573,36 @@ fn Mat.points(m: Mat, step: f64) -> u64 {
 
 /// What a copy of a group has in a square of the device, from its corner: the mean of `n` by `n` points.
 @inline(always)
-fn Image.copied(im: Image, inv: Mat, x: f64, y: f64, step: f64, n: u64) -> [f32; 4] {
+fn Image.copied(im: Image, inv: Mat, x: f64, y: f64, step: f64, n: u64) -> Moments {
     if n == 1 { return im.between(inv, x + 0.5 * step, y + 0.5 * step) }
-    let c: [f32; 4] = [0.0; 4]
+    let c = Moments.none()
     let d = step / n.to_f64()
     for v in 0..n { for u in 0..n {
-        let q = im.between(inv, x + (u.to_f64() + 0.5) * d, y + (v.to_f64() + 0.5) * d)
-        for j in 0..4 { c[j] += q[j] }
+        c = c.plus(im.between(inv, x + (u.to_f64() + 0.5) * d, y + (v.to_f64() + 0.5) * d))
     } }
-    for j in 0..4 { c[j] /= (n * n).to_f32() }
-    c
+    c.times(1.0 / (n * n).to_f32())
 }
 
-/// What it has at a point, in the numbers of its picture: between the four nearest. The picture has an empty pixel all around, so
+/// What it has at a point: between the four nearest. The picture has an empty pixel all around, so
 /// outside there is nothing.
 @inline(always)
-fn Image.between(im: Image, inv: Mat, x: f64, y: f64) -> [f32; 4] {
-    let c: [f32; 4] = [0.0; 4]
+fn Image.between(im: Image, inv: Mat, x: f64, y: f64) -> Moments {
     let u = inv.x(x, y) - 0.5
     let v = inv.y(x, y) - 0.5
-    if !(u >= 0.0 && v >= 0.0 && u < (im.w - 1).to_f64() && v < (im.h - 1).to_f64()) { return c }
+    if !(u >= 0.0 && v >= 0.0 && u < (im.w - 1).to_f64() && v < (im.h - 1).to_f64()) { return Moments.none() }
     let col = u.to_i32()
     let row = v.to_i32()
     let fu = (u - col.to_f64()).to_f32()
     let fv = (v - row.to_f64()).to_f32()
-    let at = (row.to_u64() * im.w.to_u64() + col.to_u64()) * 4
-    let a = im.deep[at..at + 8]
-    let b = im.deep[at + im.w.to_u64() * 4..at + im.w.to_u64() * 4 + 8]
-    if (a[3] | a[7] | b[3] | b[7]) == 0 { return c }
-    for j in 0u64..4 { c[j] = (a[j].to_f32() * (1.0 - fu) + a[j + 4].to_f32() * fu) * (1.0 - fv) + (b[j].to_f32() * (1.0 - fu) + b[j + 4].to_f32() * fu) * fv }
-    c
+    let at = (row.to_u64() * im.w.to_u64() + col.to_u64()) * 8
+    let a = im.deep[at..at + 16]
+    let b = im.deep[at + im.w.to_u64() * 8..at + im.w.to_u64() * 8 + 16]
+    if (a[3] | a[11] | b[3] | b[11]) == 0 { return Moments.none() }
+    let left = all4(1.0 - fu)
+    let right = all4(fu)
+    let up = all4(1.0 - fv)
+    let down = all4(fv)
+    Moments { m: (four_of(a[0..4]) * left + four_of(a[8..12]) * right) * up + (four_of(b[0..4]) * left + four_of(b[8..12]) * right) * down, v: (four_of(a[4..8]) * left + four_of(a[12..16]) * right) * up + (four_of(b[4..8]) * left + four_of(b[12..16]) * right) * down }
 }
 
 /// The colours of a shading along its parameter.

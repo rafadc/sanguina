@@ -1065,6 +1065,113 @@ test "a copy inside a knockout group sees all of each pixel of its picture" {
     }
 }
 
+test "a copy inside a knockout group takes the place of the others only where it paints" {
+    let w = "q 1 0 0 rg 0 0 100 100 re f Q 1 0 0 1 10 20 cm /F Do"
+    let more = "${dear("0 g 0 0 32 64 re ")}6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</F 5 0 R>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("/XObject<</F 5 0 R/W 6 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q /W Do", more)
+        assert px[5020] == 0xff000000 && px[5060] == 0xff0000ff && px[5090] == 0xff0000ff
+    }
+}
+
+/// Black and white stripes of an eighth of a pixel, thinner than the points of the page and those of the picture, as group `F` from a picture, and under all that `rest` draws. `C`, `S` and
+/// `G` set a mode, half of a soft mask, and both; `N`, `I`, `K` and `B` are groups with `inner`: plain, isolated, knockout, and both.
+priv fn striped(mode: str, rest: str, inner: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let s = "0 g 0 0 64 64 re f 1 g "
+    for x in 0..64 { s.push("$x 0 .5 64 re ") }
+    // the same colour all over, that takes long too
+    let flat = dear("/Q cs .7 scn 0 0 64 64 re f 0 0 0 .7 k ").replace("5 0 obj", "6 0 obj").replace("/Resources<<", "/Resources<</ColorSpace<</Q[/Separation/Spot/DeviceCMYK<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0 0]/C1[.3 .9 .2 .1]>>]>>")
+    let res = "/ExtGState<</C<</BM/$mode>>/S<</SMask<</S/Luminosity/G 7 0 R>>>>/G<</BM/$mode/SMask<</S/Luminosity/G 7 0 R>>>>>>/ColorSpace<</Q[/Separation/Spot/DeviceCMYK<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0 0]/C1[.3 .9 .2 .1]>>]>>/XObject<</F 5 0 R/E 6 0 R>>"
+    let half = "0.5 g 0 0 100 100 re f"
+    let more = "${dear(move s)}${flat}7 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Length ${half.len}>>stream\n$half\nendstream endobj\n"
+    for (i, kind) in [(8u32, ""), (9, "/I true"), (10, "/K true"), (11, "/I true/K true")] {
+        more.push("$i 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency$kind>>/Resources<<$res>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n")
+    }
+    let first = "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do /E Do /E Do /E Do Q q .25 0 0 .25 10 20 cm /F Do Q "
+    drawn("${res.replace("/XObject<<", "/XObject<</N 8 0 R/I 9 0 R/K 10 0 R/B 11 0 R")}", "$first$rest", more)
+}
+
+priv fn levels_off(a: u32, b: u32) -> u32 { if a > b { a - b } else { b - a } }
+
+/// The mean of a colour in the middle of the stripes.
+priv fn middle(px: [u32], at: u32) -> i32 {
+    let sum: u32 = 0
+    for y in 66u64..78 { for x in 12u64..24 { sum += (px[y * 100 + x] >> at) & 255 } }
+    ((sum + 72) / 144).to_i32()
+}
+
+test "a blend is of all that a pixel has and not of its mean, in groups of every kind, with a soft mask and in any colour" {
+    let copy = "/C gs q .25 0 0 .25 10 20 cm /E Do Q"
+    provide { std.tasks.PoolTasks } {
+        // the difference of a colour from black and from white add up to white, whatever it is: of the mean, a grey, they would be nearly black
+        for rest in ["/C gs .3 g 0 0 100 100 re f", "/C gs .1 .3 .2 .4 k 0 0 100 100 re f", "/C gs /Q cs .6 scn 0 0 100 100 re f", copy.clone(), "/N Do", "/K Do", "/G gs .3 g 0 0 100 100 re f", "/G gs q .25 0 0 .25 10 20 cm /E Do Q", "/S gs /N Do"] {
+            let px = striped("Difference", rest, copy)
+            for i in [0u32, 8, 16] {
+                let got = middle(px, i)
+                assert got >= 125 && got <= 130
+            }
+        }
+        // where the stripes are not seen it is the colour itself, and in a knockout group it takes the place of the stripes
+        let flat = striped("Normal", copy.clone(), "")
+        for (rest, inner) in [("/I Do", copy.clone()), ("/B Do", "q .25 0 0 .25 10 20 cm /F Do Q $copy")] {
+            let px = striped("Difference", rest, inner)
+            for i in [0u32, 8, 16] { assert levels_off(middle(px, i).to_u32(), middle(flat, i).to_u32()) <= 2 }
+        }
+        // a group with the stripes in it is blended with all that they are, and not with the grey that it would be in bytes
+        let px = striped("Difference", "q .3 g 0 0 100 100 re f Q /C gs /I Do", "q .25 0 0 .25 10 20 cm /F Do Q")
+        for i in [0u32, 8, 16] {
+            let got = middle(px, i)
+            assert got >= 125 && got <= 130
+        }
+    }
+}
+
+test "every blend of stripes with a colour is the mean of its blends with each stripe" {
+    let c: [f32; 3] = [0.7, 0.35, 0.1]
+    for i in 1u8..16 {
+        // grey stripes, half and half, under a colour in all of the pixel, or in half of it
+        let (dark, light) = ([0.2f32, 0.2, 0.2], [0.8f32, 0.8, 0.8])
+        let below = Moments { m: rgb_a(0.5, 1.0), v: rgb_a(0.34, 1.0) }
+        let full = std.simd.f32x4.from_array([c[0], c[1], c[2], 1.0])
+        for k in [1.0f32, 0.5] {
+            let got = std.simd.f32x4.to_array(below.under(Moments { m: full, v: full * full }.times(k), i).m)
+            let one = blended(i, dark, c)
+            let two = blended(i, light, c)
+            for j in 0..3 { assert std.f32.abs(got[j] - 0.5 * (1.0 - k) - k * (one[j] + two[j]) / 2.0) < 0.001 }
+        }
+    }
+}
+
+test "copies from smaller pictures, once the larger ones are too many, are nearly the same" {
+    let c = "0 g 0 0 64 64 re f 1 g "
+    for x in 0..32 { c.push("${x * 2} 0 1 64 re ") }
+    let file = page_of("/ExtGState<</G<</BM/Difference>>>>/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q q .3 .05 -.05 .3 30 30 cm /F Do Q /G gs q .3 0 0 .3 30 30 cm /F Do Q .3 g 0 0 100 100 re f", dear(move c))
+    let seen: Vec<Vec<u32>> = []
+    provide { std.tasks.PoolTasks } {
+        for spent in [0u64, EXTRA, EXTRA * 2] {
+            let d = Doc.open(file)
+            let p = d.page(0) ?? return
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.enlarged = spent
+            let content = d.decode_together(d.get(p.dict, "Contents")).data
+            g.run(mut d, content, p.res)
+            assert g.s.groups.len() > 0 && g.enlarged > spent
+            let prof = Prof {}
+            let px: Vec<u32> = []
+            for strip in g.s.paint(true, mut prof) { px.append_copy(strip) }
+            seen.push(px)
+        }
+        // each step is under two levels
+        for i in 1u64..3 {
+            let sum: u32 = 0
+            for y in 32u64..48 { for x in 32u64..48 { sum += levels_off(seen[i][y * 100 + x] & 255, seen[i - 1][y * 100 + x] & 255) } }
+            assert sum < 256 * 2
+        }
+    }
+    assert shortest(0) == 256.0 && shortest(EXTRA) == 128.0 && shortest(EXTRA * 9) == 64.0
+}
+
 test "the picture of a group keeps what is under a crowd of specks" {
     let s = "/H gs 0 1 0 rg 0 0 64 64 re f /N gs 1 0 0 rg "
     for y in 0..200 { for x in 0..200 { s.push("${x.to_f64() * 0.32} ${y.to_f64() * 0.32} .256 .256 re f ") } }

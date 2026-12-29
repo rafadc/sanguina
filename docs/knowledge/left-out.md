@@ -36,6 +36,9 @@ Before trying one of these again, see whether its reason is still true.
 | Painting such strokes only from points | As near on average, but leaves noise in lines almost flat | the same |
 | Two lines at least for each curve, however short | Letters of radius 1 go from 1.05 to 0.05 levels, from radius 2 on nothing changes, and small text has more sides. Its time was not measured | [edges](edges.md) |
 | Pictures for all large copies | Nearer only where they lie exactly one over another (0.9 and not 7.5). Apart they are 0.03 to 1.6 levels further, in 2 to 3 times the time | the same |
+| Blending single points of a group, as the arena does, and not what each pixel has in it | In a model, 2.69 levels in fractal with 4 points across each pixel and 1.38 with 8, where the squares give 0.51 with 4: it is noise. infinito is worse than before | the same |
+| Pictures of groups from 512 pixels, and not from 256 | fractal 0.553 and not 0.604 in the first version, for a fifth more time, and twice the time in a page of many groups | the same |
+| A page with copies on a grid 2 times finer, and not 4, now that each point knows what it has | The same in fractal, in two thirds of the time, but copies with crisp edges go from 0.52 to 0.72 levels | the same |
 | Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
 | Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |
 | Curves with four times less straying everywhere, and not only in clips inside others | 0.002 levels in fractal, 0.007 in infinito. It doubles the sides of all the curves | the same |

@@ -165,18 +165,41 @@ The page is the first one unless it says another. The last column is of the seed
   picture of a few points was drawn with those few, and not as the mean of a larger one (`SHORTEST`: 0.92 → 0.42); and blends were of means.
 - To look for this, cut the fractal at each depth (`gen_fractal(out, profundidad=n)`) and draw it 16 pixels wide: an error that
   grows with the depth is in how a level is joined to the next, and is seen in a second.
-- Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512.
+- **A blend of means is not the mean of the blends** (`Moments`). The difference of a grey and a grey is black, but if one of them is black and white stripes
+  thinner than a point it is a grey. ISO 32000 (11.3) composes at each point, and so does the arena since its answers of 344430630 were made again. Each pixel of a picture, and of
+  a layer once a copy is laid there, has eight numbers: the means of its colours by alpha, of alpha, of the squares of the colours by alpha, and of the
+  square of alpha. All of them average as they are. Each side is then taken as part of the pixel with one alpha, and colours at one deviation to
+  each side of their mean, and the blend is worked out there: in two or four points. Black and white stripes under one colour are exact in the 16 modes.
+- What is below and what is laid are taken as not tied to each other, for nothing says how they fall inside the pixel. Copies exactly one over another are tied.
+- The three colours go together, to one side or to the other. With signs that set them apart, in eight points, the four modes that mix colours were no nearer (Luminosity
+  0.824 and 0.837, Saturation 1.223 and 1.197), grey stripes were wrong, and it took a quarter longer.
+- A group with copies goes on its parent with its eight numbers (`Band.close`), and one that is not isolated is blended with all that shows from below (`Band.behind`).
+  On a page where nothing is blended there are only the means, which are exact in Normal.
+- Small pictures are made from one of 256 (`SHORTEST`), so that what is inside a point is seen; from 128 and then 64 on a page of very many (`EXTRA`,
+  [budgets](budgets.md)). In a crowded band the grid of the picture is four times finer already, and all its points count (`Layer.gather`).
+- The functions `min` and `max` of `std.simd.f32x4` stay as calls in Blood 0.0.23, and were a third of the time of a blend: `min4` and `max4`.
+- Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512, and past 1 GB there are no more (`GROUP_MOST`): the copies are drawn one by one.
+- They are in `Scene.groups`, once, and go from a list to the one inside it as the functions do. They were also copied to each list that used them.
 - **A large copy comes from a picture only if drawing the group again costs more** (`SMALL`, `Gen.spent`): a point of a picture is
   a quarter of a pixel or a half, so drawing is more exact, and in pages of 3000 to 8000 pixels it takes a half or a third of the time. What a copy
   costs is its sides and elements, and the pixels of the copies inside it that came from pictures (`Gen.laid`). Without those the fractal, which
   is nearly all copies, seemed cheap and lost what it had gained (0.164 → 0.307).
-- **A copy may be laid by three ways, and all must see the whole pixel** (`Mat.points`, `Image.copied`): point by point in a deep layer, as a
-  paint where the group cannot (inside a knockout group, over a layer in bytes), and on a coarser grid. A single point of the picture for
+- **A copy may be laid on a finer or a coarser grid, and must always see the whole pixel** (`Mat.points`, `Image.copied`): point by point in a deep layer, which every
+  layer with a copy is, and on a coarser grid; the picture may have several points in each. A single point of the picture for
   each pixel leaves jagged edges.
 - It is quicker than before from some hundreds of copies on, above all in large pages: 3000 of 130 points at 2000 pixels end in 32 s, and did not in 80.
   With 60 copies it takes the same.
 - **Known:** large copies of a cheap group that lie exactly one over another keep the error of blending each side by its mean, as in 0.2.1
   (7.5 levels in a page made for it; from pictures it would be 0.9).
+
+Levels of 255 from the new answers of the arena, at 1008 pixels, before and after the eight numbers:
+
+| Page, seed 344430630 | before | after |
+|---|---|---|
+| fractal | 2.451 | 0.562 |
+| infinito, pages 1, 982335 and 999999 | 0.452, 0.281, 0.428 | 0.431, 0.260, 0.408 |
+
+What is left of fractal is a little too dark, all of it alike (0.28). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
 
 ## Clips one inside another
 
