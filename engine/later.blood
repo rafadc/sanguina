@@ -84,9 +84,12 @@ fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
         for i in 0..u.s.images.len() { g.s.images.push(std.mem.replace(mut u.s.images[i], Image {})) }
     }
     let lost: Map<u32, bool> = Map.new()
+    let last: Map<u64, u64> = Map.new()
+    for i in 0..all.len() { if !done[i] { last.insert(all[i].o.b, i) } }
     for i in 0..all.len() {
         if done[i] { continue }
         let l = all[i]
+        g.s.last = last.get_cloned(l.o.b) is .Some(k) && k == i
         if g.s.crowded() || (g.deadline != 0 && (std.perf.now_ns() > g.deadline || std.tasks.scope_cancelled())) { g.give_up() }
         if !g.stop && d.picture(mut g.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) is .Some(k) {
             g.s.paints[l.slot.to_u64()] = std.mem.replace(mut g.s.paints[k.to_u64()], Paint { kind: PT_GRID })
@@ -95,6 +98,7 @@ fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
             lost.insert(l.slot + 1, true)
         }
     }
+    g.s.last = false
     if lost.len() > 0 { for i in 0..g.s.ops.len() { if lost.contains(g.s.ops[i].paint) { g.s.ops[i].r = Rect {} } } }
     d.prof.leave()
 }
@@ -184,6 +188,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, sh
             for k in groups[i] {
                 if late(deadline) || used.load(.Relaxed) > shelf.most { break }
                 let l = all[k]
+                u.s.last = u.ids.len() + 1 == groups[i].len()
                 let before = u.s.stored
                 let id = mine.picture(mut u.s, l.o, l.res, l.m, l.vis, l.tint, 0, .None) ?? break
                 // what did not fit here is read again by the one that has it all, and that one tells
@@ -198,6 +203,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, sh
             std.mem.swap(mut u.s.space_ids, mut own.space_ids)
             // a space that did not fit is remembered as one that makes no sense
             if mine.short { own.space_ids = Map.new() }
+            u.s.packed = []
             out[0].made.push(u)
         }
         out[0].laid = mine.laid - d.laid
@@ -475,4 +481,91 @@ test "the clock is looked at before each shading" {
             }
         }
     }
+}
+
+/// Draws a page and says how many JPEGs were read for it, and how many of them it still keeps before it is painted.
+priv fn photos_read(file: [u8], page: str, waits: bool, until: u64) -> (u64, u64, Vec<u32>) needs { std.tasks.Tasks } {
+    let d = Doc.open(file.to_vec())
+    d.prof = Prof.start()
+    let p = d.page(0) ?? return (0, 0, [])
+    d.until = until
+    let g = Gen.new(100, 100, 0)
+    base_spaces(mut g.s.spaces)
+    g.waits = waits
+    g.page_res = p.res
+    g.run(mut d, std.bytes.of_str(page), p.res)
+    g.fetch(mut d)
+    let prof = Prof {}
+    let px: Vec<u32> = []
+    for strip in g.s.paint(true, mut prof) { px.append_copy(strip) }
+    (d.prof.tally[P_JPEG].passes, g.s.packed.len(), px)
+}
+
+priv fn photo_of(n: u64, w: u64, h: u64, parts: [(u64, u64)], more: str) -> str {
+    let hex: Vec<u8> = []
+    for c in sample_jpeg(w, h, parts, 0) {
+        hex.push_byte(b"0123456789abcdef"[(c >> 4).to_u64()])
+        hex.push_byte(b"0123456789abcdef"[(c & 15).to_u64()])
+    }
+    "$n 0 obj<</Type/XObject/Subtype/Image/Width $w/Height $h/BitsPerComponent 8/Filter[/ASCIIHexDecode/DCTDecode]$more/Length ${hex.len() + 1}>>stream\n${str.from_utf8(hex) ?? ""}>\nendstream endobj\n"
+}
+priv fn shown_at(name: str, n: u64, x: u64) -> str { "q $n 0 0 $n $x 9 cm /$name Do Q " }
+
+test "a JPEG drawn many times is read once for each of its sizes" {
+    let colour = "/ColorSpace/DeviceRGB"
+    let grey = "/ColorSpace/DeviceGray"
+    let three: Vec<(u64, u64)> = [(2, 2), (1, 1), (1, 1)]
+    let named = "<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</XObject<</N 13 0 R>>/ColorSpace<</C"
+    let more = "${photo_of(5, 400, 300, three, colour)}${photo_of(6, 400, 300, three, colour)}${photo_of(7, 300, 400, three, "$colour/Decode[1 0 1 0 1 0]")}${photo_of(8, 400, 300, three, "$colour/SMask 9 0 R")}${photo_of(9, 400, 300, [(1, 1)], grey)}${photo_of(10, 400, 300, three, "$colour/Mask 11 0 R")}${photo_of(11, 400, 300, [(1, 1)], "$grey/Decode[1 0]")}${photo_of(12, 400, 300, three, "$colour/Mask[0 90 0 255 0 255]")}${photo_of(13, 400, 300, [(1, 1)], "/ColorSpace/C")}14 0 obj$named/DeviceGray>>>>/Length 5>>stream\n/N Do\nendstream endobj\n15 0 obj$named[/Indexed/DeviceRGB 1<ff000000ff00>]>>>>/Length 5>>stream\n/N Do\nendstream endobj\n"
+    let file = page_of("/XObject<</A 5 0 R/B 6 0 R/I 7 0 R/S 8 0 R/M 10 0 R/K 12 0 R/F 14 0 R/G 15 0 R>>", "", more)
+    provide { std.tasks.PoolTasks } {
+        for waits in [false, true] {
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}${shown_at("A", 45, 40)}${shown_at("A", 27, 70)}", waits, 0).0 == 1
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 90, 2)}${shown_at("A", 30, 40)}${shown_at("A", 90, 9)}", waits, 0).0 == 2
+            // with the samples of the mask, and one that is turned
+            assert photos_read(file, "${shown_at("S", 30, 1)}${shown_at("S", 40, 20)}${shown_at("M", 30, 1)}${shown_at("M", 40, 20)}", waits, 0).0 == 4
+            assert photos_read(file, "q 20 9 -9 20 40 40 cm /M Do Q q 20 7 -7 20 50 50 cm /M Do Q", waits, 0).0 == 2
+            // each as if it was the only one, whatever is kept from the others
+            let all = ["A", "B", "I", "S", "M", "K", "F", "G"]
+            for i in 0..all.len() {
+                let last = shown_at(all[i], if i > 5 { 1 } else { 100 }, 0)
+                let page = ""
+                for name in all { page.push(shown_at(name, if name.eq("F") || name.eq("G") { 1 } else { 100 }, 0)) }
+                let alone = photos_read(file, "1 g 0 0 100 100 re f $last", waits, 0)
+                let after = photos_read(file, "${page}1 g 0 0 100 100 re f $last", waits, 0)
+                assert alone.2 == after.2 && alone.0 > 0
+                // what waits knows which is the last time, and keeps nothing after it
+                assert !waits || i > 5 || photos_read(file, "$last$last", waits, 0).1 == 0
+            }
+            // one that was cut by the time is not whole
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}", waits, 1).1 == 0
+        }
+        let (n, _k, a) = photos_read(file, "${shown_at("A", 30, 1)}${shown_at("B", 40, 20)}${shown_at("A", 45, 40)}${shown_at("B", 27, 70)}", true, 0)
+        assert n == 2 && a == photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}${shown_at("A", 45, 40)}${shown_at("A", 27, 70)}", false, 0).2
+    }
+}
+
+priv fn kept_of(n: u64, size: u64, photo: bool) -> Loaded {
+    Loaded { from: n, res: Obj {}, mask: false, want: 1, pic: Pic {}, rows: Rows { planes: Planes { w: size, h: 1, n: 1, comps: [Comp { px: Vec.filled(size, 0) }] } }, photo }
+}
+
+test "the JPEGs that are kept have a limit in all, and are not many" {
+    let s = Scene.new(1, 1)
+    s.pack(kept_of(0, 50000000, false), MAX_LOADED)
+    for n in 1u64..12 {
+        s.keep_photo(kept_of(n, 3000000, true), 1)
+        let sum: u64 = 0
+        for k in s.packed { if k.photo { sum += k.size() } }
+        assert sum == std.num.min<u64>(n, 5) * 3000000
+    }
+    // the oldest go, and never the large one that is there for another reason
+    assert s.packed[0].from == 0 && s.packed[1].from == 7 && s.packed.len() == 6
+    s.keep_photo(kept_of(20, MAX_PHOTOS + 1, true), 1)
+    s.keep_photo(kept_of(20, MAX_PHOTOS / 2, true), 8)
+    s.last = true
+    s.keep_photo(kept_of(20, 10, true), 1)
+    assert s.packed.len() == 6
+    s.last = false
+    for n in 0u64..1000 { s.keep_photo(kept_of(n, 1, true), 1) }
+    assert s.packed.len() < 250
 }

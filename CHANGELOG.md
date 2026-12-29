@@ -53,6 +53,9 @@ are read by many threads.
 - Curves cover what they should: discs, ellipses and round letters came out a little too small, and their edges are now 2 to 4 times nearer to the exact
   ones, with the same number of sides.
 - The bends of a stroke are not darker than the rest. What both sides of a bend share was painted twice.
+- A page that draws the same JPEG many times reads it once for each size that it needs, and not at every use. Eight pages of the arena with a
+  photograph drawn many times were tried in two seeds, on a server with 2 threads: six of them take from 0.3 to 1.4 s of processor time where they took
+  from 3.4 to 9, with the same pixels, and in the other two the photograph is not a JPEG and nothing changes.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.

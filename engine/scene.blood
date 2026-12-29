@@ -94,8 +94,10 @@ pub struct Scene {
     whole: Map<u64, Whole> = Map.new()
     /// Meshes drawn already, for one that comes again in the same place, as in a form and in its soft mask.
     meshes: Vec<Meshed> = []
-    /// Pictures too large for that, as their streams say them: see `Doc.unpacked`.
+    /// Pictures too large for that, and JPEGs that may be drawn again, as their streams say them: see `Doc.unpacked`.
     packed: Vec<Loaded> = []
+    /// The picture that is being read is not drawn again, as far as is known: its JPEG is not kept.
+    last: bool = false
     /// What `MAX_HELD` limits.
     held: u64 = 0
     /// Pixels of `images`, in words. `MAX_STORED` limits them.

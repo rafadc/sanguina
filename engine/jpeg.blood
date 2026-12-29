@@ -39,6 +39,8 @@ struct Planes {
     hmax: u64 = 1
     vmax: u64 = 1
     size: u64 = 8
+    /// The longer side in the file, or 0 if it is always read whole.
+    big: u64 = 0
     comps: Vec<Comp> = []
     /// The time was over before the end of the file.
     late: bool = false
@@ -63,6 +65,8 @@ struct Jpeg {
     eob: u32 = 0
     /// Pixels per side of a block in the result: 8, 4, 2 or 1.
     size: u64 = 8
+    /// The longer side, if `size` may be less than 8.
+    big: u64 = 0
     /// Blocks that the scans may still ask for, and coefficients that may wait.
     work: u64 = MAX_WORK
     whole: u64 = WHOLE
@@ -669,6 +673,13 @@ fn Jpeg.resync(mut j: Jpeg) {
     if j.qm.on { j.arith_start() }
 }
 
+/// Pixels per side of a block, 8, 4, 2 or 1, for a picture whose longer side is `big` in the file and needs `want`.
+fn block_side(big: u64, want: u64) -> u64 {
+    let size: u64 = 8
+    if want > 0 { while size > 1 && big / (16 / size) >= want { size /= 2 } }
+    size
+}
+
 /// `transform` is the /ColorTransform of the filter, if any. `want` is how many pixels the longer side needs. A picture
 /// `wide` columns wide has no more than `rows` rows: some headers promise more than there are. At `until`, if it is not 0,
 /// it gives what it has.
@@ -751,8 +762,8 @@ fn read_jpeg(s: [u8], transform: Obj, want: u64, whole: u64, work: u64, room: u6
                 seen = true
                 continue
             }
-            let big = std.num.max<u64>(j.w, j.h)
-            if want > 0 { while j.size > 1 && big / (16 / j.size) >= want { j.size /= 2 } }
+            j.big = std.num.max<u64>(j.w, j.h)
+            j.size = block_side(j.big, want)
             let mw = (j.w + 8 * j.hmax - 1) / (8 * j.hmax)
             let mh = (j.h + 8 * j.vmax - 1) / (8 * j.vmax)
             // bytes of the pixels, and of the coefficients when they have to wait for all the scans
@@ -845,7 +856,7 @@ priv fn Jpeg.planes(mut j: Jpeg, transform: Obj, adobe: i64) -> Planes {
     let div = 8 / j.size
     let ycc = if adobe >= 0 { adobe != 0 } else if transform.is_num() { transform.int() != 0 } else { n == 3 && !(j.comps[0].id == 'R' && j.comps[1].id == 'G' && j.comps[2].id == 'B') }
     for c in 0..n { j.comps[c].coef = [] }
-    Planes { w: (j.w + div - 1) / div, h: (j.h + div - 1) / div, n, ycc: ycc && n >= 3, hmax: j.hmax, vmax: j.vmax, size: j.size, comps: std.mem.take(mut j.comps) }
+    Planes { w: (j.w + div - 1) / div, h: (j.h + div - 1) / div, n, ycc: ycc && n >= 3, hmax: j.hmax, vmax: j.vmax, size: j.size, big: j.big, comps: std.mem.take(mut j.comps) }
 }
 
 /// Room to join rows.

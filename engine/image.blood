@@ -232,19 +232,32 @@ priv fn Place.cell(p: Place, x: u64, y: u64) -> u64 {
     j * p.dw + i
 }
 
-/// A picture too large to be kept whole, before its samples are pixels, and all that they depended on.
-struct Loaded { from: u64, res: Obj, mask: bool, want: u64, pic: Pic, rows: Rows }
+/// A picture too large to be kept whole, or a JPEG that may be drawn again (`photo`), before its samples are pixels, and all that they depended on.
+struct Loaded { from: u64, res: Obj, mask: bool, want: u64, pic: Pic, rows: Rows, photo: bool = false }
 
 /// Bytes that they may take together. A scan is often drawn in strips, each with the same picture.
 const MAX_LOADED: u64 = 256000000
+/// The same for the JPEGs, apart. One is read with less than twice the samples that it needs on each side, so any that is drawn up to 1,100 pixels long fits.
+/// Each counts as `LEAST` or more, so they are not many either.
+const MAX_PHOTOS: u64 = 16000000
+const LEAST: u64 = 65536
 
-priv fn Loaded.size(k: Loaded) -> u64 { k.rows.data.len() + k.rows.planes.w * k.rows.planes.h * k.rows.planes.n * if k.rows.planes.size > 8 { 2 } else { 1 } }
+fn Loaded.size(k: Loaded) -> u64 {
+    let sum = k.rows.data.len() + (k.pic.decode.len() + k.pic.key.len()) * 8
+    for c in k.rows.planes.comps { sum += c.px.len() }
+    std.num.max<u64>(sum, LEAST)
+}
+
+/// Whether its samples are those that would be read for this size. A JPEG is read in one of four.
+priv fn Loaded.serves(k: Loaded, want: u64) -> bool {
+    if k.rows.planes.n > 0 { block_side(k.rows.planes.big, want) == k.rows.planes.size } else { k.want == want }
+}
 
 /// The samples of a picture, from those that `Scene.pack` kept or from its stream.
 fn Doc.unpacked(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
     if own is .None && o.k == STREAM {
         for i in 0..s.packed.len() {
-            if s.packed[i].from != o.b || s.packed[i].res.k != res.k || s.packed[i].res.b != res.b || s.packed[i].mask != mask || s.packed[i].want != want { continue }
+            if s.packed[i].from != o.b || s.packed[i].res.k != res.k || s.packed[i].res.b != res.b || s.packed[i].mask != mask || !s.packed[i].serves(want) { continue }
             let k = s.packed.try_remove(i) ?? break
             pic = k.pic
             rows = k.rows
@@ -254,20 +267,25 @@ fn Doc.unpacked(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opt
     d.samples(o, res, mut s, mask, own, mut pic, mut rows, want)
 }
 
-/// Keeps one that is whole, and forgets the oldest ones.
+/// Keeps one that is whole, and forgets the oldest ones of its kind.
 fn Scene.pack(mut s: Scene, move k: Loaded, most: u64) {
     let sum = k.size()
-    if sum == 0 || sum > most || k.rows.flow { return }
+    if sum > most || k.rows.flow { return }
+    let photo = k.photo
     s.packed.push(k)
     let i = s.packed.len() - 1
     while i > 0 {
         i -= 1
+        if s.packed[i].photo != photo { continue }
         sum += s.packed[i].size()
-        if sum > most {
-            for _k in 0..i + 1 { let _old = s.packed.try_remove(0) }
-            break
-        }
+        if sum > most { let _old = s.packed.try_remove(i) }
     }
+}
+
+/// Keeps a JPEG for the next time that it is drawn, if there may be one.
+fn Scene.keep_photo(mut s: Scene, move k: Loaded, share: u64) {
+    k.photo = true
+    if !s.last && k.rows.planes.n > 0 { s.pack(k, MAX_PHOTOS / share) }
 }
 
 /// What a JPEG 2000 picture does with an opacity of its own: nothing (0), it is one (1), or the colours are multiplied by it too (2).
@@ -1237,7 +1255,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         // one read at less detail would not do for a larger place
         if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
-    if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) }
+    if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) } else if kept && !d.short { s.keep_photo(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, d.share) }
     if !p.grid {
         // device to unit square to cells, with row 0 on top
         let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
@@ -1277,7 +1295,7 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
     let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, w, h, p, m, im, vis)
     if late(d.until) { d.short = true }
     d.prof = prof
-    if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) }
+    if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) } else if !d.short { s.keep_photo(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, d.share) }
     k
 }
 

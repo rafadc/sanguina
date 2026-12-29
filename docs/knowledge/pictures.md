@@ -53,6 +53,23 @@ centre**. So each sample keeps its square, as ISO 32000 wants without `/Interpol
 points that took the nearest sample, as before, a border had only four places to be, and it took longer. Going from centre to centre wins in the arena and
 loses to the eye ([left out](left-out.md)). Each side has its own width: a picture of two rows, very stretched, has a sharp border too.
 
+## Photographs that are drawn many times
+
+A JPEG that may be drawn again leaves its planes in the list too (`Scene.keep_photo`), as they were read: at a half, a quarter or an eighth of their size if that is
+enough. The next use reads no file if it would ask for the same size (`Loaded.serves`, by the rule of the JPEG itself, `block_side`), and its pixels are the same as if it
+did. So do JPEGs that are the mask of a picture. What is kept is for one stream, one set of resources and one way of being a mask: the colours, /Decode and
+/Mask are in the dictionary of the stream, and names of spaces in the resources.
+
+- All of them together have 16 MB (`MAX_PHOTOS`), or their part of it in each thread (`Doc.share`), and the oldest go first. They never push out a huge scan, which
+  has a limit of its own. Each counts as 64 KB or more, so that a file cannot leave a million tiny ones to be looked through.
+- `Gen.fetch` knows which use of a picture is the last one of those that wait (`Scene.last`), and then nothing is kept: a page of 400 different photographs takes
+  the memory that it took. Those that do not wait may leave up to the limit until the content ends.
+- Each list has its own, so no thread waits for another, and two threads never share one. A picture inside many groups is read once in each.
+- One that the clock or a cancelled drawing cut short is not kept (`Doc.short`).
+
+Not done: a large Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
+It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change.
+
 ## JPEG
 
 Three ways, in this order (`jpeg.blood`):
