@@ -60,7 +60,8 @@ are read by many threads.
 - A letter of a Type 3 font is drawn with the pen of the text, its dashes and the colour and opacity of its strokes, and not with a new pen. Only those that
   say that they are a mere shape (`d1`) take the colour of the fill for all.
 - A picture with a soft mask of its own (`/SMask`) takes no notice of its other mask, also when that one is a range of colours, nor of the soft mask that
-  the page had set. The opacity inside a JPEG 2000 picture counts only if the picture says so (`/SMaskInData`), and its colours may come multiplied by it.
+  the page had set. The opacity inside a JPEG 2000 picture counts only if the picture says so (`/SMaskInData`), and its colours may come
+  mixed with another by it. One of two inks has two colours, and not one and an opacity.
 - Colours that come from a table of more than 12 inputs are read between its samples, as the others, and not from the nearest one.
 
 What gets worse:

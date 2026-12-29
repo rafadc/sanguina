@@ -349,7 +349,16 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         pic.w = j.w
         pic.h = j.h
         pic.bits = 8
-        if d.smask_in_data(o) != 0 { pic.alpha = j.alpha }
+        if d.smask_in_data(o) != 0 { pic.alpha = j.alpha } else if pic.space != NONE && pic.n == j.n + 1 && j.alpha.len() == j.w * j.h && j.data.len() == j.alpha.len() * j.n {
+            // what looked like opacity is one more colour
+            let all: Vec<u8> = Vec.with_capacity(j.alpha.len() * pic.n)
+            for i in 0..j.alpha.len() {
+                for c in 0..j.n { all.push(j.data[i * j.n + c]) }
+                all.push(j.alpha[i])
+            }
+            j.data = all
+            j.n = pic.n
+        }
         if pic.space == NONE || pic.n != j.n {
             pic.space = if j.n == 1 { 0 } else if j.n == 4 { 2 } else { 1 }
             pic.n = j.n
@@ -1161,10 +1170,11 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
             d.prof = prof
             k
         } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, w, h, p, m, im, vis) }
-        let mo = d.get(sm, "Matte")
+        // the opacity may be with the samples, and then the colour that they are mixed with too: black if it is not said
+        let mixed = own_alpha && sm.k != STREAM && d.smask_in_data(o) == 2
+        let mo = d.get(if mixed { o } else { sm }, "Matte")
         let matte = d.nums(mo)
-        // or with black, if the opacity is with the samples and that is what it says
-        let dark = own_alpha && sm.k != STREAM && d.smask_in_data(o) == 2
+        let dark = mixed && matte.len() != pic.n
         if a.len() == total && (dark || (matte.len() == pic.n && pic.n < 32)) {
             // the samples are already mixed with this colour: only its part has to go
             let c: [f64; 32] = [0.0; 32]
@@ -1455,12 +1465,15 @@ test "the opacity inside a JPEG 2000 picture counts only if the picture says so"
     let data = "FF4FFF51002C000000000008000000080000000000000000000000080000000800000000000000000002070101070101FF90000A0000000000000001FF93FFD9"
     provide { std.tasks.PoolTasks } {
         // as it is, half of it over white, and half of it that has been multiplied already
-        for (says, want) in [("", 128u32), ("/SMaskInData 0", 128), ("/SMaskInData 1", 191), ("/SMaskInData 2", 255)] {
+        for (says, want) in [("", 128u32), ("/SMaskInData 0", 128), ("/SMaskInData 1", 191), ("/SMaskInData 2", 255), ("/SMaskInData 2/Matte[.5]", 191)] {
             // so short that the page is partial
             let px = told(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", "5 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceGray$says/Filter[/ASCIIHexDecode/JPXDecode]/Length ${data.len}>>stream\n$data\nendstream endobj\n")).0
             let v = px[5050] & 255
             assert v + 1 >= want && v <= want + 1
         }
+        // two inks are two colours, and none of them is opacity
+        let objects = "5 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace[/DeviceN[/A/B]/DeviceRGB 6 0 R]/Filter[/ASCIIHexDecode/JPXDecode]/Length ${data.len}>>stream\n$data\nendstream endobj\n6 0 obj<</FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1]/Length 3>>stream\n{0}\nendstream endobj\n"
+        assert told(page_of("/XObject<</A 5 0 R>>", "100 0 0 100 0 0 cm /A Do", objects)).0[5050] == 0xff008080
     }
 }
 

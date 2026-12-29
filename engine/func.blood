@@ -516,6 +516,36 @@ pub fn one_piece(fns: Vec<Func>, id: u32, lo: f64, hi: f64) -> bool {
     one_piece(fns, f.subs[k], std.f64.min(a, b), std.f64.max(a, b))
 }
 
+/// Samples that are weighed together, at most.
+const SIDE_BY_SIDE: u64 = 512
+
+/// Adds to `out` as many samples as it has from each corner around a point, in the inputs from `p` to `k`, by its weight.
+priv fn Func.corners(f: Func, fr: [f64; 32], step: [u64; 32], p: u64, k: u64, base: u64, mut out: [f64]) {
+    // the weight and the place of what is chosen of the inputs from each one on: from a corner to the next, only the first ones change
+    let w: [f64; 33] = [1.0; 33]
+    let at: [u64; 33] = [base; 33]
+    let from = k
+    for c in 0..1u64 << (k - p) {
+        while from > p {
+            from -= 1
+            let up = c >> (from - p) & 1 == 1
+            w[from] = w[from + 1] * if up { fr[from] } else { 1.0 - fr[from] }
+            at[from] = at[from + 1] + if up { step[from] } else { 0 }
+        }
+        weigh(f.samples.view_of()[at[p]..at[p] + out.len()], w[p], mut out)
+        from = p + 1
+        while from < k && c >> (from - 1 - p) & 1 == 1 { from += 1 }
+    }
+}
+
+@inline
+priv fn weigh(v: [f32], w: f64, mut out: [f64]) {
+    // said here, it is not asked again for each one
+    let n = std.num.min<u64>(v.len(), out.len())
+    if n > v.len() || n > out.len() { return }
+    for j in 0..n { out[j] += w * v[j].to_f64() }
+}
+
 /// Between the samples around the point. An input that falls on a sample takes no part, so there are never more of them than in the table.
 priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
     // of the inputs between two samples, how far from the first and how far apart those are
@@ -541,27 +571,29 @@ priv fn Func.sampled(f: Func, x: [f64; 32], mut out: [f64], n: u64) {
         apart *= f.size[i]
     }
     for j in 0..n { out[j] = 0.0 }
-    // the weight and the place of what is chosen of the inputs from each one on: from a corner to the next, only the first ones change
-    let w: [f64; 33] = [1.0; 33]
-    let at: [u64; 33] = [base; 33]
-    let from = k
-    for c in 0..1u64 << k {
-        while from > 0 {
-            from -= 1
-            let up = c >> from & 1 == 1
-            w[from] = w[from + 1] * if up { fr[from] } else { 1.0 - fr[from] }
-            at[from] = at[from + 1] + if up { step[from] } else { 0 }
+    // while the first inputs have two samples each, those around the point are side by side in the table, and are weighed together
+    let p: u64 = 0
+    let run = f.nout
+    while p < k && step[p] == run && run * 2 <= SIDE_BY_SIDE {
+        p += 1
+        run *= 2
+    }
+    if p < 3 { f.corners(fr, step, 0, k, base, mut out[0..n]) } else {
+        let sum: [f64; 512] = [0.0; 512]
+        f.corners(fr, step, p, k, base, mut sum[0..run])
+        while p > 0 {
+            p -= 1
+            run /= 2
+            for j in 0..run { sum[j] += (sum[run + j] - sum[j]) * fr[p] }
         }
-        for j in 0..n { out[j] += w[0] * f.samples[at[0] + j].to_f64() }
-        from = 1
-        while from < k && c >> (from - 1) & 1 == 1 { from += 1 }
+        for j in 0..n { out[j] = sum[j] }
     }
     for j in 0..n { out[j] = f.decode[j * 2] + out[j] * (f.decode[j * 2 + 1] - f.decode[j * 2]) }
 }
 
 test "tables of many inputs are read between their samples, whatever their sides, and the way they are read" {
     // the samples are a sum of one part for each input, so what is between them is that sum too
-    for sides in [[2u64, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], [3, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 5]] {
+    for sides in [[2u64, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], [3, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 5], [2, 2, 1, 2, 2, 3, 2, 1, 2, 2, 1, 2, 2]] {
         let f = Func { kind: 0, nin: 13, nout: 2, range: [0.0, 1.0, -1.0, 1.0], decode: [0.0, 1.0, 1.0, -1.0] }
         let total: u64 = 1
         for i in 0u64..13 {
