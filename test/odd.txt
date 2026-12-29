@@ -52,6 +52,51 @@ parts loose 7	0.298	204
 parts loose 8	0.344	245
 parts hole far clip	0.002	3
 parts seams clip	0.037	3
+touch triangles f	0.004	2
+touch triangles f*	0.004	2
+touch triangles W	0.004	2
+touch triangles W*	0.004	2
+touch triangles gaps	0.032	3
+touch triangles flat	0.012	4
+touch triangles tiny	0.016	6
+touch quads f	0.005	3
+touch quads f*	0.005	3
+touch quads W	0.005	3
+touch quads W*	0.005	3
+touch quads gaps	0.019	3
+touch quads flat	0.014	4
+touch quads tiny	0.015	6
+touch bricks f	0.004	1
+touch bricks f*	0.004	1
+touch bricks W	0.004	1
+touch bricks W*	0.004	1
+touch bricks gaps	0.016	1
+touch bricks flat	0.022	4
+touch bricks tiny	0.009	1
+touch holes f	7.235	255
+touch holes W*	7.24	255
+touch over f	6.577	255
+touch over W*	6.911	255
+touch lines f	5.37	255
+touch lines W*	5.37	255
+touch triangles moved 0.001	0.054	4
+touch bricks moved 0.001	0.033	1
+touch triangles moved -0.001	0.083	3
+touch bricks moved -0.001	0.051	1
+touch triangles moved 0.02	10.62	245
+touch bricks moved 0.02	6.413	244
+touch triangles moved -0.1	0.073	5
+touch bricks moved -0.1	0.034	1
+touch fan 8	0.004	1
+touch fan 250	0.004	2
+touch huge 10000	0.053	4
+touch huge 1e+09	0.053	4
+touch many 80	0.033	3
+touch many 256	0.006	0
+touch cut 80	0.033	3
+touch cut 120	0.017	3
+touch cut 160	0.017	3
+touch cut 257	0.597	255
 cell hatch 1.05 plain	1.828	8
 cell hatch 1.05 half	1.77	8
 cell hatch 1.05 skew	2.011	8
