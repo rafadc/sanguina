@@ -47,6 +47,8 @@ pub struct Doc {
     laid: u64 = 0
     /// Something of the page could not be had as the document says.
     short: bool = false
+    /// For the pictures in CCITT fax, once there is one.
+    fax: FaxTables = FaxTables {}
     /// The words that Brotli knows, once a stream has needed them.
     words: Vec<u8> = []
     /// Samples that a picture may have, all its colours counted.

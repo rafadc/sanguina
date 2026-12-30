@@ -9,8 +9,20 @@ struct Fax {
     s: [u8]
     /// In bits.
     at: u64 = 0
+    white: [u16]
+    black: [u16]
+}
+
+/// The tables of the codes. They cost more to fill than a small picture to read, and a page may have thousands: a document keeps them.
+pub struct FaxTables {
     white: Vec<u16> = []
     black: Vec<u16> = []
+}
+
+fn FaxTables.fill(mut t: FaxTables) {
+    if t.white.len() > 0 { return }
+    t.white = fax_table(WHITE)
+    t.black = fax_table(BLACK)
 }
 
 /// Table by the next 13 bits: length << 12 | run.
@@ -151,7 +163,9 @@ fn paint_runs(line: Vec<u32>, w: u32, mut row: [u8]) {
 
 /// Group 4 data inside JBIG2: returns the rows with black as 1, and how many bytes it took.
 fn mmr(s: [u8], w: u64, h: u64) -> (Vec<u8>, u64) {
-    let f = Fax { s, white: fax_table(WHITE), black: fax_table(BLACK) }
+    let t = FaxTables {}
+    t.fill()
+    let f = Fax { s, white: t.white, black: t.black }
     let row = (w + 7) / 8
     let out: Vec<u8> = Vec.filled(row * h, 0)
     let above: Vec<u32> = [w.to_u32(), w.to_u32(), w.to_u32()]
@@ -168,8 +182,9 @@ fn mmr(s: [u8], w: u64, h: u64) -> (Vec<u8>, u64) {
 
 /// Rows of one bit per pixel, 0 for black unless `black1`. `rows` may be 0 if it is not known. At `until` it
 /// leaves the rest without marks, and sets `short`.
-pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, until: u64, mut short: bool) -> Vec<u8> {
-    let f = Fax { s, white: fax_table(WHITE), black: fax_table(BLACK) }
+pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, until: u64, mut t: FaxTables, mut short: bool) -> Vec<u8> {
+    t.fill()
+    let f = Fax { s, white: t.white, black: t.black }
     let w = cols.to_u32()
     let row = (cols + 7) / 8
     let out: Vec<u8> = []
@@ -255,7 +270,7 @@ test "runs that begin and end at any bit, and codes read up to the last byte" {
         } }
     }
     let s: [u8; 6] = [0x5a, 0xc3, 0xff, 0x01, 0x80, 0x37]
-    let f = Fax { s }
+    let f = Fax { s, white: [], black: [] }
     for at in 0u64..56 { for n in [1u64, 7, 12, 13, 24] {
         f.at = at
         let v: u32 = 0
@@ -268,6 +283,7 @@ test "a fax looks at the clock" {
     // group 4, each row as the one above: a bit for each
     let s: Vec<u8> = Vec.filled(1000, 255)
     let short = false
-    assert ccitt(s, -1, 64, 8000, true, false, 0, mut short).len() == 64000 && !short
-    assert ccitt(s, -1, 64, 8000, true, false, 1, mut short).len() == 64000 && short
+    let t = FaxTables {}
+    assert ccitt(s, -1, 64, 8000, true, false, 0, mut t, mut short).len() == 64000 && !short
+    assert ccitt(s, -1, 64, 8000, true, false, 1, mut t, mut short).len() == 64000 && short
 }

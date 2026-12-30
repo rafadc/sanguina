@@ -87,6 +87,7 @@ are read by many threads.
 - A JPEG 2000 picture of four channels in DeviceRGB has three colours, and an opacity if it says so. It was drawn as four inks.
 - Turned pictures that are not made smaller keep the squares of their samples and have smooth borders between them, where they had steps. Turned QR codes drawn
   small are read more often, and such a picture as large as the page takes some 30 to 40% less time.
+- A page with thousands of small pictures in CCITT fax takes less time: the tables of its codes are filled once for the document, and not for each picture.
 
 What gets worse:
 

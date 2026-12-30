@@ -396,7 +396,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         rows.data = j.data
     } else if got.rest == F_CCITT {
         d.prof.enter(P_CCITT)
-        rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth(), d.until, mut d.short)
+        rows.data = ccitt(got.data, d.get(got.parms, "K").int(), d.ccitt_columns(got.parms), pic.h, d.get(got.parms, "BlackIs1").truth(), d.get(got.parms, "EncodedByteAlign").truth(), d.until, mut d.fax, mut d.short)
         d.prof.leave()
         pic.bits = 1
         if pic.space == NONE { pic.space = 0 }
