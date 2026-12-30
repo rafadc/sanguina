@@ -69,4 +69,10 @@ Of the 28 pages of the sample that change most and can be judged so, 25 are near
 
 To judge a page without an exact answer, draw it 8 times larger and take the mean of each 8 × 8 (not for patterns: see [monsters](monsters.md)).
 
+## Many turns
+
+- `Dense` counts the turns in 16 bits, and 65,536 shapes in one place came out as none. Where a band has more than `MOST_TURNS` sides one way, those that are the same are joined into one with
+  the turns of all (`Dense.join_same`), and if there are still too many it counts in 32 bits (`wide`). Only counting in 32 bits was right too, and took over 30 s for a square as large as the page
+  written 65,536 times. Every other band goes as before.
+
 **Change this card when** `curve_point`, `Stroker` or `Path.alike` changes.
