@@ -1814,12 +1814,17 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     g.push(o)
 }
 
-/// Whether an inline image begins at `at`. The data of another may have these two letters too, but hardly with a key after them.
-priv fn begins_picture(s: [u8], at: u64) -> bool {
+/// Whether an inline image begins at `at`. The data of another may have these two letters too, but hardly with a key after them. ASCII85 is written
+/// with letters and bars, so there only the keys that nearly all pictures begin with count (`usual`).
+/// It looks at few bytes: data full of `BI%` would be a comment up to its end each time.
+priv fn begins_picture(s: [u8], at: u64, usual: bool) -> bool {
     if at == 0 || !is_space(s[at - 1]) || !has_at(s, at, b"BI") { return false }
-    let k = at + 2
-    skip_ws(s, mut k)
-    k + 1 < s.len() && s[k] == '/' && std.bytes.find(b"WHBCDFIL", 0, 8, s[k + 1..k + 2]) < 8
+    let near = s[at + 2..std.num.min<u64>(at + 40, s.len())]
+    let k: u64 = 0
+    skip_ws(near, mut k)
+    if k + 1 >= near.len() || near[k] != '/' { return false }
+    let c = near[k + 1]
+    if usual { std.bytes.find_byte(b"WHBCDFIL", 0, 8, c) < 8 } else { (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
 }
 
 fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) needs { std.tasks.Tasks } {
@@ -1874,7 +1879,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
             let i = p
             while whole && i < q {
                 i = std.bytes.find(data, i, q, b"BI")
-                if i < q && begins_picture(data, i) { whole = false }
+                if i < q && begins_picture(data, i, false) { whole = false }
                 i += 1
             }
             if whole { p = q }
@@ -1895,7 +1900,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         p = std.bytes.find(data, p, data.len(), b"EI")
         if letters {
             while seen < p && data[seen] != '~' {
-                if stuck < seen && data[seen] == 'B' && begins_picture(data, seen) { break }
+                if stuck < seen && data[seen] == 'B' && begins_picture(data, seen, true) { break }
                 seen += 1
             }
             if seen < p {
@@ -2215,7 +2220,7 @@ test "an inline image ends where its filter says, whatever letters it has inside
     }
     // nor if it ends with the data of the next one, that has its EI
     provide { std.tasks.PoolTasks } {
-        let next = " EI Q 1 0 0 rg 0 0 50 50 re f q 9 0 0 9 0 90 cm BI/W 8/H 8/BPC 8/CS/G/F"
+        let next = " EI Q 1 0 0 rg 0 0 50 50 re f q 9 0 0 9 0 90 cm BI/Subtype/Image/W 8/H 8/BPC 8/CS/G/F"
         let open: Vec<u8> = [63]
         open.push_bytes(grey)
         // a block that says that it goes on up to the first one of the next picture
@@ -2247,4 +2252,26 @@ test "an inline image ends where its filter says, whatever letters it has inside
     let jpeg: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9, 0xff, 0xda, 0, 2, 9, 0xff, 0, 0xff, 0xd0, 9, ' ', 'E', 'I', ' ', 0xff, 0xd9, 7]
     assert d.coded_end(F_DCT, jpeg, 0, true, mut spent) == .Some(jpeg.len() - 1)
     assert d.coded_end(F_DCT, jpeg[0..20], 0, true, mut spent) is .None
+}
+
+test "data full of the beginnings of pictures is gone over once" {
+    // two megabytes with no end of line: if each of them were a comment up to the end, it would take minutes
+    let runs: Vec<u8> = []
+    let text: Vec<u8> = []
+    text.push_bytes(b"00EI 0000000000000000")
+    for _i in 0..16384 {
+        runs.push(127)
+        for _k in 0..32 {
+            runs.push_bytes(b" BI%")
+            text.push_bytes(b" BI%")
+        }
+    }
+    runs.push(128)
+    text.push_bytes(b"~>")
+    provide { std.tasks.PoolTasks } {
+        for t in [("RL", runs), ("A85", text)] {
+            let px = drawn_with("q 9 0 0 9 0 90 cm BI/W 1448/H 1448/BPC 8/CS/G/F/${t.0} ID @ EI Q 1 0 0 rg 0 0 50 50 re f", t.1)
+            assert px[99 * 100] == 0xff0000ff
+        }
+    }
 }
