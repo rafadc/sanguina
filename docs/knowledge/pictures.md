@@ -90,7 +90,7 @@ did. So do JPEGs that are the mask of a picture. What is kept is for one stream,
 - One that the clock or a cancelled drawing cut short is not kept (`Doc.short`).
 
 Not done: a large Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
-It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change.
+It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change. Keeping it as it is, or as it was made smaller, is in [left-out](left-out.md).
 
 ## JPEG
 

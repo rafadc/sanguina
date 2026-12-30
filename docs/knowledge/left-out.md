@@ -60,6 +60,8 @@ Before trying one of these again, see whether its reason is still true.
 | Keeping the small inline pictures that a page repeats | Not built. One page has 78,916 of 16 × 16 in CCITT, many of them the same, in 17 MB of content, and takes some 4 s of processor. It needs a key made from the bytes of each one, and a limit: larger than it looks for one document | the same |
 | Sooner JBIG2 pictures, and pages of thousands of shadings and pictures one over another | Not tried. One page with 14 JBIG2 pictures takes 4 s, 3.6 of them there; another, with 21,160 passes of blending and 2,640 shadings, 4.4 s. One document each | the same |
 | Guessing what a content damaged in its middle meant to draw | One document, with wild lines after the damage. The page says that it is partial | the same |
+| Keeping what is unpacked of a large Flate picture that is drawn many times | Estimated from the profile, not built: at most 25 to 28% less for pages 361 and 385 of the arena and for a real page whose emoji is one picture of 2556 x 2406 drawn 73 times. It costs 25 to 31 MB more at the peak for one picture, twice the limit of the photographs that are kept | [pictures](pictures.md) |
+| Keeping such a picture as it was made smaller, for the uses of the same size and the same fraction of a pixel | They do not coincide. In that real page, of 73 uses 73 are different at 512, 1000 and 2000 pixels, 65 at 504 and 54 at 720; only at 792 (25), 1056 and 1584 (19) would it pay. By the fraction across alone there are 19 at any size, so its rows made narrower could be kept for 54 of the 73 uses with the same sums. Not tried | the same |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
