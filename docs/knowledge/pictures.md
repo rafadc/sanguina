@@ -77,7 +77,8 @@ are taken to lie side by side, as far as they fit, so strips may be of any heigh
   `perf_patterns_tiling_images`, all of such cells, those pixels went from 2.3 to 4.6 levels from the page drawn 4 times larger.
 - Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
 
-What it costs: a page of thousands of small pictures takes 7 to 15% more processor time, others nothing that can be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
+What it costs, in processor time over that of before: 200,000 small pictures 31 to 55% more (and 381 MB of memory where it took 229, with 3 threads), 3,000 thin columns 45 to 55% (205 MB where it took 72),
+300 layers of large pictures 6 to 23%, and 20 layers 5 to 13%. In the real pages with thousands of small pictures that were tried it was 7 to 15%, and in the others nothing that could be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
 something was left there (now `Seams.rows` says where in the row), took up to twice the time of before.
 
 With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, up to 46 where they fill the page and 48 with a clip for each, to 0.04 to 0.39. Of the 56 pages of
