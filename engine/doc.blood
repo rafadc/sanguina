@@ -134,6 +134,7 @@ struct Parts {
     nodes: u64 = 0
     laid: u64 = 0
     short: bool = false
+    fax: FaxTables = FaxTables {}
     words: Vec<u8> = []
     room: u64 = 1099511627776
     alone: bool = true
@@ -182,6 +183,7 @@ fn Doc.trade(mut d: Doc, mut b: Parts) {
     std.mem.swap(mut d.nodes, mut b.nodes)
     std.mem.swap(mut d.laid, mut b.laid)
     std.mem.swap(mut d.short, mut b.short)
+    std.mem.swap(mut d.fax, mut b.fax)
     std.mem.swap(mut d.words, mut b.words)
     std.mem.swap(mut d.room, mut b.room)
     std.mem.swap(mut d.alone, mut b.alone)
