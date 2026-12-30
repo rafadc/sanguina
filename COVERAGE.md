@@ -49,7 +49,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | What | Done | Notes |
 |---|---|---|
 | Spacing, scale, rise and the eight ways of painting text | yes | |
-| Text knockout (`TK`) | no | The letters of one string are painted as a single shape, and each string apart |
+| Text knockout (`TK`) | in part | The letters of one string are painted as a single shape, or one by one with `/TK false`. Each string goes apart, also with `/TK true` |
 | Type 1, CFF, TrueType and OpenType fonts | yes | The programs of TrueType glyphs only run for the fonts that cannot do without them |
 | Variable fonts, multiple masters | no | They are drawn as they come, without moving their axes |
 | Colour glyphs of OpenType | no | |

@@ -1334,7 +1334,7 @@ fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
 fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
     // type 3 glyphs have painted themselves
     if g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].type3 { return }
-    if g.s.edges.len() > a && g.g.tr & 3 == 0 { g.fill_edges(mut d, a, b, false, false) }
+    if g.s.edges.len() > a && g.g.tr & 3 == 0 && !g.g.one_by_one() { g.fill_edges(mut d, a, b, false, false) }
 }
 
 fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
@@ -1361,7 +1361,7 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
     let clip = g.s.clips[g.g.clip.to_u64()].r
     // letters this small run together
     let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
-    let tiny = seen && (q.face.kind != FACE_NONE || q.spare) && mode == 0 && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
+    let tiny = seen && (q.face.kind != FACE_NONE || q.spare) && mode == 0 && !g.g.one_by_one() && !q.type3 && !q.cmap.vertical && g.g.tc == 0.0 && g.g.tw == 0.0 && std.f64.abs(em.a) + std.f64.abs(em.b) < 0.25 && std.f64.abs(em.c) + std.f64.abs(em.d) < 0.25
     let ink: f64 = 0.0
     let ax = g.g.m.x(g.tm.e, g.tm.f)
     let ay = g.g.m.y(g.tm.e, g.tm.f)
@@ -1615,7 +1615,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     if mode & 3 == 0 || mode & 3 == 2 {
         let a = g.s.edges.len()
         let c = g.fonts.straight(mut q, k, m, flip, mut g.s.edges)
-        if mode & 3 == 2 { g.fill_letter(mut d, mut q, home, a, c, false) } else {
+        if mode & 3 == 2 || g.g.one_by_one() { g.fill_letter(mut d, mut q, home, a, c, false) } else {
             b.add(c.x0, c.y0)
             b.add(c.x1, c.y1)
         }
@@ -1676,6 +1676,32 @@ fn Gen.end_text(mut g: Gen) {
     let b = g.tbox
     g.tbox = Bounds {}
     g.clip_edges(a, b, false)
+}
+
+test "without text knockout a translucent letter is over the one before, and with it they are one shape" {
+    provide { std.tasks.PoolTasks } {
+        let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>"
+        // two bars, the second over the right half of the first
+        for t in [("", false), ("/TK true", false), ("/TK false", true)] {
+            for show in ["(II) Tj", "[(I) 0 (I)] TJ"] {
+                for more in ["", "/BM/Multiply"] {
+                    let px = drawn("$font/ExtGState<</G<</ca .5${t.0}$more>>>>", "/G gs 1 0 0 rg BT /F 200 Tf -44 Tc 20 -20 Td $show ET", "")
+                    let once: u64 = 0
+                    let twice: u64 = 0
+                    for x in 0u64..100 {
+                        let c = px[5000 + x]
+                        let green = (c >> 8) & 255
+                        if green >= 126 && green <= 129 { once += 1 } else if green >= 62 && green <= 66 { twice += 1 }
+                    }
+                    assert once > 10 && (twice > 5) == t.1
+                }
+            }
+        }
+        // opaque letters are the same either way
+        let a = drawn("$font/ExtGState<</G<</TK false>>>>", "/G gs BT /F 60 Tf -9 Tc 5 30 Td (abc) Tj ET", "")
+        let b = drawn(font, "BT /F 60 Tf -9 Tc 5 30 Td (abc) Tj ET", "")
+        for i in 0..a.len() { assert a[i] == b[i] }
+    }
 }
 
 test "letters of a Type 3 font without resources take those of the form, and then those of the page" {

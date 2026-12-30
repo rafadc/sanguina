@@ -29,11 +29,16 @@ struct Gs {
     tl: f64 = 0.0
     ts: f64 = 0.0
     tr: i64 = 0
+    /// The letters that are filled together are one shape: where they overlap they do not count twice.
+    tk: bool = true
     fa: f32 = 1.0
     sa: f32 = 1.0
     blend: u8 = 0
     soft: u32 = 0
 }
+
+/// Whether each letter is filled by itself, and it can be seen that it is.
+fn Gs.one_by_one(s: Gs) -> bool { !s.tk && (s.fa < 1.0 || s.blend != 0 || s.soft != 0 || s.fp.k != NULL) }
 
 /// Contents one inside another. The standard has no limit, but each one takes some 4 KB of a stack of 8 MB, and cells of patterns, letters and soft masks
 /// up to three times that: they count as more of them (`HEAVIER`).
@@ -1418,6 +1423,8 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
     if v.is_num() { g.g.sa = std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
     v = d.get(e, "ca")
     if v.is_num() { g.g.fa = std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
+    v = d.get(e, "TK")
+    if v.k == BOOL { g.g.tk = v.truth() }
     v = d.get(e, "D")
     if v.k == ARR {
         let arr = d.at(v, 0)
