@@ -73,7 +73,9 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   a copy comes with 0.4 letters, and 58% of the copies are longer than 16, so asking after 16 was wrong every other time. `marked` copies 32 at once and
   reads as `huffman` does (12 to 16% less for a block). Of each ten codes that a strand builds nine were of false blocks: now the letters of a guessed
   block must have a whole code (`Inflate.strict`), and a strand costs 17 to 19% less in all. Runs of path operators are gone over in one loop (`more_path`): blocks take 40% less
-  to scan, labels 28% less, all together 21 to 26%. One thread, the least of many turns on x86-64. Not measured on the M4.
+  to scan, labels 28% less, all together 21 to 26%. One thread, the least of many turns on x86-64.
+  The whole page with 3 threads, 19 turns each: 34.2 → 31.5 s of processor in the middle one and 29.0 → 27.8 in the least, 12.2 → 11.2 and 10.4 → 9.8 on the clock. Not measured on the M4.
+  In `--profile` the time of `Piece.scan` counts as one thread alone, but many share it.
 - **What runs alone in abismo is in no single place**: looked at from outside with 3 threads, one worked while the rest waited in 4 to 7% of the samples, at the ends of
   the batches, in the last pieces and when the memory is given back.
 - **What is left of abismo is spread out.** In samples of the whole page, with the inflating as 100 of some 460 to 480: `Gen.quick` 80, most of it the digits of the
