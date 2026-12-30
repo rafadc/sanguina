@@ -10,6 +10,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Letters of CFF fonts whose numbers are left as sums (`add`, `sub`, `neg`, `roll` and the others of Type 2) come out whole. They lost pieces.
 - What comes after a picture written inside the content is drawn too when a string or a name with accents or other binary bytes follows its `EI`, or when
   `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.
+- A code without a character in the table of a font shows the one that the table has for those (`notdef` ranges), and takes its width.
 
 ## 0.3.0 (2026-12-30)
 

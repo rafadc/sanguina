@@ -11,6 +11,9 @@ fn CRange.at(r: CRange, v: u32) -> u32 { ((r.cid.to_u64() + (v - r.lo).to_u64())
 /// A CID, in what a CID can be.
 priv fn number_of(o: Obj) -> u32 { std.num.clamp<i64>(o.int(), 0, 0xffffff).to_u32() }
 
+/// Rows of `CMap.bare`. A true map has a few, and they are looked at one by one for each letter without a CID.
+const MAX_BARE: u64 = 256
+
 struct CMap {
     /// Two bytes, code = CID.
     identity: bool = false
@@ -21,6 +24,8 @@ struct CMap {
     vertical: bool = false
     spaces: Vec<CRange> = []
     ranges: Vec<CRange> = []
+    /// What is shown for the codes that `ranges` does not have: all of each row, the same CID. The last ones win.
+    bare: Vec<CRange> = []
     /// `ranges` are in order, for binary search.
     sorted: bool = false
     /// The codes that stand for several characters, or for one beyond 16 bits.
@@ -997,6 +1002,14 @@ fn CMap.read(mut c: CMap, data: [u8]) {
                 c.ranges.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(a), cid: number_of(args[i + 1]) })
                 i += 2
             }
+        } else if w.eq(b"endnotdefrange") || w.eq(b"endnotdefchar") {
+            let k: u64 = if w.eq(b"endnotdefrange") { 3 } else { 2 }
+            let i: u64 = 0
+            while i + k <= n {
+                let a = st.bytes(args[i])
+                if c.bare.len() < MAX_BARE { c.bare.push(CRange { len: a.len().to_u8(), lo: code_of(a), hi: code_of(st.bytes(args[i + k - 2])), cid: number_of(args[i + k - 1]) }) } else { c.short = true }
+                i += k
+            }
         } else if w.eq(b"endbfchar") {
             let i: u64 = 0
             while i + 1 < n {
@@ -1041,6 +1054,18 @@ test "a ToUnicode table gives characters one by one, in rows and in lists" {
     let c = CMap {}
     c.read("1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0003> <0416> endbfchar 2 beginbfrange <0010> <0012> <0430> <0020> <0021> [<65e5> <672c0041>] endbfrange")
     for v in [(3u8, 0x416u32), (0x11u8, 0x431u32), (0x20u8, 0x65e5u32), (0x21u8, 0x672cu32), (4u8, 0u32)] { assert c.next([0u8, v.0], 0).2 == v.1 }
+}
+
+test "a code without a CID takes the one of its notdef range" {
+    let c = CMap {}
+    c.read("1 begincodespacerange <0000> <ffff> endcodespacerange 2 begincidchar <2121> 7 <8003> 0 endcidchar 2 beginnotdefrange <8000> <8fff> 9 <8100> <81ff> 10 endnotdefrange 1 beginnotdefchar <8a01> 11 endnotdefchar")
+    // the same for all the row, the last one that has it, and none for a code that has a CID, even 0
+    for v in [(0x21u8, 0x21u8, 7u32), (0x80, 0, 9), (0x80, 1, 9), (0x8f, 0xff, 9), (0x81, 5, 10), (0x8a, 1, 11), (0x8a, 2, 9), (0x80, 3, 0), (0x70, 1, 0)] { assert c.next([v.0, v.1], 0).2 == v.2 }
+    assert !c.identity
+    // one with nothing else is a map too, where all the codes are without a CID
+    let e = CMap {}
+    e.read("1 begincodespacerange <00> <ff> endcodespacerange 1 beginnotdefrange <00> <1f> 1 endnotdefrange")
+    assert e.next([5u8], 0).2 == 1 && e.next([0x41u8], 0).2 == 0
 }
 
 test "a code takes the bytes of its space, however many there are" {
@@ -1098,7 +1123,18 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     }
     n = std.num.min<u64>(n, left)
     let v = code_of(s[at..at + n])
-    (v, n, if c.identity { v } else { c.find(v, n) })
+    (v, n, if c.identity { v } else { c.place(v, n) ?? c.instead(v, n) })
+}
+
+/// The CID for a code of `n` bytes that has none (ISO 32000-2, 9.7.6.3). 0 if the map says nothing.
+priv fn CMap.instead(c: CMap, v: u32, n: u64) -> u32 {
+    let i = c.bare.len()
+    while i > 0 {
+        i -= 1
+        let r = c.bare[i]
+        if r.len.to_u64() == n && inside(v, r) { return r.cid }
+    }
+    0
 }
 
 /// The character at the start of a string in Unicode, and its bytes.
@@ -1122,7 +1158,9 @@ priv fn CMap.character(c: CMap, s: [u8]) -> (u32, u64) {
 }
 
 /// What the ranges give for a code of `n` bytes, or for one of any length if `n` is 0. 0 if nothing.
-fn CMap.find(c: CMap, v: u32, n: u64) -> u32 {
+fn CMap.find(c: CMap, v: u32, n: u64) -> u32 { c.place(v, n) ?? 0 }
+
+priv fn CMap.place(c: CMap, v: u32, n: u64) -> Option<u32> {
     if c.sorted {
         let lo: u64 = 0
         let hi = c.ranges.len()
@@ -1130,15 +1168,15 @@ fn CMap.find(c: CMap, v: u32, n: u64) -> u32 {
             let mid = (lo + hi) / 2
             if c.ranges[mid].hi < v { lo = mid + 1 } else { hi = mid }
         }
-        return if lo < c.ranges.len() && c.ranges[lo].lo <= v && (n == 0 || c.ranges[lo].len.to_u64() == n) { c.ranges[lo].at(v) } else { 0 }
+        return if lo < c.ranges.len() && c.ranges[lo].lo <= v && (n == 0 || c.ranges[lo].len.to_u64() == n) { .Some(c.ranges[lo].at(v)) } else { .None }
     }
     let i = c.ranges.len()
     while i > 0 {
         i -= 1
         let r = c.ranges[i]
-        if (n == 0 || r.len.to_u64() == n) && v >= r.lo && v <= r.hi { return r.at(v) }
+        if (n == 0 || r.len.to_u64() == n) && v >= r.lo && v <= r.hi { return .Some(r.at(v)) }
     }
-    0
+    .None
 }
 
 /// Each byte has to be within its own range.
