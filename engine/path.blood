@@ -16,6 +16,9 @@ pub struct Path {
     sy: f64 = 0.0
 }
 
+@inline
+fn Path.only_moved(p: Path) -> bool { p.verbs.len() > 0 && p.verbs[p.verbs.len() - 1] == P_MOVE }
+
 pub fn Path.clear(mut p: Path) {
     p.verbs.clear()
     p.pts.clear()
@@ -27,8 +30,9 @@ priv fn Path.pt(mut p: Path, x: f64, y: f64) {
     p.cx = x
     p.cy = y
 }
+/// One straight after another takes its place: nothing begins at the first.
 pub fn Path.move_to(mut p: Path, x: f64, y: f64) {
-    p.verbs.push(P_MOVE)
+    if p.only_moved() { p.pts.truncate(p.pts.len() - 2) } else { p.verbs.push(P_MOVE) }
     p.pt(x, y)
     p.sx = x
     p.sy = y
@@ -1104,6 +1108,17 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
         }
     }
     (s.b, s.work)
+}
+
+test "of many moves one after another only the last one stays" {
+    let p = Path {}
+    for i in 0u64..1000 { p.move_to(i.to_f64(), 1.0) }
+    p.line_to(5.0, 6.0)
+    p.move_to(1.0, 1.0)
+    p.move_to(2.0, 3.0)
+    p.close()
+    p.move_to(4.0, 4.0)
+    assert p.verbs == [P_MOVE, P_LINE, P_MOVE, P_CLOSE, P_MOVE] && p.pts == [999.0, 1.0, 5.0, 6.0, 2.0, 3.0, 4.0, 4.0]
 }
 
 test "a stroked line is a rectangle of its width" {

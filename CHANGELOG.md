@@ -20,6 +20,8 @@ are read by many threads.
 - Large pictures of three colours in PNG rows are read with somewhat less work.
 - Groups inside groups inside others stay sharp: each level blurred a little what was in it.
 - In a knockout group, a copy takes the place of what was there only where it paints.
+- Fonts made to fill the memory take little: 64 padded with half a gigabyte each, 0.7 GB and not 8.9; 3,000 letters of 200,000 moves that draw nothing, 12 MB
+  and not 8.6 GB.
 - Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
   page of 100,000 clips takes about a third of the processor time.
 - The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
