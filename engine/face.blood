@@ -750,6 +750,8 @@ struct Pencil {
     open: bool = false
     done: bool = false
     fuel: u64 = 2000000
+    /// Type 2: what `put` keeps for `get`.
+    kept: [f64; 32] = [0.0; 32]
     // Type 1
     flex: bool = false
     fx: Vec<f64> = []
@@ -842,7 +844,8 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
             // the first operator that empties the stack may carry the width below its operands
             let odd = ((c == 1 || c == 3 || c == 18 || c == 23 || c == 19 || c == 20) && n & 1 == 1) || (c == 21 && n > 2) || ((c == 22 || c == 4) && n > 1) || (c == 14 && (n == 1 || n == 5))
             if odd { q.extra = .Some(q.st[0]) }
-            if c != 10 && c != 29 && c != 11 { q.first = false }
+            // sums leave their result for whoever empties the stack
+            if c != 10 && c != 29 && c != 11 && !(c == 12 && u8at(d, i) < 34) { q.first = false }
         }
         match c {
             1 | 3 | 18 | 23 => {
@@ -953,6 +956,8 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
             12 => {
                 let e = u8at(d, i)
                 i += 1
+                if q.sum(e) { continue }
+                q.first = false
                 let s = q.st
                 if e == 34 && n >= 7 {
                     q.curve_by(s[0], 0.0, s[1], s[2], s[3], 0.0, mut p)
@@ -968,16 +973,88 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                     let y = s[1] + s[3] + s[5] + s[7] + s[9]
                     q.curve_by(s[0], s[1], s[2], s[3], s[4], s[5], mut p)
                     if std.f64.abs(x) > std.f64.abs(y) { q.curve_by(s[6], s[7], s[8], s[9], s[10], -y, mut p) } else { q.curve_by(s[6], s[7], s[8], s[9], -x, s[10], mut p) }
-                } else if e == 12 && n >= 2 {
-                    q.st[n - 2] = if s[n - 1] != 0.0 { s[n - 2] / s[n - 1] } else { 0.0 }
-                    q.n = n - 1
-                    continue
                 }
                 q.n = 0
             }
             _ => { q.n = 0 }
         }
     }
+}
+
+priv fn truth_of(v: bool) -> f64 { if v { 1.0 } else { 0.0 } }
+
+/// How many operands each operator after a 12 takes, and how many it leaves, up to `roll`. 9 for those that are not of sums.
+const SUMS: [(u8, u8); 31] = [(9, 0), (9, 0), (9, 0), (2, 1), (2, 1), (1, 1), (9, 0), (9, 0), (9, 0), (1, 1), (2, 1), (2, 1), (2, 1), (9, 0), (1, 1), (2, 1), (9, 0), (9, 0), (1, 0), (9, 0), (2, 0), (1, 1), (4, 1), (0, 1), (2, 1), (9, 0), (1, 1), (1, 2), (2, 2), (1, 1), (2, 0)]
+
+/// The operators of Type 2 that do sums, choose, or move what is in the stack. False if it is none of them. One without its operands
+/// leaves the stack empty.
+priv fn Pencil.sum(mut q: Pencil, e: u64) -> bool {
+    if e > 30 { return false }
+    let (takes, gives) = SUMS[e]
+    if takes == 9 { return false }
+    let n = q.n
+    let base = n.saturating_sub(takes.to_u64())
+    if n < takes.to_u64() || base + gives.to_u64() > 513 {
+        q.n = 0
+        return true
+    }
+    q.n = base + gives.to_u64()
+    let a: f64 = if takes > 0 { q.st[base] } else { 0.0 }
+    let b: f64 = if takes > 1 { q.st[base + 1] } else { 0.0 }
+    let v: f64 = match e {
+        3 => truth_of(a != 0.0 && b != 0.0)
+        4 => truth_of(a != 0.0 || b != 0.0)
+        5 => truth_of(a == 0.0)
+        9 => std.f64.abs(a)
+        10 => a + b
+        11 => a - b
+        12 => if b != 0.0 { a / b } else { 0.0 }
+        14 => -a
+        15 => truth_of(a == b)
+        20 => {
+            if b >= 0.0 && b < 32.0 { q.kept[b.to_u64()] = a }
+            return true
+        }
+        21 => if a >= 0.0 && a < 32.0 { q.kept[a.to_u64()] } else { 0.0 }
+        22 => if q.st[base + 2] <= q.st[base + 3] { a } else { b }
+        // any number over 0 and up to 1: always the same, so that a page is always the same
+        23 => 0.5
+        24 => a * b
+        26 => if a > 0.0 { std.f64.sqrt(a) } else { 0.0 }
+        27 => {
+            q.st[base + 1] = a
+            a
+        }
+        28 => {
+            q.st[base + 1] = a
+            b
+        }
+        // the one on top for a negative number, as the format asks
+        29 => {
+            let k: u64 = if a > 0.0 { std.f64.min(a, 1000.0).to_u64() } else { 0 }
+            if k < base { q.st[base - 1 - k] } else { 0.0 }
+        }
+        30 => {
+            q.roll(base, a, b)
+            return true
+        }
+        _ => { return true }
+    }
+    // nothing goes beyond what a number can be
+    q.st[base] = if std.f64.is_finite(v) { v } else { 0.0 }
+    true
+}
+
+/// Turns the last `count` of the `n` numbers of the stack `by` places, towards the top.
+priv fn Pencil.roll(mut q: Pencil, n: u64, count: f64, by: f64) {
+    if !(count >= 2.0 && count <= n.to_f64()) { return }
+    let k = count.to_u64()
+    // the whole stack is copied, and a hostile program may ask for it again and again
+    q.fuel = q.fuel.saturating_sub(32 + k / 4)
+    let j = std.f64.clamp(by, -1e6, 1e6).to_i64() % k.to_i64()
+    let up = if j < 0 { (j + k.to_i64()).to_u64() } else { j.to_u64() }
+    let was = q.st
+    for i in 0..k { q.st[n - k + (i + up) % k] = was[n - k + i] }
 }
 
 /// Two glyphs of the standard encoding, one on top of the other.
@@ -1382,6 +1459,47 @@ test "the ciphered part of a Type 1 font may begin with a zero or a form feed" {
         f.type1(s)
         assert f.t1chars.len() == 2 && f.names.get_cloned(name_key(b"A")) == .Some(1u32)
     }
+}
+
+test "the letters of a CFF font may have their numbers as sums" {
+    // what is before `rlineto` has to leave 30 and 40
+    let cases: [(str, bool)] = [
+        ("20 10 +  50 10 -", true), ("30 1 *  80 2 /", true), ("-30 n  -40 a", true), ("40 30 x", true), ("15 d + 40", true), ("30 40 9 p", true)
+        ("30 7 P  7 G  40", true), ("30 7 P  40 8 P  7 G  8 G", true), ("30 5 1 2 ?  9 40 2 1 ?", true), ("30 40 7 7 = 40 * 1 i", false)
+        ("40 30 2 1 r", true), ("40 30 2 -1 r", true), ("40 30 2 3 r", true), ("900 q  1600 q", true), ("30 40 0 i  p", true), ("30 40 1 i  p", true), ("30 40 -4 i  p", true)
+        ("30 40 5 5 = 1 & p", true), ("30 40 0 0 | p", true), ("29 0 ! +  40", true), ("30 40 R p", true)
+    ]
+    for t in cases {
+        let s: Vec<u8> = []
+        for w in std.text.split(t.0, " ") {
+            if w.len == 0 { continue }
+            let b: [u8] = w
+            let op: u8 = if b.len() > 1 || is_digit(b[0]) { 0 } else { match b[0] { '+' => 10, '-' => 11, '*' => 24, '/' => 12, 'n' => 14, 'a' => 9, 'x' => 28, 'd' => 27, 'p' => 18, 'P' => 20, 'G' => 21, '?' => 22, '=' => 15, 'i' => 29, 'r' => 30, 'q' => 26, '&' => 3, '|' => 4, '!' => 5, _ => 23 } }
+            if op == 0 {
+                let v = std.num.parse_i64(w) ?? 0
+                s.push_bytes([28u8, ((v >> 8) & 255).to_u8(), (v & 255).to_u8()])
+            } else { s.push_bytes([12u8, op]) }
+        }
+        s.push_byte(5)
+        let q = Pencil { m: Mat {}, open: true }
+        let p = Path {}
+        Face {}.type2(s, 0, s.len(), Index {}, mut q, mut p, 0, 0)
+        assert (q.x == 30.0 && q.y == 40.0) == t.1
+    }
+    // a width that is a sum is still a width, and what is asked without operands, or for too many, is nothing
+    let q = Pencil { m: Mat {} }
+    let p = Path {}
+    let s: [u8] = [149, 144, 12, 10, 140, 141, 21, 14]
+    Face {}.type2(s, 0, s.len(), Index {}, mut q, mut p, 0, 0)
+    assert (q.extra ?? 0.0) == 15.0 && q.x == 1.0 && q.y == 2.0
+    for op in 0u8..38 { for n in 0u64..6 { for v in [139u8, 28, 255, 32] {
+        let t: Vec<u8> = []
+        for _i in 0..n { if v == 28 { t.push_bytes([28u8, 128, 0]) } else if v == 255 { t.push_bytes([255u8, 127, 255, 255, 255]) } else { t.push_byte(v) } }
+        for _i in 0..3 { t.push_bytes([12u8, op]) }
+        let q = Pencil { m: Mat {} }
+        let p = Path {}
+        Face {}.type2(t, 0, t.len(), Index {}, mut q, mut p, 0, 0)
+    } } }
 }
 
 test "a CFF font that ends before its private part is not used" {
