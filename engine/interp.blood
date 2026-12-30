@@ -43,6 +43,9 @@ const MAX_OPS: u64 = 30000000
 const MAX_DASHES: u64 = 16000000
 /// Lengths that `d` takes of a pattern: each stroke goes through all of them.
 const MAX_DASH: u64 = 1000
+/// Bytes of inline images that may be gone over without finding where their data ends. A damaged one is gone over to the end of the content, and
+/// then again for the next: past them only the letters EI count.
+const ASTRAY: u64 = 256000000
 /// A group whose beginning was painted already with what goes below it.
 const GONE: u64 = 0xffffffffffffffff
 
@@ -54,6 +57,8 @@ pub struct Gen {
     dashes: Vec<f64> = []
     /// Where in it are the patterns of the graphics states, by the place of their list in the document.
     dash_ids: Map<u64, (u32, u32)> = Map.new()
+    /// Bytes gone over in inline images that did not end where their filter says. See `ASTRAY`.
+    astray: u64 = 0
     /// Clip waiting for the next painting operator: 0 no, 1 non-zero, 2 even-odd.
     pend: u8 = 0
     tm: Mat = Mat {}
@@ -1844,10 +1849,29 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let len = ((w * n * bits + 7) / 8 * h).to_u64()
         if len <= data.len() - p { p += len }
     }
+    let first = if f.k == ARR { d.at(f, 0) } else { f }
+    if first.k == NAME && g.astray < ASTRAY {
+        // these say by themselves where they end, whatever letters they have. The first filter is the one that was put last
+        let pm = d.parms(dict, 0)
+        let early = d.get(pm, "EarlyChange")
+        let spent: u64 = 0
+        let tag = d.filter_tag(first)
+        let at = d.coded_end(tag, data, p, !(early.is_num() && early.int() == 0), mut spent)
+        let whole = false
+        if at is .Some(q) {
+            // data that is cut goes on into the content, and may seem to end anywhere in it
+            let after = q
+            skip_ws(data, mut after)
+            whole = has_at(data, after, b"EI")
+            if whole { p = q }
+        }
+        if !whole { g.astray += spent }
+        if !g.tick(spent / 4096) { return }
+    }
     // a line of ASCII85 may end in these two letters: without a space before, they count there after the ~ that ends the data. If it does
     // not come before the content ends, or another picture begins, the first ones count
-    let first = if f.k == ARR { d.at(f, 0) } else { f }
     let letters = d.is(first, "A85") || d.is(first, "ASCII85Decode")
+    let body = p
     // up to the next EI that stands alone and is followed by something like content
     let end = data.len()
     let stuck = data.len()
@@ -1872,7 +1896,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         }
         if p >= data.len() { break }
         let after = p + 2
-        let alone = p == from || is_space(data[p - 1])
+        let alone = p == body || is_space(data[p - 1])
         if (alone || f.k != NULL) && (after >= data.len() || is_space(data[after])) {
             let ok = true
             for i in after..std.num.min<u64>(after + 12, data.len()) { if data[i] > 126 || (data[i] < 32 && !is_space(data[i])) { ok = false } }
@@ -2112,4 +2136,79 @@ test "between the short keys of an inline image and the long ones, the short one
         assert good[5050] == 0xff0080ff
         assert drawn("", "100 0 0 100 0 0 cm BI/Width 2/W 1/H 1/BPC 8/CS/RGB/ColorSpace/DeviceGray/D[0 1 0 1 0 1]/Decode[1 0 1 0 1 0]/F/AHx/Filter/A85 ID ff8000> EI", "") == good
     }
+}
+
+/// Draws a page whose content has `data` in the place of the only @.
+fn drawn_with(content: str, data: [u8]) -> Vec<u32> needs { std.tasks.Tasks } {
+    let text = page_of("", content, "")
+    let at = std.bytes.find_byte(text, 0, text.len(), '@')
+    let file: Vec<u8> = []
+    file.push_bytes(text[0..at])
+    file.push_bytes(data)
+    file.push_bytes(text[at + 1..text.len()])
+    pixels(file, 4000000)
+}
+
+test "an inline image ends where its filter says, whatever letters it has inside" {
+    // 64 greys, with what looks like the end of the picture and a page painted black after it
+    let grey: Vec<u8> = Vec.filled(64, 128)
+    let lie = " EI Q 0 g 0 0 100 100 re f      "
+    for i in 0..lie.len() { grey[20 + i] = lie.byte(i) }
+    // two blocks as they are: the second one has the letters
+    let flate: Vec<u8> = [0x78, 0x01]
+    for (from, to, last) in [(0u64, 10u64, 0u8), (10, 64, 1)] {
+        let n = (to - from).to_u8()
+        flate.append_copy([last, n, 0, 255 - n, 255])
+        flate.push_bytes(grey[from..to])
+    }
+    let bare = flate.clone()
+    flate.append_copy([1, 2, 3, 4])
+    let runs: Vec<u8> = [63]
+    runs.push_bytes(grey)
+    runs.push(128)
+    // each byte in nine bits, and a clear and an end around them
+    let codes: Vec<u32> = [256]
+    for c in grey { codes.push(c.to_u32()) }
+    codes.push(257)
+    let lzw: Vec<u8> = []
+    let bits: u32 = 0
+    let n: u32 = 0
+    for c in codes {
+        bits = (bits << 9) | c
+        n += 9
+        while n >= 8 {
+            n -= 8
+            lzw.push(((bits >> n) & 255).to_u8())
+        }
+        bits &= (1u32 << n) - 1
+    }
+    lzw.push(((bits << (8 - n)) & 255).to_u8())
+    provide { std.tasks.PoolTasks } {
+        let after = " EI Q 1 0 0 rg 0 0 50 50 re f"
+        let good = drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G ID @$after", grey)
+        assert good[99 * 100] == 0xff0000ff && good[99] == 0xff808080
+        for t in [("/Fl", flate.clone()), ("[/Fl]", flate.clone()), ("/Fl", bare), ("/RL", runs.clone()), ("/LZW", lzw.clone())] {
+            assert drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G/F${t.0} ID @$after", t.1) == good
+        }
+    }
+    // a picture that is cut takes nothing of what comes after it, not even if that ends the data: here the first of two is said to be longer
+    provide { std.tasks.PoolTasks } {
+        let short: Vec<u8> = [63]
+        short.push_bytes(grey[0..20])
+        let rest = " EI Q 1 0 0 rg 0 0 50 50 re f"
+        short.append_copy(std.bytes.of_str(rest))
+        while short.len() < 64 { short.push(' ') }
+        short.append_copy(['%', 128, 10])
+        let px = drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G/F/RL ID @ 0 0 1 rg 50 50 50 50 re f", short)
+        assert px[99 * 100] == 0xff0000ff && px[99] == 0xffff0000
+    }
+    // what is cut has no end, and neither has what is no such data
+    let d = Doc.open([])
+    let spent: u64 = 0
+    assert d.coded_end(10, flate, 0, true, mut spent) == .Some(flate.len() - 4)
+    assert d.coded_end(10, flate[0..40], 0, true, mut spent) is .None && d.coded_end(14, runs[0..40], 0, true, mut spent) is .None && d.coded_end(11, lzw[0..40], 0, true, mut spent) is .None
+    // a small picture inside a JPEG has an end of its own, and a 255 of the data is no mark
+    let jpeg: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9, 0xff, 0xda, 0, 2, 9, 0xff, 0, 0xff, 0xd0, 9, ' ', 'E', 'I', ' ', 0xff, 0xd9, 7]
+    assert d.coded_end(F_DCT, jpeg, 0, true, mut spent) == .Some(jpeg.len() - 1)
+    assert d.coded_end(F_DCT, jpeg[0..20], 0, true, mut spent) is .None
 }

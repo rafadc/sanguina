@@ -34,6 +34,8 @@ are read by many threads.
   million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
 - A picture written inside the content in ASCII85, as ArcGIS and ReportLab do, ended too soon if one of its lines ended in the letters `EI`, and almost
   all that came after it was lost in silence.
+- A picture written inside the content in Flate, LZW, run lengths or JPEG ends where its data says, and not at the first letters `EI` that are followed by
+  something like content. One that had them inside was cut there, and what came after was run as if it were the page.
 - A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
 - A JPEG 2000 picture that is cut short, or that lacks some of its tiles, says that the page is partial. What was missing was left grey or blurred in silence.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.

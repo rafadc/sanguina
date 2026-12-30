@@ -1117,6 +1117,97 @@ pub fn lzw(s: [u8], early: Obj, limit: u64) -> Vec<u8> {
     out
 }
 
+/// Where the coded data that begins at `p` ends, if its filter says so and it is whole up to there: what comes before may look like anything.
+/// `spent` grows with what was gone over.
+fn Doc.coded_end(d: Doc, tag: u8, s: [u8], p: u64, early: bool, mut spent: u64) -> Option<u64> {
+    if tag == 10 {
+        let z = Inflate.zlib(s[p..s.len()])
+        let ready: Vec<u8> = []
+        while !z.done {
+            z.fill(WALKED)
+            if z.done { break }
+            spent += z.n
+            if !d.spare_time() || spent > MAX_STREAM { return .None }
+            let _n = z.hand_over(z.n, mut ready)
+        }
+        spent += z.n + z.at
+        // whole bytes that were taken and not used
+        let end = p + z.at - z.nbits / 8
+        if z.bad { return .None }
+        // the sum that ends it, if it is there
+        let q = end + 4
+        skip_ws(s, mut q)
+        return .Some(if has_at(s, q, b"EI") { end + 4 } else { end })
+    }
+    let q = if tag == 11 { lzw_end(s, p, early) } else if tag == 14 { runs_end(s, p) } else if tag == F_DCT { jpeg_end(s, p) } else { return .None }
+    spent += (q ?? s.len()) - p
+    q
+}
+
+/// Bytes that are inflated at a time only to know where they end.
+const WALKED: u64 = 262144
+
+priv fn runs_end(s: [u8], from: u64) -> Option<u64> {
+    let p = from
+    while p < s.len() {
+        let n = s[p].to_u64()
+        if n == 128 { return .Some(p + 1) }
+        p += if n < 128 { n + 2 } else { 2 }
+    }
+    .None
+}
+
+/// It goes over the codes as `lzw` does, without what they stand for.
+priv fn lzw_end(s: [u8], from: u64, early: bool) -> Option<u64> {
+    let e: u64 = if early { 1 } else { 0 }
+    let next: u64 = 258
+    let width: u64 = 9
+    let bits: u64 = 0
+    let nb: u64 = 0
+    let first = true
+    for p in from..s.len() {
+        bits = (bits << 8) | s[p].to_u64()
+        nb += 8
+        if nb < width { continue }
+        nb -= width
+        let code = (bits >> nb) & ((1u64 << width) - 1)
+        bits &= (1u64 << nb) - 1
+        if code == 257 { return .Some(p + 1) }
+        if code == 256 {
+            next = 258
+            width = 9
+            first = true
+            continue
+        }
+        if code > next || (first && code > 255) { return .None }
+        if !first && next < 4096 { next += 1 }
+        first = false
+        if next + e >= 2048 { width = 12 } else if next + e >= 1024 { width = 11 } else if next + e >= 512 { width = 10 } else { width = 9 }
+    }
+    .None
+}
+
+priv fn jpeg_end(s: [u8], from: u64) -> Option<u64> {
+    if !has_at(s, from, [0xff, 0xd8]) { return .None }
+    let p = from + 2
+    while p + 1 < s.len() {
+        // what is between two marks is coded data, where 255 has a zero after it
+        if s[p] != 0xff {
+            p = std.bytes.find_byte(s, p, s.len(), 0xff)
+            continue
+        }
+        let m = s[p + 1]
+        if m == 0xff { p += 1
+            continue }
+        p += 2
+        if m == 0xd9 { return .Some(p) }
+        if m <= 1 || (m >= 0xd0 && m <= 0xd8) { continue }
+        if p + 1 >= s.len() { return .None }
+        p += s[p].to_u64() * 256 + s[p + 1].to_u64()
+    }
+    .None
+}
+
 // ---------------------------------------------------------------- pages
 
 pub struct Pages {
