@@ -12,6 +12,8 @@ struct Index { off: u64 = 0, n: u64 = 0, size: u64 = 1, data: u64 = 0, end: u64 
 
 pub struct Face {
     pub kind: u8 = 0
+    /// What its header says of its weight.
+    pub bold: bool = false
     data: Vec<u8> = []
     pub glyphs: u64 = 0
     m: Mat = Mat { a: 0.001, d: 0.001 }
@@ -135,6 +137,7 @@ fn Face.sfnt(mut f: Face, base: u64) {
             _ => {}
         }
     }
+    f.bold = head != 0 && u16at(f.data, head + 44) & 1 == 1
     if cmap != 0 { f.maps(cmap) }
     if cff != 0 {
         f.cff(cff)
