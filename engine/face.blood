@@ -1029,7 +1029,8 @@ fn Face.type1(mut f: Face, data: [u8]) {
     let priv_: Vec<u8> = []
     if ee < n {
         let p = ee + 5
-        while p < n && is_space(s[p]) { p += 1 }
+        // a zero or a form feed is not a blank here, but the first byte of what is ciphered
+        while p < n && s[p] != 0 && s[p] != 12 && is_space(s[p]) { p += 1 }
         let hex = p + 4 <= n
         for k in p..std.num.min<u64>(p + 4, n) { if hexval(s[k]) == 255 { hex = false } }
         let body = if hex { ascii_hex(s[p..n]) } else { s[p..n].to_vec() }
@@ -1333,5 +1334,25 @@ test "the glyphs of a Type 1 font are numbered from its .notdef" {
         let f = Face {}
         f.type1(std.bytes.of_str("/lenIV -1 def /CharStrings 2 dict begin ${t.0} end"))
         assert f.t1chars.len() == t.1 && f.names.get_cloned(name_key(b"A")) == .Some(t.2)
+    }
+}
+
+test "the ciphered part of a Type 1 font may begin with a zero or a form feed" {
+    for t in [(217u8, 0u8), (213, 12)] {
+        let f = Face {}
+        let s: Vec<u8> = []
+        s.push_bytes("%!FontName eexec\n")
+        let r: u32 = 55665
+        // the first byte is the one that is ciphered so
+        let plain: Vec<u8> = [t.0]
+        plain.push_bytes("abc/lenIV -1 def /CharStrings 2 dict begin /.notdef 1 RD a ND /A 1 RD b ND end")
+        for b in plain {
+            let c = b.to_u32() ^ (r >> 8)
+            s.push(c.to_u8())
+            r = ((c + r) * 52845 + 22719) & 65535
+        }
+        assert s[17] == t.1
+        f.type1(s)
+        assert f.t1chars.len() == 2 && f.names.get_cloned(name_key(b"A")) == .Some(1u32)
     }
 }

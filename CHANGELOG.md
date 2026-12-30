@@ -103,6 +103,7 @@ are read by many threads.
 - An encrypted file that needed a repair, as one with something after its end, was drawn in blank, as if it lacked its password.
 - A picture in Flate or LZW whose filter is one name and whose parameters are a list, as some writers leave them, is drawn as other readers do,
   without those parameters. A logo came out torn and grey.
+- A Type 1 font whose ciphered part begins with a zero has its letters. A title was missing.
 
 What gets worse:
 
