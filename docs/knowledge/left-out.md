@@ -55,6 +55,11 @@ Before trying one of these again, see whether its reason is still true.
 | More points in pictures that are very skewed | Not tried. Skewed some 48 degrees at their own size, 2 of 30 are about 10% farther inside than before, because `step`, that decides whether more points are read, is measured along the row and from row to row. Looking also at `hypot(m.a, m.c)` and `hypot(m.b, m.d)` might mend it | `Scene.paint_row` |
 | Asking macOS for its interactive priority in all the threads | Tried from outside, on the M4: the giant page takes 443 (440-460) → 429 (427-434) ms after 4 s of rest, 24 runs, and the same without a rest (431 → 429). Blood has no call for it, and it was not tried on the arena's machine | [monsters](monsters.md) |
 | Obeying a CropBox that does not meet the MediaBox | The four readers looked at do four different things. The MediaBox is shown | [PR 18](https://github.com/rafadc/sanguina/pull/18) |
+| Lines thinner than a pixel drawn as a whole pixel, as Poppler does | About 10 of 336 public documents look paler than there. The engine aims for the exact ink | the study of real documents, December 2026 |
+| Saying partial when a Flate, JPEG, CCITT or JBIG2 picture ends early | Of 1,517 files only 2 have Flate or JPEG pictures that lose rows, and both pages say it already. 2 more end a few bytes early and lose nothing: they would be false notices. Damaged CCITT and JBIG2 pictures were not looked for | the same |
+| Keeping the small inline pictures that a page repeats | Not built. One page has 78,916 of 16 × 16 in CCITT, many of them the same, in 17 MB of content, and takes some 4 s of processor. It needs a key made from the bytes of each one, and a limit: larger than it looks for one document | the same |
+| Sooner JBIG2 pictures, and pages of thousands of shadings and pictures one over another | Not tried. One page with 14 JBIG2 pictures takes 4 s, 3.6 of them there; another, with 21,160 passes of blending and 2,640 shadings, 4.4 s. One document each | the same |
+| Guessing what a content damaged in its middle meant to draw | One document, with wild lines after the damage. The page says that it is partial | the same |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
