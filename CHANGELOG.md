@@ -70,6 +70,8 @@ are read by many threads.
 - A mesh of patches (ShadingType 6 and 7) with thousands of thin and long ones is drawn sooner: each patch is cut finely along its long side, and across
   it only as much as its curves and colours ask for. A page of 3,500 strips a pixel wide and as tall as the page takes some 0.5 s of processor time on
   a server where it took 12. A mesh with so many patches that some are left out says now that the page is partial.
+- The meshes of colours (ShadingType 4 to 7) in spot inks, CMYK, Lab or ICC profiles of up to four components go from one corner to another by their inks, and only then to the colour of the screen,
+  as the standard says. They went by the colours of the corners, which is not the same if the ink does not fade evenly.
 - A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole, with 4 threads or more. Before, the
   first place where they could not go on left all the rest to one.
 - A long stream that is damaged with a copy from before its beginning says so with many threads too. It could be drawn as if nothing was wrong.

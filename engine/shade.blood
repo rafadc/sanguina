@@ -701,7 +701,7 @@ priv fn close(a: u32, b: u32, by: u32) -> bool {
 /// The colour of shading functions at one input.
 pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u32 {
     let c: [f64; 32] = [0.0; 32]
-    if fun.len() == 1 { eval(s.fns, fun[0], input, mut c) } else {
+    if fun.len() == 0 { c[0] = input[0] } else if fun.len() == 1 { eval(s.fns, fun[0], input, mut c) } else {
         for i in 0..std.num.min<u64>(32, fun.len()) {
             let one: [f64; 1] = [0.0]
             eval(s.fns, fun[i], input, mut one)
@@ -894,6 +894,8 @@ struct Canvas {
     short: bool = false
     /// 1 where something has been painted, if it matters.
     on: Vec<u8> = []
+    /// What is painted are four amounts of ink and not a colour: see `Canvas.dye`.
+    inks: bool = false
 }
 
 priv fn Canvas.color(q: Canvas, c: [f32; 4]) -> u32 {
@@ -943,6 +945,7 @@ priv fn Canvas.tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
     let w = (r.x1 - r.x0).to_u64()
     let marks = q.on.len() > 0
     let ramp = q.lut.len() > 0
+    let inks = q.inks
     let left = r.x0.to_f64()
     let right = (r.x1 - 1).to_f64()
     for y in y0..y1 + 1 {
@@ -967,7 +970,9 @@ priv fn Canvas.tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
             let u = (((px - a.x) * acy - ur) / det).to_f32()
             let v = ((vr - (px - a.x) * aby) / det).to_f32()
             let first = a.c[0] + u * (b.c[0] - a.c[0]) + v * (c.c[0] - a.c[0])
-            q.px[at] = if ramp { q.color([first, 0.0, 0.0, 0.0]) } else {
+            q.px[at] = if ramp { q.color([first, 0.0, 0.0, 0.0]) } else if inks {
+                Rgb { r: first, g: a.c[1] + u * (b.c[1] - a.c[1]) + v * (c.c[1] - a.c[1]), b: a.c[2] + u * (b.c[2] - a.c[2]) + v * (c.c[2] - a.c[2]) }.pack() & 0xffffff | (Rgb.byte(a.c[3] + u * (b.c[3] - a.c[3]) + v * (c.c[3] - a.c[3])) << 24)
+            } else {
                 Rgb { r: first, g: a.c[1] + u * (b.c[1] - a.c[1]) + v * (c.c[1] - a.c[1]), b: a.c[2] + u * (b.c[2] - a.c[2]) + v * (c.c[2] - a.c[2]) }.pack()
             }
             if marks { q.on[at] = 1 }
@@ -1107,7 +1112,7 @@ priv fn bern(t: f64) -> [f64; 4] {
 const ORDER: [u8; 16] = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 5, 6, 10, 9]
 
 /// How the numbers of a mesh are packed.
-struct Mesh { m: Mat, bc: u64, bp: u64, n: u64, dv: Vec<f64>, func: bool, t0: f64, span: f64, space: u32 }
+struct Mesh { m: Mat, bc: u64, bp: u64, n: u64, dv: Vec<f64>, func: bool, t0: f64, span: f64, space: u32, inks: bool = false }
 
 priv fn Mesh.point(f: Mesh, mut b: Bits) -> Vert {
     let top = ((1u64 << f.bc.to_u32()) - 1).to_f64()
@@ -1128,6 +1133,11 @@ priv fn Mesh.place(f: Mesh, a: u32, b: u32, top: f64) -> Vert {
 
 priv fn Mesh.color(f: Mesh, s: Scene, mut b: Bits) -> [f32; 4] {
     let top = ((1u64 << f.bp.to_u32()) - 1).to_f64()
+    if f.inks {
+        let v: [f32; 4] = [0.0; 4]
+        for i in 0..f.n { v[i] = (b.get(f.bp).to_f64() / top).to_f32() }
+        return v
+    }
     let c: [f64; 32] = [0.0; 32]
     for i in 0..f.n { c[i] = f.dv[4 + i * 2] + b.get(f.bp).to_f64() / top * (f.dv[5 + i * 2] - f.dv[4 + i * 2]) }
     if f.func { return [((c[0] - f.t0) / f.span).to_f32(), 0.0, 0.0, 0.0] }
@@ -1196,7 +1206,7 @@ priv fn Slab.draw(mut z: Slab, f: Mesh, s: Scene, data: [u8], per: u64, size: u6
     let r = box.out().meet(all.r)
     if r.empty() { return }
     let area = (r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64()
-    z.q = Canvas { r, px: Vec.filled(area, 0), lut: all.lut.clone(), on: Vec.filled(area, 0) }
+    z.q = Canvas { r, px: Vec.filled(area, 0), lut: all.lut.clone(), on: Vec.filled(area, 0), inks: all.inks }
     // the colours that have been read
     let known: Vec<bool> = Vec.filled(n, false)
     for y in 0..to - from - 1 {
@@ -1233,7 +1243,7 @@ fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: 
         let slabs: Vec<Slab> = []
         while slabs.len() < at_once && from + slabs.len() * rows + 1 < h { slabs.push(Slab { q: Canvas { r: Rect {}, px: [], lut: [] } }) }
         // only what each needs of it
-        let all = Canvas { r: q.r, px: [], lut: q.lut.clone() }
+        let all = Canvas { r: q.r, px: [], lut: q.lut.clone(), inks: q.inks }
         let busy = prof.busy()
         std.tasks.par_for_chunks_mut(mut slabs, 1) { i, mut z =>
             let t = std.perf.now_ns()
@@ -1261,6 +1271,37 @@ fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: 
         }
         prof.shared(move busy)
         from += slabs.len() * rows
+    }
+}
+
+/// Whether halfway between two colours of a space is not halfway between them on the screen: the amounts are what goes little by little from one
+/// corner of a mesh to another, and not the colours.
+priv fn bends_colours(s: Space) -> bool { s.kind != CS_GRAY && s.kind != CS_RGB && s.kind != CS_INDEXED && s.n <= 4 }
+
+/// Turns the amounts of ink of each pixel into its colour. Each one was painted as bytes, from the first to the last value of its /Decode: neighbours
+/// are often alike, and what is hidden is never asked for.
+priv fn Canvas.dye(mut q: Canvas, f: Mesh, s: Scene, back: u32) {
+    let w = (q.r.x1 - q.r.x0).to_u64()
+    let seen: u64 = 0
+    let was: u32 = 0
+    let color: Option<u32> = .None
+    let u = q.used
+    for y in u.y0..u.y1 {
+        let at = (y - q.r.y0).to_u64() * w
+        for i in at + (u.x0 - q.r.x0).to_u64()..at + (u.x1 - q.r.x0).to_u64() {
+            let v = q.px[i]
+            if q.on[i] == 0 { q.px[i] = back
+                continue }
+            if color is .None || v != was {
+                if s.look(mut seen) { q.px[i] = back
+                    continue }
+                let c: [f64; 32] = [0.0; 32]
+                for k in 0..f.n { c[k] = f.dv[4 + k * 2] + ((v >> (k * 8).to_u32()) & 255).to_f64() / 255.0 * (f.dv[5 + k * 2] - f.dv[4 + k * 2]) }
+                color = .Some(to_rgb(s.spaces, s.fns, f.space, c).pack())
+                was = v
+            }
+            q.px[i] = color ?? back
+        }
     }
 }
 
@@ -1295,9 +1336,21 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     let data: Vec<u8> = []
     if !d.add_huge(sh, mut data) { data = d.decode(sh).data }
     let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
-    if p.fun.len() > 0 { q.lut = s.ramp(p) }
+    // one amount of ink is as a function of one number, and has all its steps
+    let one = n == 1 && p.fun.len() == 0 && bends_colours(s.spaces[p.space.to_u64()])
+    if one {
+        p.t0 = dv[4]
+        p.t1 = dv[5]
+    }
+    let func = one || p.fun.len() > 0
+    let inks = !func && bends_colours(s.spaces[p.space.to_u64()])
+    if func { q.lut = s.ramp(p) }
+    if inks {
+        q.inks = true
+        q.on = Vec.filled(q.px.len(), 0)
+    }
     let b = Bits { s: data.view_of() }
-    let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func: p.fun.len() > 0, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space }
+    let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space, inks }
     // looked at for each triangle, as large as the page, and for each colour, that a function may have to say
     let seen: u64 = 0
     if kind == 4 {
@@ -1385,6 +1438,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
             q.patch(g, c)
         }
     }
+    if inks { q.dye(f, s, p.back) }
     if s.tired() || q.short { s.late = true }
     let back = p.back
     let image = s.store(q.cut())
@@ -1704,6 +1758,24 @@ test "a mesh drawn again in the same place is reckoned once" {
             base_spaces(mut g.s.spaces)
             g.run(mut d, std.bytes.of_str(page), p.res)
             assert g.s.images.len() == images && g.s.images[0].w == 100 && !g.partial
+        }
+    }
+}
+
+test "between the corners of a mesh go the inks, and then their colour" {
+    // white up to a fifth of the ink, green up to four, and red: halfway between the corners there is neither of theirs
+    let steps = "{ dup .2 lt { pop 1 1 1 } { .8 gt { 1 0 0 } { 0 1 0 } ifelse } ifelse }"
+    // the second ink does nothing
+    let two = "{ pop dup .2 lt { pop 1 1 1 } { .8 gt { 1 0 0 } { 0 1 0 } ifelse } ifelse }"
+    provide { std.tasks.PoolTasks } {
+        for t in [("/Separation/T", steps, "0 1", "", "00", "ff"), ("/DeviceN[/T/U]", two, "0 1 0 1", "0 1", "0000", "ff00")] {
+            let more = "6 0 obj<</FunctionType 4/Domain[${t.2}]/Range[0 1 0 1 0 1]/Length ${t.1.len}>>stream\n${t.1}\nendstream endobj\n"
+            let (a, b) = (t.4, t.5)
+            // two triangles, a lattice, and a patch, whose first corner is the lower left one and goes up
+            for (kind, data) in [("/ShadingType 4/BitsPerFlag 8", "000000$a 00ff00$b 0000ff$a 00ff00$b 0000ff$a 00ffff$b"), ("/ShadingType 5/VerticesPerRow 2", "0000$a ff00$b 00ff$a ffff$b"), ("/ShadingType 6/BitsPerFlag 8", "00 0000 0055 00aa 00ff 55ff aaff ffff ffaa ff55 ff00 aa00 5500 $a $a $b $b")] {
+                let px = drawn("/Shading<</M 5 0 R>>", "/M sh", "5 0 obj<<$kind/ColorSpace[${t.0}/DeviceRGB 6 0 R]/BitsPerCoordinate 8/BitsPerComponent 8/Decode[0 100 0 100 0 1 ${t.3}]/Filter/ASCIIHexDecode/Length ${data.len + 1}>>stream\n$data>\nendstream endobj\n$more")
+                assert px[5010] == 0xffffffff && px[5050] == 0xff00ff00 && px[5090] == 0xff0000ff
+            }
         }
     }
 }

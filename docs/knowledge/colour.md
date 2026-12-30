@@ -39,6 +39,12 @@ look like errors and are not:
 - A document may repeat one profile in many streams. It is recognised by its content too, and the nodes of all have a limit
   for the page.
 
+## Between the corners of a mesh
+
+- What goes little by little is the components, and each pixel is then converted (ISO 32000-2, 8.7.4.5.5). Two colours of a table of inks may have anything between them.
+- With one component it is a ramp of colours, as with `/Function`. With two to four the canvas keeps them as four bytes (`Canvas.inks`), and `Canvas.dye` converts at the end only what is seen: neighbours are often alike.
+- Not in Gray, RGB nor Indexed, where it would be the same or has no sense, nor with more than four components, which do not fit in a pixel.
+
 ## What it costs
 
 A CMYK photograph of 12 megapixels with a profile went from 31 to 37 ms at 1000 pixels when its profile began to count
