@@ -709,8 +709,7 @@ fn Doc.stream_method(mut d: Doc, dict: Obj) -> u8 {
     let f = d.get(dict, "Filter")
     let g = d.at(f, 0)
     if !d.is(f, "Crypt") && !d.is(g, "Crypt") { return d.st.crypt.streams }
-    let p = d.get2(dict, "DecodeParms", "DP")
-    if p.k == ARR { p = d.at(p, 0) }
+    let p = d.parms(dict, 0)
     let name = d.get(p, "Name")
     let enc = d.trail("Encrypt")
     d.method(enc, name)
@@ -724,16 +723,27 @@ pub fn Doc.plain_flate(mut d: Doc, s: Obj) -> bool {
     f.k == NAME && d.filter_tag(f) == 10
 }
 
+/// The parameters of filter `i` of a stream. A list of them goes with a list of filters: next to the name of only one it says nothing of a predictor,
+/// as other readers have it, and there are writers that leave one there for samples that have none.
+pub fn Doc.parms(mut d: Doc, dict: Obj, i: u64) -> Obj {
+    let p = d.get2(dict, "DecodeParms", "DP")
+    if p.k != ARR { return if i == 0 { p } else { Obj {} } }
+    let f = d.get2(dict, "Filter", "F")
+    if f.k == ARR { return d.at(p, i) }
+    // fax and JBIG2 cannot be read without theirs: only for a predictor is there a doubt
+    let tag = if f.k == NAME { d.filter_tag(f) } else { 0 }
+    if i == 0 && tag != 10 && tag != 11 && tag != 16 { d.at(p, 0) } else { Obj {} }
+}
+
 /// Undoes the filters that `dict` lists over `raw`. Also serves inline images.
 pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
     let f = d.get2(dict, "Filter", "F")
-    let parms = d.get2(dict, "DecodeParms", "DP")
     let n: u64 = if f.k == NAME { 1 } else if f.k == ARR { f.a.to_u64() } else { 0 }
     let cur = raw
     let bad = false
     for i in 0..std.num.min<u64>(n, 16) {
         let name = if f.k == NAME { f } else { d.at(f, i) }
-        let pm = if parms.k == ARR { d.at(parms, i) } else if i == 0 || parms.k != DICT { parms } else { Obj {} }
+        let pm = d.parms(dict, i)
         let tag = d.filter_tag(name)
         if tag < 10 {
             return Decoded { data: cur, rest: tag, parms: pm, bad }
@@ -774,8 +784,7 @@ fn Doc.decode_together(mut d: Doc, s: Obj) -> Decoded needs { std.tasks.Tasks } 
     d.prof.leave()
     if !ok { return d.decode(s) }
     d.inflated += out.len()
-    let pm = d.get2(s, "DecodeParms", "DP")
-    if pm.k == ARR { pm = d.at(pm, 0) }
+    let pm = d.parms(s, 0)
     Decoded { data: d.unpredict(pm, move out) }
 }
 
@@ -1428,4 +1437,14 @@ test "a word that is far away is not looked for past the other one" {
         assert o.k == STREAM && d.st.streams[o.b].len == 3
     }
     assert d.after_stream.read + d.after_object.read <= bytes.len() * 3
+}
+
+test "a list of parameters goes with a list of filters, and not with the name of one" {
+    for t in [("/FlateDecode", "[<</Predictor 15>>]", 0i64), ("/CCITTFaxDecode", "[<</Predictor 15>>]", 15), ("/JBIG2Decode", "[<</Predictor 15>>]", 15), ("/FlateDecode", "<</Predictor 15>>", 15), ("[/FlateDecode]", "[<</Predictor 15>>]", 15), ("[/FlateDecode]", "<</Predictor 15>>", 15)] {
+        let d = Doc.open(std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Filter${t.0}/DecodeParms${t.1}>>endobj\ntrailer<</Root 1 0 R>>\n"))
+        let o = d.trail("Root")
+        let p = d.parms(o, 0)
+        assert d.get(p, "Predictor").int() == t.2
+        assert d.parms(o, 1).is_null()
+    }
 }

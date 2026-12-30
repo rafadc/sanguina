@@ -101,6 +101,8 @@ are read by many threads.
 - Text in a composite font of TrueType kind (`CIDFontType2`) that has PostScript outlines inside, as some Chinese ones, came out with other characters
   or was not seen.
 - An encrypted file that needed a repair, as one with something after its end, was drawn in blank, as if it lacked its password.
+- A picture in Flate or LZW whose filter is one name and whose parameters are a list, as some writers leave them, is drawn as other readers do,
+  without those parameters. A logo came out torn and grey.
 
 What gets worse:
 

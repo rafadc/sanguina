@@ -135,7 +135,7 @@ fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tas
 /// Adds a long content that is only compressed, with many threads. False if it is not so, or it cannot be done.
 fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
     if !d.plain_flate(s) || out.len() >= MAX_CONTENT || d.inflated >= MAX_INFLATED { return false }
-    let pm = d.get2(s, "DecodeParms", "DP")
+    let pm = d.parms(s, 0)
     if !pm.is_null() { return false }
     let e = d.st.streams[s.b]
     if e.off >= d.file.len() { return false }

@@ -357,8 +357,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     let size = pic.w * pic.h * pic.n * pic.bits / 8
     // by rows if it is large, or if the stream is so long that it has much more than the picture needs
     if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && (size > 4000000 || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
-        let pm = d.get2(o, "DecodeParms", "DP")
-        if pm.k == ARR { pm = d.at(pm, 0) }
+        let pm = d.parms(o, 0)
         rows.flow = true
         rows.row = (pic.w * pic.n * pic.bits + 7) / 8
         if pm.k == DICT && d.get(pm, "Predictor").int() > 1 {
