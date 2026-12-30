@@ -333,10 +333,10 @@ fn Gen.field(mut g: Gen, mut d: Doc, a: Obj, r: Box4) needs { std.tasks.Tasks } 
         g.typed(mut d, text, da, inner, 1, false, 0)
     } else if button {
         let st = d.get(a, "AS")
-        if st.k != NAME { st = d.look_up(a, "V") }
-        if st.k != NAME || d.is(st, "Off") { return }
+        if st.k != NAME || st.a == 0 { st = d.look_up(a, "V") }
+        if st.k != NAME || st.a == 0 || d.is(st, "Off") { return }
         // the names of the states that have a drawing say which one is on
-        if d.get(d.get(a, "AP"), "N").k == DICT && d.appearance(a).k != STREAM { return }
+        if !d.undrawn(a) && d.get(d.get(a, "AP"), "N").k == DICT && d.appearance(a).k != STREAM { return }
         let ca = d.get(mk, "CA")
         let code: u8 = if ca.k == STR && ca.a > 0 { d.st.bytes(ca)[0] } else if radio { 'l' } else { '4' }
         g.typed(mut d, [0xf0000 + code.to_u32()], da, inner, 1, false, 0)

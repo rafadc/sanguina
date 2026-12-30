@@ -164,6 +164,12 @@ fn Gen.annotations(mut g: Gen, mut d: Doc, p: Page, m: Mat) needs { std.tasks.Ta
     }
 }
 
+/// Whether an annotation brings no drawing: nothing, or a list of states with none in it.
+fn Doc.undrawn(mut d: Doc, a: Obj) -> bool {
+    let n = d.get(d.get(a, "AP"), "N")
+    n.k == NULL || n.k == DICT && n.a == 0
+}
+
 /// The form that an annotation is drawn with, in the state it is in.
 fn Doc.appearance(mut d: Doc, a: Obj) -> Obj {
     let n = d.get(d.get(a, "AP"), "N")
@@ -187,7 +193,7 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
         let y = g.g.m.b / k
         g.g.m = Mat { a: x, b: y, c: 0.0 - y, d: x, e: r.x0 - r.x0 * x + r.y1 * y, f: r.y1 - r.x0 * y - r.y1 * x }.then(g.g.m)
     }
-    if d.get(d.get(a, "AP"), "N").k == NULL {
+    if d.undrawn(a) {
         g.invent(mut d, a, r)
         return
     }
@@ -286,6 +292,16 @@ test "a button without a drawing that can be used has its box, if the form asks 
             let more = "5 0 obj<</Type/Annot/Subtype/Widget/FT/Btn${t.1}/MK<</BG[0 1 0]/CA(n)>>/DA(/ZaDb 0 Tf 1 0 0 rg)/Rect[10 10 90 90]/AP<</N<</On 6 0 R>>>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/Length 0>>stream\n\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/NeedAppearances ${t.0}>>>>endobj\n"
             let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
             assert pixels(std.bytes.of_str(text), 4000000)[5050] == t.2
+        }
+    }
+}
+
+test "a button with a list of drawings that has none is drawn by its state" {
+    provide { std.tasks.PoolTasks } {
+        // an empty name for a state says nothing, and then the value does. An n is a square in red
+        for t in [("/AS/Yes", true), ("/AS/ /V/Yes", true), ("/AS/ ", false), ("/AS/Off/V/Yes", false)] {
+            let more = "5 0 obj<</Type/Annot/Subtype/Widget/FT/Btn${t.0}/MK<</CA(n)>>/DA(/ZaDb 0 Tf 1 0 0 rg)/Rect[10 10 90 90]/AP<</D<</Off 6 0 R>>/N<<>>>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/Length 0>>stream\n\nendstream endobj\n"
+            assert (pixels(page_of(">>/Annots[5 0 R]/X<<", "", more), 4000000)[5050] == 0xff0000ff) == t.1
         }
     }
 }
