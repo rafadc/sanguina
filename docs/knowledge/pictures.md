@@ -40,11 +40,11 @@ A row of samples goes to the cells by the shortest way that gives **the same sum
 other floats, and other pixels (`Reader.squeeze`):
 
 - A sample of 1, 2, 4 or 8 bits that is a place in a table (one ink, Indexed) is added from a table of its colours as floats (`Shrink.tones`), with no row of
-  colours in between.
+  colours in between. Not in a picture of 4,096 samples or fewer: a page may have thousands of them, and filling the table costs more than it saves.
 - All the rest is a row of colours first (`Convert.row`). Three or four components of a byte (Lab, ICC, /Decode, CMYK) look in a memo of colours. 16 bits, a
   colour key and more components go through the slow loop, that reads bit by bit.
 
-In the arena's huge pages this was 85 to 97% of the time, most of it in `Convert.row`; they take 41 to 71% less processor time since.
+In the arena's huge pages this was 85 to 97% of the time, most of it in `Convert.row`; they take 39 to 68% less processor time since.
 
 Left out:
 
