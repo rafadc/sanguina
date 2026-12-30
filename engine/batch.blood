@@ -530,8 +530,8 @@ priv fn Values.step(mut q: Values, s: Step, now: Vec<u32>) -> u32 {
             x = q.nodes[(n.a - 1).to_u64()]
         }
         if s.op == S_ABS && x.op == S_SUB && x.a > x.b { n.a = q.id(Value { op: S_SUB, a: x.b, b: x.a }) + 1 }
-        // not at least is less, but for what is not a number: a loop looks for that
-        if s.op == S_FROM && s.v == 1.0 && x.op == S_IS && x.b == 0 && (x.c == I_GE.to_u32() || x.c == I_LE.to_u32()) {
+        // not at least is less, but for what is not a number: a loop looks for that in the register, and the constant is known here
+        if s.op == S_FROM && s.v == 1.0 && x.op == S_IS && x.b == 0 && (x.c == I_GE.to_u32() || x.c == I_LE.to_u32()) && std.f64.from_bits(x.v) == std.f64.from_bits(x.v) {
             n = Value { op: if x.c == I_GE.to_u32() { S_LTV } else { S_GTV }, a: x.a, v: x.v }
             q.loose = true
         }
@@ -1252,5 +1252,16 @@ test "the absolute value of -0 is 0" {
         assert n == 1
         for i in 0..fast.len() { assert fast[i].to_bits() == slow[i].to_bits() }
         for i in TILE..fast.len() { assert fast[i] == 1e300 }
+    }
+}
+
+test "a comparison with a constant that is not a number is not turned round" {
+    let none = "1000000 dup mul dup mul dup mul dup mul dup mul dup mul 0 mul"
+    let ways: Vec<str> = ["1 index $none lt { 1 add } if ", "1 index $none ge not { 1 add } if ", "1 index $none gt { 1 add } if ", "1 index $none le not { 1 add } if "]
+    for pair in [ways[0..1], ways[1..2], ways[0..2], ways[2..3], ways[3..4], ways[2..4]] {
+        let src = written_out("{ 0 ", pair, 100, " }")
+        let (fast, _n, _t) = at_tile(src, true, 0.0, 1.0) ?? return assert false
+        let (slow, _m, _u) = at_tile(src, false, 0.0, 1.0) ?? return assert false
+        for k in 0..fast.len() { assert fast[k].to_bits() == slow[k].to_bits() }
     }
 }
