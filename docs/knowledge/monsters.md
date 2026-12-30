@@ -71,8 +71,9 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - **The strands and the first reading, again (December 2026).** Counted with valgrind at 560841a, the whole page is 52.5 thousand million instructions at 1008 pixels: inflating
   17%, `Piece.scan` with `next_op` 12%, `Gen.quick` 24%, writing the picture nothing. What came out of looking at the inputs and not at the code:
   a copy comes with 0.4 letters, and 58% of the copies are longer than 16, so asking after 16 was wrong every other time. `marked` copies 32 at once and
-  reads as `huffman` does (12 to 16% less for a block). Of each ten codes that a strand builds nine were of false blocks: now the letters of a guessed
-  block must have a whole code (`Inflate.strict`), and a strand costs 17 to 19% less in all. Runs of path operators are gone over in one loop (`more_path`): blocks take 40% less
+  reads as `huffman` does (12 to 16% less for a block). A quarter of what building tables costs was for false blocks: now the letters of a
+  guessed block must have a whole code (`Inflate.strict`), and `next_block` adds the lengths up by threes. By turns, a strand costs 8 to 10% less with the loop, 3 to 8% less with
+  the search and 1 to 8% less with the check, 14 to 20% in all, and the whole inflating goes from 9.13 to 7.41 thousand million instructions. Runs of path operators are gone over in one loop (`more_path`): blocks take 40% less
   to scan, labels 28% less, all together 21 to 26%. One thread, the least of many turns on x86-64.
   The whole page with 3 threads, 19 turns each: 34.2 → 31.5 s of processor in the middle one and 29.0 → 27.8 in the least, 12.2 → 11.2 and 10.4 → 9.8 on the clock. Not measured on the M4.
   In `--profile` the time of `Piece.scan` counts as one thread alone, but many share it.
