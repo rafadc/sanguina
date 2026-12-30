@@ -53,7 +53,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Type 1, CFF, TrueType and OpenType fonts | yes | The programs of TrueType glyphs only run for the fonts that cannot do without them |
 | Variable fonts, multiple masters | no | They are drawn as they come, without moving their axes |
 | Colour glyphs of OpenType | no | |
-| Type 3 fonts | yes | With the graphics state of the text, but for the colours after `d1`. Those written with `3 Tr` are not seen, though the standard says that it does not count for them |
+| Type 3 fonts | yes | With the graphics state of the text, but for the colours after `d1`. `Tr` does not count for them |
 | Composite fonts, with the named encodings of Chinese, Japanese and Korean | yes | Vertical writing too |
 | Fonts that the file does not carry | in part | Free ones of western Europe inside the engine, and those of the system. If no font has a letter, the page is partial |
 | Taking the text out (`ToUnicode`, `ActualText`) | in part | For the reader, to search and copy. The order is that of the page as it is seen, not that of the logical structure |

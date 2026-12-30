@@ -1311,7 +1311,8 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         if q.type3 {
             let w = q.width[code.to_u64()].to_f64()
             if w < 0.0 { w = 0.0 }
-            if seen && mode != 3 {
+            // the mode of text says nothing of these letters: they paint themselves
+            if seen {
                 if q.lost[code.to_u64()] { g.partial = true }
                 g.type3(mut d, q, code, pos)
             }

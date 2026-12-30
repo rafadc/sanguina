@@ -2106,6 +2106,14 @@ test "a colour in a space that is not known goes by how many values it has" {
     }
 }
 
+test "the mode of text is not for the letters of a Type 3 font" {
+    provide { std.tasks.PoolTasks } {
+        let cell = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f"
+        let more = "5 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 1000 1000]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 65/LastChar 65/Widths[1000]/Encoding<</Differences[65/A]>>/CharProcs<</A 6 0 R>>/Resources<<>>>>endobj\n6 0 obj<</Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        for mode in ["0", "1", "3"] { assert drawn("/Font<</F 5 0 R>>", "0 0 1 rg BT $mode Tr /F 100 Tf (A) Tj ET", more)[5050] == 0xffff0000 }
+    }
+}
+
 test "between the short keys of an inline image and the long ones, the short ones are right" {
     provide { std.tasks.PoolTasks } {
         let good = drawn("", "100 0 0 100 0 0 cm BI/W 1/H 1/BPC 8/CS/RGB/F/AHx ID ff8000> EI", "")
