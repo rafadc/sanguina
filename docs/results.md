@@ -13,11 +13,42 @@ Poppler 26.12.0 and PDFKit.
 
 ### v0.3.0
 
-**Still to be measured.** The figures go here: with which commit of the arena, beside which version, the table of `round.py`, the hard pages by turns, what is slower, and the
-most memory. <!-- 0.3.0: the figures of the last round -->
+Measured on 30 December 2026 with the arena at 87e449d1 and one seed, 512907364, with the engine of c50da4b, which is that of the version but for its number. `results.jsonl` does not
+mark the seed as new.
 
-They will not compare with those below: the arena has changed how it scores (87e449d1, 30 December 2026). It has no fidelity apart, counts how near each hard page is inside
-performance, draws PDFs of the internet by lot in each round, and has 277 hostile files, with 45 s for each.
+| Suite | 512907364 |
+|---|---|
+| Everyday pages | 400 / 400 |
+| Conformance | 234 / 236 |
+| Performance (monsters drawn and accepted) | 16 / 16 |
+| The monsters in other writings | 48 / 48 |
+| Stability, hostile files | 277 / 277 |
+| Stability, mutations | 150 / 150 |
+| Real pages, pdf.js | 791 / 792 |
+| Real pages, internet | 2429 / 2429 |
+| Real pages, surprise | 1253 / 1254 |
+| Hard pages, by how near they are | 0.984 |
+| Interactivity | 1.000 |
+| **Overall, as the arena computes it** | 0.993 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9998 |
+| Overall, estimate for the arena's M1 Pro | 0.9935 |
+| Internet: turn a page / open / zoom, ms | 1.6 / 2.6 / 4.8 |
+| Slowest monster, s | 6.4 gigapixel |
+| Slowest in another writing, s | 7.0 gigapixel, writing 2 |
+| All the monsters, s | 19.8 |
+| Most memory, monsters / hostile, MB | 3506 / 4359 |
+
+**This is not the score by the rules of now.** Later that day the arena added an axis for text and changed its formula. This version is not measured with them.
+
+**Nor do these compare with those below.** At 87e449d1 the arena had already changed how it scores: it has no fidelity apart, counts how near each hard page is inside performance, draws PDFs of
+the internet by lot in each round, and has 277 hostile files, with 45 s for each. With that arena and another seed, 638306376, v0.2.1 got 0.966, and this version, before the work
+on pictures that touch, 0.994. Those two rounds are not in `results.jsonl`.
+
+- What is left: how near the hard pages are takes away 0.0039, conformance 0.0021 and the real pages 0.0005.
+- Two pages of conformance fail, `type3_modo` and `tinta_diminuta`; one of pdf.js, `bug1050040`, as before; and one of the surprise PDFs, page 1 of 4272707.
+- The memory in the table is of the hard pages as the arena gives them. In another writing helipuerto took 6.9 GB, and the most that a process held, with what macOS
+  compresses, was 8.1 GB. The limit was 12 GB here, and not the 8 of the rounds below; the arena allows 24.
+- It was not measured by turns against v0.2.1, so there are no times of before beside these.
 
 ### After v0.2.1
 

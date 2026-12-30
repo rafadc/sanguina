@@ -87,8 +87,12 @@ The times are of Linux servers, unless they say otherwise, and only for comparin
 - In pictures of seven inks or more, places where many inks are mixed may be off in their colour, by 20 levels of 255 on average in the worst made for it.
 - Lines under 0.3 pixels between two filled cells can still vanish on a crowded page.
 
-<!-- 0.3.0: when it is measured, the table of `round.py` goes here, after its line of figures (docs/measuring.md) -->
-Still to be measured on a Mac: the figures of this version in the arena.
+### In the arena
+
+It got 0.993 out of 1, on a MacBook with an M4, with the arena at 87e449d1, on 30 December 2026, and one seed. The arena changed its rules later that day, with a new axis for text and
+another formula, and this version is not measured with them. That arena also scored in another way than before, so this does not compare with the figures of the versions below: with it and another seed, 0.2.1 got 0.966, and this version, a little before it was finished, 0.994. All the ordinary and the hard pages are drawn and accepted, and it holds out
+against all of its 277 hostile files and 150 damaged ones. Two pages of 236 of conformance fail, and two real pages: one of 792 of pdf.js and one of 1254 drawn by lot. It took up to 6.9 GB in
+one of the hard pages. [The results](docs/results.md#v030) have the rest.
 
 ## 0.2.1 (2026-12-28)
 
