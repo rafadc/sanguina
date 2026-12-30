@@ -254,6 +254,7 @@ pub fn Doc.resolve(mut d: Doc, o: Obj) -> Obj {
         if hops > 32 { return Obj {} }
         r = d.load(r.a)
     }
+    if r.lost() { d.short = true }
     r
 }
 
@@ -534,6 +535,8 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
     let data = d.decode(s).data
     let p: u64 = 0
     let i: i64 = 0
+    // many may begin inside the same long one
+    let left = data.len() * 8 + 100000000
     while i < n && p < data.len() {
         skip_ws(data, mut p)
         if p >= data.len() || !is_digit(data[p]) { break }
@@ -545,7 +548,8 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
         let x = d.xref[num]
         if x.kind != 2 || x.off != stm.to_u64() || d.cache[num].k != UNSET { continue }
         let q = first + off
-        let o = d.st.parse(data, mut q, false, 0, 0)
+        let o = if left == 0 { LOST } else { d.st.parse(data, mut q, false, 0, 0) }
+        left = left.saturating_sub(q - first - off)
         d.cache[num] = if o.k == UNSET { Obj {} } else { o }
     }
 }
@@ -1238,16 +1242,19 @@ pub struct Page {
     pub res: Obj = Obj {}
 }
 
+/// Whether something that it has, or that comes from above, was too long. It is asked for before the page begins.
+fn Page.lost(p: Page) -> bool { p.media.lost() || p.crop.lost() || p.rotate.lost() || p.res.lost() }
+
 fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
     let q = p
     let m = d.get(node, "MediaBox")
-    if m.k == ARR { q.media = m }
+    if m.k == ARR || m.lost() { q.media = m }
     let c = d.get(node, "CropBox")
-    if c.k == ARR { q.crop = c }
+    if c.k == ARR || c.lost() { q.crop = c }
     let r = d.get(node, "Rotate")
-    if r.is_num() { q.rotate = r }
+    if r.is_num() || r.lost() { q.rotate = r }
     let s = d.get(node, "Resources")
-    if s.k == DICT { q.res = s }
+    if s.k == DICT || s.lost() { q.res = s }
     q.dict = node
     q
 }

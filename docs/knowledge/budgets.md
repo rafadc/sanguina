@@ -8,9 +8,9 @@ description: Which limits there are, who looks at the clock, and which parts do 
 
 ## Time
 
-- A page has 80 s (`LIMIT_NS`, `app/main.blood`). That fits the 90 s that the arena gives to a monster, but its hostile files
-  are cut at **45 s** (`LIMITE` in its `estabilidad.py`): one that uses up our time is lost there, although the engine ends
-  well.
+- A page has 30 s (`LIMIT`, `app/main.blood`), or the seconds that `SANGUINA_LIMIT` says. It was 80, for the arena gives 90 to a monster, but
+  it cuts its hostile files at **45 s** (`LIMITE` in its `estabilidad.py`), and there a partial page counts as held: forms that draw the next one ten times, 15 levels
+  deep, used up the 80 s. The slowest hard page, firmamento, takes 6.7 s on an M4 and some 10 on an M1 Pro. What the checks draw on a slow server asks for 80.
 - The same deadline is in three places: `Gen.deadline` for reading the content, `Scene.deadline` for painting, and `Doc.until`
   for what only has the document at hand. `Doc.draw` (`page.blood`) sets them and puts the counters of the page back to zero.
 - A page may end after its deadline: each painting has at least 3 s (`GRACE_NS`, `Scene.paint`), so that what was read is
@@ -22,14 +22,20 @@ Who looks, and at a cancelled drawing too:
 | Where | When |
 |---|---|
 | `Gen.tick`, `interp.blood` | every 2048 units of work; `tick(2048)` looks at once, for what is dear |
+| `Gen.text_in`, `font.blood` | each 8 letters that a font had not been asked for: the program of one may have two million steps |
 | `Gen.forget`, `Gen.run`, `interp.blood` | after each batch, and a unit for each 4 KB of a content that is run: a form of 160 MB of blanks, drawn many times, has no operators |
 | `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides. Groups that are open then are still blended for `CLOSING_NS`, so that a page all in one group shows what was painted, and then dropped: 590 of them in Multiply took 20 s more |
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
-| `Scene.look`, `scene.blood` | every 64 clips of a chain. The mask of a chain that is cut hides all, and is not kept |
+| `Scene.look`, `Band.apply_clip`, `scene.blood` | every 64 clips of a chain, and every `LOOK` sides of one. The mask of a chain that is cut hides all, and is not kept |
 | `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS`, or a table with more than that many samples around a point, is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time a calculator says 0 and a table its nearest sample, and `any_cut` makes the page partial |
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
+
+An array or dictionary has a limit of things (`MOST_ITEMS`, `obj.blood`), and so have all of a document (`ALL_ITEMS`). One past it reads as `LOST`, and `skip_rest`
+goes to its end without reading it, so that what comes after it is still there. That has a limit too (`MOST_SKIP`: a file has twelve of 240 MB), and past it what is around the list
+is lost with it. In a document whoever asks for it is told (`Doc.resolve`), so only the
+pages that need it are partial; the content of a page and the tables of characters are read with a store of their own, which says it with `Store.full`.
 
 A mesh of patches has a limit of its own besides the clock: 60 million cells (`Canvas.fuel`, `shade.blood`). A patch that does not fit in what is left of them is
 not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. A way that bends, or four colours
@@ -115,7 +121,7 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   more than 16 million lengths of different patterns stop it, and it is partial. 400 patterns of 50,000 do so; when `gs` had no limit they were drawn, with 556 MB.
   `d` takes the first 1,000 lengths of a pattern (`MAX_DASH`) and does not say so; `gs` takes them all, for valid pages have longer ones. A long one is gone
   through once for each stroke, and not for each of its lines: a path of 300,000 lines with one of 50,000 lengths took 77 s, and takes 2. As many strokes apart
-  use up the 80 s of the page with `gs`, before and now. With `d` whole they did too, where the cut takes 4 s: that is why it stays.
+  use up the time of the page with `gs`, before and now. With `d` whole they did too, where the cut takes 4 s: that is why it stays.
 - A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
   80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
   one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time. `endobj` is looked for
@@ -132,6 +138,6 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   itself: compare the rounds in [results.jsonl](../../test/arena/results.jsonl)
   ([PR 21](https://github.com/rafadc/sanguina/pull/21)).
 
-To find what does not look at the clock, build a copy with a `LIMIT_NS` of 5 s and see which file takes longer: PR 16 did so.
+To find what does not look at the clock, run the hostile files with `SANGUINA_LIMIT=5` and see which one takes longer: PR 16 did so.
 
 **Change this card when** a limit of a whole page is added or removed, or something new looks at the clock or stops looking.

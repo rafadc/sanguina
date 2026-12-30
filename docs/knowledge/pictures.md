@@ -1,7 +1,7 @@
 ---
 type: Engine note
 title: Pictures that wait, and JPEG from the middle
-description: Which pictures are unpacked together, which are not, and the trap of reading a JPEG from the middle.
+description: Which pictures are unpacked together, which are not, how those side by side share a pixel, and the trap of reading a JPEG from the middle.
 ---
 
 # Pictures that wait, and JPEG from the middle
@@ -56,6 +56,33 @@ Left out:
   three bytes of each sample one by one took half as long again.
 - Four rows at a time for the tables of colours: from 18% less to 15% more, by kind. The pages 330, 342 and 346 won nothing.
 - Looking first whether a sample is as the one before. It wins a little in flat pictures and loses more in those with grain.
+
+## Pictures side by side
+
+A scan or a logo is often written as strips or tiles, and their sides fall inside pixels. **Painted one after another, each fades what the one before left there**:
+two that share a pixel by halves let a quarter of the paper through, 64 levels under black, and in a logo of 600 rows to the inch, seen at 73, eight share each pixel and a
+third of its ink was lost. Until 0.2.1 it was so with any picture in strips. MuPDF, PDFium and Poppler take whole pixels for each picture, so they have no seams, but the sides are ragged.
+
+`Band.tile` (`seam.blood`) paints a picture that comes just before or after another. What it covers whole goes as always. A pixel that it covers in part is noted (`Seam`): how much of
+each of its sixteenths is covered, and the colours by their part. A colour hides what there was where it lies on it, and is added where it lies beside. In a sixteenth that two cover in part they
+are taken to lie side by side, as far as they fit, so strips may be of any height. Whatever else comes, a group or a letter, closes the seams first (`Band.run`).
+
+- A corner that is looked for, as `Band.join_sides` does for plain rectangles, was not enough: the strips of a logo have each its own width, and share no corner.
+- The rectangle of the clip cuts the picture and does not fade it. A strip often has a clip of its own size, and with both its sides were faded twice.
+- Only in runs of pictures, by the list of the band. One that is alone in it goes through `Band.paint`, and **is cut by its clip there too**: when it was not, a side with a clip of its own changed from 128 to 191 where the picture beside it ended. Quarter turns count as upright. Those at another angle (`PT_WARP`) are shapes, and still have seams.
+- Large pictures one over another leave noted pixels only at their two sides, so `Seams.rows` has two stretches for each row. With one, each picture looked at all that it covered: 20 as large as the page at 4000 pixels took 1.6 times the time of before, and now 1.1.
+- **Known:** where two meet, the column of `22060_A1_01_Plans` is 9 levels too dark. So is all of the picture, by 6 to 9, before and after: it has black under what its soft mask hides, and `Doc.picture` makes the colours and the mask smaller apart.
+  Until 0.2.1 the paper seen between the two made up for it, there only.
+- **Known:** a picture with a clip of its own size and a frame painted on that same side shows a little more under the frame than until 0.2.1: 191 where it was 223 and white is right. Without the clip it was always 191. In
+  `perf_patterns_tiling_images`, all of such cells, those pixels went from 2.3 to 4.6 levels from the page drawn 4 times larger.
+- Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
+
+What it costs, in processor time over that of before: 200,000 small pictures 31 to 55% more (and 381 MB of memory where it took 229, with 3 threads), 3,000 thin columns 45 to 55% (205 MB where it took 72),
+300 layers of large pictures 6 to 23%, and 20 layers 5 to 13%. In the real pages with thousands of small pictures that were tried it was 7 to 15%, and in the others nothing that could be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
+something was left there (now `Seams.rows` says where in the row), took up to twice the time of before.
+
+With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, up to 46 where they fill the page and 48 with a clip for each, to 0.04 to 0.39. Of the 56 pages of
+`compare.py --all` that change by more than a level, 48 are nearer to themselves drawn 4 times larger.
 
 ## Pictures that are magnified
 

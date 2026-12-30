@@ -962,6 +962,10 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
         let at = p
         let o = tokens.parse(data, mut p, true, 0, 0)
         if p == at { p += 1 }
+        if tokens.full {
+            g.lost()
+            tokens.full = false
+        }
         if o.k == UNSET { break }
         if o.k != OP {
             // no operator takes so many: what comes is not a content, and may be very long

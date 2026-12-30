@@ -5,6 +5,8 @@ NAME takes those whose name begins so, and --keep writes test/odd.txt again: onl
 The pages that are worse are left in ./odd.noindex. Needs numpy. To add a page: a line `case(name, function that makes it, ...)`, and what it found beside it."""
 import argparse, math, multiprocessing, os, random, signal, struct, sys, time, zlib
 import numpy as np
+# a slow computer needs more than the engine gives by itself
+os.environ.setdefault('SANGUINA_LIMIT', '80')
 
 LATE, LARGE = 60, 800 << 20    # what a page may take, in seconds and bytes
 OUT, KEPT = 'odd.noindex', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odd.txt')
@@ -558,6 +560,40 @@ def picture(side, seed):
     z += stored(b'', 1) + struct.pack('>I', zlib.adler32(d))
     image = '/Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/FlateDecode' % (side, side)
     return dict(text='%d 0 0 %d 0 0 cm /I Do' % (side, side), res='/XObject<</I 5 0 R>>', more=[(image, z)], side=side, answer=lambda: np.frombuffer(d, np.uint8).reshape(side, side))
+
+
+def strips(high, kind, side=60, n=32):
+    """A picture cut in strips, each with its own ends and greys. The stencils let the paper through in half of their samples."""
+    rnd, y, text, rows = random.Random(1), 5.3, [], []
+    wide = side - 8.0 if kind == 'crowd' else 21.0
+    while y < side - 6:
+        x, w, g = 3.4 + rnd.random(), wide + rnd.random() * 2, [rnd.randrange(120) for _ in range(4)]
+        head = 'q %.9g %.9g %.9g %.9g re W n ' % (x, y, w, high) if kind == 'clip' else 'q '
+        what = '/IM true/W 4/H 1/F/AHx ID 50>' if kind == 'stencil' else '/W 4/H 1/BPC 8/CS/G/F/AHx ID %s>' % bytes(g).hex()
+        text.append((head + '0 g %.9g 0 0 %.9g %.9g %.9g cm BI%s EI Q ' % (w, high, x, y, what)) * (2 if kind == 'twice' else 1))
+        rows.append((x, y, w, [0, None, 0, None] if kind == 'stencil' else g))
+        y += high
+
+    def answer():
+        r = np.random.default_rng(1)
+        a = np.full((side * n, side * n), 255, np.float32)
+        v = (np.arange(side * n)[:, None] + r.random(a.shape)) / n
+        u = (np.arange(side * n) + r.random(a.shape)) / n
+        i = np.floor((v - rows[0][1]) / high).astype(int)
+        ok = (i >= 0) & (i < len(rows))
+        i = i.clip(0, len(rows) - 1)
+        part = (u - np.array([q[0] for q in rows])[i]) / np.array([q[2] for q in rows])[i]
+        ok &= (part >= 0) & (part < 1)
+        grey = np.array([[255 if c is None else c for c in q[3]] for q in rows], np.float32)[i, (part * 4).clip(0, 3).astype(int)]
+        a[ok] = grey[ok]
+        return a.reshape(side, n, side, n).mean((1, 3))[::-1]
+    return dict(text='\n'.join(text), side=side, answer=answer)
+
+
+# strips of a scan or of a logo, from much thinner than a pixel: the paper was seen between them
+for h in .05, .12, .77, 1.3, 7.7:
+    for kind in 'plain', 'clip', 'stencil', 'twice', 'crowd':
+        case(f'strips {h} {kind}', strips, h, kind)
 
 
 for n, k in (40000, 1), (40000, 4), (60000, 2), (60000, 5):

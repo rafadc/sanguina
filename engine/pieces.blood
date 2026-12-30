@@ -166,14 +166,7 @@ priv fn skip_operand(s: [u8], mut p: u64, mut st: Store) -> bool {
         return true
     }
     if c == '(' {
-        let depth: u64 = 1
-        p += 1
-        while p < s.len() && depth > 0 {
-            let q = s[p]
-            p += 1
-            if q == '\\' { p += 1 } else if q == '(' { depth += 1 } else if q == ')' { depth -= 1 }
-        }
-        p = std.num.min<u64>(p, s.len())
+        skip_string(s, mut p)
         return true
     }
     if c == '[' || c == '<' {

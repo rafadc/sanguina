@@ -16,6 +16,14 @@ pub const UNSET: u8 = 255
 
 /// How deep arrays and dictionaries may nest; deeper ones read as null.
 const MAX_NEST: u32 = 200
+/// What one array or dictionary may have, and all of a document: 64 MB and 2 GB. More read as `LOST`.
+const MOST_ITEMS: u64 = 4194304
+const ALL_ITEMS: u64 = 134217728
+/// The bytes that may be gone over in all to find where those that are too long end.
+const MOST_SKIP: u64 = 268435456
+/// The null that stands for what had no room: who asks for it has lost something.
+const LOST: Obj = Obj { a: 1 }
+pub fn Obj.lost(o: Obj) -> bool { o.k == NULL && o.a == 1 }
 
 /// One object. NAME/STR: `a` bytes at `b` of the pool. ARR: `a` items at `b`. DICT: `a` key/value pairs at `b`.
 /// REF: object `a`, generation `b`. STREAM: entry `b` of the stream table.
@@ -42,6 +50,11 @@ pub struct Store {
     pub pool: Vec<u8> = []
     pub streams: Vec<Stream> = []
     pub crypt: Crypt = Crypt {}
+    /// Some list was too long, and reads as `LOST`. For the stores that are read at once: in a document, `Doc.resolve` finds it.
+    full: bool = false
+    /// What is left of `MOST_SKIP`, and whether the end of one was not found: what is around it is lost with it.
+    skips: u64 = MOST_SKIP
+    gone: bool = false
 }
 
 @inline(always)
@@ -378,6 +391,7 @@ priv fn read_hex(mut st: Store, s: [u8], mut p: u64) -> Obj {
 /// without it, `n g R` is a reference and unknown words read as null.
 /// `key` is the object number whose strings are being read (0: not encrypted).
 pub fn Store.parse(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, gen: u32) -> Obj {
+    st.gone = false
     st.parse_at(s, mut p, ops, num, gen, 0)
 }
 
@@ -418,9 +432,24 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
         let dict = c == '<'
         p += if dict { 2 } else { 1 }
         let tmp: Vec<Obj> = []
+        let base = st.items.len()
         while true {
             skip_ws(s, mut p)
             if p >= s.len() { break }
+            // it is left out, but not what comes after it
+            if tmp.len() > MOST_ITEMS {
+                let from = p
+                let far = std.num.min<u64>(s.len(), p + st.skips)
+                skip_rest(s[0..far], mut p, if dict { 2 } else { 1 })
+                st.skips -= p - from
+                if p == far && far < s.len() {
+                    st.gone = true
+                    p = s.len()
+                }
+                st.full = true
+                st.items.truncate(base)
+                return LOST
+            }
             if s[p] == ']' && !dict { p += 1
                 break }
             if s[p] == '>' {
@@ -452,12 +481,18 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
                 skip_nested(s, mut p)
                 Obj {}
             } else { st.parse_at(s, mut p, false, num, gen, depth + 1) }
+            if st.gone { return LOST }
             if p == at { p += 1 }
             tmp.push(if v.k == UNSET { Obj {} } else { v })
         }
         if tmp.len() & 1 == 1 && dict { tmp.push(Obj {}) }
         let at = st.items.len()
         let n = tmp.len()
+        if n > MOST_ITEMS || at + n > ALL_ITEMS {
+            st.full = true
+            st.items.truncate(base)
+            return LOST
+        }
         st.items.append_copy(tmp)
         return if dict { Obj { k: DICT, a: (n / 2).to_u32(), b: at } } else { Obj { k: ARR, a: n.to_u32(), b: at } }
     }
@@ -500,6 +535,45 @@ priv fn skip_nested(s: [u8], mut p: u64) {
     }
 }
 
+/// Goes to the end of a list `deep` brackets inside, without looking at what it has: twelve of 60 million things each took a
+/// minute, read one by one.
+priv fn skip_rest(s: [u8], mut p: u64, deep: u64) {
+    let depth = deep
+    while p < s.len() {
+        while p + 32 <= s.len() {
+            let v = std.simd.u8x32.load_slice(s, p)
+            let odd = (v == std.simd.u8x32.splat('[')) | (v == std.simd.u8x32.splat(']')) | (v == std.simd.u8x32.splat('<')) | (v == std.simd.u8x32.splat('>')) | (v == std.simd.u8x32.splat('(')) | (v == std.simd.u8x32.splat('%')) | (v == std.simd.u8x32.splat('e'))
+            if std.simd.boolx32.bitmask(odd) != 0 { break }
+            p += 32
+        }
+        // one by one up to the next that says something, and past it
+        for _i in 0..32 {
+            if p >= s.len() { return }
+            let c = s[p]
+            if c == 'e' && (has_at(s, p, b"endobj") || has_at(s, p, b"endstream")) { return }
+            if c == '%' { while p < s.len() && s[p] != 10 && s[p] != 13 { p += 1 } } else if c == '(' { skip_string(s, mut p) } else {
+                p += 1
+                if c == '[' || c == '<' { depth += 1 } else if c == ']' || c == '>' {
+                    depth -= 1
+                    if depth == 0 { return }
+                }
+            }
+        }
+    }
+}
+
+/// Goes over a string, from its bracket.
+fn skip_string(s: [u8], mut p: u64) {
+    let depth: u64 = 1
+    p += 1
+    while p < s.len() && depth > 0 {
+        let q = s[p]
+        p += 1
+        if q == '\\' { p += 1 } else if q == '(' { depth += 1 } else if q == ')' { depth -= 1 }
+    }
+    p = std.num.min<u64>(p, s.len())
+}
+
 /// An operator as a number: its bytes, big-endian.
 pub fn op_code(w: [u8]) -> u64 {
     let v: u64 = 0
@@ -509,6 +583,36 @@ pub fn op_code(w: [u8]) -> u64 {
         v = v * 256 + w[i].to_u64()
     }
     v
+}
+
+test "a list too long is lost, and what comes after it is not" {
+    let s: Vec<u8> = Vec.filled(MOST_ITEMS * 2 + 10, ' ')
+    s[0] = '['
+    for i in 0..MOST_ITEMS + 2 { s[i * 2 + 1] = '7' }
+    s[s.len() - 1] = ']'
+    for few in [true, false] {
+        let st = Store {}
+        // the last ones are blanked, and it fits
+        if few { for i in 0u64..8 { s[(MOST_ITEMS + 1 - i) * 2 + 1] = ' ' } } else { for i in 0u64..8 { s[(MOST_ITEMS + 1 - i) * 2 + 1] = '7' } }
+        let p: u64 = 0
+        let o = st.parse(s, mut p, false, 0, 0)
+        assert o.k == (if few { ARR } else { NULL }) && o.lost() == !few && st.full == !few && p == s.len()
+        // the same as a value, with another after it
+        s[s.len() - 1] = ' '
+        let more: Vec<u8> = []
+        more.push_bytes("<</A")
+        more.append_copy(s)
+        // among what is not read there are brackets that close nothing
+        more.push_bytes("(]\\)])<5d>[<</C[7]>>]%]\n]/B 5>> 8")
+        s[s.len() - 1] = ']'
+        p = 0
+        let both = st.parse(more, mut p, false, 0, 0)
+        assert both.k == DICT && st.raw(both, "A").lost() == !few && st.raw(both, "B").int() == 5 && st.parse(more, mut p, false, 0, 0).int() == 8
+        // and with no more to spend, all of it is
+        p = 0
+        st.skips = 5
+        assert st.parse(more, mut p, false, 0, 0).lost() == !few && (few || p == more.len())
+    }
 }
 
 test "dictionaries inside dictionaries without end" {

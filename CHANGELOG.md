@@ -20,12 +20,17 @@ are read by many threads.
 - Large pictures of three colours in PNG rows are read with somewhat less work.
 - Groups inside groups inside others stay sharp: each level blurred a little what was in it.
 - In a knockout group, a copy takes the place of what was there only where it paints.
+- Fonts made to fill the memory take little: 64 padded with half a gigabyte each, 0.7 GB and not 8.9; 3,000 letters of 200,000 moves that draw nothing, 12 MB
+  and not 8.6 GB.
 - Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
   page of 100,000 clips takes about a third of the processor time.
 - The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
 - Thousands of hairs in one path, far thinner than a pixel, are counted at closer points.
 - Where a page is crowded, thin rectangles are as wide as they say, and nothing is seen between those that touch, as in gradients made of
   strips. Some came out up to six times too dark, and flat strips much too faint.
+- An array or dictionary of more than four million things is left out, and the pages that need it say so: a file with 12 of 60 million each took over 40 s.
+- Nothing is seen between the strips or tiles that a scan or a logo is cut in, and thin strips keep all their ink: a logo made of rows of a 600th of an
+  inch came out pale.
 - A huge drawing that a page keeps inside a form or a group, as the programs that put a page inside another do, is read by many threads,
   as if it were the page's own content. On a server with 5 threads a page of 1.4 million blocks written so takes 2.8 s where it took 6.5,
   and 1.2 GB where it took 2.5; one of 22 million lines, 15 to 18 s where it took 38 to 42, and 1.9 GB where it took 4.1. Pages of the
@@ -143,6 +148,8 @@ What gets worse:
   80 s of a page and be partial.
 - A long form that is one Flate stream is unpacked by many threads,
   as the content of a page already was, and that needs room to work in: 100,000 nested clips in a form take 454 MB and not 325.
+- A page that cannot be drawn in 30 s comes out as it is by then, and says so. It was 80 s. `SANGUINA_LIMIT` gives the command other seconds, for slow
+  computers.
 
 ## 0.2.1 (2026-12-28)
 
