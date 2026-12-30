@@ -1189,6 +1189,7 @@ priv fn written_out(before: str, ways: [str], n: u64, after: str) -> Vec<u8> {
 priv fn at_tile(src: [u8], loops: bool, lo: f64, hi: f64) -> Option<(Vec<f64>, u64, u64)> {
     let f = Func { kind: 4, nin: 2, nout: 3, domain: [-1e300, 1e300, -1e300, 1e300], range: [-1e300, 1e300, -1e300, 1e300, -1e300, 1e300] }
     if !compile_ps(src, mut f.code) { return .None }
+    f.code = settled(f.code)
     let b = batch(f) ?? return .None
     let n = b.loops.len()
     let tallies: u64 = 0
