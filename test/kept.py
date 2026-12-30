@@ -7,6 +7,8 @@ time, or room on the disk, it might be another one. The engine has to be the pro
 looked at."""
 import functools, glob, hashlib, json, os, subprocess, sys, tempfile, zlib
 
+# a slow computer needs more than the engine gives by itself, and a page that is cut can be compared with nothing
+os.environ.setdefault('SANGUINA_LIMIT', '80')
 CACHE = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'sanguina')
 KEPT = os.path.join(CACHE, 'drawn')
 MOST = 5 << 30      # bytes of all of them: the ones not used for longest go first

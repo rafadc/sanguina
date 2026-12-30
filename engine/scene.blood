@@ -966,7 +966,18 @@ fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
         return
     }
     b.acc.begin(r)
-    b.acc.add(s.edges.view_of()[c.a.to_u64()..c.b.to_u64()], b.k.to_f32())
+    // one clip may have twenty million sides: nothing shows through it either if there is no time for all of them
+    let from = c.a.to_u64()
+    while from < c.b.to_u64() {
+        if from > c.a.to_u64() && s.tired() {
+            fill(mut m.slice_mut(0, b.w * (b.y1 - b.y0).to_u64()), 0)
+            b.over = true
+            return
+        }
+        let to = std.num.min<u64>(from + LOOK, c.b.to_u64())
+        b.acc.add(s.edges.view_of()[from..to], b.k.to_f32())
+        from = to
+    }
     // a side in several clips of a chain would let through less each time
     let snap = b.k > 1 && (c.kids > 0 || s.clips[c.parent.to_u64()].mask != 0) && thick(s.edges.view_of()[c.a.to_u64()..c.b.to_u64()], b.k.to_f32())
     let n = (r.x1 - r.x0).to_u64()
@@ -1884,6 +1895,26 @@ test "a batch keeps the sides of the clips, also if two have the same" {
                 for k in c.a..c.b { assert s.edges[k.to_u64()].x0 == (t[i].0 + k - c.a).to_f32() }
             }
         }
+    }
+}
+
+test "a clip of very many sides stops with the time, and nothing shows through it" {
+    for t in [(0u64, false), (1, true)] {
+        let s = Scene.new(40, 32)
+        for _i in 0..LOOK {
+            s.edges.push(Edge { x0: 3.0, y0: 0.0, x1: 3.0, y1: 32.0 })
+            s.edges.push(Edge { x0: 30.0, y0: 32.0, x1: 30.0, y1: 0.0 })
+        }
+        let c = s.clips[0]
+        c.a = 0
+        c.b = s.edges.len().to_u32()
+        c.r = Rect { x0: 0, y0: 0, x1: 40, y1: 32 }
+        s.clips.push(c)
+        s.deadline = t.0
+        let b = Band { y0: 0, y1: 32, w: 40, cov: Vec.filled(104, 0), prof: Prof {} }
+        let m: Vec<u8> = Vec.filled(40 * 32, 255)
+        b.apply_clip(s, 1, mut m)
+        assert b.over == t.1 && m[45] == (if t.1 { 0 } else { 255 }) && m[41] == 0
     }
 }
 
