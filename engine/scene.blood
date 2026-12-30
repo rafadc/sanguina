@@ -817,8 +817,8 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
             b.work = 0
             b.over = std.perf.now_ns() > s.until || std.tasks.scope_cancelled()
         }
-        let tile = s.tile(o)
-        if !tile && b.seams.cells.len() > 0 { b.close_seams() }
+        let joins = s.joins(o)
+        if !joins && b.seams.cells.len() > 0 { b.close_seams() }
         // those of a run may be pending
         if o.kind != O_DOTS && !b.specks.on && b.specks.touched.len() > 0 {
             b.prof.turn(T_SMALL)
@@ -859,7 +859,9 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
             b.settle_all()
         }
         // `i` is that of the next one
-        if tile && ((i < list.len() && s.tile(s.ops[list[i].to_u64()])) || (i > 1 && s.tile(s.ops[list[i - 2].to_u64()]))) { b.tile(s, id, r) } else { b.paint(s, id, r) }
+        if joins && ((i < list.len() && s.joins(s.ops[list[i].to_u64()])) || (i > 1 && s.joins(s.ops[list[i - 2].to_u64()]))) {
+            if o.kind == O_FILL { b.turned(s, id, r) } else { b.tile(s, id, r) }
+        } else { b.paint(s, id, r) }
     }
     if b.seams.cells.len() > 0 { b.close_seams() }
     true
