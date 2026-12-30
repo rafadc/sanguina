@@ -95,7 +95,8 @@ in `compare.noindex`. A page counts if a pixel changes, or if it says `partial` 
 
 What OLD draws is kept in `drawn`, in the cache below, and the next comparison with the same engine draws only NEW. `monsters.py` does
 the same. The name of what is kept has the sum of the engine, of the PDF and of the fonts of the system, the side, the pages and the
-threads, and the password of `SANGUINA_PASSWORD`: if any of them changes, it is drawn. A page that came out partial, or over 80 s, or that
+threads, and the password of `SANGUINA_PASSWORD`: if any of them changes, it is drawn. A page that came out partial, or over 80 s (what
+`compare.py`, `monsters.py`, `odd.py` and `mix.py` ask for with `SANGUINA_LIMIT`, unless it is set already), or that
 the engine could not write, or an engine that did not end by itself or was built again meanwhile, is never kept. OLD has to be the engine itself: of
 a script that calls it, only the script is looked at. There are 5 GB at most, and what has not been used for longest goes first; the whole folder can be removed at any time.
 

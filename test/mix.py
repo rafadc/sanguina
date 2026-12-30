@@ -4,6 +4,8 @@ puts them where another kind is expected. Says which files make the engine stop,
 leaves them in ./mix.noindex. Files with object streams are only useful once written without them (qpdf --object-streams=disable)."""
 import glob, json, os, random, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
+# a slow computer needs more than the engine gives by itself
+os.environ.setdefault('SANGUINA_LIMIT', '80')
 
 exe, count, seed, out = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), 'mix.noindex'
 files = sorted(f for d in sys.argv[4:] for f in glob.glob(d + '/**/*.pdf', recursive=True) if os.path.getsize(f) < 1000000)

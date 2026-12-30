@@ -3,8 +3,8 @@
 namespace sanguina
 
 const VERSION: str = "0.2.1"
-/// A page that is not done by then comes out as it is, and says so.
-const LIMIT_NS: u64 = 80000000000
+/// Seconds. A page that is not done by then comes out as it is, and says so. `SANGUINA_LIMIT` asks for another, for slow computers.
+const LIMIT: u64 = 30
 
 fn secs(ns: u64) -> str { "${ns.to_f64() / 1e9}" }
 
@@ -26,7 +26,7 @@ fn unmap(move m: Result<std.ReadMap, std.sys.IoError>) needs { std.sys.Fs } {
 }
 
 /// `profile` is where to write the times of each part, or empty.
-fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+fn run(a: Vec<str>, profile: str, password: str, limit: u64) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("{\"paso\":\"motor\",\"nombre\":\"sanguina\",\"version\":\"$VERSION\"}\n")?
     let side = std.num.parse_u64(a[1]) ?? 0
     let t = std.perf.now_ns()
@@ -49,7 +49,7 @@ fn run(a: Vec<str>, profile: str, password: str) -> u8 needs { std.sys.Env, std.
     for i in 3..a.len() {
         let page = std.num.parse_u64(a[i]) ?? 0
         let t0 = std.perf.now_ns()
-        let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw_whole(page - 1, side, t0 + LIMIT_NS) }
+        let got: Option<sg.Drawn> = if page == 0 || side == 0 || side > 30000 { .None } else { d.draw_whole(page - 1, side, t0 + limit * 1000000000) }
         let ns = std.perf.now_ns() - t0
         d.prof.note("page $page: ${sg.ms(ns)}")
         if got is .Some(p) {
@@ -73,6 +73,7 @@ pub fn main() -> u8 {
         let profile = sg.profile_flag(mut a)
         // the arguments of a program are seen by the other users of the computer; its variables are not
         let password = std.sys.Env.var("SANGUINA_PASSWORD") ?? ""
+        let limit = std.num.clamp<u64>(std.num.parse_u64(std.sys.Env.var("SANGUINA_LIMIT") ?? "") ?? LIMIT, 1, 3600)
         if a.len() >= 2 && a[0] == "--password" {
             password = a[1].clone()
             a = a.slice(2, a.len())
@@ -81,7 +82,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("usage: sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]\nThe password may also be in the variable SANGUINA_PASSWORD, which other users of the computer cannot see.")
             return 2
         }
-        try { run(a, profile, password)? } catch { std.sys.IoError { .. } => {
+        try { run(a, profile, password, limit)? } catch { std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("cannot read or write a file")
             1
         } }

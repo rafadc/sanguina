@@ -5,6 +5,8 @@ NAME takes those whose name begins so, and --keep writes test/odd.txt again: onl
 The pages that are worse are left in ./odd.noindex. Needs numpy. To add a page: a line `case(name, function that makes it, ...)`, and what it found beside it."""
 import argparse, math, multiprocessing, os, random, signal, struct, sys, time, zlib
 import numpy as np
+# a slow computer needs more than the engine gives by itself
+os.environ.setdefault('SANGUINA_LIMIT', '80')
 
 LATE, LARGE = 60, 800 << 20    # what a page may take, in seconds and bytes
 OUT, KEPT = 'odd.noindex', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odd.txt')

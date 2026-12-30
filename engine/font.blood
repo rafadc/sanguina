@@ -1411,10 +1411,13 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
             // but one of almost nothing is no width: the letter would not be seen
             if real > w + 1.0 && real < w * 10.0 { place = Mat { a: w / real }.then(place) }
         }
+        let had = q.paths.len()
         if tiny {
             let k = d.outline(mut q, gid)
             ink += q.inks[k] * std.f64.abs(em.det())
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, (id, other), gid, place, mode, clip, mut b) }
+        // the program of a letter may have two million steps
+        if q.paths.len() != had { let _t = g.tick(256) }
         if other != 0 {
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }

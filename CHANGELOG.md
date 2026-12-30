@@ -147,6 +147,8 @@ What gets worse:
   80 s of a page and be partial.
 - A long form that is one Flate stream is unpacked by many threads,
   as the content of a page already was, and that needs room to work in: 100,000 nested clips in a form take 454 MB and not 325.
+- A page that cannot be drawn in 30 s comes out as it is by then, and says so. It was 80 s. `SANGUINA_LIMIT` gives the command other seconds, for slow
+  computers.
 
 ## 0.2.1 (2026-12-28)
 
