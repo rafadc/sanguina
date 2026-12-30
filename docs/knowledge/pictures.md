@@ -69,14 +69,19 @@ are taken to lie side by side, as far as they fit, so strips may be of any heigh
 
 - A corner that is looked for, as `Band.join_sides` does for plain rectangles, was not enough: the strips of a logo have each its own width, and share no corner.
 - The rectangle of the clip cuts the picture and does not fade it. A strip often has a clip of its own size, and with both its sides were faded twice.
-- Only in runs of pictures, by the list of the band: one that is alone is painted as before. Quarter turns count as upright. Those at another angle (`PT_WARP`) are shapes, and still have seams.
+- Only in runs of pictures, by the list of the band. One that is alone in it goes through `Band.paint`, and **is cut by its clip there too**: when it was not, a side with a clip of its own changed from 128 to 191 where the picture beside it ended. Quarter turns count as upright. Those at another angle (`PT_WARP`) are shapes, and still have seams.
+- Large pictures one over another leave noted pixels only at their two sides, so `Seams.rows` has two stretches for each row. With one, each picture looked at all that it covered: 20 as large as the page at 4000 pixels took 1.6 times the time of before, and now 1.1.
+- **Known:** where two meet, the column of `22060_A1_01_Plans` is 9 levels too dark. So is all of the picture, by 6 to 9, before and after: it has black under what its soft mask hides, and `Doc.picture` makes the colours and the mask smaller apart.
+  Until 0.2.1 the paper seen between the two made up for it, there only.
+- **Known:** a picture with a clip of its own size and a frame painted on that same side shows a little more under the frame than until 0.2.1: 191 where it was 223 and white is right. Without the clip it was always 191. In
+  `perf_patterns_tiling_images`, all of such cells, those pixels went from 2.3 to 4.6 levels from the page drawn 4 times larger.
 - Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
 
 What it costs: a page of thousands of small pictures takes 7 to 15% more processor time, others nothing that can be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
 something was left there (now `Seams.rows` says where in the row), took up to twice the time of before.
 
-With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, up to 46 where they fill the page and 48 with a clip for each, to 0.04 to 0.39. Of the 23 pages of
-`compare.py --all` that change by more than a level, 20 are nearer to themselves drawn 4 times larger.
+With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, up to 46 where they fill the page and 48 with a clip for each, to 0.04 to 0.39. Of the 56 pages of
+`compare.py --all` that change by more than a level, 48 are nearer to themselves drawn 4 times larger.
 
 ## Pictures that are magnified
 
