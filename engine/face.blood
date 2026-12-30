@@ -39,6 +39,8 @@ pub struct Face {
     fdm: Vec<Mat> = []
     fdsel: u64 = 0
     pub cid: bool = false
+    /// CFF that came inside an OpenType file, of which `data` keeps only that table.
+    pub inside: bool = false
     /// CID or string number of each glyph, and back.
     charset: Vec<u32> = []
     by_cid: Map<u64, u32> = Map.new()
@@ -570,6 +572,7 @@ fn Face.cff(mut f: Face, base: u64) {
         let _m = maps.len()
         let old = std.mem.replace(mut f.data, cut)
         f.cff(0)
+        f.inside = true
         // the character maps of the wrapper still point to the whole file
         f.keep_maps(old, base)
         return

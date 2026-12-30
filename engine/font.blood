@@ -45,6 +45,8 @@ pub struct Font {
     w2: Map<u64, [f32; 3]> = Map.new()
     /// CID to glyph: none, or two bytes per CID.
     to_gid: Vec<u8> = []
+    /// Its program numbers its glyphs in its own way, but they are asked for by their place.
+    direct: bool = false
     /// Not in the file: a font of ours stands in, squeezed to the declared widths.
     stand_in: bool = false
     /// Composite and not in the file: `Fonts.others` stand in, by Unicode, which `uni` gives for each code.
@@ -507,6 +509,21 @@ test "a symbolic font goes by its own map, but not to an empty glyph if the name
     }
 }
 
+test "glyphs of outlines with CIDs of their own are found by them, but in an OpenType file of TrueType kind" {
+    // three glyphs, of which only the last has something, a square, and its CID is 7. The same in an OpenType file
+    let bare = "0100040100010101025800010101281c01871c01881d000000000c1e1d0000004b0f1d00000054111d0000006f0c241d000000500c2500020101060e41646f62654964656e746974790000000005000700000000000301010203150e0e1c00001c0000151c03e81c03e81cfc18060e000101010c1d000000001d0000006f12"
+    let file = "4f54544f000100100000000043464620000000000000001c0000007f$bare"
+    let map = "/CIDToGIDMap 9 0 R"
+    provide { std.tasks.PoolTasks } {
+        // the program, the kind of the font and the code that shows the square. The map takes 1 to 7, and 3 to 2
+        for t in [(false, "0", "0007"), (true, "0", "0007"), (false, "2/CIDToGIDMap/Identity", "0007"), (true, "2/CIDToGIDMap/Identity", "0002"), (true, "2", "0002"), (false, "2$map", "0001"), (true, "2$map", "0003"), (true, "0$map", "0003")] {
+            let hex = if t.0 { "$file>" } else { "$bare>" }
+            let more = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[8 0 R]>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n8 0 obj<</Type/Font/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor 6 0 R/Subtype/CIDFontType${t.1}>>endobj\n9 0 obj<</Filter/ASCIIHexDecode/Length 17>>stream\n0000000700000002>\nendstream endobj\n"
+            assert drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.2}> Tj ET", more)[5050] == 0xff000000
+        }
+    }
+}
+
 test "names of fonts and their files" {
     for v in [("ABCDEF+ArialMT", "Arial"), ("Arial,BoldItalic", "Arial Bold Italic"), ("TimesNewRomanPS-BoldMT", "Times New Roman Bold"), ("Arial Narrow", "Arial Narrow"), ("TrebuchetMS-Italic", "Trebuchet MS Italic"), ("Helvetica", ""), ("ArialUnicodeMS", ""), ("", "")] { assert file_of(v.0).eq(v.1) }
 }
@@ -721,6 +738,9 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
     }
     let map = d.get(df, "CIDToGIDMap")
     if map.k == STREAM { q.to_gid = d.decode(map).data }
+    // A font of TrueType kind may have PostScript outlines, with CIDs of their own. In an OpenType file the map gives glyphs, as in any other. Without
+    // the file around them there is nothing but those CIDs, and it gives them.
+    q.direct = q.face.inside && (q.to_gid.len() > 0 || d.has(df, "Subtype", "CIDFontType2"))
 }
 
 /// The Unicode of a code of a composite font, as far as the font tells; 0 if it does not.
@@ -1325,7 +1345,8 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
             }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else if q.composite {
-            if q.to_gid.len() > 0 { gid = u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else if q.face.kind == FACE_CFF && q.face.cid { gid = q.face.cid_gid(cid) } else { gid = cid }
+            gid = if q.to_gid.len() > 0 { u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else { cid }
+            if q.face.kind == FACE_CFF && q.face.cid && !q.direct { gid = q.face.cid_gid(gid) }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
             if gid == 0 && cid != 0 && w != 0.0 && seen && mode != 3 {
                 u = d.char_of(mut q, s[i - n..i], cid)

@@ -98,6 +98,8 @@ are read by many threads.
   right one, as with the diameter sign of a technical drawing.
 - Text and shapes in a colour space that the file leaves empty or does not have could come out white, and so not be seen. Now the number of values
   of the colour says what it is: grey, red, green and blue, or inks.
+- Text in a composite font of TrueType kind (`CIDFontType2`) that has PostScript outlines inside, as some Chinese ones, came out with other characters
+  or was not seen.
 
 What gets worse:
 
