@@ -254,6 +254,7 @@ pub fn Doc.resolve(mut d: Doc, o: Obj) -> Obj {
         if hops > 32 { return Obj {} }
         r = d.load(r.a)
     }
+    if r.lost() { d.short = true }
     r
 }
 
@@ -534,6 +535,8 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
     let data = d.decode(s).data
     let p: u64 = 0
     let i: i64 = 0
+    // many may begin inside the same long one
+    let left = data.len() * 8 + 100000000
     while i < n && p < data.len() {
         skip_ws(data, mut p)
         if p >= data.len() || !is_digit(data[p]) { break }
@@ -545,7 +548,8 @@ fn Doc.load_objstm(mut d: Doc, stm: u32) {
         let x = d.xref[num]
         if x.kind != 2 || x.off != stm.to_u64() || d.cache[num].k != UNSET { continue }
         let q = first + off
-        let o = d.st.parse(data, mut q, false, 0, 0)
+        let o = if left == 0 { LOST } else { d.st.parse(data, mut q, false, 0, 0) }
+        left = left.saturating_sub(q - first - off)
         d.cache[num] = if o.k == UNSET { Obj {} } else { o }
     }
 }

@@ -190,7 +190,10 @@ priv fn dingbat(c: u32) -> u32 {
 
 /// The place in `Fonts.maps` of what a stream says.
 fn Doc.map_of(mut d: Doc, mut all: Fonts, o: Obj) -> u64 {
-    if all.map_ids.get_cloned(o.b) is .Some(i) { return i }
+    if all.map_ids.get_cloned(o.b) is .Some(i) {
+        if i < all.maps.len() && all.maps[i].short { d.short = true }
+        return i
+    }
     let at: u64 = 0
     if all.codes < MAX_CODES {
         let c = d.cmap(o, 0)
@@ -238,6 +241,7 @@ pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.
     let g = Gen.new(std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32(), deadline)
     base_spaces(mut g.s.spaces)
     g.reads = true
+    g.partial = p.res.lost()
     let m = facing(b, turn, w, h)
     g.g.m = m
     g.base = m

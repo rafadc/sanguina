@@ -84,7 +84,8 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     let m = facing(b, turn, fw, fh)
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
-    g.partial = d.st.crypt.locked
+    // they were asked for before the page began
+    g.partial = d.st.crypt.locked || p.res.lost()
     g.exact = exact
     g.g.m = m
     g.base = m
@@ -102,7 +103,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     g.s.packed = []
     d.fonts = std.mem.take(mut g.fonts)
     let px = if g.s.again { [] } else { g.s.paint(true, mut d.prof) }
-    .Some((Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short || d.st.full }, g.s.again))
+    .Some((Drawn { w, h, pw, ph, px, partial: g.partial || g.s.late || d.short }, g.s.again))
 }
 
 /// Fonts kept from other pages before starting afresh.
@@ -874,6 +875,38 @@ test "glyph numbers of a font that is nowhere are those of the usual ones" {
             for c in px { if c == 0xff000000 { ink += 1 } }
             // and it says that it is a guess
             assert ink > 300 && ink < 5000 && partial == t.1
+        }
+    }
+}
+
+/// The inside of a list with more than fits in one.
+priv fn too_many() -> str {
+    let s = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "
+    while s.len < 8400000 { s = "$s$s" }
+    s
+}
+
+test "a list too long in a content is left out, and what comes after it is drawn" {
+    provide { std.tasks.PoolTasks } {
+        let (px, partial) = told(page_of("", "1 0 0 rg 0 0 50 100 re f BT [${too_many()}] TJ ET 0 0 1 rg 50 0 50 100 re f", ""))
+        assert px[5010] == 0xff0000ff && px[5090] == 0xffff0000 && partial
+    }
+}
+
+test "only the pages that need a list too long are partial, and each time" {
+    let page = "0 0 1 rg 0 0 50 100 re f BT /F 9 Tf (a) Tj ET"
+    let file: Vec<u8> = []
+    file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 3/Kids[3 0 R 5 0 R 6 0 R]/MediaBox[0 0 100 100]>>endobj\n")
+    file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R/Resources<</Font<</F 8 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length ${page.len}>>stream\n$page\nendstream endobj\n")
+    file.push_bytes("5 0 obj<</Type/Page/Parent 2 0 R/Resources<</Font<</F 9 0 R>>>>/Contents 4 0 R>>endobj\n6 0 obj<</Type/Page/Parent 2 0 R/Resources 7 0 R/Contents 4 0 R>>endobj\n")
+    file.push_bytes("8 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/FirstChar 97/Widths 7 0 R>>endobj\n9 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n")
+    file.push_bytes("7 0 obj[${too_many()}]endobj\ntrailer<</Root 1 0 R>>\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        // the font of the first page is kept from one time to the next
+        for (n, lost) in [(0u64, true), (1, false), (0, true), (2, true), (1, false)] {
+            let p = d.draw(n, 100, std.perf.now_ns() + 10000000000) ?? return assert false
+            assert p.partial == lost
         }
     }
 }

@@ -32,6 +32,11 @@ Who looks, and at a cancelled drawing too:
 | `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
+An array or dictionary has a limit of things (`MOST_ITEMS`, `obj.blood`), and so have all of a document (`ALL_ITEMS`). One past it reads as `LOST`, and `skip_rest`
+goes to its end without reading it, so that what comes after it is still there. That has a limit too (`MOST_SKIP`: a file has twelve of 240 MB), and past it what is around the list
+is lost with it. In a document whoever asks for it is told (`Doc.resolve`), so only the
+pages that need it are partial; the content of a page and the tables of characters are read with a store of their own, which says it with `Store.full`.
+
 A mesh of patches has a limit of its own besides the clock: 60 million cells (`Canvas.fuel`, `shade.blood`). A patch that does not fit in what is left of them is
 not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. A way that bends, or four colours
 out of one plane, ask for more, up to the count of the longest way: by the length alone, thin patches with curved short sides left ten times more seams
