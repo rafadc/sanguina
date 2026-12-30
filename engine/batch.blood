@@ -313,13 +313,13 @@ priv fn Maker.block(mut m: Maker, code: [Ins], from: u64, to: u64, depth: u32) -
             let cond = m.st.try_pop() ?? return false
             let end = i.to.to_u64()
             if end < pc || end > to { return false }
-            // with an `else`, the jump over it is two instructions before the target
-            let last = code[if end >= 2 { end - 2 } else { 0 }]
-            let two = end > pc + 1 && last.op == I_JMP && last.to.to_u64() > end
+            // with an `else`, the jump over it is the instruction before the target, as `settled` leaves them
+            let last = code[if end >= 1 { end - 1 } else { 0 }]
+            let two = end > pc && last.op == I_JMP && last.to.to_u64() > end
             let after = if two { last.to.to_u64() } else { end }
             if after > to { return false }
             if cond.reg == NOWHERE {
-                if cond.v != 0.0 { if !m.block(code, pc, if two { end - 2 } else { end }, depth + 1) { return false } } else if two && !m.block(code, end, after, depth + 1) { return false }
+                if cond.v != 0.0 { if !m.block(code, pc, if two { end - 1 } else { end }, depth + 1) { return false } } else if two && !m.block(code, end, after, depth + 1) { return false }
                 pc = after
                 continue
             }
@@ -333,7 +333,7 @@ priv fn Maker.block(mut m: Maker, code: [Ins], from: u64, to: u64, depth: u32) -
                 pc = after
                 continue
             }
-            if !m.block(code, pc, end - 2, depth + 1) { return false }
+            if !m.block(code, pc, end - 1, depth + 1) { return false }
             // slots from `same` up are different after the branch, or may be in the other one: all get new registers
             let into: Vec<u8> = []
             for _k in m.st { into.push(m.fresh() ?? return false) }
@@ -1100,10 +1100,12 @@ test "functions by tiles say the same as point by point" {
         b"{ 2 copy ge 3 1 roll 2 copy le 3 1 roll 2 copy eq 3 1 roll ne 2 mul add 3 1 roll 4 mul add add dup 3 eq exch dup 3 ne exch 5 ge }"
         b"{ 2 copy ge not 3 1 roll 2 copy 3 le exch 2 gt and 3 1 roll 4 ge exch 1 le or not }"
         b"{ 2 copy cvi exch cvi eq { 7 } { 2 copy cvi exch cvi ge not { 8 } { 9 } ifelse } ifelse 3 1 roll 6 exch le exch 3 exch ge }"
+        b"{ 2 copy lt { true { exch } if } { false { 3 } { 4 } ifelse pop } ifelse 2 copy gt { } { 2 mul } ifelse 1 index 5 lt { 1 add } { } ifelse dup 3 gt { dup 6 gt { 7 } { 8 } ifelse } { 9 } ifelse }"
     ]
     for src in all {
         let f = Func { kind: 4, nin: 2, nout: 3, domain: [0.0, 9.0, 0.0, 9.0], range: [-1e9, 1e9, -1e9, 1e9, -1e9, 1e9] }
         assert compile_ps(src, mut f.code)
+        f.code = settled(f.code)
         let b = batch(f) ?? return assert false
         let fns: Vec<Func> = [f]
         let x: [f64; 256] = [0.0; 256]
@@ -1150,6 +1152,7 @@ test "rounds of whole numbers in 32 bits say the same as point by point" {
         src.push_bytes("2 copy add }")
         let f = Func { kind: 4, nin: 2, nout: 3, domain: [0.0, 4095.0, 0.0, 4095.0], range: [-1e9, 1e9, -1e9, 1e9, -1e9, 1e9] }
         assert compile_ps(src, mut f.code)
+        f.code = settled(f.code)
         let b = batch(f) ?? return assert false
         links += b.links.len()
         let fns: Vec<Func> = [f]
