@@ -1168,7 +1168,8 @@ priv fn CMap.instead(c: CMap, v: u32, n: u64) -> Option<u32> {
     while i > 0 {
         i -= 1
         let r = c.bare[i]
-        if r.len.to_u64() == n && inside(v, r) { return .Some(r.cid) }
+        // the two ends first, that say no at once to nearly all
+        if v >= r.lo && v <= r.hi && r.len.to_u64() == n && inside(v, r) { return .Some(r.cid) }
     }
     .Some(0)
 }
