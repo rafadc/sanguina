@@ -1701,6 +1701,30 @@ test "without text knockout a translucent letter is over the one before, and wit
         let a = drawn("$font/ExtGState<</G<</TK false>>>>", "/G gs BT /F 60 Tf -9 Tc 5 30 Td (abc) Tj ET", "")
         let b = drawn(font, "BT /F 60 Tf -9 Tc 5 30 Td (abc) Tj ET", "")
         for i in 0..a.len() { assert a[i] == b[i] }
+        // also those of a hatch that is finer than a pixel
+        let cell = "1 0 0 rg 0 0 .2 .5 re f"
+        let hatch = "5 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 .5 .5]/XStep .5/YStep .5/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        let show = "/Pattern cs /P scn BT /F 100 Tf -27.8 Tc 20 10 Td (III) Tj ET"
+        let c = drawn("$font/ExtGState<</G<</TK false>>>>/Pattern<</P 5 0 R>>", "/G gs $show", hatch)
+        assert c == drawn("$font/Pattern<</P 5 0 R>>", show, hatch)
+        let green = (c[5034] >> 8) & 255
+        assert green >= 150 && green <= 156
+    }
+}
+
+test "a group drawn from a picture has the text knockout of each copy" {
+    provide { std.tasks.PoolTasks } {
+        // two letters one over another, in a group that takes the font from outside
+        let group = dear("/H gs BT 14 5 Td (II) Tj ET ")
+        for first in [true, false] {
+            let copy = "q .1 0 0 .1 0 0 cm /X Do /X Do /X Do Q q .7 0 0 .7 3 30 cm /X Do Q"
+            let px = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</TK $first>>/B<</TK ${!first}>>>>/XObject<</X 5 0 R>>", "1 0 0 rg BT /F 60 Tf -16.7 Tc ET /A gs $copy /B gs 1 0 0 1 50 0 cm $copy", group)
+            for (from, whole) in [(0u64, first), (50, !first)] {
+                let darkest: u32 = 255
+                for y in 45u64..60 { for x in 0u64..50 { darkest = std.num.min<u32>(darkest, (px[y * 100 + from + x] >> 8) & 255) } }
+                assert if whole { darkest >= 126 && darkest <= 130 } else { darkest >= 62 && darkest <= 66 }
+            }
+        }
     }
 }
 

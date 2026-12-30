@@ -37,8 +37,9 @@ struct Gs {
     soft: u32 = 0
 }
 
-/// Whether each letter is filled by itself, and it can be seen that it is.
-fn Gs.one_by_one(s: Gs) -> bool { !s.tk && (s.fa < 1.0 || s.blend != 0 || s.soft != 0 || s.fp.k != NULL) }
+/// Whether each letter is filled by itself, and it can be seen that it is. A pattern alone does not count: a fine one is read as its mean, with the paper
+/// between its lines as if it were alpha, and an opaque letter over another would be darker. A cell that is translucent by itself is lost.
+fn Gs.one_by_one(s: Gs) -> bool { !s.tk && (s.fa < 1.0 || s.blend != 0 || s.soft != 0) }
 
 /// Contents one inside another. The standard has no limit, but each one takes some 4 KB of a stack of 8 MB, and cells of patterns, letters and soft masks
 /// up to three times that: they count as more of them (`HEAVIER`).
@@ -1619,12 +1620,12 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
     g.base = base
 }
 
-/// A number for a group and for what it takes from outside: colours, pen and font.
+/// A number for a group and for what it takes from outside: colours, pen, font and whether its letters knock out.
 @overflow(wrap)
 fn Gen.group_key(g: Gen, x: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
-    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64()] {
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64(), if s.tk { 1u64 } else { 0 }] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
