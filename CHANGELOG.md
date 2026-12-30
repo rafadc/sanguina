@@ -12,6 +12,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.
 - A code without a character in the table of a font shows the one that the table has for those (`notdef` ranges), and takes its width.
 - Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
+- On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
 
 ## 0.3.0 (2026-12-30)
 

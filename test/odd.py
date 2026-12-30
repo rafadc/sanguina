@@ -440,6 +440,31 @@ for name, sizes in dict(tiles=[.45, 1.3, 2.3], heat=[1.7], strips=[.1, .2, .5], 
 case('crowd tiles clip', crowd, 'tiles', 1.3, (20.3, 30.7, 150.6, 160.2))
 
 
+def grains(w, h, many, tones=1, row=1):
+    """Marks far smaller than a pixel anywhere in 24 x 24 pixels, all in 64ths, where the answer is exact. Drawn on the points of a finer grid they
+    lost up to 31 levels of their ink, and in a content cut in pieces it went by the threads. In rows of `row`, those that lay on others were added up, up to all black."""
+    rnd, colours = random.Random(f'{w}{h}{many}'), [(0, 0, 0), (0, 0, 1), (1, 1, 0)][:tones]
+    places = [(256 + rnd.randrange(1536 - w * row), 256 + rnd.randrange(1536 - h), rnd.choice(colours)) for _ in range(many)]
+    rects = [((x + i * w) / 64, y / 64, w / 64, h / 64, c) for x, y, c in places for i in range(row)]
+    return dict(text='\n'.join('%g %g %g rg %.6f %.6f %.6f %.6f re f' % (*c, *r) for *r, c in rects), side=32, answer=lambda: sheet(rects, 32, n=64), near=8)
+
+
+def laid_dust(size, turned):
+    """Two coats of squares side by side, in order: the second hides the first, and both what is below. A third of it was seen."""
+    at = [4 + i * size / 64 for i in range(16 * 64 // size)]
+    rects = [(0, 0, 32, 32, (1, 0, 0))] + [((x, y) if turned else (y, x)) + (size / 64, size / 64, c) for c in ((0, 0, 1), (0, 1, 0)) for x in at for y in at]
+    return dict(text='\n'.join('%g %g %g rg %.6f %.6f %.6f %.6f re f' % (*c, *r) for *r, c in rects), side=32, answer=lambda: sheet(rects, 32, n=64), near=8)
+
+
+for w, h, many in (2, 2, 200000), (4, 4, 100000), (1, 30, 60000), (3, 3, 300000):
+    case(f'grains {w}x{h} {many}', grains, w, h, many)
+case('grains colours', grains, 3, 3, 250000, 3)
+for many, row in (20000, 6), (6000, 20):
+    case(f'grains rows {row}', grains, 4, 4, many, 1, row)
+for size, turned in (2, 0), (4, 1), (7, 0):
+    case(f'grains laid {size}', laid_dust, size, turned)
+
+
 def nested(t):
     """Thin rules under many clips one inside another disappeared, or were too dark."""
     rects = [(6, (2 + i * 2.03) * 2, 188, t, BLACK) for i in range(47)]
@@ -834,6 +859,10 @@ def look(job):
         same = lambda a, b: a[0] is not None and b[0] is not None and np.array_equal(a[0], b[0]) and a[2] == b[2]
         if not all(same(m, many[0]) for m in many):
             bad.append('changes from one drawing to the next')
+        elif 'near' in page and im is not None and many[0][0] is not None:    # added up in pieces, they are not wholly alike
+            apart = int(np.abs(im.astype(int) - many[0][0]).max())
+            if apart > page['near']:
+                bad.append(f'{apart} levels apart with 1 thread and with 3')
         elif 'times' not in page and not bad and not same((im, wrong, partial), many[0]):
             bad.append('changes with the threads')
         if 'twin' in page:

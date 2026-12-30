@@ -281,6 +281,12 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
   average, against 83 before; and upright hairs of 0.001 to 0.005 at random, up to 54, against 106 to 120. A speck with both ends in one place is near itself, so those are never joined.
 - Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
+- **Specks under a 64th of a pixel (`DUST`) are only added up while they are one tiling** (`Tiler`): each one goes on with its row, always towards the same end, or begins the row
+  next to it, always at the same side. So no two of a tiling can lie on each other. What is of another tiling, or of none, is laid over it beyond `DUSTY`, which is right for dust at random.
+  A tiling cut between two runs is followed by what `Dots` notes of its beginning and its end. Squares side by side in another order (mixed, or like a chessboard) still leave 93 of 255 of what is below.
+- Tried and left out, for dust: a place among the eighths and the finer grid when they lie on others (dust and thin lines at random lost up to 31 levels of their ink on its points, and by
+  pieces it was not asked for, so the drawing went by the threads); and to take as a tiling whatever touches the speck before, up to what fits in the eighths that are taken (they grow quicker
+  than the ink, so rows of 6 at random were added up until all was black).
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.
