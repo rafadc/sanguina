@@ -74,6 +74,7 @@ PR 15 was measured after its text was written, on the M4 with the seed 525608750
 | Without it | 0.991 | 0.983 | 0.974 |
 | Blending in CMYK | 0.989 | 0.971 | 0.974 |
 | Overprint too | 0.988 | 0.967 | 0.974 |
+| Weighing the colours of a picture by their opacity when it is made smaller, so that what lies under clear samples does not count | More exact, and away from MuPDF, PDFium and Poppler, which make colours and mask smaller apart as we do: a noise of opaque red and clear black gives them a red of 191 to 193, and weighed it is 255. Of 44 real pages whose masked pictures move by a level or more, MuPDF is nearer to what is drawn now in 37, PDFium in 33 and Poppler in 32. Never written, only measured | [PR 77](https://github.com/rafadc/sanguina/pull/77), `22060_A1_01_Plans` |
 
 One page of the internet is no longer accepted, and 132 pages change, not the few that the pull request says from its
 smaller sample. The fall comes from interactivity.
