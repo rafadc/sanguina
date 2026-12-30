@@ -91,6 +91,9 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   state, so a point whose state comes back to the last bit goes round the same way for ever and needs no more rounds. In firmamento all of them do, and
   some 3.4% of the work is needed. The rounds are found by numbering what each step computes, whatever the order it is written in, and
   nothing is taken for granted: a loop whose sums are not whole numbers, or that meets one that is not a number, runs step by step as before.
+  Two steps get one number (`Values.step`) only if they leave the same bits for -0, the infinities and what is not a number too: with `-1 exp` after it the sign of a
+  zero is seen. A test tries all the pairs of steps. Of two that are not numbers a sum keeps the sign of the first, which only `S_XOR` can see: a program with one
+  joins no sums turned round.
   With 3 threads on a busy x86-64 server at 1000 pixels: 155 s and 366 of processor (cut at 80, with 239, in the usual engine) → 7 to 12 s and 15 to 19, in the
   four writings, with the same bytes. oraculo has such loops too: 56 to 71 s of processor → 22 to 25. enigma has none that come back, and takes the same.
   Not measured on the M4: the 6.9 and 1.3 s of the table are from before.

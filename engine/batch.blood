@@ -478,6 +478,8 @@ struct Values {
     from: Vec<RegSet> = []
     /// Two ways to write a comparison were taken for the same, and they are not where something is not a number.
     loose: bool = false
+    /// Of two that are not numbers a sum gives the sign of the first, and there is a step that looks at bits: no operands change places.
+    bits: bool = false
 }
 
 const N_REG: u8 = 100
@@ -513,7 +515,7 @@ priv fn Values.step(mut q: Values, s: Step, now: Vec<u32>) -> u32 {
         return if n.b == n.c { n.b - 1 } else { q.id(n) }
     }
     if s.op == S_ADD || s.op == S_MUL {
-        if n.a > n.b {
+        if n.a > n.b && !q.bits {
             let a = n.a
             n.a = n.b
             n.b = a
@@ -529,7 +531,7 @@ priv fn Values.step(mut q: Values, s: Step, now: Vec<u32>) -> u32 {
             n.a = x.a
             x = q.nodes[(n.a - 1).to_u64()]
         }
-        if s.op == S_ABS && x.op == S_SUB && x.a > x.b { n.a = q.id(Value { op: S_SUB, a: x.b, b: x.a }) + 1 }
+        if s.op == S_ABS && x.op == S_SUB && x.a > x.b && !q.bits { n.a = q.id(Value { op: S_SUB, a: x.b, b: x.a }) + 1 }
         // not at least is less, but for what is not a number: a loop looks for that in the register, and the constant is known here
         if s.op == S_FROM && s.v == 1.0 && x.op == S_IS && x.b == 0 && (x.c == I_GE.to_u32() || x.c == I_LE.to_u32()) && std.f64.from_bits(x.v) == std.f64.from_bits(x.v) {
             n = Value { op: if x.c == I_GE.to_u32() { S_LTV } else { S_GTV }, a: x.a, v: x.v }
@@ -581,6 +583,7 @@ priv fn Batch.find_loops(mut b: Batch) {
         for r in s.reads() { if r != NOWHERE { live.add(r) } }
     }
     let q = Values {}
+    for s in b.steps { if s.op == S_XOR { q.bits = true } }
     let first: Vec<u32> = []
     for r in 0..b.regs { first.push(q.id(Value { op: N_REG, a: r.to_u32() })) }
     let now: Vec<u32> = first.clone()
@@ -1263,5 +1266,97 @@ test "a comparison with a constant that is not a number is not turned round" {
         let (fast, _n, _t) = at_tile(src, true, 0.0, 1.0) ?? return assert false
         let (slow, _m, _u) = at_tile(src, false, 0.0, 1.0) ?? return assert false
         for k in 0..fast.len() { assert fast[k].to_bits() == slow[k].to_bits() }
+    }
+}
+
+/// One step to register `d` from those before it, in all the ways that there are.
+priv fn all_steps(d: u8, consts: [f64]) -> Vec<Step> {
+    let all: Vec<Step> = []
+    for a in 0u8..d {
+        all.push(Step { op: S_ABS, d, a })
+        all.push(Step { op: S_COPY, d, a })
+        all.push(Step { op: S_SIN, d, a })
+        all.push(Step { op: S_ONE, d, a, to: I_NOT.to_u32() })
+        for v in consts {
+            for op in [S_ADDV, S_FROM, S_MULV, S_LTV, S_GTV] { all.push(Step { op, d, a, v }) }
+            for to in [I_GE, I_LE, I_EQ, I_NE] { all.push(Step { op: S_IS, d, a, b: NOWHERE, to: to.to_u32(), v }) }
+        }
+        for b in 0u8..d {
+            for op in [S_ADD, S_SUB, S_MUL, S_LT, S_KEEP, S_ELSE] { all.push(Step { op, d, a, b }) }
+            for to in [I_GE, I_LE, I_EQ, I_NE] { all.push(Step { op: S_IS, d, a, b, to: to.to_u32() }) }
+            for to in [I_EXP, I_ATAN, I_DIV] { all.push(Step { op: S_TWO, d, a, b, to: to.to_u32() }) }
+            all.push(Step { op: S_PICK, d, a, b, to: 0 })
+        }
+    }
+    all
+}
+
+test "what has one number leaves the same bits, also of -0, the infinities and what is not a number" {
+    let inf = std.f64.from_bits(0x7ff0000000000000u64)
+    let nan = std.f64.from_bits(0x7ff8000000000000u64)
+    let other = std.f64.from_bits(0xfff8000000000000u64)
+    let odd: [f64; 16] = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, 3.0, 90.0, 1e300, -1e300, 5e-324, inf, -inf, nan, other]
+    let consts: [f64; 8] = [0.0, -0.0, 1.0, -1.0, 2.0, inf, -inf, nan]
+    let b = Batch {}
+    let bank: Vec<[simd<f64, 4>; 16384]> = [[std.simd.f64x4.splat(0.0); 16384]]
+    let light: Vec<[simd<f32, 8>; 8192]> = []
+    for bits in [false, true] {
+        let q = Values { bits }
+        let first: Vec<u32> = []
+        for r in 0u32..5 { first.push(q.id(Value { op: N_REG, a: r })) }
+        // what the first program with each number left, and the points where it compared something that is not a number
+        let seen: Map<u32, Vec<u64>> = Map.new()
+        let joined: u64 = 0
+        for x in all_steps(2, consts) { for y in all_steps(3, consts) {
+            // all of two steps, and of three those that end in the size of a number or of its opposite
+            for more in 0u64..3 {
+                if more > 0 && y.op != S_SUB && y.op != S_FROM { continue }
+                let steps: Vec<Step> = [x, y]
+                if more == 2 { steps.push(Step { op: S_FROM, d: 3, a: 3, v: 0.0 }) }
+                if more > 0 { steps.push(Step { op: S_ABS, d: 3, a: 3 }) }
+                let now = first.clone()
+                for s in steps { now[s.d.to_u64()] = q.step(s, now) }
+                for i in 0..TILE {
+                    let one = std.simd.f64x4.to_array(bank[0][at(0, i / 4)])
+                    let two = std.simd.f64x4.to_array(bank[0][at(1, i / 4)])
+                    one[i % 4] = odd[i % 16]
+                    two[i % 4] = odd[i / 16]
+                    bank[0][at(0, i / 4)] = std.simd.f64x4.from_array(one)
+                    bank[0][at(1, i / 4)] = std.simd.f64x4.from_array(two)
+                }
+                for i in 0..ROWS { for r in 2u8..5 { bank[0][at(r, i)] = std.simd.f64x4.splat(7.0) } }
+                let noted: Vec<bool> = Vec.filled(TILE, false)
+                let _o = false
+                for k in 0..steps.len() {
+                    let s = steps[k]
+                    if s.op == S_LTV || s.op == S_GTV || s.op == S_IS { for i in 0..TILE {
+                        let v = std.simd.f64x4.lane(bank[0][at(s.a, i / 4)], i % 4)
+                        if v != v { noted[i] = true }
+                    } }
+                    let _ = b.go(steps, k, k + 1, mut bank[0], mut light, mut _o)
+                }
+                let left: Vec<u64> = []
+                for i in 0..TILE {
+                    let v = std.simd.f64x4.lane(bank[0][at(3, i / 4)], i % 4)
+                    // without a step that looks at bits, nobody can tell one of these from another
+                    left.push(if noted[i] { 1u64 } else if v != v && !bits { 2u64 } else { v.to_bits() })
+                }
+                let n = now[3]
+                if seen.get_cloned(n) is .Some(was) {
+                    joined += 1
+                    // a loop with a note goes step by step, so there anything will do
+                    for i in 0..TILE { if was[i] != 1 && left[i] != 1 { assert was[i] == left[i] } }
+                } else { seen.insert(n, left) }
+            }
+        } }
+        assert joined > 1000
+    }
+}
+
+test "with an exclusive or in the program, sums turned round are not the same" {
+    let ways: [str] = ["1 index 9 lt { 1 index add } if ", "1 index 9 lt { 1 index exch add } if "]
+    for (after, loops) in [("1 index 5 gt }", 1u64), ("1 index 5 gt 1 index 5 gt xor }", 0)] {
+        let (_o, n, _t) = at_tile(written_out("{ ", ways, 60, after), true, 0.0, 1.0) ?? return assert false
+        assert n == loops
     }
 }
