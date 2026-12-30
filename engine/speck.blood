@@ -148,7 +148,8 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
     if b.layers.len() == 0 {
         let whole = o.kind == O_RECT || area > (x1 - x0) * (y1 - y0) * 0.97
         rough = !whole && edges.len() > SMALL_SHAPE.to_u64()
-        parts = if whole || rough { parts_of(x0, y0, x1, y1, r) } else { b.parts_in(edges, o.eo, r) }
+        // where in its box a small shape is thicker is not seen: drawing it a second time to know took 5% of a page of a million
+        parts = parts_of(x0, y0, x1, y1, r, if whole || rough { 1.0 } else { area / max32((x1 - x0) * (y1 - y0), 1e-9) })
     }
     let one = r.x1 - r.x0 == 1 && r.y1 - r.y0 == 1 && x0 >= r.x0.to_f32() && x1 <= r.x1.to_f32() && y0 >= r.y0.to_f32() && y1 <= r.y1.to_f32()
     if !one && o.kind == O_FILL {
@@ -216,8 +217,8 @@ priv fn square(cols: u64, rows: u64) -> u64 {
     (((bit + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101) * cols
 }
 
-/// The parts of up to four pixels that a rectangle covers.
-priv fn parts_of(x0: f32, y0: f32, x1: f32, y1: f32, r: Rect) -> [u64; 4] {
+/// The parts of up to four pixels that a shape covers, if it fills a `share` of all its box alike.
+priv fn parts_of(x0: f32, y0: f32, x1: f32, y1: f32, r: Rect, share: f32) -> [u64; 4] {
     let out: [u64; 4] = [0; 4]
     let ox = r.x0.to_f32()
     let oy = r.y0.to_f32()
@@ -226,23 +227,10 @@ priv fn parts_of(x0: f32, y0: f32, x1: f32, y1: f32, r: Rect) -> [u64; 4] {
     let from = std.f32.clamp(l, 0.0, 8.0).to_u64()
     let to = std.num.min<u64>(std.f32.clamp(e, 0.0, 8.0).to_u64() + 1, 8)
     let cols: [f32; 8] = [0.0; 8]
-    for x in from..to { cols[x] = overlap(l, e, x.to_f32()) * 15.0 }
+    for x in from..to { cols[x] = overlap(l, e, x.to_f32()) * 15.0 * share }
     for y in std.f32.clamp(t, 0.0, 8.0).to_u64()..std.num.min<u64>(std.f32.clamp(b, 0.0, 8.0).to_u64() + 1, 8) {
         let row = overlap(t, b, y.to_f32())
         for x in from..to { out[y / 4 * 2 + x / 4] |= (row * cols[x] + 0.5).to_u64() << ((y % 4 * 4 + x % 4) * 4) }
-    }
-    out
-}
-
-/// The same for any other shape.
-priv fn Band.parts_in(mut b: Band, edges: [Edge], eo: bool, r: Rect) -> [u64; 4] {
-    let out: [u64; 4] = [0; 4]
-    let f = r.times(4)
-    b.acc.begin(f)
-    b.acc.add(edges, 4.0)
-    for y in 0..(f.y1 - f.y0).to_u64() {
-        let (lo, hi) = b.acc.row(y, eo, mut b.cov)
-        for x in lo..hi { out[y / 4 * 2 + x / 4] |= (b.cov[x].to_u64() * 15 + 127) / 255 << ((y % 4 * 4 + x % 4) * 4) }
     }
     out
 }
