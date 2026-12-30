@@ -16,6 +16,9 @@ pub const UNSET: u8 = 255
 
 /// How deep arrays and dictionaries may nest; deeper ones read as null.
 const MAX_NEST: u32 = 200
+/// What one array or dictionary may have, and all of a document: 64 MB and 2 GB. More read as null.
+const MOST_ITEMS: u64 = 4194304
+const ALL_ITEMS: u64 = 134217728
 
 /// One object. NAME/STR: `a` bytes at `b` of the pool. ARR: `a` items at `b`. DICT: `a` key/value pairs at `b`.
 /// REF: object `a`, generation `b`. STREAM: entry `b` of the stream table.
@@ -42,6 +45,8 @@ pub struct Store {
     pub pool: Vec<u8> = []
     pub streams: Vec<Stream> = []
     pub crypt: Crypt = Crypt {}
+    /// Some list was too long, and reads as null.
+    full: bool = false
 }
 
 @inline(always)
@@ -421,6 +426,9 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
         while true {
             skip_ws(s, mut p)
             if p >= s.len() { break }
+            // nothing after it can be told from it either
+            if tmp.len() > MOST_ITEMS { p = s.len()
+                break }
             if s[p] == ']' && !dict { p += 1
                 break }
             if s[p] == '>' {
@@ -458,6 +466,10 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
         if tmp.len() & 1 == 1 && dict { tmp.push(Obj {}) }
         let at = st.items.len()
         let n = tmp.len()
+        if n > MOST_ITEMS || at + n > ALL_ITEMS {
+            st.full = true
+            return Obj {}
+        }
         st.items.append_copy(tmp)
         return if dict { Obj { k: DICT, a: (n / 2).to_u32(), b: at } } else { Obj { k: ARR, a: n.to_u32(), b: at } }
     }
@@ -509,6 +521,21 @@ pub fn op_code(w: [u8]) -> u64 {
         v = v * 256 + w[i].to_u64()
     }
     v
+}
+
+test "a list without end reads as null, and the document says so" {
+    let s: Vec<u8> = Vec.filled(MOST_ITEMS * 2 + 10, ' ')
+    s[0] = '['
+    for i in 0..MOST_ITEMS + 2 { s[i * 2 + 1] = '7' }
+    s[s.len() - 1] = ']'
+    for few in [true, false] {
+        let st = Store {}
+        // the last ones are blanked, and it fits
+        if few { for i in 0u64..4 { s[(MOST_ITEMS + 1 - i) * 2 + 1] = ' ' } } else { for i in 0u64..4 { s[(MOST_ITEMS + 1 - i) * 2 + 1] = '7' } }
+        let p: u64 = 0
+        let o = st.parse(s, mut p, false, 0, 0)
+        assert o.k == (if few { ARR } else { NULL }) && st.full == !few && p == s.len()
+    }
 }
 
 test "dictionaries inside dictionaries without end" {
