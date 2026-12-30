@@ -94,6 +94,11 @@ priv fn span(at: f64, size: f64, n: u64) -> (u32, u32, f32, f32) {
 priv fn Shrink.add(mut s: Shrink, y: u64, src: [u8]) {
     if !s.sees(y) { return }
     s.squeeze(src)
+    s.pile_own(y)
+}
+
+/// Adds source row `y`, that is in `line`.
+priv fn Shrink.pile_own(mut s: Shrink, y: u64) {
     let line = std.mem.take(mut s.line)
     s.pile(y, line)
     s.line = line
@@ -161,6 +166,32 @@ priv fn Shrink.squash4(mut s: Shrink, src: [u8]) {
         }
         std.simd.f32x4.store_slice(v, mut s.line, i * 4)
     }
+}
+
+/// `squash4` of samples of 1, 2, 4 or 8 bits, each of them a place in a table of colours of four floats.
+@inline(always)
+@overflow(wrap)
+priv fn Shrink.tones(mut s: Shrink, src: [u8], tones: [f32], bits: u64) {
+    for i in 0..s.dw {
+        let a = s.from[i].to_u64()
+        let b = s.upto[i].to_u64()
+        let v = std.simd.f32x4.load_slice(tones, value_at(src, a, bits) * 4)
+        if b > a + 1 {
+            v = v * std.simd.f32x4.splat(s.wa[i])
+            let mid = std.simd.f32x4.splat(s.mid[i])
+            for k in a + 1..b - 1 { v = v + std.simd.f32x4.load_slice(tones, value_at(src, k, bits) * 4) * mid }
+            v = v + std.simd.f32x4.load_slice(tones, value_at(src, b - 1, bits) * 4) * std.simd.f32x4.splat(s.wb[i])
+        }
+        std.simd.f32x4.store_slice(v, mut s.line, i * 4)
+    }
+}
+
+/// Sample `k` of a row, of 1, 2, 4 or 8 bits.
+@inline(always)
+@overflow(wrap)
+priv fn value_at(src: [u8], k: u64, bits: u64) -> u64 {
+    if bits == 8 { return src[k].to_u64() }
+    (src[(k * bits) >> 3].to_u64() >> (8 - bits - ((k * bits) & 7)).to_u32()) & ((1u64 << bits.to_u32()) - 1)
 }
 
 /// Where a picture lands: the grid of cells and how to go from it to the samples.
@@ -432,6 +463,8 @@ fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
 struct Convert {
     /// One component of 8 bits or less.
     lut: Vec<u32> = []
+    /// The same colours, four floats each.
+    tones: Vec<f32> = []
     /// RGB of 8 bits as it is.
     plain: bool = false
     lo: [f64; 32] = [0.0; 32]
@@ -483,7 +516,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
         for v in 0..(1u64 << pic.bits.to_u32()) {
             let x: [f64; 32] = [0.0; 32]
             x[0] = c.lo[0] + v.to_f64() * c.step[0]
-            c.lut.push(to_rgb(s.spaces, s.fns, pic.space, x).pack())
+            let q = to_rgb(s.spaces, s.fns, pic.space, x).pack()
+            c.lut.push(q)
+            for k in 0u32..4 { c.tones.push(((q >> (k * 8)) & 255).to_f32()) }
         }
     } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
         // a value that belongs in another place, so that no sample is there to begin with
@@ -501,6 +536,25 @@ priv fn put(mut o: [u8], i: u64, c: u32) {
     o[i + 1] = (c >> 8).to_u8()
     o[i + 2] = (c >> 16).to_u8()
     o[i + 3] = (c >> 24).to_u8()
+}
+
+/// `Convert.row` for `n` components of a byte, 3 or 4, written out for each number of them.
+@inline(always)
+@overflow(wrap)
+priv fn Convert.few_bytes(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8], n: u64) {
+    let w = pic.w
+    for x in 0..w {
+        let k = (src[x * n].to_u64() << 16) | (src[x * n + 1].to_u64() << 8) | src[x * n + 2].to_u64()
+        if n == 4 { k = (k << 8) | src[x * n + 3].to_u64() }
+        let slot = (k * 0x9e3779b97f4a7c15) >> 52
+        if c.memo_key[slot] != k {
+            let q: [f64; 32] = [0.0; 32]
+            for i in 0..n { q[i] = c.lo[i] + src[x * n + i].to_f64() * c.step[i] }
+            c.memo[slot] = c.ask(s, pic.space, q)
+            c.memo_key[slot] = k
+        }
+        put(mut out, x * 4, c.memo[slot])
+    }
 }
 
 @overflow(wrap)
@@ -526,18 +580,8 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         for x in 0..w { put(mut out, x * 4, two[((src[x / 8] >> (7 - (x & 7)).to_u8()) & 1).to_u64()]) }
         return
     }
-    if !key && n == 4 && pic.bits == 8 && c.lut.len() == 0 {
-        for x in 0..w {
-            let k = (src[x * 4].to_u64() << 24) | (src[x * 4 + 1].to_u64() << 16) | (src[x * 4 + 2].to_u64() << 8) | src[x * 4 + 3].to_u64()
-            let slot = (k * 0x9e3779b97f4a7c15) >> 52
-            if c.memo_key[slot] != k {
-                let q: [f64; 32] = [0.0; 32]
-                for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
-                c.memo[slot] = c.ask(s, pic.space, q)
-                c.memo_key[slot] = k
-            }
-            put(mut out, x * 4, c.memo[slot])
-        }
+    if !key && pic.bits == 8 && !c.plain && (n == 3 || n == 4) {
+        if n == 3 { c.few_bytes(s, pic, src, mut out, 3) } else { c.few_bytes(s, pic, src, mut out, 4) }
         return
     }
     let b = Bits { s: src }
@@ -854,8 +898,7 @@ priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64
         for j in 0..to.len() / wide {
             let i = b * size + j
             if !own.sees(y + i) { continue }
-            q.row(s, pic, px[i * rows.row..(i + 1) * rows.row], mut line)
-            own.squeeze(line)
+            q.squeeze(s, pic, px[i * rows.row..(i + 1) * rows.row], mut line, mut own)
             for x in 0..wide { to[j * wide + x] = own.line[x] }
         }
         worked(busy, t)
@@ -980,6 +1023,19 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
     }
 }
 
+/// A row of samples as wide as the grid, in `k.line`. Without a row of bytes in between, which `line` is for, if a sample is a place in a
+/// table of colours: the sums are the same, in the same order.
+priv fn Reader.squeeze(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8], mut k: Shrink) {
+    if r.ch == 4 && pic.key.len() < 2 && r.conv.tones.len() > 0 {
+        if pic.bits == 8 { return k.tones(src, r.conv.tones, 8) }
+        if pic.bits == 4 { return k.tones(src, r.conv.tones, 4) }
+        if pic.bits == 2 { return k.tones(src, r.conv.tones, 2) }
+        if pic.bits == 1 { return k.tones(src, r.conv.tones, 1) }
+    }
+    r.row(s, pic, src, mut line)
+    k.squeeze(line)
+}
+
 /// Row `y` of samples that are at hand. False if they end before.
 priv fn Reader.at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut line: [u8]) -> bool {
     if rows.planes.n > 0 {
@@ -1026,8 +1082,10 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
             return out
         }
         each_row(src, mut prof, move rest, rows, pic.h, d.until) { y, src =>
-            q.row(s, pic, src, mut line)
-            k.add(y, line)
+            if k.sees(y) {
+                q.squeeze(s, pic, src, mut line, mut k)
+                k.pile_own(y)
+            }
         }
         to_bytes(k.out, mut out)
         return out
@@ -1062,7 +1120,16 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let first = std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64()
         let last = std.f64.clamp(std.f64.ceil(k.y0 + k.dh.to_f64() * sy) + 1.0, 0.0, pic.h.to_f64()).to_u64()
         for y in first..last {
-            if late(d.until) || !q.at(s, pic, rows, y, mut line) { break }
+            if late(d.until) { break }
+            // a row that is whole goes from its samples to the grid
+            if rows.planes.n == 0 && (y + 1) * rows.row <= rows.data.len() {
+                if k.sees(y) {
+                    q.squeeze(s, pic, rows.data[y * rows.row..(y + 1) * rows.row], mut line, mut k)
+                    k.pile_own(y)
+                }
+                continue
+            }
+            if !q.at(s, pic, rows, y, mut line) { break }
             k.add(y, line)
         }
         to_bytes(k.out, mut to)
@@ -1324,6 +1391,64 @@ test "a cell that is partly out of a picture is the average of what it has of it
         let line: Vec<u8> = Vec.filled(20 * ch, 200)
         for y in 0u64..20 { k.add(y, line) }
         for v in k.out { assert std.f32.abs(v - 200.0) < 0.01 }
+    }
+}
+
+test "samples that go straight into the cells give the same sums as a row of colours" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let v: u32 = 1
+    // a picture that is cut to 1, 2 and more samples in a cell, that is made larger, and that is partly out of the grid
+    let grids: [(u64, u64, f64, f64); 6] = [(61, 7, 0.0, 61.0 / 7.0), (61, 61, 0.0, 1.0), (61, 40, 0.3, 1.5), (61, 90, 0.0, 61.0 / 90.0), (61, 9, -11.0, 8.3), (1, 3, 0.0, 1.0 / 3.0)]
+    for (w, dw, x0, sx) in grids {
+        for bits in [1u64, 2, 4, 8] {
+            let pic = Pic { w, h: 1, bits }
+            let r = Reader { ch: 4, conv: Convert.new(s, pic) }
+            // colours that are not grey, so that no channel can be taken for another
+            for i in 0..r.conv.lut.len() {
+                r.conv.lut[i] = i.to_u32().wrapping_mul(0x01030507).wrapping_add(0x80402010)
+                for k in 0u64..4 { r.conv.tones[i * 4 + k] = ((r.conv.lut[i] >> (k * 8).to_u32()) & 255).to_f32() }
+            }
+            let src: Vec<u8> = []
+            for _i in 0..(w * bits + 7) / 8 {
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                src.push((v >> 23).to_u8())
+            }
+            let line: Vec<u8> = Vec.filled(w * 4, 0)
+            let k = Shrink.new(w, 1, 4, dw, 1, x0, 0.0, sx, 1.0)
+            r.squeeze(s, pic, src, mut line, mut k)
+            // the row of colours was not asked for
+            for b in line { assert b == 0 }
+            let got = k.line.clone()
+            r.row(s, pic, src, mut line)
+            k.squeeze(line)
+            assert got == k.line
+        }
+    }
+}
+
+test "three components that are not plain RGB have the colour of each sample" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let pic = Pic { w: 9000, h: 1, n: 3, space: 1, decode: [1.0, 0.0, 0.0, 1.0, 0.2, 0.7] }
+    let src: Vec<u8> = []
+    let v: u32 = 1
+    for x in 0..pic.w { for _i in 0..3 {
+        // some in a row are the same, the first ones black
+        if x < 5 || x % 4 == 1 { src.push(if x < 5 { 0 } else { src[src.len() - 3] }) } else {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            src.push((v >> 23).to_u8())
+        }
+    } }
+    let out: Vec<u8> = Vec.filled(pic.w * 4, 0)
+    let c = Convert.new(s, pic)
+    assert !c.plain
+    c.row(s, pic, src, mut out)
+    for x in 0..pic.w {
+        let q: [f64; 32] = [0.0; 32]
+        for i in 0..3 { q[i] = c.lo[i] + src[x * 3 + i].to_f64() * c.step[i] }
+        let want = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+        for k in 0u64..4 { assert out[x * 4 + k].to_u32() == (want >> (k * 8).to_u32()) & 255 }
     }
 }
 

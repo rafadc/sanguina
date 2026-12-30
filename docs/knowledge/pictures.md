@@ -36,6 +36,23 @@ picture covers is said only once, by the rectangle that paints it (`Band.paint`)
 of its two ends and `part_of` that of the ones between, both over what is inside the picture. Until 0.2.1 the ones between were shared over the
 whole cell: at 3/4 of cover black over white was 96 and not 64, and a white scan in greys, which have no alpha, had a line of 223 around it.
 
+A row of samples goes to the cells by the shortest way that gives **the same sums in the same order**, because floats added in another order are
+other floats, and other pixels (`Reader.squeeze`):
+
+- A sample of 1, 2, 4 or 8 bits that is a place in a table (one ink, Indexed) is added from a table of its colours as floats (`Shrink.tones`), with no row of
+  colours in between.
+- All the rest is a row of colours first (`Convert.row`). Three or four components of a byte (Lab, ICC, /Decode, CMYK) look in a memo of colours. 16 bits, a
+  colour key and more components go through the slow loop, that reads bit by bit.
+
+In the arena's huge pages this was 85 to 97% of the time, most of it in `Convert.row`; they take 41 to 71% less processor time since.
+
+Left out:
+
+- Plain RGB with no row of colours, only one of floats. Its photographs of the arena, about ten samples to a cell, won 1 to 13%, and with three samples to a
+  cell it lost 13 to 19%. Taking the three bytes of each sample one by one took half as long again. What is left there is the sum itself, where each addition
+  waits for the one before. Not tried: adding several rows side by side, to hide that wait.
+- Looking first whether a sample is as the one before. It wins a little in flat pictures and loses more in those with grain.
+
 ## Pictures that are magnified
 
 A picture that is not made smaller is kept at its own size, up to `MAX_WHOLE` samples (`image.blood`). A larger one keeps only what
