@@ -1060,12 +1060,46 @@ test "a code without a CID takes the one of its notdef range" {
     let c = CMap {}
     c.read("1 begincodespacerange <0000> <ffff> endcodespacerange 2 begincidchar <2121> 7 <8003> 0 endcidchar 2 beginnotdefrange <8000> <8fff> 9 <8100> <81ff> 10 endnotdefrange 1 beginnotdefchar <8a01> 11 endnotdefchar")
     // the same for all the row, the last one that has it, and none for a code that has a CID, even 0
-    for v in [(0x21u8, 0x21u8, 7u32), (0x80, 0, 9), (0x80, 1, 9), (0x8f, 0xff, 9), (0x81, 5, 10), (0x8a, 1, 11), (0x8a, 2, 9), (0x80, 3, 0), (0x70, 1, 0)] { assert c.next([v.0, v.1], 0).2 == v.2 }
+    for v in [(0x21u8, 0x21u8, 7u32), (0x80, 0, 9), (0x80, 1, 9), (0x8f, 0xff, 9), (0x81, 5, 10), (0x8a, 1, 11), (0x8a, 2, 9), (0x80, 3, 0), (0x70, 1, 0)] { 
+        let (code, n, cid) = c.next([v.0, v.1], 0)
+        assert (c.instead(code, n) ?? cid) == v.2
+        // by itself a map only gives what it has: one of ToUnicode has no use for these rows
+        assert cid == if v.2 == 7 { 7u32 } else { 0 }
+    }
     assert !c.identity
     // one with nothing else is a map too, where all the codes are without a CID
     let e = CMap {}
     e.read("1 begincodespacerange <00> <ff> endcodespacerange 1 beginnotdefrange <00> <1f> 1 endnotdefrange")
-    assert e.next([5u8], 0).2 == 1 && e.next([0x41u8], 0).2 == 0
+    assert e.instead(5, 1) == .Some(1) && e.instead(0x41, 1) == .Some(0)
+}
+
+test "a notdef range shows its CID, says nothing in a ToUnicode table, and leaves nothing undrawn if the font lacks it" {
+    provide { std.tasks.PoolTasks } {
+        // a font of Japan1 that is not in the file, with a table of two of its five letters
+        let seen: Vec<Vec<u32>> = []
+        for more in ["", "1 beginnotdefrange <0000> <ffff> 1 endnotdefrange"] {
+            let map = "1 begincodespacerange <0000> <ffff> endcodespacerange 2 beginbfchar <0022> <0041> <0023> <0042> endbfchar $more"
+            let font = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode 6 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/DW 700/CIDSystemInfo<</Registry(Adobe)/Ordering(Japan1)/Supplement 2>>>>]>>endobj\n6 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n"
+            seen.push(drawn("/Font<</F 5 0 R>>", "BT /F 24 Tf 5 40 Td <00220023002400250026> Tj ET", font))
+        }
+        let right: u64 = 0
+        for y in 0u64..100 { for x in 60u64..100 { if seen[0][y * 100 + x] != 0xffffffff { right += 1 } } }
+        assert right > 20 && seen[0] == seen[1]
+        // one in the file with CIDs 1 to 4, squares, and an empty mark for the others
+        let cff = "78da63646061616064616060600462a608045b4586b15d86b1a39b474e16c88be10791a9824092518647054471f1a83230c154b301319f634a7e52aa674a6a5e49664925035886898199818581156e0110cb03b11d10e7007137dfdebda2320cd364187564fe67b1c930452073f964187ea148334e409146d5cb7042e6df153caa65180fa1a9479166000390c7be88c88282421411163cb2508251400800fe5033dd>"
+        for (code, ink) in [("0009", false), ("0040", true), ("0050", true)] {
+            let map = "1 begincodespacerange <0000> <ffff> endcodespacerange 2 beginnotdefrange <0000> <001f> 30 <0050> <005f> 2 endnotdefrange 1 begincidrange <0040> <0044> 1 endcidrange"
+            let more = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding 6 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor<</Type/FontDescriptor/FontName/X/Flags 4/FontFile3 7 0 R>>>>]>>endobj\n6 0 obj<</Type/CMap/CMapName/Q/Length ${map.len}>>stream\n$map\nendstream endobj\n7 0 obj<</Subtype/CIDFontType0C/Filter[/ASCIIHexDecode/FlateDecode]/Length ${cff.len}>>stream\n$cff\nendstream endobj\n"
+            let d = Doc.open(page_of("/Font<</F 5 0 R>>", "BT /F 60 Tf 10 20 Td <$code> Tj ET", more))
+            let dark = false
+            let partial = true
+            if d.draw(0, 100, std.perf.now_ns() + 60000000000) is .Some(p) {
+                partial = p.partial
+                for strip in p.px { for c in strip { if c != 0xffffffff { dark = true } } }
+            }
+            assert !partial && dark == ink
+        }
+    }
 }
 
 test "a code takes the bytes of its space, however many there are" {
@@ -1123,18 +1157,20 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     }
     n = std.num.min<u64>(n, left)
     let v = code_of(s[at..at + n])
-    (v, n, if c.identity { v } else { c.place(v, n) ?? c.instead(v, n) })
+    (v, n, if c.identity { v } else { c.find(v, n) })
 }
 
-/// The CID for a code of `n` bytes that has none (ISO 32000-2, 9.7.6.3). 0 if the map says nothing.
-priv fn CMap.instead(c: CMap, v: u32, n: u64) -> u32 {
+/// The CID to show for a code of `n` bytes that has none (ISO 32000-2, 9.7.6.3), and nothing if it has one. 0 if the map says nothing. It is
+/// for the map of a font only: in a ToUnicode table there are characters, and none is lacking.
+priv fn CMap.instead(c: CMap, v: u32, n: u64) -> Option<u32> {
+    if c.identity || c.place(v, n) is .Some(_) { return .None }
     let i = c.bare.len()
     while i > 0 {
         i -= 1
         let r = c.bare[i]
-        if r.len.to_u64() == n && inside(v, r) { return r.cid }
+        if r.len.to_u64() == n && inside(v, r) { return .Some(r.cid) }
     }
-    0
+    .Some(0)
 }
 
 /// The character at the start of a string in Unicode, and its bytes.
@@ -1355,11 +1391,17 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         let code = s[i].to_u32()
         let n: u64 = 1
         let cid: u32 = 0
+        // the CID is of a notdef range: if the font lacks it too, its mark for that is all there is to draw
+        let bare = false
         if q.composite {
             let (c, k, x) = q.cmap.next(s, i)
             code = c
             n = k
             cid = x
+            if x == 0 && q.cmap.bare.len() > 0 { if q.cmap.instead(c, k) is .Some(v) {
+                cid = v
+                bare = true
+            } }
         }
         i += n
         let size = g.g.size
@@ -1404,7 +1446,7 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
             gid = if q.to_gid.len() > 0 { u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else { cid }
             if q.face.kind == FACE_CFF && q.face.cid && !q.direct { gid = q.face.cid_gid(gid) }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
-            if gid == 0 && cid != 0 && w != 0.0 && seen && mode != 3 {
+            if gid == 0 && cid != 0 && !bare && w != 0.0 && seen && mode != 3 {
                 u = d.char_of(mut q, s[i - n..i], cid)
                 missing = missing || !blank(u)
             }
