@@ -23,7 +23,7 @@ Who looks, and at a cancelled drawing too:
 |---|---|
 | `Gen.tick`, `interp.blood` | every 2048 units of work; `tick(2048)` looks at once, for what is dear |
 | `Gen.forget`, `Gen.run`, `interp.blood` | after each batch, and a unit for each 4 KB of a content that is run: a form of 160 MB of blanks, drawn many times, has no operators |
-| `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides |
+| `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides. Groups that are open then are still blended for `CLOSING_NS`, so that a page all in one group shows what was painted, and then dropped: 590 of them in Multiply took 20 s more |
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `scene.blood` | every 64 clips of a chain. The mask of a chain that is cut hides all, and is not kept |
@@ -51,7 +51,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 
 - Each one is a call inside another, so the limit is the stack: 8 MB in the main thread and in those of the tasks. Without a limit (x86-64, optimised) forms and groups were drawn at a depth of
   1800 and stopped the engine at 2400; soft masks and Type 3 letters, 1200 and 1800; cells of patterns, 500 and 800. That is why `MAX_DEPTH` is 600 and those that are not forms
-  count as three (`HEAVIER`): some three times less than what breaks. Measure it again before raising it, or if what a level keeps on the stack grows, and with `--dev` too.
+  count as three (`HEAVIER`). On a Mac what breaks is 3.2 times farther for forms and 3.5 for cells, optimised, and 2.0 and 2.5 with `--dev`. Measure it again before raising it, or if what a level
+  keeps on the stack grows.
 - It was 110, passed without a word.
 
 ## Tables of many inputs

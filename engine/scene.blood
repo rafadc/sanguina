@@ -388,6 +388,9 @@ fn sides_of(mut clips: Vec<Clip>, edges: [Edge]) -> Vec<Edge> {
 /// Time to paint a list, at least.
 const GRACE_NS: u64 = 3000000000
 
+/// After the time is over, how long the groups that are open are still blended with what is below.
+const CLOSING_NS: u64 = 1000000000
+
 /// Work between two looks at the clock, and at whether the drawing is still wanted.
 const LOOK: u64 = 65536
 
@@ -859,6 +862,12 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
 
 /// Composites the top layer on the one below.
 fn Band.close(mut b: Band, s: Scene, id: u32) {
+    // Late, a page that is all in one group still shows what was painted of it. Of hundreds, one inside another, each costs as much, and those left are dropped:
+    // the page says already that it is partial
+    if b.over && (std.perf.now_ns() > s.until + CLOSING_NS || std.tasks.scope_cancelled()) {
+        if b.layers.try_pop() is .Some(l) { b.spare_px.push(l.px) }
+        return
+    }
     // with copies in it, all that its pixels have goes on
     let own = b.layers[b.layers.len() - 1].spread.len() > 0
     if !own { b.flatten(b.layers.len() - 1) }
@@ -2001,5 +2010,22 @@ test "the clock is looked at inside a chain of clips, and nothing shows through 
         let seen = false
         for c in b.masks[m].m { if c != 0 { seen = true } }
         assert seen != b.over && std.perf.now_ns() - from < 1000000000
+    }
+}
+
+test "a group that is open when the time is over is blended, but not long after" {
+    let s = Scene.new(40, 40)
+    let r = Rect { x1: 40, y1: 16 }
+    s.ops.push(Op { kind: O_BEGIN, r, blend: 1, b: 1 })
+    s.ops.push(Op { kind: O_END, r })
+    for (until, color) in [(std.perf.now_ns(), 0xff0000ffu32), (1u64, 0xffffffff)] {
+        s.until = until
+        let b = Band { y0: 0, y1: 16, w: 40, over: true, prof: Prof {} }
+        b.cov = Vec.filled(104, 0)
+        b.layers.push(Layer { px: Vec.filled(640, 0xffffffff), r, op: NONE })
+        b.push_layer(r, 0)
+        for i in 0..640 { b.layers[1].px[i] = 0xff0000ff }
+        b.close(s, 1)
+        assert b.layers.len() == 1 && b.layers[0].px[100] == color
     }
 }
