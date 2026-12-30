@@ -84,8 +84,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     let m = facing(b, turn, fw, fh)
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
-    // they were asked for before the page began
-    g.partial = d.st.crypt.locked || p.res.lost()
+    g.partial = d.st.crypt.locked || p.lost()
     g.exact = exact
     g.g.m = m
     g.base = m
@@ -907,6 +906,22 @@ test "only the pages that need a list too long are partial, and each time" {
         for (n, lost) in [(0u64, true), (1, false), (0, true), (2, true), (1, false)] {
             let p = d.draw(n, 100, std.perf.now_ns() + 10000000000) ?? return assert false
             assert p.partial == lost
+        }
+    }
+}
+
+test "a page that inherits a list too long is partial, and one with its own is not" {
+    let long = too_many()
+    provide { std.tasks.PoolTasks } {
+        for (key, good) in [("MediaBox", "[0 0 100 100]"), ("CropBox", "[0 0 100 100]"), ("Rotate", "0"), ("Resources", "<<>>")] {
+            let file: Vec<u8> = []
+            file.push_bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 3/Kids[3 0 R 4 0 R 6 0 R]/$key 5 0 R>>endobj\n")
+            file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/$key $good>>endobj\n6 0 obj<</Type/Page/Parent 2 0 R>>endobj\n5 0 obj[$long]endobj\ntrailer<</Root 1 0 R>>\n")
+            let d = Doc.open(file)
+            for (n, lost) in [(0u64, true), (1, false), (2, true)] {
+                let p = d.draw(n, 100, std.perf.now_ns() + 10000000000) ?? return assert false
+                assert p.partial == lost && d.read_page(n, std.perf.now_ns() + 10000000000).partial == lost
+            }
         }
     }
 }

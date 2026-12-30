@@ -241,7 +241,7 @@ pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.
     let g = Gen.new(std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32(), deadline)
     base_spaces(mut g.s.spaces)
     g.reads = true
-    g.partial = p.res.lost()
+    g.partial = p.lost()
     let m = facing(b, turn, w, h)
     g.g.m = m
     g.base = m

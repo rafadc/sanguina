@@ -1242,16 +1242,19 @@ pub struct Page {
     pub res: Obj = Obj {}
 }
 
+/// Whether something that it has, or that comes from above, was too long. It is asked for before the page begins.
+fn Page.lost(p: Page) -> bool { p.media.lost() || p.crop.lost() || p.rotate.lost() || p.res.lost() }
+
 fn Doc.inherit(mut d: Doc, p: Page, node: Obj) -> Page {
     let q = p
     let m = d.get(node, "MediaBox")
-    if m.k == ARR { q.media = m }
+    if m.k == ARR || m.lost() { q.media = m }
     let c = d.get(node, "CropBox")
-    if c.k == ARR { q.crop = c }
+    if c.k == ARR || c.lost() { q.crop = c }
     let r = d.get(node, "Rotate")
-    if r.is_num() { q.rotate = r }
+    if r.is_num() || r.lost() { q.rotate = r }
     let s = d.get(node, "Resources")
-    if s.k == DICT { q.res = s }
+    if s.k == DICT || s.lost() { q.res = s }
     q.dict = node
     q
 }
