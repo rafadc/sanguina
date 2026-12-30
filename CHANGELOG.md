@@ -5,151 +5,90 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.3.0 (not published yet)
 
-Pages of groups inside groups, and of clips inside clips, are drawn much nearer to what they say, most of them sooner, and huge drawings inside a form
-are read by many threads.
+Thin lines, hatches, tiles, pictures in strips and groups are drawn nearer to what the page says, text and values that were missing are seen, heavy drawings
+are quicker, and files made to do harm take less time and memory.
 
-- A group that is copied many times is drawn once, larger and in 16 bits, and its copies are blended at 16 points of each pixel. Before, it was
-  blended once in each pixel, with colours in bytes, and the edge of each copy came out a little too faint.
-- Copies of a group in a blend mode, such as Difference or Luminosity, are blended by all that is inside each pixel, and not by its average: fine detail over
-  fine detail came out too dark or too light, and more in each level of groups inside groups. It is so in groups of every kind and with soft masks. In one of the arena's hard
-  pages the distance to the exact answer goes from 2.45 levels of 255 to 0.49.
-- Calculator functions that repeat the same steps thousands of times, as those that draw fractals do, stop at each point when nothing more can change. A
-  page of the arena that was cut at 80 s on a busy server with 3 threads ends in 7 to 12, and another takes less than half of the processor. The pixels are the same.
-- Large pictures of three colours in PNG rows are read with somewhat less work.
-- Groups inside groups inside others stay sharp: each level blurred a little what was in it.
-- In a knockout group, a copy takes the place of what was there only where it paints.
-- Fonts made to fill the memory take little: 64 padded with half a gigabyte each, 0.7 GB and not 8.9; 3,000 letters of 200,000 moves that draw nothing, 12 MB
-  and not 8.6 GB.
-- Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
-  page of 100,000 clips takes about a third of the processor time.
-- The colours of translucent layers are kept finer than one of 256 levels from the start, and not only once they are added up.
-- Thousands of hairs in one path, far thinner than a pixel, are counted at closer points.
-- Where a page is crowded, thin rectangles are as wide as they say, and nothing is seen between those that touch, as in gradients made of
-  strips. Some came out up to six times too dark, and flat strips much too faint.
-- An array or dictionary of more than four million things is left out, and the pages that need it say so: a file with 12 of 60 million each took over 40 s.
-- Nothing is seen between the strips or tiles that a scan or a logo is cut in, and thin strips keep all their ink: a logo made of rows of a 600th of an
-  inch came out pale.
-- A huge drawing that a page keeps inside a form or a group, as the programs that put a page inside another do, is read by many threads,
-  as if it were the page's own content. On a server with 5 threads a page of 1.4 million blocks written so takes 2.8 s where it took 6.5,
-  and 1.2 GB where it took 2.5; one of 22 million lines, 15 to 18 s where it took 38 to 42, and 1.9 GB where it took 4.1. Pages of the
-  usual size are drawn as before.
-- A page with more than ten million clips, made to hang the reader, went far past the 80 s of a page, and so did a form of a hundred
-  million blanks drawn many times, in 0.2.1 too. The first is drawn now, in 12 s where 0.2.1 had not ended in 170, and the second stops in time and says that it is partial.
-- A picture written inside the content in ASCII85, as ArcGIS and ReportLab do, ended too soon if one of its lines ended in the letters `EI`, and almost
-  all that came after it was lost in silence.
-- A picture written inside the content in Flate, LZW, run lengths or JPEG ends where its data says, and not at the first letters `EI` that are followed by
-  something like content. One that had them inside was cut there, and what came after was run as if it were the page.
-- A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
-- Calculator functions with conditions written as `true`, or with many blocks, run fewer steps. One of 47,000 conditions one inside another takes half a second and
-  not all the time of the page.
-- A JPEG 2000 picture that is cut short, or that lacks some of its tiles, says that the page is partial. What was missing was left grey or blurred in silence.
-- Forms, groups, patterns, soft masks and Type 3 letters one inside another are drawn up to some 600 forms or 200 of the others deep, where it was 110 of any. Past that the
-  page says that it is partial: what was deeper was left out in silence.
-- A soft mask by luminosity that paints nothing hides all, as its backdrop is black if nothing else is said. It was taken as no mask.
-- An annotation whose drawing belongs to a layer that is off is not seen, though the annotation itself says nothing of layers.
-- A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
-- The same limit holds now for the dash patterns that come in a graphics state, and one that is set again takes no more memory: some thousands of long ones took gigabytes.
-- A damaged file with many thousands of streams that never end was read in a time that grew with the square of their number. Now each part of it is looked at once.
-- A page with a huge content of tiny shapes under a clip came out slightly different each time that it was drawn, since 0.2.0: in the
-  giant page of the arena some 4% of the pixels changed, by one level of 255 on average, and a few by up to 35 on a busy computer. Now it is
-  always the same with the same number of threads.
-- A page with one huge content is drawn sooner: the giant page of the arena takes 0.45 s where it took 0.53, with the same pixels. Two other pages
-  made for this, a map and a plan, take 9% and 7% less.
-- Huge drawings that choose their colours by the name of a space, or write numbers with a plus sign, are read with less work: the giant page of the arena takes some 7% less
-  processor time on a server, with the same pixels.
-- Long compressed streams are unpacked by many threads with less work, and huge drawings are gone over sooner before they are parted among them.
-  In the giant page of the arena both together take 4 to 8% of the processor time of the page away, on a server with 3 threads, with the same pixels and memory.
-- `-0` is the same colour as `0`, for functions that tell them apart too. After the first colour of a page, `-0 0 0 rg` could be another.
-- Patterns of small cells, straight or turned, are drawn much nearer to what they say: a pixel takes all that is under it, each part by how much of it is seen, and not
-  a few points. Hatches and boards came out uneven, up to 5 levels of 255 off on average, and are now from 1.6 to 9 times nearer.
-- The cells of a pattern that repeats a few times no longer leave a pale line where they meet inside a pixel, if they are up to some 200 pixels a side. Cells
-  far thinner than a pixel, as in very fine hatches, have their right shade: some were up to 135 levels of 255 off, and are now up to 25.
-- Shapes of one path that touch, some drawn clockwise and others not, no longer leave a faint line where they meet, as in boards, meshes, maps of cells and clips
-  made of many pieces. It is so in paths of up to 65,536 shapes with straight sides and up to 12 corners, if a straight line can part each from the next, and for others where the
-  boxes around them do not overlap. If one of them covers part of another, that one and those beside it that lead to it are left as they were.
-- On a crowded page a rule under 0.3 pixels with a fill at one of its sides, and paper at the other, could vanish or be up to three times too dark. Now
-  one of 0.2 has from 0.7 to 1.1 times its ink, and one of 0.05 may still have from half to twice. Between two filled cells it is as before: it can still vanish.
-- Shapes one over another 65,536 times, or any multiple of it, in one path vanished: their turns were counted in 16 bits. A shape written so many times is now added up as one.
-- Curves cover what they should: discs, ellipses and round letters came out a little too small, and their edges are now 2 to 4 times nearer to the exact
-  ones, with the same number of sides.
-- The bends of a stroke are not darker than the rest. What both sides of a bend share was painted twice.
-- A page that draws the same JPEG many times reads it once for each size that it needs, and not at every use. Eight pages of the arena with a
-  photograph drawn many times were tried in two seeds, on a server with 2 threads: six of them take from 0.3 to 1.4 s of processor time where they took
-  from 3.4 to 9, with the same pixels, and in the other two the photograph is not a JPEG and nothing changes.
-- Huge pictures of one ink, of a table of colours (Indexed), in Lab or with `/Decode` in three colours are made smaller sooner: five of the arena's take from 39 to
-  68% less processor time in two seeds, on a server, with the same pixels and memory.
-- Photographs that are made smaller are added up four rows at a time: two of the arena's pages take 10 to 14% less processor time, with the same pixels.
-- Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
-- A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
-  soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.
-- A mesh of patches (ShadingType 6 and 7) with thousands of thin and long ones is drawn sooner: each patch is cut finely along its long side, and across
-  it only as much as its curves and colours ask for. A page of 3,500 strips a pixel wide and as tall as the page takes some 0.5 s of processor time on
-  a server where it took 12. A mesh with so many patches that some are left out says now that the page is partial.
-- The meshes of colours (ShadingType 4 to 7) in spot inks, CMYK, Lab or ICC profiles of up to four components go from one corner to another by their inks, and only then to the colour of the screen,
-  as the standard says. They went by the colours of the corners, which is not the same if the ink does not fade evenly.
-- A huge picture whose Flate stream has blocks of many kinds is unpacked by many threads almost whole, with 4 threads or more. Before, the
-  first place where they could not go on left all the rest to one.
-- A long stream that is damaged with a copy from before its beginning says so with many threads too. It could be drawn as if nothing was wrong.
-- Pictures, fonts and contents of 200 KB to 2 MB in Flate are unpacked by many threads too, and not only the longer ones.
-- Files ciphered with AES are deciphered with fewer sums, and calculator functions that compare numbers run faster. The pixels are the same.
-- Paths of very many sides over the same pixels are painted in about two thirds of the processor time. The pixels are the same.
-  On a server with 3 threads a mesh of 36 million triangles took 9 s where it took 38, one page of calculator functions 14 where it took 25, and
-  a path of a million sides 43 where it took 63.
-- `--profile` says why a page takes that long, and not only where: the three parts that hold it up most in words, what each thread worked and
-  waited, and where memory grew. The last line is the same in JSON.
-- The edges of a picture that is drawn smaller than it is were faded twice where they cover only part of a pixel. White scans in greys had a grey line
-  around them, and letters that are small pictures had their edges too faint.
-- A letter of a Type 3 font is drawn with the pen of the text, its dashes and the colour and opacity of its strokes, and not with a new pen. Only those that
-  say that they are a mere shape (`d1`) take the colour of the fill for all.
-- A picture with a soft mask of its own (`/SMask`) takes no notice of its other mask, also when that one is a range of colours, nor of the soft mask that
-  the page had set. The opacity inside a JPEG 2000 picture counts only if the picture says so (`/SMaskInData`), and its colours may come
-  mixed with another by it. One of two inks has two colours, and not one and an opacity.
-- Colours that come from a table of more than 12 inputs are read between its samples, as the others, and not from the nearest one. In large pictures of
-  7 inks or more, where that would take many seconds, they are read from fewer samples, always the same ones: a picture with few inks in each place
-  does not change, and one with many of them mixed may be off, by 20 levels of 255 on average in the worst that was made for it.
-- A JPEG 2000 picture of four channels in DeviceRGB has three colours, and an opacity if it says so. It was drawn as four inks.
-- Turned pictures that are not made smaller keep the squares of their samples and have smooth borders between them, where they had steps. Turned QR codes drawn
-  small are read more often, and such a picture as large as the page takes some 30 to 40% less time.
-- A page with thousands of small pictures in CCITT fax takes less time: the tables of its codes are filled once for the document, and not for each picture.
-- The value of a text field or of a list was not seen if the form asks for its drawings to be made again (`NeedAppearances`) and the one it has is only the
-  background, as OpenOffice writes them. Nor were the boxes and circles of buttons that are off, in forms that bring only the drawing of when they are on, or one without a box.
-- The tick of a check box that brings an empty list of drawings was not seen.
-- A sign of a symbolic TrueType font was not seen if the map of the font takes its code to an empty glyph and the document names the
-  right one, as with the diameter sign of a technical drawing.
-- Text and shapes in a colour space that the file leaves empty or does not have could come out white, and so not be seen. Now the number of values
-  of the colour says what it is: grey, red, green and blue, or inks.
-- Text in a composite font of TrueType kind (`CIDFontType2`) that has PostScript outlines inside, as some Chinese ones, came out with other characters
-  or was not seen.
-- An encrypted file that needed a repair, as one with something after its end, was drawn in blank, as if it lacked its password.
-- A picture in Flate or LZW whose filter is one name and whose parameters are a list, as some writers leave them, is drawn as other readers do,
-  without those parameters. A logo came out torn and grey.
-- A Type 1 font whose ciphered part begins with a zero has its letters. A title was missing.
-- A CFF font inside the file that is cut short is not used, and its text is drawn with a stand-in. Its letters came out in pieces.
+### What is drawn better
 
-What gets worse:
+Text and forms:
 
-- A page of 100,000 clips takes 560 MB, and took 330.
-- To unpack a huge picture from many places at once takes more work in all. So it is only done with 4 threads or more; with fewer, one thread
-  unpacks it and the others read its rows. With 8, one of 46341 × 46341 takes 53 s and not 80, and 40% more processor time.
-  From 4 threads such a picture takes some 1 GB of memory of its own, and not 45 MB. The 4 was measured on an M4 of 10 cores, not on a computer
-  with only 4.
-- Pages of many copies of a group may take two or three times the memory: 825 MB and not 420 with 3000 copies, 1.1 GB and not 0.4 for one
-  drawn at 8000 pixels. Most of them take less time, but not all: copies of 160 to 260 pixels of a group with many blended layers, each with
-  other proportions, take up to three times the processor time.
-- A page with many small copies of groups takes up to twice the processor time: 21 s and not 10 in the worst one seen, 4.8 and not 2.4 with 4,000 copies
-  that all have other proportions. It takes some more memory: 210 MB and not 140 in that worst one.
-- A page of more than 50 MB of tiny shapes under 30 to 60 clips as wide as the page takes about twice the processor time, and may take more memory:
-  721 MB and not 421 in one made for it. It is the price of drawing it the same each time.
-- Where a form or an ordinary group has more than four million shapes, they are painted in parts, as those of a page
-  already were, and where two parts meet some pixels change a little. Each part may be painted on a finer grid that
-  all of them together were not allowed: one of 4.6 million shapes takes twice the processor time, and on a slow computer it may reach the
-  80 s of a page and be partial.
-- A long form that is one Flate stream is unpacked by many threads,
-  as the content of a page already was, and that needs room to work in: 100,000 nested clips in a form take 454 MB and not 325.
-- A page that cannot be drawn in 30 s comes out as it is by then, and says so. It was 80 s. `SANGUINA_LIMIT` gives the command other seconds, for slow
-  computers.
+- Text that was missing or wrong is there: in colours that the file leaves undefined, in some Chinese fonts, in fonts whose data begins with a zero, and the
+  signs that a document names well and its font does not. A font that is cut short gives way to another, and no longer comes out in pieces.
+- The value of a text field or of a list, the boxes of buttons that are off and the tick of a check box are seen in more forms, as in those of OpenOffice.
+- Round letters, discs and curves have their right size and smoother edges, and the bends of a line are not darker than the rest.
+- Letters that are small drawings of their own (Type 3 fonts) take the pen, the dashes and the opacity of the text.
+
+Lines, hatches and maps:
+
+- Hatches, boards and other patterns are even, with no pale line between their cells.
+- Shapes of one drawing that touch leave no faint line between them, as in maps, boards and meshes. It is so in most of them, not in all.
+- On crowded pages, thin lines and strips keep their width. Some vanished, or came out much too dark or too faint.
+- A shape written 65,536 times in the same place no longer vanishes.
+
+Pictures:
+
+- A scan or a logo cut in strips or tiles shows no lines between them, and thin strips keep their ink.
+- White scans have no grey line around them, and letters that are small pictures have their edges.
+- Turned pictures have smooth borders between their squares, so turned QR codes are read more often.
+- Pictures with a mask or an opacity inside, those of two or of many inks, and some logos in Flate have the shape and the colours that the file says.
+- What comes after a picture written inside the page is no longer lost. It could be, with pictures of ArcGIS and ReportLab among others.
+
+Colours, groups and layers:
+
+- Groups inside groups stay sharp, and copies of a group with a blend mode, such as Difference, are neither too dark nor too light.
+- Faint layers one over another keep their colours better.
+- Gradients made of triangles or patches in spot inks, CMYK or Lab go through the inks, as the standard says.
+- A soft mask that paints nothing hides all, and a note whose drawing is in a hidden layer is not seen.
+
+The whole page:
+
+- An encrypted file with something after its end is no longer blank.
+- A page with a huge content comes out the same each time, on a computer with the same number of threads.
+- A page says that it is partial in more cases where something is missing: a JPEG 2000 picture that is cut, contents too deep one inside another, or gradients that are
+  left half way.
+
+### What is faster
+
+The times are of Linux servers, unless they say otherwise, and only for comparing with 0.2.1.
+
+- Huge drawings, also those inside a form, as programs that put a page inside another write them: one of 1.4 million blocks takes 2.8 s, and took 6.5.
+- Photographs drawn many times on a page: from 0.3 to 1.4 s of work, where it was from 3.4 to 9.
+- Large scans of one ink, pictures with a table of colours, photographs made smaller, and pages of many small faxes.
+- Gradients made of many triangles or thin patches: a page of 3,500 strips takes 0.5 s of work, and took 12.
+- Drawings computed by long functions, such as fractals, in less than half of the work, and pages of 100,000 clips in about a third.
+- Large compressed streams, and files ciphered with AES.
+- `--profile` of the command says why a page takes that long, and not only where.
+
+### Files made to do harm
+
+- The command gives a page 30 s, and not 80. What is not drawn by then is left out, and the page says so. `SANGUINA_LIMIT` gives it other seconds. The reader still waits for
+  60, as before, while you go on reading.
+- The clock is looked at in places where it was not: a page of more than ten million clips, or of a hundred million blanks drawn many times, went far past its time.
+- Fonts padded with half a gigabyte, letters of thousands of moves that draw nothing and millions of dash patterns no longer fill the memory.
+- A list of more than four million things is left out, and the pages that need it say so.
+- Forms may be some 600 deep one inside another, and groups, patterns, soft masks and Type 3 letters some 200. It was 110 for all, and what was deeper was left out in
+  silence.
+- Damaged files with many streams that never end, tiny JPEG 2000 pictures that ask for millions of pieces, and functions of thousands of conditions are read much sooner.
+
+### What gets worse or slower
+
+- A page that needs more than 30 s in the command, and came out whole in 80, is now partial. On a slow computer that can be a huge picture: one of 46341 × 46341 took 53 s
+  with 8 threads.
+- Pages with many copies of groups may take two or three times the memory, up to 1.1 GB in those that were tried. Most take less time, but some take two or three times the
+  work.
+- Huge pictures are unpacked by many threads at once, with 4 threads or more: sooner, but with some 40% more work and about 1 GB of memory.
+- A page of many thousands of small pictures takes more work: from 7 to 15% in the real ones that were tried, and up to half as much again in those made for it. One of 200,000 takes
+  381 MB, and took 229.
+- A page of 100,000 clips takes 560 MB, and took 330; if they are inside a form, 454 and not 325.
+- A page of more than 50 MB of tiny shapes under many wide clips takes about twice the work: it is the price of drawing it the same each time.
+- A form of more than four million shapes may take twice the work, and a few pixels change where its parts meet.
+- In pictures of seven inks or more, places where many inks are mixed may be off in their colour, by 20 levels of 255 on average in the worst made for it.
+- Lines under 0.3 pixels between two filled cells can still vanish on a crowded page.
+
+<!-- 0.3.0: when it is measured, the table of `round.py` goes here, after its line of figures (docs/measuring.md) -->
+Still to be measured on a Mac: the figures of this version in the arena.
 
 ## 0.2.1 (2026-12-28)
 

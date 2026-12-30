@@ -9,7 +9,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 
 | What | Done | Notes |
 |---|---|---|
-| Objects, strings, names, comments | yes | |
+| Objects, strings, names, comments | yes | An array or dictionary of more than four million things is left out, and the pages that need it are partial |
 | Cross-reference tables, streams and hybrid files | yes | `/XRefStm` too |
 | Object streams | yes | |
 | Incremental updates, damaged files | yes | A file whose tables are wrong is read from end to end |
@@ -41,7 +41,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Tiling patterns, coloured or not | yes | |
 | Shadings of types 1 to 7 | yes | `/AntiAlias` is not used: edges are always soft. Between the corners of a mesh in a space of more than four components go the colours, and not the components |
 | Pictures, stencils, masks by shape and by colour, inline images | yes | `/SMask` and `/SMaskInData` rule over `/Mask` and over the soft mask of the state. `/Interpolate`, `/Alternates` and `/OPI` are not used |
-| Forms and groups | yes | A form that stands for a page of another file draws its own content. One inside another up to 600, and past that the page is partial |
+| Forms and groups | yes | A form that stands for a page of another file draws its own content. One inside another up to some 600 forms, or 200 groups, patterns, soft masks or Type 3 letters, and past that the page is partial |
 | Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState` and `/AS` for the screen. In the reader they are turned on and off, with `/Order`, `/Locked` and `/RBGroups`. Only the default configuration (`/D`), not the ones in `/Configs` |
 
 ## Text (clause 9)

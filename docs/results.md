@@ -11,6 +11,14 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### v0.3.0
+
+**Still to be measured.** The figures go here: with which commit of the arena, beside which version, the table of `round.py`, the hard pages by turns, what is slower, and the
+most memory. <!-- 0.3.0: the figures of the last round -->
+
+They will not compare with those below: the arena has changed how it scores (87e449d1, 30 December 2026). It has no fidelity apart, counts how near each hard page is inside
+performance, draws PDFs of the internet by lot in each round, and has 277 hostile files, with 45 s for each.
+
 ### After v0.2.1
 
 Main at 5e55e98, measured on 29 December 2026 beside v0.2.1 (v0.2.1 → 5e55e98), with the arena at f390635b and only the published seed. It is not a version:

@@ -79,7 +79,8 @@ a simple version of the algorithm of Unicode: writing of several directions, one
 ## While a page is drawn
 
 Pages are drawn in another thread. Meanwhile the window goes on: it shows the page as it was, enlarged or shrunk, or blank
-if it was never drawn, and what is no longer needed is dropped half way.
+if it was never drawn, and what is no longer needed is dropped half way. A page that is not done in 60 s stays as it is by then, and the reader says that it is not
+whole.
 
 ## Fonts
 

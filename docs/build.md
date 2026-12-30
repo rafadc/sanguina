@@ -22,6 +22,9 @@ A document that needs a password takes it from the variable `SANGUINA_PASSWORD`,
 FILE.pdf ...`, after `--profile` if both are given. The variable is the safer way: the other users of a computer can see
 the arguments of a program while it runs.
 
+A page that is not done in 30 s comes out as it is by then, with `"parcial":true`. For a slow computer, `SANGUINA_LIMIT=80` gives it 80,
+and it may be up to 3600.
+
 `--profile FILE` writes where the time goes: see [measuring.md](measuring.md#where-the-time-goes).
 What happens with fonts that a file does not carry is in [reader.md](reader.md#fonts).
 
