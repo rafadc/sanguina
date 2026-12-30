@@ -1798,25 +1798,60 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let len = ((w * n * bits + 7) / 8 * h).to_u64()
         if len <= data.len() - p { p += len }
     }
-    // a line of ASCII85 may end in these two letters: there they need a space before, or the end that it has of its own
+    // a line of ASCII85 may end in these two letters: without a space before, they count there after the ~ that ends the data. If it does
+    // not come before the content ends, or another picture begins, the first ones count
     let first = if f.k == ARR { d.at(f, 0) } else { f }
     let letters = d.is(first, "A85") || d.is(first, "ASCII85Decode")
     // up to the next EI that stands alone and is followed by something like content
     let end = data.len()
+    let stuck = data.len()
+    let seen = p
+    let turns: u64 = 0
     while p + 1 < data.len() {
         p = std.bytes.find(data, p, data.len(), b"EI")
+        if letters {
+            while seen < p && data[seen] != '~' {
+                if stuck < seen && data[seen] == 'B' && is_space(data[seen - 1]) && has_at(data, seen, b"BI") {
+                    // a line of data may have these two letters too, but hardly with a key after them
+                    let k = seen + 2
+                    skip_ws(data, mut k)
+                    if k + 1 < data.len() && data[k] == '/' && std.bytes.find(b"WHBCDFIL", 0, 8, data[k + 1..k + 2]) < 8 { break }
+                }
+                seen += 1
+            }
+            if seen < p {
+                letters = false
+                if data[seen] == 'B' { p = stuck }
+            }
+        }
         if p >= data.len() { break }
         let after = p + 2
-        if (p == from || is_space(data[p - 1]) || (if letters { p > from + 1 && data[p - 1] == '>' && data[p - 2] == '~' } else { f.k != NULL })) && (after >= data.len() || is_space(data[after])) {
+        let alone = p == from || is_space(data[p - 1])
+        if (alone || f.k != NULL) && (after >= data.len() || is_space(data[after])) {
             let ok = true
             for i in after..std.num.min<u64>(after + 12, data.len()) { if data[i] > 126 || (data[i] < 32 && !is_space(data[i])) { ok = false } }
-            if ok { end = p
+            if ok && (alone || !letters) {
+                end = p
                 p = after
-                break }
+                break
+            }
+            if ok {
+                if stuck == data.len() { stuck = p }
+                // content of many pictures without their end is not gone through again for each
+                turns += 1
+                if turns > 64 {
+                    letters = false
+                    p = stuck
+                    continue
+                }
+            }
         }
         p += 1
     }
-    if end == data.len() { p = data.len() }
+    if end == data.len() {
+        end = stuck
+        p = std.num.min<u64>(stuck + 2, data.len())
+    }
     g.image(mut d, dict, res, .Some(data[from..std.num.max<u64>(from, end)].to_vec()))
 }
 
@@ -1999,9 +2034,13 @@ test "the letters EI at the end of a line of an inline image in ASCII85 are part
             let good = drawn("", "$one/AHx ID ${t.0}> EI$after", "")
             for name in ["/A85", "[/A85]", "/ASCII85Decode"] {
                 // with a space before the end, without it, and without the mark of the end
-                for end in ["~> EI", "~>EI", " EI"] { assert drawn("", "$one$name ID ${t.1}\nabcde$end$after", "") == good }
+                for end in ["~> EI", "~>EI", "~\n>EI", " EI"] { assert drawn("", "$one$name ID ${t.1}\nabcde$end$after", "") == good }
             }
         }
+        // without that mark and without a space, what comes after is not lost, with another picture there or not
+        let bare = "$one/A85 ID +0AE\nabcdeEI"
+        assert drawn("", "$bare$after", "") == drawn("", "$one/A85 ID +0AE\nabcde~> EI$after", "")
+        assert drawn("", "$bare Q $one/A85 ID +0AE\nabcde~> EI$after", "") == drawn("", "$one/A85 ID +0AE\nabcde~> EI Q $one/A85 ID +0AE\nabcde~> EI$after", "")
     }
 }
 
