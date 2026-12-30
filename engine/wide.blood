@@ -36,6 +36,8 @@ struct Strand {
     m: u64 = 0
     done: bool = false
     ok: bool = false
+    /// It begins where something only looked like a block.
+    guess: bool = false
 }
 
 /// Bytes that come out.
@@ -55,6 +57,9 @@ priv fn Strand.ask(mut t: Strand, left: std.sync.Atomic<i64>) -> bool {
 /// The first bit from `at` on, before `end`, where a block with its own codes may begin.
 @overflow(wrap)
 priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
+    // what three lengths take of a code of 7 bits, by their nine bits
+    let three: [u8; 512] = [0; 512]
+    for i in 0u32..512 { three[i.to_u64()] = ((128u32 >> (i & 7)) & 127).to_u8() + ((128u32 >> ((i >> 3) & 7)) & 127).to_u8() + ((128u32 >> (i >> 6)) & 127).to_u8() }
     let p = at
     while p < end && p / 8 + 24 < src.len() {
         let v = std.bytes.load_u64_le(src, p / 8) >> (p & 7)
@@ -67,13 +72,9 @@ priv fn next_block(src: [u8], at: u64, end: u64) -> u64 {
         // the first code has to be complete
         let k = (std.bytes.load_u32_le(src, p / 8) >> ((p & 7) + 13).to_u32()) & 15
         let q = p + 17
-        let w = std.bytes.load_u64_le(src, q / 8) >> (q & 7)
-        let sum: u64 = 0
-        for i in 0..k + 4 {
-            // 57 bits are always there
-            let l = (w >> (i * 3)) & 7
-            if l > 0 { sum += 128 >> l }
-        }
+        // 57 bits are always there
+        let w = (std.bytes.load_u64_le(src, q / 8) >> (q & 7)) & ((1u64 << ((k + 4) * 3)) - 1)
+        let sum = three[w & 511].to_u64() + three[(w >> 9) & 511].to_u64() + three[(w >> 18) & 511].to_u64() + three[(w >> 27) & 511].to_u64() + three[(w >> 36) & 511].to_u64() + three[(w >> 45) & 511].to_u64() + three[(w >> 54) & 7].to_u64()
         if sum == 128 { return p }
         p += 1
     }
@@ -113,7 +114,8 @@ priv fn stored_at(src: [u8], at: u64) -> u64 {
 
 /// Goes on from the bit `t.to` to the first end of a block from `stop` on, or to the end of the stream.
 priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64, left: std.sync.Atomic<i64>) {
-    let z = Inflate { src, at: t.to / 8, upto: stop }
+    let z = Inflate { src, at: t.to / 8, upto: stop, strict: t.guess }
+    t.guess = false
     t.ok = false
     if !z.need(t.to & 7) { return }
     let _d = z.take(t.to & 7)
@@ -122,6 +124,7 @@ priv fn Strand.run(mut t: Strand, src: [u8], stop: u64, most: u64, left: std.syn
             t.to = z.at * 8 - z.nbits
             if t.to >= stop && !z.last { break }
             z.block()
+            z.strict = false
             if z.done { break }
             continue
         }
@@ -214,6 +217,7 @@ priv fn Strand.begin(mut t: Strand, src: [u8], at: u64, stop: u64, sure: bool, w
         t.done = false
         if stored > 0 { p = stored * 8 } else if !sure { p = next_block(src, p, stop) }
         if p >= stop { return }
+        t.guess = !sure && stored == 0
         t.from = p
         t.to = p
         t.run(src, stop, most, left)
@@ -240,7 +244,90 @@ priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, 
     // said here, it is not asked again for each one
     if lit.len() < 1u64 << LIT_BITS || dist.len() < 1u64 << DIST_BITS || out.len() < SLACK || stop > out.len() - SLACK { z.state = 3
         return }
-    while n < stop {
+    // as `huffman`: 56 bits are always there after a load
+    let far = if src.len() >= 24 { src.len() - 24 } else { 0 }
+    while n < stop && at < far {
+        bits |= std.bytes.load_u64_le(src, at) << nb
+        at += (63 - nb) >> 3
+        nb |= 56
+        let e = lit[bits & lmask]
+        if e & 0xe000 == 0 {
+            bits >>= (e & 255).to_u64()
+            nb -= (e & 255).to_u64()
+            out[n] = ((e >> 16) & 255).to_u16()
+            out[n + 1] = (e >> 24).to_u16()
+            n += 1 + ((e >> 8) & 1).to_u64()
+            e = lit[bits & lmask]
+            if e & 0xe000 == 0 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                out[n] = ((e >> 16) & 255).to_u16()
+                out[n + 1] = (e >> 24).to_u16()
+                n += 1 + ((e >> 8) & 1).to_u64()
+                e = lit[bits & lmask]
+                if e & 0xe000 == 0 {
+                    bits >>= (e & 255).to_u64()
+                    nb -= (e & 255).to_u64()
+                    out[n] = ((e >> 16) & 255).to_u16()
+                    out[n + 1] = (e >> 24).to_u16()
+                    n += 1 + ((e >> 8) & 1).to_u64()
+                    continue
+                }
+            }
+            bits |= std.bytes.load_u64_le(src, at) << nb
+            at += (63 - nb) >> 3
+            nb |= 56
+        }
+        if (e >> 13) & 7 == K_SUB {
+            e = lit[(e >> 16).to_u64() + ((bits >> LIT_BITS.to_u64()) & 15)]
+            if e & 0xe000 == 0 {
+                bits >>= (e & 255).to_u64()
+                nb -= (e & 255).to_u64()
+                out[n] = ((e >> 16) & 255).to_u16()
+                n += 1
+                continue
+            }
+        }
+        let l = (e & 255).to_u64()
+        if (e >> 13) & 7 != K_BASE {
+            if (e >> 13) & 7 == K_END {
+                bits >>= l
+                nb -= l
+                state = 0
+            } else { state = 3 }
+            break
+        }
+        bits >>= l
+        let x = ((e >> 8) & 31).to_u64()
+        let len = (e >> 16).to_u64() + (bits & ((1u64 << x) - 1))
+        bits >>= x
+        let d = dist[bits & dmask]
+        if (d >> 13) & 7 != K_BASE {
+            if (d >> 13) & 7 == K_SUB { d = dist[(d >> 16).to_u64() + ((bits >> DIST_BITS.to_u64()) & 63)] }
+            if (d >> 13) & 7 != K_BASE { state = 3
+                break }
+        }
+        let dl = (d & 255).to_u64()
+        let dx = ((d >> 8) & 31).to_u64()
+        bits >>= dl
+        let back = (d >> 16).to_u64() + (bits & ((1u64 << dx) - 1))
+        bits >>= dx
+        nb -= l + x + dl + dx
+        if back > n { state = 3
+            break }
+        if back >= 16 {
+            // most are shorter than 32, and half of them longer than 16: nothing is asked for those
+            std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(out, n - back), mut out, n)
+            std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(out, n - back + 16), mut out, n + 16)
+            let k: u64 = 32
+            while k < len {
+                std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(out, n - back + k), mut out, n + k)
+                k += 16
+            }
+        } else { for k in 0..len { out[n + k] = out[n - back + k] } }
+        n += len
+    }
+    while n < stop && state == 2 {
         if at < safe {
             bits |= std.bytes.load_u64_le(src, at) << nb
             at += (63 - nb) >> 3
@@ -253,24 +340,6 @@ priv fn marked(src: [u8], lit: [u32], dist: [u32], mut out: [u16], mut z: Regs, 
             }
         }
         let e = lit[bits & lmask]
-        if e & 0xe000 == 0 && nb >= 15 {
-            bits >>= (e & 255).to_u64()
-            nb -= (e & 255).to_u64()
-            // one letter or two
-            out[n] = ((e >> 16) & 255).to_u16()
-            out[n + 1] = (e >> 24).to_u16()
-            n += 1 + ((e >> 8) & 1).to_u64()
-            e = lit[bits & lmask]
-            if e & 0xe000 == 0 && nb >= 15 {
-                bits >>= (e & 255).to_u64()
-                nb -= (e & 255).to_u64()
-                out[n] = ((e >> 16) & 255).to_u16()
-                out[n + 1] = (e >> 24).to_u16()
-                n += 1 + ((e >> 8) & 1).to_u64()
-                e = lit[bits & lmask]
-            }
-            if nb < 48 { continue }
-        }
         let kind = (e >> 13) & 7
         if kind == K_SUB {
             e = lit[(e >> 16).to_u64() + ((bits >> LIT_BITS.to_u64()) & 15)]

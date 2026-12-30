@@ -43,6 +43,8 @@ are read by many threads.
   made for this, a map and a plan, take 9% and 7% less.
 - Huge drawings that choose their colours by the name of a space, or write numbers with a plus sign, are read with less work: the giant page of the arena takes some 7% less
   processor time on a server, with the same pixels.
+- Long compressed streams are unpacked by many threads with less work, and huge drawings are gone over sooner before they are parted among them.
+  In the giant page of the arena the first takes 17 to 19% less processor time and the second 21 to 26%, on a server, with the same pixels.
 - `-0` is the same colour as `0`, for functions that tell them apart too. After the first colour of a page, `-0 0 0 rg` could be another.
 - Patterns of small cells, straight or turned, are drawn much nearer to what they say: a pixel takes all that is under it, each part by how much of it is seen, and not
   a few points. Hatches and boards came out uneven, up to 5 levels of 255 off on average, and are now from 1.6 to 9 times nearer.

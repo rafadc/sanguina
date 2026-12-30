@@ -68,6 +68,14 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   `scn`, and nearly all the labels, for `+0`, `BT/F` or `Tm(a)Tj` with nothing in between. Each time the operand is read again by the lexer, and the name
   looked for in the resources. Taking them there (`Gen.tint`, `Gen.same_space`), and in `next_op` too, making the pieces costs 11% less for the buildings and 34% less
   for the labels, whose scan costs 23% less: one thread, by turns with a fixed work, on x86-64. The long strokes stay the same. Not measured on the M4 yet.
+- **The strands and the first reading, again (December 2026).** Counted with valgrind at 560841a, the whole page is 52.5 thousand million instructions at 1008 pixels: inflating
+  17%, `Piece.scan` with `next_op` 12%, `Gen.quick` 24%, writing the picture nothing. What came out of looking at the inputs and not at the code:
+  a copy comes with 0.4 letters, and 58% of the copies are longer than 16, so asking after 16 was wrong every other time. `marked` copies 32 at once and
+  reads as `huffman` does (12 to 16% less for a block). Of each ten codes that a strand builds nine were of false blocks: now the letters of a guessed
+  block must have a whole code (`Inflate.strict`), and a strand costs 17 to 19% less in all. Runs of path operators are gone over in one loop (`more_path`): blocks take 40% less
+  to scan, labels 28% less, all together 21 to 26%. One thread, the least of many turns on x86-64. Not measured on the M4.
+- **What runs alone in abismo is in no single place**: looked at from outside with 3 threads, one worked while the rest waited in 4 to 7% of the samples, at the ends of
+  the batches, in the last pieces and when the memory is given back.
 - **What is left of abismo is spread out.** In samples of the whole page, with the inflating as 100 of some 460 to 480: `Gen.quick` 80, most of it the digits of the
   numbers; adding up the specks some 120, in six functions; `next_op` and `Piece.scan` 45; the thin strokes 21. No other function has more than 5% by itself.
 - **To measure labels, the font has to bring its widths**, as those of abismo do. Without them each letter goes the long way of `Gen.text_in`, which hides the rest.
