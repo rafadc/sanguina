@@ -75,7 +75,7 @@ are taken to lie side by side, as far as they fit, so strips may be of any heigh
 What it costs: a page of thousands of small pictures takes 7 to 15% more processor time, others nothing that can be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
 something was left there (now `Seams.rows` says where in the row), took up to twice the time of before.
 
-With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, and up to 48 with a clip for each, to 0.04 to 0.19. Of the 23 pages of
+With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, up to 46 where they fill the page and 48 with a clip for each, to 0.04 to 0.39. Of the 23 pages of
 `compare.py --all` that change by more than a level, 20 are nearer to themselves drawn 4 times larger.
 
 ## Pictures that are magnified
