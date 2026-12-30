@@ -614,6 +614,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.s.fns = std.mem.take(mut g.s.fns)
     c.s.spaces = std.mem.take(mut g.s.spaces)
     c.s.groups = std.mem.take(mut g.s.groups)
+    // one limit for all the lists, however deep, and a picture is read once for them all
+    c.s.packed = std.mem.take(mut g.s.packed)
     c.group_ids = std.mem.replace(mut g.group_ids, Map.new())
     c.fonts = std.mem.take(mut g.fonts)
     c.streams = std.mem.replace(mut g.streams, Map.new())
@@ -640,6 +642,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.s.fns = std.mem.take(mut c.s.fns)
     g.s.spaces = std.mem.take(mut c.s.spaces)
     g.s.groups = std.mem.take(mut c.s.groups)
+    g.s.packed = std.mem.take(mut c.s.packed)
     g.group_ids = std.mem.replace(mut c.group_ids, Map.new())
     g.fonts = std.mem.take(mut c.fonts)
     g.streams = std.mem.replace(mut c.streams, Map.new())

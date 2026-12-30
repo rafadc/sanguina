@@ -569,3 +569,13 @@ test "the JPEGs that are kept have a limit in all, and are not many" {
     for n in 0u64..1000 { s.keep_photo(kept_of(n, 1, true), 1) }
     assert s.packed.len() < 250
 }
+
+test "a list inside another has the photographs of that one, and not as many again" {
+    let g = Gen.new(9, 9, 0)
+    for n in 1u64..6 { g.s.keep_photo(kept_of(n, 3000000, true), 1) }
+    let c = g.child(9, 9)
+    assert g.s.packed.len() == 0 && c.s.packed.len() == 5
+    c.s.keep_photo(kept_of(6, 3000000, true), 1)
+    g.take_back(mut c)
+    assert c.s.packed.len() == 0 && g.s.packed.len() == 5 && g.s.packed[4].from == 6
+}
