@@ -64,6 +64,8 @@ are read by many threads.
   boxes around them do not overlap. If one of them covers part of another, that one and those beside it that lead to it are left as they were.
 - On a crowded page a rule under 0.3 pixels with a fill at one of its sides, and paper at the other, could vanish or be up to three times too dark. Now
   one of 0.2 has from 0.7 to 1.1 times its ink, and one of 0.05 may still have from half to twice. Between two filled cells it is as before: it can still vanish.
+- Shapes one over another 65,536 times, or any multiple of it, in one path vanished: their turns were counted in 16 bits. A shape written so many times is now added up as one.
+- On a crowded page, shapes under an eighth of a pixel that lie side by side hide what was there: more than a third of it was seen through them. Under a fourteenth some of it still is.
 - Curves cover what they should: discs, ellipses and round letters came out a little too small, and their edges are now 2 to 4 times nearer to the exact
   ones, with the same number of sides.
 - The bends of a stroke are not darker than the rest. What both sides of a bend share was painted twice.

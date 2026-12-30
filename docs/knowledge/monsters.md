@@ -281,6 +281,10 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
   average, against 83 before; and upright hairs of 0.001 to 0.005 at random, up to 54, against 106 to 120. A speck with both ends in one place is near itself, so those are never joined.
 - Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
+- **Specks under a 64th of a pixel (`DUST`) have a place among the eighths too**, as the others do. They were only added up, and beyond `DUSTY` laid over what was there one
+  after another: squares side by side of less than 0.125 pixels left 93 of 255 of the paper seen, and those of 0.13 none. Now it is 0 from 0.09 pixels, 7 with 0.07 and some 45 with 0.05,
+  where many share each eighth. Such a small one often shares its eighth with a neighbour it does
+  not touch, so it only counts as lying on others when that place is taken and the pixel has more dust than `DUSTY`. Then all that is in the pixel counts, for the finer grid.
 - What a speck covers of a point is often less than 1 of 255. It goes up or down by turns (by its number), so that a crowd adds up right.
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.

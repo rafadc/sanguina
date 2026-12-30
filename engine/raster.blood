@@ -358,6 +358,8 @@ const DOWN: u64 = 16
 const ACROSS: u64 = 512
 /// Sides that are put in order across the row before they are counted, and the points of a column of that order.
 const NOTED: u64 = 131072
+/// Sides up to which their turns fit in 16 bits, whichever way they go.
+const MOST_TURNS: u64 = 32767
 const COLUMN: u64 = 2048
 
 /// A side in a row of pixels: `x + k * row` is where it crosses, in the rows of points `a..b` of that row.
@@ -373,8 +375,11 @@ pub struct Dense {
     a: Vec<u32> = []
     b: Vec<u32> = []
     dir: Vec<i16> = []
-    /// They go round at 65536: only so many shapes on one point would look like none.
     turns: Vec<i16> = []
+    /// The same, for a band where more sides turn one way than `turns` can count. So many shapes one over another are
+    /// rare, and wider numbers everywhere would take twice the memory.
+    many: bool = false
+    wide: Vec<i32> = []
     /// From one row of points to the next in `turns`.
     apart: u64 = 0
     /// Some of the sides of a row of pixels, by columns, and where each column begins.
@@ -436,6 +441,23 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
         q.dir.push(if y1 > y0 { 1 } else { -1 })
     }
     let h = (r.y1 - r.y0).to_u64()
+    let most = q.by_rows(h)
+    if most > MOST_TURNS && q.join_same() { most = q.by_rows(h) }
+    // Each row leaves them at zero. Rows a whole number of memory pages apart would push one another out of the cache.
+    q.apart = q.w * q.across + 273
+    let up: i64 = 0
+    let down: i64 = 0
+    for d in q.dir { if d > 0 { up += d.to_i64() } else { down -= d.to_i64() } }
+    q.many = std.num.max<i64>(up, down) > MOST_TURNS.to_i64()
+    if q.many && q.wide.len() < q.apart * q.down { q.wide = Vec.filled(q.apart * q.down, 0) }
+    if q.turns.len() < q.apart * q.down { q.turns = Vec.filled(q.apart * q.down, 0) }
+    let noted = std.num.min<u64>(most, NOTED)
+    if q.near.len() < noted { q.near = Vec.filled(noted, Crossing {}) }
+    q.columns = Vec.filled(q.w * q.across / COLUMN + 3, 0)
+}
+
+/// Finds which sides reach each row of pixels. Returns how many there are in the row that has most.
+priv fn Dense.by_rows(mut q: Dense, h: u64) -> u64 {
     q.from = Vec.filled(h + 2, 0)
     for i in 0..q.a.len() {
         for y in q.a[i].to_u64() / q.down..(q.b[i].to_u64() - 1) / q.down + 1 { q.from[y + 2] += 1 }
@@ -450,12 +472,64 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
     }
     let most: u64 = 0
     for y in 0..h { most = std.num.max<u64>(most, (q.from[y + 1] - q.from[y]).to_u64()) }
-    // Each row leaves them at zero. Rows a whole number of memory pages apart would push one another out of the cache.
-    q.apart = q.w * q.across + 273
-    if q.turns.len() < q.apart * q.down { q.turns = Vec.filled(q.apart * q.down, 0) }
-    let noted = std.num.min<u64>(most, NOTED)
-    if q.near.len() < noted { q.near = Vec.filled(noted, Crossing {}) }
-    q.columns = Vec.filled(q.w * q.across / COLUMN + 3, 0)
+    most
+}
+
+/// Sides in the same place become one with the turns of all: a shape written many thousands of times takes as long as a few. Whether there were any.
+/// One that is not found in a few steps stays apart, so no choice of places makes it slow.
+@overflow(wrap)
+priv fn Dense.join_same(mut q: Dense) -> bool {
+    let n = q.x.len()
+    let bits: u32 = 1
+    while (1u64 << bits) < n * 2 { bits += 1 }
+    // one more than their place in `first`
+    let table: Vec<u32> = Vec.filled(1u64 << bits, 0)
+    let turns: Vec<i64> = []
+    let first: Vec<u32> = []
+    for i in 0..n {
+        let h = (std.f32.to_bits(q.x[i]).to_u64() << 32) | std.f32.to_bits(q.k[i]).to_u64()
+        h = (h ^ (h >> 29)) * 0x9e3779b97f4a7c15 + ((q.a[i].to_u64() << 32) | q.b[i].to_u64())
+        h = ((h ^ (h >> 32)) * 0x9e3779b97f4a7c15) >> (64 - bits)
+        let found = false
+        for step in 0u64..8 {
+            let at = (h + step) & ((1u64 << bits) - 1)
+            if table[at] == 0 {
+                table[at] = turns.len().to_u32() + 1
+                break
+            }
+            let j = first[(table[at] - 1).to_u64()].to_u64()
+            if q.x[j] == q.x[i] && q.k[j] == q.k[i] && q.a[j] == q.a[i] && q.b[j] == q.b[i] {
+                turns[(table[at] - 1).to_u64()] += q.dir[i].to_i64()
+                found = true
+                break
+            }
+        }
+        if !found {
+            turns.push(q.dir[i].to_i64())
+            first.push(i.to_u32())
+        }
+    }
+    if first.len() == n { return false }
+    let o = Dense {}
+    for j in 0..first.len() {
+        let i = first[j].to_u64()
+        // no more than fit in 16 bits at a time
+        while turns[j] != 0 {
+            let some = std.num.clamp<i64>(turns[j], -32767, 32767)
+            turns[j] -= some
+            o.x.push(q.x[i])
+            o.k.push(q.k[i])
+            o.a.push(q.a[i])
+            o.b.push(q.b[i])
+            o.dir.push(some.to_i16())
+        }
+    }
+    q.x = std.mem.take(mut o.x)
+    q.k = std.mem.take(mut o.k)
+    q.a = std.mem.take(mut o.a)
+    q.b = std.mem.take(mut o.b)
+    q.dir = std.mem.take(mut o.dir)
+    true
 }
 
 @overflow(wrap)
@@ -488,6 +562,17 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
             q.near[q.columns[c].to_u64()] = Crossing { x: x, k: k, a: from.to_u8(), b: upto.to_u8(), dir: q.dir[i] }
             q.columns[c] += 1
         }
+        if q.many {
+            for c in q.near.view_of()[0..to - done] {
+                let at = c.a.to_u64() * q.apart
+                for row in start + c.a.to_u32()..start + c.b.to_u32() {
+                    q.wide[at + min32(max32(c.x + c.k * row.to_f32(), 0.0), top).to_u32().to_u64()] += c.dir.to_i32()
+                    at += q.apart
+                }
+            }
+            done = to
+            continue
+        }
         let turns = q.turns.slice_mut(0, q.apart * q.down)
         for c in q.near.view_of()[0..to - done] {
             let at = c.a.to_u64() * q.apart
@@ -517,7 +602,7 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
         }
         done = to
     }
-    for s in 0..q.down { q.count(s * q.apart, eo) }
+    for s in 0..q.down { if q.many { q.count_wide(s * q.apart, eo) } else { q.count(s * q.apart, eo) } }
     let all = (q.down * q.across).to_u32()
     for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
 }
@@ -568,6 +653,22 @@ priv fn Dense.count(mut q: Dense, base: u64, eo: bool) {
     q.turns[base + q.w * q.across] = 0
 }
 
+/// The same with the numbers of `wide`.
+@overflow(wrap)
+priv fn Dense.count_wide(mut q: Dense, base: u64, eo: bool) {
+    let t: i32 = 0
+    for i in 0..q.w {
+        let c: u32 = 0
+        for j in base + i * q.across..base + (i + 1) * q.across {
+            t += q.wide[j]
+            q.wide[j] = 0
+            if (if eo { t & 1 } else { t }) != 0 { c += 1 }
+        }
+        q.hits[i] += c
+    }
+    q.wide[base + q.w * q.across] = 0
+}
+
 /// Coverage of a whole small shape, for glyph and cell masks and tests.
 pub fn cover(edges: [Edge], r: Rect, eo: bool) -> Vec<u8> {
     let a = Acc {}
@@ -590,6 +691,27 @@ test "coverage of a square with fractional sides" {
     // cut by the left and right ends of the window
     let d = cover(e, Rect { x0: 2, y0: 0, x1: 3, y1: 2 }, false)
     assert d == [128, 255]
+}
+
+test "a shape written 65536 times is not one that was never written" {
+    // all in one place, and each a little apart from the others so that none is joined
+    for step in [0.0f32, 0.0000005] {
+        let e: Vec<Edge> = []
+        for i in 0..65536 {
+            let x = 0.5 + i.to_f32() * step
+            e.push(Edge { x0: x, y0: 0.0, x1: x, y1: 1.0 })
+            e.push(Edge { x0: 2.0, y0: 1.0, x1: 2.0, y1: 0.0 })
+        }
+        let r = Rect { x1: 3, y1: 1 }
+        let q = Dense {}
+        q.begin(e, r, 1.0)
+        assert q.many && (step > 0.0 || q.x.len() < 10)
+        let out: [u8; 3] = [0; 3]
+        q.row(0, false, mut out)
+        assert out[0] > 110 && out[0] <= 128 && out[1] == 255 && out[2] == 0
+        q.row(0, true, mut out)
+        assert out[1] == 0 && out[2] == 0
+    }
 }
 
 test "a shape written many times covers the same as once" {

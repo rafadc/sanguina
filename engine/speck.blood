@@ -6,7 +6,7 @@ namespace sg
 /// Pixels across that a speck may touch, and its sides.
 const SPECK: i32 = 2
 const SPECK_SIDES: u32 = 64
-/// Area up to which it does not matter where it lies, and how much of it a pixel may have.
+/// Area up to which it hardly matters whether it lies on others as small, and how much of them a pixel may have in places that are taken.
 const DUST: f32 = 0.015625
 const DUSTY: f32 = 0.03125
 
@@ -158,7 +158,7 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
     let c = mul8(o.color, Rgb.byte(o.alpha))
     let color = std.simd.f32x4.from_array([(c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32(), (c >> 24).to_f32()])
     let small = area < DUST
-    let lain = false
+    let lain: u64 = 0
     let part: [f32; 2] = [0.0; 2]
     let w = (r.x1 - r.x0).to_u64()
     for y in r.y0..r.y1 {
@@ -179,9 +179,10 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
             if !(a > 0.0) { continue }
             let cell = b.specks.cells[at]
             if cell.n == 0 { b.specks.touched.push(at.to_u32()) }
-            let mine = if small { 0 } else { square(eighths(x0, x1, x), rows) }
-            if cell.taken & mine != 0 || (small && cell.dust + a > DUSTY) {
-                if !small { lain = true }
+            let mine = square(eighths(x0, x1, x), rows)
+            if cell.taken & mine != 0 && (!small || cell.dust + a > DUSTY) {
+                // dust tells that it lies on more only when there is much of it: then all of it counts
+                lain = std.num.max<u64>(lain, if small { cell.n.to_u64() } else { 1 })
                 b.settle_one(at, cell)
                 cell = Share {}
             }
@@ -194,8 +195,8 @@ fn Band.speck(mut b: Band, s: Scene, edges: [Edge], id: u32, o: Op, r: Rect) -> 
             b.specks.cells[at] = cell
         }
     }
-    if lain { b.specks.over += 1 }
-    lain && b.specks.over > 64 && b.specks.over * 16 > b.specks.n
+    b.specks.over += lain
+    lain > 0 && b.specks.over > 64 && b.specks.over * 16 > b.specks.n
 }
 
 /// The eighths of pixel `x` between two places, as eight bits. At least one, if something of it is between them.
@@ -297,6 +298,19 @@ test "specks side by side share out the pixel, and one on another hides it" {
         for step in [0.0f32, 0.125] {
             let two = quarters(2, step) { t, _i => if t == 0 { 0xff0000ff } else { 0xff00ff00 } }
             for i in 0..1600 { if i % 40 > 0 { assert two[i] == 0xff00ff00 } }
+        }
+    }
+}
+
+test "dust that fills a pixel hides what was there" {
+    provide { std.tasks.PoolTasks } {
+        // squares side by side, enough of them for a run and for a crowded band
+        for n in [9u64, 11] {
+            let ink = "1 0 0 rg 0 0 100 100 re f 0 1 0 rg "
+            let step = 1.0 / n.to_f64()
+            for y in 0..n * 10 { for x in 0..n * 10 { ink.push("${50.0 + x.to_f64() * step} ${40.0 + y.to_f64() * step} $step $step re f ") } }
+            let px = drawn("", ink, "")
+            for y in 51u64..59 { for x in 51u64..59 { assert px[y * 100 + x] & 255 < 12 } }
         }
     }
 }
@@ -497,11 +511,10 @@ fn Band.dots(mut b: Band, d: Dots) -> bool {
         let had = b.specks.cells[at]
         b.specks.n += c.n.to_u64()
         if had.n == 0 { b.specks.touched.push(at.to_u32()) } else {
-            let lain = had.taken & c.taken != 0
-            if lain || (c.dust > 0.0 && had.dust + c.dust > DUSTY) {
+            if had.taken & c.taken != 0 && (c.dust == 0.0 || had.dust == 0.0 || had.dust + c.dust > DUSTY) {
                 // nobody knows how many of them do, only that some does
-                if lain { b.specks.over += c.n.to_u64() }
-                if !lain || !c.hides(had) { b.settle_one(at, had) }
+                b.specks.over += c.n.to_u64()
+                if !c.hides(had) { b.settle_one(at, had) }
             } else {
                 c.sum += had.sum
                 c.taken |= had.taken
