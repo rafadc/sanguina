@@ -284,7 +284,8 @@ pub fn Doc.open_with(file: [u8], timed: bool, move password: Vec<u8>) -> Doc {
 fn Doc.start(mut d: Doc) {
     d.prof.enter(P_OPEN)
     if !d.read_xref_chain() || d.trail("Root").k != DICT { d.repair() }
-    let _ok = d.open_crypt()
+    // a repair has opened it already, and what it is opened with would be deciphered if it were read again
+    if !d.st.crypt.on { let _ok = d.open_crypt() }
     if d.trailer.k == DICT && !d.repaired {
         let root = d.trail("Root")
         if d.get(root, "Pages").k != DICT { d.repair() }

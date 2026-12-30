@@ -100,6 +100,7 @@ are read by many threads.
   of the colour says what it is: grey, red, green and blue, or inks.
 - Text in a composite font of TrueType kind (`CIDFontType2`) that has PostScript outlines inside, as some Chinese ones, came out with other characters
   or was not seen.
+- An encrypted file that needed a repair, as one with something after its end, was drawn in blank, as if it lacked its password.
 
 What gets worse:
 

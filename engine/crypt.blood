@@ -488,6 +488,12 @@ test "the password of the user or of the owner opens, and no other does" {
     assert saslprep("a\u{a0}b\u{ad}\u{ff11}").view_of().eq(b"a b1")
 }
 
+test "a file that needs a repair is opened once, with its key in an object" {
+    // there is no table of objects, and the owner's part of the key would not be read twice the same
+    let d = Doc.open("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n2 0 obj<</Filter/Standard/V 2/Length 128/R 3/P -4/O<66d2eac38d4ec4b73874dc3481e39d5382f31b89d68cddedc7b046e6416b6d88>/U<0872b8bf4a515924dd777ac965463ecf>>>endobj\ntrailer<</Root 1 0 R/ID[<30313233343536373839616263646566>]/Encrypt 2 0 R>>\n")
+    assert d.repaired && d.st.crypt.on && !d.st.crypt.locked
+}
+
 test "a stream is deciphered with the crypt filter that it names" {
     // only object 2 is encrypted, with RC4
     let raw: [u8; 6] = [0x5f, 0x17, 0x02, 0xce, 0x8f, 0x51]
