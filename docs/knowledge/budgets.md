@@ -65,6 +65,11 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - It goes down by steps so that the change is not seen, and far away: some 400 pictures. With all of it spent from the start no pixel of fractal changes by more than 2 levels, and pages
   of copies of crowded groups not at all, for there the grid is finer already. Only a group with detail thinner than a 64th of it, and not crowded, would change.
 - At the most it adds some 3 s of processor: a page of 4,000 copies, all of other proportions, takes 4.8 s and not 2.4.
+- **The first ones come from 512 pixels, with a limit of their own** (`FINER`: pixels, 100 for each operation, and one for each 8 pixels that they paint), and never those of a group that is dear by itself (`DEAR`).
+  Without what they paint, a group of 1,000 translucent rectangles as large as itself went from 45 s, whole, to the end of its time. One that alone passes the limit is read again for a small picture.
+  With only the limit of pixels, 4,000 copies of 9,000 rectangles went from 17 s of processor to 37, for few pictures and each twice as long; so it is 2 or 3 s more. fractal needs 10 such pictures.
+- **Copies inside pictures are read between sixteen points up to `SHARP` points** in all the page, and then between four. fractal reads 12 million, infinito 8.
+  Nor is it done where the grid is finer than the pixels of the picture.
 - What each pixel has in it is kept always, before and after: it costs the same in all, and without it the change would be seen.
 - `GROUP_MOST` is the end of all of them: 1 GB. There was none, and 20,000 copies of one small group, each with other proportions, passed 2 GB.
 

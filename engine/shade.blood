@@ -37,6 +37,8 @@ pub struct Paint {
     /// For `PT_GROW`, where the picture begins: the same pixels may be in many places.
     pub x: i32 = 0
     pub y: i32 = 0
+    /// For `PT_COPY`: whether it is read between sixteen points.
+    sharp: bool = false
     /// For a stencil, what shows through it: a colour, or paint `under - 1`.
     pub tint: u32 = 0
     pub under: u32 = 0
@@ -269,7 +271,7 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     if p.kind == PT_COPY {
         let n = m.points(1.0)
         for x in x0..x1 {
-            let c = std.simd.f32x4.to_array(s.groups[p.image.to_u64()].copied(m, x.to_f64(), y.to_f64(), 1.0, n).m)
+            let c = std.simd.f32x4.to_array(s.groups[p.image.to_u64()].copied(m, x.to_f64(), y.to_f64(), 1.0, n, p.sharp).m)
             row[x] = 0
             for j in 0u32..4 { row[x] |= (c[j.to_u64()] * 255.0 + 0.5).to_u32() << (j * 8) }
         }
@@ -571,22 +573,53 @@ fn Mat.points(m: Mat, step: f64) -> u64 {
     if across < 2.01 { 1 } else if across < 4.02 { 2 } else { 4 }
 }
 
-/// What a copy of a group has in a square of the device, from its corner: the mean of `n` by `n` points.
+/// What a copy of a group has in a square of the device, from its corner: the mean of `n` by `n` points. `sharp` is for the copies inside
+/// another picture: each level of them would blur the ones inside it a little more.
 @inline(always)
-fn Image.copied(im: Image, inv: Mat, x: f64, y: f64, step: f64, n: u64) -> Moments {
-    if n == 1 { return im.between(inv, x + 0.5 * step, y + 0.5 * step) }
+fn Image.copied(im: Image, inv: Mat, x: f64, y: f64, step: f64, n: u64, sharp: bool) -> Moments {
+    if n == 1 { return im.between(inv, x + 0.5 * step, y + 0.5 * step, sharp) }
     let c = Moments.none()
     let d = step / n.to_f64()
     for v in 0..n { for u in 0..n {
-        c = c.plus(im.between(inv, x + (u.to_f64() + 0.5) * d, y + (v.to_f64() + 0.5) * d))
+        c = c.plus(im.between(inv, x + (u.to_f64() + 0.5) * d, y + (v.to_f64() + 0.5) * d, sharp))
     } }
     c.times(1.0 / (n * n).to_f32())
 }
 
-/// What it has at a point: between the four nearest. The picture has an empty pixel all around, so
+/// How much each of four points in a row counts at `t` of the way from the second to the third (Catmull-Rom).
+@inline(always)
+priv fn cubic_of(t: f32) -> [f32; 4] {
+    let u = t * t
+    let w = u * t
+    [0.5 * (2.0 * u - t - w), 0.5 * (2.0 - 5.0 * u + 3.0 * w), 0.5 * (t + 4.0 * u - 3.0 * w), 0.5 * (w - u)]
+}
+
+/// The same from the sixteen nearest, that keep what is sharp, and never past the four in the middle: past them there would be a halo at each side.
+@inline(always)
+priv fn Image.between_sixteen(im: Image, at: u64, across: [f32; 4], down: [f32; 4]) -> Moments {
+    let line = im.w.to_u64() * 8
+    let sum = Moments.none()
+    let low = Moments { m: all4(1.0), v: all4(1.0) }
+    let high = Moments.none()
+    for j in 0u64..4 {
+        let from = at + j * line - line - 8
+        let l = im.deep[from..from + 32]
+        for i in 0u64..4 {
+            let c = Moments { m: four_of(l[i * 8..i * 8 + 4]), v: four_of(l[i * 8 + 4..i * 8 + 8]) }
+            sum = sum.plus(c.times(across[i] * down[j]))
+            if (i == 1 || i == 2) && (j == 1 || j == 2) {
+                low = Moments { m: min4(low.m, c.m), v: min4(low.v, c.v) }
+                high = Moments { m: max4(high.m, c.m), v: max4(high.v, c.v) }
+            }
+        }
+    }
+    Moments { m: max4(min4(sum.m, high.m), low.m), v: max4(min4(sum.v, high.v), low.v) }
+}
+
+/// What it has at a point: between the four nearest, or the sixteen if `sharp`. The picture has an empty pixel all around, so
 /// outside there is nothing.
 @inline(always)
-fn Image.between(im: Image, inv: Mat, x: f64, y: f64) -> Moments {
+fn Image.between(im: Image, inv: Mat, x: f64, y: f64, sharp: bool) -> Moments {
     let u = inv.x(x, y) - 0.5
     let v = inv.y(x, y) - 0.5
     if !(u >= 0.0 && v >= 0.0 && u < (im.w - 1).to_f64() && v < (im.h - 1).to_f64()) { return Moments.none() }
@@ -598,6 +631,7 @@ fn Image.between(im: Image, inv: Mat, x: f64, y: f64) -> Moments {
     let a = im.deep[at..at + 16]
     let b = im.deep[at + im.w.to_u64() * 8..at + im.w.to_u64() * 8 + 16]
     if (a[3] | a[11] | b[3] | b[11]) == 0 { return Moments.none() }
+    if sharp && col >= 1 && row >= 1 && col + 2 < im.w && row + 2 < im.h { return im.between_sixteen(at, cubic_of(fu), cubic_of(fv)) }
     let left = all4(1.0 - fu)
     let right = all4(fu)
     let up = all4(1.0 - fv)

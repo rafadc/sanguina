@@ -1108,6 +1108,47 @@ test "copies of a group that takes long are blended point by point, and their ed
     }
 }
 
+test "a copy inside a copy, inside others, is as sharp as the first" {
+    // stripes of a pixel, and each group around them is half a point of its picture to one side or to the other
+    let c = "0 g "
+    for x in 0..32 { c.push("${x * 2} 0 1 64 re ") }
+    let more = dear(move c)
+    let names = "/F0 5 0 R"
+    let first = "q .1 0 0 .1 0 0 cm /F0 Do /F0 Do /F0 Do "
+    for i in 1..5 {
+        let s = "q 1 0 0 1 ${if i % 2 == 0 { "-" } else { "" }}.125 0 cm /F${i - 1} Do Q "
+        for _j in 0..9000 { s.push("0 0 1 .001 re ") }
+        s.push("f")
+        more.push("${i + 5} 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>/Resources<</XObject<</F${i - 1} ${i + 4} 0 R>>>>/Length ${s.len}>>stream\n$s\nendstream endobj\n")
+        names.push("/F$i ${i + 5} 0 R")
+        first.push("/F$i Do /F$i Do /F$i Do ")
+    }
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(page_of("/XObject<<$names>>", "$first Q 1 0 0 1 10 20 cm /F4 Do", more))
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        // with no pictures larger than they need, so that only the reading counts
+        g.enlarged = EXTRA * 2
+        g.finer = FINER
+        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        g.run(mut d, content, p.res)
+        let prof = Prof {}
+        let px: Vec<u32> = []
+        for strip in g.s.paint(true, mut prof) { px.append_copy(strip) }
+        // read between four points they are 48 and 207
+        assert px[5040] & 255 <= 40 && px[5041] & 255 >= 215
+    }
+}
+
+test "a copy of a group that is one point of its picture" {
+    provide { std.tasks.PoolTasks } {
+        // white over black, with all that a sum can have
+        let px = drawn("/XObject<</F 5 0 R>>", "0 0 100 100 re f q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 1 0 0 1 50 50 cm .0039 0 0 .0039 0 0 cm /F Do", dear("1 g 0 0 64 64 re "))
+        assert px[4950] & 255 >= 12 && px[4950] & 255 <= 20 && px[4951] & 255 == 0
+    }
+}
+
 test "a copy inside a knockout group sees all of each pixel of its picture" {
     let w = "0 0 .5 .5 re f /F Do"
     let more = "${dear_group(false)}6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/K true>>/Resources<</XObject<</F 5 0 R>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
@@ -1201,18 +1242,35 @@ test "every blend of stripes with a colour is the mean of its blends with each s
     }
 }
 
+test "what the shapes of a group paint counts for the size of its picture" {
+    let c = "/H gs "
+    for x in 0..40 { c.push("0 .${x % 9 + 1} 0 rg 1 1 60 60 re f ") }
+    let file = page_of("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q q .3 .05 -.05 .3 30 30 cm /F Do Q", dear(move c))
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        g.run(mut d, content, p.res)
+        assert g.s.groups.len() > 0 && g.finer > g.enlarged * 4
+    }
+}
+
 test "copies from smaller pictures, once the larger ones are too many, are nearly the same" {
     let c = "0 g 0 0 64 64 re f 1 g "
     for x in 0..32 { c.push("${x * 2} 0 1 64 re ") }
     let file = page_of("/ExtGState<</G<</BM/Difference>>>>/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q q .3 .05 -.05 .3 30 30 cm /F Do Q /G gs q .3 0 0 .3 30 30 cm /F Do Q .3 g 0 0 100 100 re f", dear(move c))
     let seen: Vec<Vec<u32>> = []
     provide { std.tasks.PoolTasks } {
-        for spent in [0u64, EXTRA, EXTRA * 2] {
+        for spent in [0u64, 1, EXTRA, EXTRA * 2] {
             let d = Doc.open(file)
             let p = d.page(0) ?? return
             let g = Gen.new(100, 100, 0)
             base_spaces(mut g.s.spaces)
             g.enlarged = spent
+            // the first is with the largest too
+            if spent > 0 { g.finer = FINER }
             let content = d.decode_together(d.get(p.dict, "Contents")).data
             g.run(mut d, content, p.res)
             assert g.s.groups.len() > 0 && g.enlarged > spent
@@ -1222,7 +1280,7 @@ test "copies from smaller pictures, once the larger ones are too many, are nearl
             seen.push(px)
         }
         // each step is under two levels
-        for i in 1u64..3 {
+        for i in 1u64..4 {
             let sum: u32 = 0
             for y in 32u64..48 { for x in 32u64..48 { sum += levels_off(seen[i][y * 100 + x] & 255, seen[i - 1][y * 100 + x] & 255) } }
             assert sum < 256 * 2

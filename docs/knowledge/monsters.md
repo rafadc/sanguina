@@ -142,7 +142,7 @@ The page is the first one unless it says another. The last column is of the seed
   There the size is not rounded to 4 pixels. And in a cell longer than some 2500 pixels the picture has less than two rows for each pixel, for it has at most 4000: one
   line through each is not enough, and the points are read (2 x 7000 pixels turned by 45 degrees: 2.2 levels off, and 10.7 with the lines).
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
-  the engine is nearer to the same with 256. In infinito and fractal the arena's answers are themselves 0.30 to 0.39 levels from one with more points.
+  the engine is nearer to the same with 256. The arena's answers to infinito are made with 841 to 1225 points in each pixel, and are 0.08 to 0.14 levels from the exact page.
 - **Straight cells of which there are few** are painted one by one, but a joint inside a pixel was seen there: it gets 0.3 of one cell over 0.7 of the next, and the page
   through both, and a shape that ends with its cell is cut twice (up to 143 levels in one row of pixels). They come from a picture too, if a joint is inside a pixel
   (`Mat.splits`) and something is painted in the pixel next to it (`Scene.beside`; `APART` remembers that there is nothing). Not if something in the cell has a blend mode: in a picture there is no page behind to blend with (45 levels off
@@ -179,8 +179,13 @@ The page is the first one unless it says another. The last column is of the seed
   0.824 and 0.837, Saturation 1.223 and 1.197), grey stripes were wrong, and it took a quarter longer.
 - A group with copies goes on its parent with its eight numbers (`Band.close`), and one that is not isolated is blended with all that shows from below (`Band.behind`).
   On a page where nothing is blended there are only the means, which are exact in Normal.
-- Small pictures are made from one of 256 (`SHORTEST`), so that what is inside a point is seen; from 128 and then 64 on a page of very many (`EXTRA`,
-  [budgets](budgets.md)). In a crowded band the grid of the picture is four times finer already, and all its points count (`Layer.gather`).
+- **A copy inside another picture is read between sixteen points** (Catmull-Rom, `Image.between_sixteen`), and one on the page between four. Each level of groups inside groups
+  reads the one inside it, and between four points each reading blurs a little more: after five readings, black and white stripes of a pixel were 48 and 207, and they are 35 and 221. The result is
+  kept between the least and the most of the four nearest, for past them there would be a halo at each side of an edge, and that adds up too.
+- On the page there is one reading and no more, and there sixteen points are not nearer: hairs and small text were up to 6% farther.
+- Small pictures are made from one of 512, so that what is inside a point is seen; then from 256 (`SHORTEST`), and from 128 and then 64 on a page of very many (`FINER` and `EXTRA`,
+  [budgets](budgets.md)). Never from one more than 256 times larger: the sum of 512 by 512 points of 16 bits does not fit in 32, and a group
+  one point wide stopped the engine. In a crowded band the grid of the picture is four times finer already, and all its points count (`Layer.gather`).
 - The functions `min` and `max` of `std.simd.f32x4` stay as calls in Blood 0.0.23, and were a third of the time of a blend: `min4` and `max4`.
 - Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512, and past 1 GB there are no more (`GROUP_MOST`): the copies are drawn one by one.
 - They are in `Scene.groups`, once, and go from a list to the one inside it as the functions do. They were also copied to each list that used them.
@@ -198,18 +203,18 @@ The page is the first one unless it says another. The last column is of the seed
 - **Known:** Luminosity over copies of groups of half transparent shapes is farther than with the means alone: 1.8 levels (rms) and not 1.0 in a page made for it.
   Difference over the same shapes is nearer, 2.4 and not 4.8.
 
-Levels of 255 from the new answers of the arena, at 1008 pixels, before and after the eight numbers:
+Levels of 255 from the new answers of the arena, at 1008 pixels: with a mean for each pixel, with the eight numbers, and also with the sixteen points and pictures from 512:
 
-| Page | 344430630, before | after | 525608750, before | after |
-|---|---|---|---|---|
-| fractal | 2.451 | 0.591 | 2.498 | 0.913 |
-| infinito, page 1 | 0.452 | 0.428 | 0.546 | 0.446 |
-| infinito, page 982335 | 0.281 | 0.259 | 0.589 | 0.492 |
-| infinito, page 999999 | 0.428 | 0.405 | 0.520 | 0.435 |
+| Page | 344430630, mean | eight | sixteen | 525608750, mean | eight | sixteen |
+|---|---|---|---|---|---|---|
+| fractal | 2.451 | 0.591 | 0.485 | 2.498 | 0.913 | 0.853 |
+| infinito, page 1 | 0.452 | 0.428 | 0.316 | 0.546 | 0.446 | 0.369 |
+| infinito, page 982335 | 0.281 | 0.259 | 0.223 | 0.589 | 0.492 | 0.460 |
+| infinito, page 999999 | 0.428 | 0.405 | 0.301 | 0.520 | 0.435 | 0.415 |
 
 The answers of 525608750 were made with 12 by 12 points in each pixel, and not with the 29 to 35 of the arena.
 
-What is left of fractal is a little too dark, all of it alike (0.35 and 0.31). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
+What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
 
 ## Clips one inside another
 

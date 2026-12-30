@@ -119,6 +119,9 @@ pub struct Gen {
     grouped: u64 = 0
     /// Pixels drawn to make small ones of them. See `EXTRA`.
     enlarged: u64 = 0
+    /// Work spent on the largest of those, and points read between sixteen. See `FINER` and `SHARP`.
+    finer: u64 = 0
+    sharp: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
     /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
     /// the specks and lines that were added up as they were read.
@@ -635,6 +638,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.spare = g.spare
     c.grouped = g.grouped
     c.enlarged = g.enlarged
+    c.finer = g.finer
+    c.sharp = g.sharp
     c
 }
 /// After painting the list: what it needs goes away.
@@ -656,6 +661,8 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     if c.stop { g.stop = true }
     g.grouped = c.grouped
     g.enlarged = c.enlarged
+    g.finer = c.finer
+    g.sharp = c.sharp
 }
 
 /// Opens a group and returns its op, or 0 plus nothing if it cannot be seen.
@@ -1599,6 +1606,14 @@ const SHORTEST: f64 = 256.0
 /// Pixels that the page may draw for the larger ones: past them they are half as large, and past twice as many a quarter. It goes by what
 /// there is to draw and never by the clock, so a file has the same pixels on any computer.
 const EXTRA: u64 = 32000000
+/// The first ones come from one twice as large as `SHORTEST`, up to this work: its pixels, `EACH_OP` for each operation in it, and one
+/// for each `PAINTED` pixels that they paint, for many may cover all of it. One that alone passes it is made again from a small one. And only if the
+/// group is not dear by itself: with many shapes in it, each size takes twice as long as the one before.
+const FINER: u64 = 8000000
+const EACH_OP: u64 = 100
+const PAINTED: u64 = 8
+/// Points that the copies inside pictures may read between sixteen of their picture. Past them they are read between four, as on the page.
+const SHARP: u64 = 32000000
 /// Pixels of the page across a copy from which laying it may take longer than drawing the group again, which is more exact.
 const SMALL: f64 = 160.0
 /// Pixels in these pictures, four times, from which the next are small, `MODEST` pixels across; and from which there are no more, and the
@@ -1638,7 +1653,9 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         if g.grouped > GROUP_MOST { return false }
         if !g.tick(2048) { return true }
         // a very small one is the mean of a larger one: with so few points, blends would be of means
-        let more = std.f64.max(1.0, shortest(g.enlarged) / side)
+        let finer = g.finer < FINER && last < DEAR
+        // no more than 256 times, or the sums of `smaller` would not fit
+        let more = std.f64.clamp((if finer { SHORTEST * 2.0 } else { shortest(g.enlarged) }) / side, 1.0, 256.0)
         let big = cm.then(Mat { a: more, d: more })
         let sub = g.child(((w + 2.0) * more).to_i32(), ((h + 2.0) * more).to_i32())
         sub.s.fine = true
@@ -1656,6 +1673,15 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.base = big
         sub.clip_box(big.box(box))
         sub.stream(mut d, x, res)
+        let work: u64 = 0
+        if finer {
+            for o in sub.s.ops { work += around(o.r).0 / PAINTED + EACH_OP }
+            if work > FINER {
+                g.take_back(mut sub)
+                g.finer = FINER
+                return g.group_picture(mut d, x, res, box, group, clip, knock)
+            }
+        }
         if side <= 256.0 { let _px = serial(mut sub.s, mut d.prof) } else { let _px = sub.s.paint(false, mut d.prof) }
         let k = more.to_u64()
         let deep: Vec<u16> = Vec.with_capacity(((w + 2.0) * (h + 2.0)).to_u64() * 8)
@@ -1665,12 +1691,19 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         g.take_back(mut sub)
         made = g.s.groups.len().to_u32()
         g.grouped += deep.len() / 2
-        if k > 1 { g.enlarged += deep.len() / 8 * k * k }
+        if k > 1 {
+            g.enlarged += deep.len() / 8 * k * k
+            if finer { g.finer += deep.len() / 8 * k * k + work }
+        }
         g.s.groups.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, deep })
         g.group_ids.insert(key, made)
     }
     g.laid += around(r).0
-    g.s.paints.push(Paint { kind: PT_COPY, inv: inv.then(cm), image: made })
+    let to = inv.then(cm)
+    let n = to.points(1.0)
+    let sharp = g.s.fine && g.sharp + around(r).0 * n * n <= SHARP
+    if sharp { g.sharp += around(r).0 * n * n }
+    g.s.paints.push(Paint { kind: PT_COPY, inv: to, image: made, sharp })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
 }

@@ -14,7 +14,8 @@ are read by many threads.
   blended once in each pixel, with colours in bytes, and the edge of each copy came out a little too faint.
 - Copies of a group in a blend mode, such as Difference or Luminosity, are blended by all that is inside each pixel, and not by its average: fine detail over
   fine detail came out too dark or too light, and more in each level of groups inside groups. It is so in groups of every kind and with soft masks. In one of the arena's hard
-  pages the distance to the exact answer goes from 2.45 levels of 255 to 0.59.
+  pages the distance to the exact answer goes from 2.45 levels of 255 to 0.49.
+- Groups inside groups inside others stay sharp: each level blurred a little what was in it.
 - In a knockout group, a copy takes the place of what was there only where it paints.
 - Clips one inside another are followed at 64 points of each pixel, and curves of such clips are drawn with four times less straying. A
   page of 100,000 clips takes about a third of the processor time.

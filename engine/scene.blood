@@ -1507,7 +1507,7 @@ fn Band.lay_copy(mut b: Band, s: Scene, o: Op, y: i32, x0: u64, x1: u64) {
     b.widen(s)
     for x in x0..x1 {
         if b.cov[x] == 0 { continue }
-        let q = s.groups[image].copied(inv, x.to_f64() * step, y.to_f64() * step, step, n)
+        let q = s.groups[image].copied(inv, x.to_f64() * step, y.to_f64() * step, step, n, s.paints[paint].sharp && b.k == 1)
         if q.alpha() > FAINTEST { b.join(s, from + x, q, o, b.cov[x]) }
     }
 }
@@ -1565,13 +1565,13 @@ struct Moments { m: simd<f32, 4>, v: simd<f32, 4> }
 @inline(always)
 priv fn rgb_a(c: f32, a: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([c, c, c, a]) }
 @inline(always)
-priv fn four_of(d: [u16]) -> simd<f32, 4> { std.simd.f32x4.from_array([d[0].to_f32(), d[1].to_f32(), d[2].to_f32(), d[3].to_f32()]) * all4(1.0 / DEEP_ONE) }
+fn four_of(d: [u16]) -> simd<f32, 4> { std.simd.f32x4.from_array([d[0].to_f32(), d[1].to_f32(), d[2].to_f32(), d[3].to_f32()]) * all4(1.0 / DEEP_ONE) }
 
 // those of the library stay as calls, and took a third of the time of a blend
 @inline(always)
-priv fn min4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a < b, a, b) }
+fn min4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a < b, a, b) }
 @inline(always)
-priv fn max4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a > b, a, b) }
+fn max4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a > b, a, b) }
 
 /// Below this there is nothing.
 const FAINTEST: f32 = 0.000001
