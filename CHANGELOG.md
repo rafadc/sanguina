@@ -38,6 +38,10 @@ are read by many threads.
   something like content. One that had them inside was cut there, and what came after was run as if it were the page.
 - A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
 - A JPEG 2000 picture that is cut short, or that lacks some of its tiles, says that the page is partial. What was missing was left grey or blurred in silence.
+- Forms, groups, patterns, soft masks and Type 3 letters one inside another are drawn up to some 600 forms or 200 of the others deep, where it was 110 of any. Past that the
+  page says that it is partial: what was deeper was left out in silence.
+- A soft mask by luminosity that paints nothing hides all, as its backdrop is black if nothing else is said. It was taken as no mask.
+- An annotation whose drawing belongs to a layer that is off is not seen, though the annotation itself says nothing of layers.
 - A page that sets millions of dash patterns could fill the memory. Past 16 million lengths it stops, and says that it is partial.
 - The same limit holds now for the dash patterns that come in a graphics state, and one that is set again takes no more memory: some thousands of long ones took gigabytes.
 - A damaged file with many thousands of streams that never end was read in a time that grew with the square of their number. Now each part of it is looked at once.

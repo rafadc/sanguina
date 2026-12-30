@@ -204,6 +204,8 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
         if d.is(kind, "Btn") && d.has(a, "Subtype", "Widget") && d.wants_drawings() { g.invent(mut d, a, r) }
         return
     }
+    let own = d.st.raw(n, "OC")
+    if d.hidden(own) { return }
     let had = g.g
     let bo = d.get(n, "BBox")
     let had_box = d.rect_of(bo)
@@ -292,6 +294,17 @@ test "a button without a drawing that can be used has its box, if the form asks 
             let more = "5 0 obj<</Type/Annot/Subtype/Widget/FT/Btn${t.1}/MK<</BG[0 1 0]/CA(n)>>/DA(/ZaDb 0 Tf 1 0 0 rg)/Rect[10 10 90 90]/AP<</N<</On 6 0 R>>>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/Length 0>>stream\n\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/NeedAppearances ${t.0}>>>>endobj\n"
             let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
             assert pixels(std.bytes.of_str(text), 4000000)[5050] == t.2
+        }
+    }
+}
+
+test "an annotation whose drawing is in a layer that is off is not seen" {
+    provide { std.tasks.PoolTasks } {
+        for t in [("/OFF[7 0 R]", 0xffffffffu32), ("", 0xff0000ff)] {
+            let look = "1 0 0 rg 0 0 100 100 re f"
+            let more = "5 0 obj<</Type/Annot/Subtype/Stamp/Rect[0 0 100 100]/AP<</N 6 0 R>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/OC 7 0 R/Length ${look.len}>>stream\n$look\nendstream endobj\n7 0 obj<</Type/OCG/Name(L)>>endobj\n8 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[7 0 R]/D<<${t.0}>>>>>>endobj\n"
+            let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 8 0 R>>")
+            assert pixels(std.bytes.of_str(text), 4000000)[5050] == t.1
         }
     }
 }

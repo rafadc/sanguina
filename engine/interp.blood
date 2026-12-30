@@ -35,7 +35,10 @@ struct Gs {
     soft: u32 = 0
 }
 
-const MAX_DEPTH: u32 = 110
+/// Contents one inside another. The standard has no limit, but each one takes some 4 KB of a stack of 8 MB, and cells of patterns, letters and soft masks
+/// up to three times that: they count as more of them (`HEAVIER`).
+const MAX_DEPTH: u32 = 600
+const HEAVIER: u32 = 2
 /// Two gigabytes of them, and half as much again while the list grows.
 const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
@@ -185,6 +188,12 @@ fn Gen.give_up(mut g: Gen) {
 
 /// Something that the page asks for is not in the file, or makes no sense: it is not drawn, and the page says so.
 fn Gen.lost(mut g: Gen) { if g.hide == 0 { g.partial = true } }
+
+/// Whether there is no room for one more content inside this one: what it draws is missing, and the page says so.
+fn Gen.too_deep(mut g: Gen) -> bool {
+    if g.depth > MAX_DEPTH { g.lost() }
+    g.depth > MAX_DEPTH
+}
 
 /// Counts work and looks at the clock now and then.
 @inline(always)
@@ -360,7 +369,7 @@ fn Gen.joint_room(g: Gen) -> bool {
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
 fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std.tasks.Tasks } {
-    if g.depth > MAX_DEPTH || g.busy.contains(pat.b) || g.stop { return }
+    if g.too_deep() || g.busy.contains(pat.b) || g.stop { return }
     let mo = d.get(pat, "Matrix")
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
     let bo = d.get(pat, "BBox")
@@ -454,6 +463,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let sub = g.child(w.to_i32(), h.to_i32())
         sub.busy.push(pat.b)
         sub.in_cell = true
+        sub.depth += HEAVIER
         sub.base = cm
         sub.g.m = cm
         if plain {
@@ -531,6 +541,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     g.knock = false
     let apart = g.apart
     g.apart = true
+    g.depth += HEAVIER
     let path = std.mem.take(mut g.path)
     let j = j0
     while j <= j1 {
@@ -546,6 +557,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         }
         j += 1.0
     }
+    g.depth -= HEAVIER
     g.path = path
     let _p = g.busy.try_pop()
     g.g = save
@@ -778,8 +790,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
 
 /// Runs a content stream and leaves the stack as it was.
 pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.Tasks } {
-    if g.depth > MAX_DEPTH { g.partial = true
-        return }
+    if g.too_deep() { return }
     // blanks are no operators, but going over many of them takes its time
     if !g.tick(data.len() / 4096) { return }
     d.prof.enter(P_CONTENT)
@@ -1460,7 +1471,7 @@ fn Doc.blend_mode(d: Doc, o: Obj) -> Option<u8> {
 /// Draws the group of a soft mask apart. Returns its number plus one, or 0 if there is none to apply.
 fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.Tasks } {
     let form = d.get(e, "G")
-    if form.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(form.b) { return 0 }
+    if form.k != STREAM || g.too_deep() || g.busy.contains(form.b) { return 0 }
     let key = g.g.m.key(e.b)
     if g.soft_ids.get_cloned(key) is .Some(v) { return v }
     let lum = d.has(e, "S", "Luminosity")
@@ -1499,7 +1510,9 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.fixed = false
     g.hide = 0
     g.g = Gs { m: save.m }
+    g.depth += HEAVIER
     g.form(mut d, form, res, true)
+    g.depth -= HEAVIER
     g.end_run()
     g.level -= 1
     g.apart = apart
@@ -1509,12 +1522,9 @@ fn Gen.soft(mut g: Gen, mut d: Doc, e: Obj, res: Obj) -> u32 needs { std.tasks.T
     g.hide = hide
     g.path = path
     q.b = g.s.ops.len().to_u32()
-    // a mask that paints nothing at all is taken as no mask, as other readers do
-    let id: u32 = 0
-    if q.b > q.a || !lum || bc.k == ARR || tr.k != NULL {
-        g.s.softs.push(q)
-        id = g.s.softs.len().to_u32()
-    }
+    // one that paints nothing is all backdrop, which is black if nothing else is said: it hides everything
+    g.s.softs.push(q)
+    let id = g.s.softs.len().to_u32()
     g.soft_ids.insert(key, id)
     id
 }
@@ -1533,7 +1543,7 @@ fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks
 
 /// `bare`: the group is taken care of by the caller.
 fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.tasks.Tasks } {
-    if g.depth > MAX_DEPTH || g.busy.contains(x.b) || g.stop { return }
+    if g.too_deep() || g.busy.contains(x.b) || g.stop { return }
     let save = g.g
     let base = g.base
     let mo = d.get(x, "Matrix")
@@ -2106,6 +2116,32 @@ test "the page says what its plain greys and colours are" {
                 assert v + 1 >= t.1 && v <= t.1 + 1
             }
         }
+    }
+}
+
+test "a soft mask that paints nothing hides all, unless its backdrop is light" {
+    provide { std.tasks.PoolTasks } {
+        for t in [("/S/Luminosity", 0xff0000ffu32), ("/S/Luminosity/BC[0]", 0xff0000ff), ("/S/Luminosity/BC[1]", 0xff00ff00), ("/S/Alpha", 0xff0000ff)] {
+            let px = drawn("/ExtGState<</M<</SMask<<${t.0}/G 5 0 R>>>>>>", "1 0 0 rg 0 0 100 100 re f /M gs 0 1 0 rg 0 0 100 100 re f", "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Length 0>>stream\n\nendstream endobj\n")
+            assert px[5050] == t.1
+        }
+    }
+}
+
+/// A page with `n` forms, each one inside the one before, and a red square in the last.
+fn nested(n: u64) -> Vec<u8> {
+    let more = ""
+    for i in 5..n + 5 { more.push("$i 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</XObject<</F ${i + 1} 0 R>>>>/Length 5>>stream\n/F Do\nendstream endobj\n") }
+    more.push("${n + 5} 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length 29>>stream\n1 0 0 rg 0 0 100 100 re f    \nendstream endobj\n")
+    page_of("/XObject<</F 5 0 R>>", "/F Do", more)
+}
+
+test "forms one inside another are drawn however many a document may have, and past that the page says so" {
+    provide { std.tasks.PoolTasks } {
+        let (px, partial) = told(nested(300))
+        assert px[5050] == 0xff0000ff && !partial
+        let (none, short) = told(nested(1100))
+        assert none[5050] == 0xffffffff && short
     }
 }
 

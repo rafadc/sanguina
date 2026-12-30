@@ -1540,7 +1540,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
 
 fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.tasks.Tasks } {
     let p = q.procs[code.to_u64()]
-    if p.k != STREAM || g.depth > MAX_DEPTH || g.busy.contains(p.b) { return }
+    if p.k != STREAM || g.too_deep() || g.busy.contains(p.b) { return }
     let save = g.g
     let fixed = g.fixed
     let path = std.mem.take(mut g.path)
@@ -1554,7 +1554,9 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let apart = g.apart
     g.apart = true
     // the current font may be used inside: put it back for a moment
+    g.depth += HEAVIER
     g.stream(mut d, p, res)
+    g.depth -= HEAVIER
     g.glyph = glyph
     g.pend = 0
     g.apart = apart

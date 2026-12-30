@@ -47,6 +47,13 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - `Scene.func_tiles` (`shade.blood`) looks at the clock but not at whether the drawing was cancelled.
 - With a deadline of 0 there is no limit, and then `Gen.tick` and `Scene.paint` do not look at a cancelled drawing either.
 
+## Contents one inside another
+
+- Each one is a call inside another, so the limit is the stack: 8 MB in the main thread and in those of the tasks. Without a limit (x86-64, optimised) forms and groups were drawn at a depth of
+  1800 and stopped the engine at 2400; soft masks and Type 3 letters, 1200 and 1800; cells of patterns, 500 and 800. That is why `MAX_DEPTH` is 600 and those that are not forms
+  count as three (`HEAVIER`): some three times less than what breaks. Measure it again before raising it, or if what a level keeps on the stack grows, and with `--dev` too.
+- It was 110, passed without a word.
+
 ## Tables of many inputs
 
 - A point between the samples of a table has two of them in each input: 65,536 with 16 inks. A picture of 300 by 300 of noise in 16 inks took 20 s.
