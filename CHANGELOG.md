@@ -61,6 +61,7 @@ are read by many threads.
   from 3.4 to 9, with the same pixels, and in the other two the photograph is not a JPEG and nothing changes.
 - Huge pictures of one ink, of a table of colours (Indexed), in Lab or with `/Decode` in three colours are made smaller sooner: five of the arena's take from 39 to
   68% less processor time in two seeds, on a server, with the same pixels and memory.
+- Photographs that are made smaller are added up four rows at a time: two of the arena's pages take 10 to 14% less processor time, with the same pixels.
 - Pictures and masks compressed by run lengths (RunLengthDecode) are unpacked sooner: a mask of 212 million pixels in 0.06 s and not 0.36.
 - A mesh of triangles in rows (ShadingType 5) is drawn by many threads, and one that is drawn again in the same place, as in a form and in its
   soft mask, is reckoned once. The triangles of all the meshes take fewer sums. The pixels are the same.

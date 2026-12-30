@@ -186,6 +186,71 @@ priv fn Shrink.tones(mut s: Shrink, src: [u8], tones: [f32], bits: u64) {
     }
 }
 
+/// Samples in a row that go four rows at a time: four rows of colours, and the floats of the widest cell, are held by each thread.
+const FOUR: u64 = 32768
+/// Samples of a row that are made floats at a time, so that those of four rows stay in the nearest memory.
+const NEARBY: u64 = 256
+
+/// `squash4` of four rows, one after another in `src`, and in `line` as well. In a row each sum waits for the one before, and the other three
+/// go on meanwhile. The order inside each row is the same, and so are its sums.
+@overflow(wrap)
+priv fn Shrink.squash_four(mut s: Shrink, src: [u8]) {
+    let row = src.len() / 4
+    let w = s.dw * 4
+    if s.line.len() < w * 4 { s.line = Vec.filled(w * 4, 0.0) }
+    let first: u64 = 0
+    while first < s.dw {
+        // the cells `first..end`, and their samples
+        let lo = s.from[first].to_u64()
+        let end = first + 1
+        while end < s.dw && s.upto[end].to_u64() - lo <= NEARBY { end += 1 }
+        let hi = s.upto[end - 1].to_u64()
+        let n = (hi - lo) * 4
+        if s.wide.len() < n * 4 { s.wide = Vec.filled(std.num.max<u64>(n, NEARBY * 4) * 4, 0.0) }
+        for j in 0u64..4 {
+            let to = s.wide.slice_mut(j * n, j * n + n)
+            let some = src[j * row + lo * 4..j * row + hi * 4]
+            for i in 0..std.num.min<u64>(to.len(), some.len()) { to[i] = some[i].to_f32() }
+        }
+        let r0 = s.wide.view_of()[0..n]
+        let r1 = s.wide.view_of()[n..n * 2]
+        let r2 = s.wide.view_of()[n * 2..n * 3]
+        let r3 = s.wide.view_of()[n * 3..n * 4]
+        for i in first..end {
+            let a = s.from[i].to_u64() - lo
+            let b = s.upto[i].to_u64() - lo
+            let v0 = std.simd.f32x4.load_slice(r0, a * 4)
+            let v1 = std.simd.f32x4.load_slice(r1, a * 4)
+            let v2 = std.simd.f32x4.load_slice(r2, a * 4)
+            let v3 = std.simd.f32x4.load_slice(r3, a * 4)
+            if b > a + 1 {
+                let wa = std.simd.f32x4.splat(s.wa[i])
+                v0 = v0 * wa
+                v1 = v1 * wa
+                v2 = v2 * wa
+                v3 = v3 * wa
+                let mid = std.simd.f32x4.splat(s.mid[i])
+                for k in a + 1..b - 1 {
+                    v0 = v0 + std.simd.f32x4.load_slice(r0, k * 4) * mid
+                    v1 = v1 + std.simd.f32x4.load_slice(r1, k * 4) * mid
+                    v2 = v2 + std.simd.f32x4.load_slice(r2, k * 4) * mid
+                    v3 = v3 + std.simd.f32x4.load_slice(r3, k * 4) * mid
+                }
+                let wb = std.simd.f32x4.splat(s.wb[i])
+                v0 = v0 + std.simd.f32x4.load_slice(r0, (b - 1) * 4) * wb
+                v1 = v1 + std.simd.f32x4.load_slice(r1, (b - 1) * 4) * wb
+                v2 = v2 + std.simd.f32x4.load_slice(r2, (b - 1) * 4) * wb
+                v3 = v3 + std.simd.f32x4.load_slice(r3, (b - 1) * 4) * wb
+            }
+            std.simd.f32x4.store_slice(v0, mut s.line, i * 4)
+            std.simd.f32x4.store_slice(v1, mut s.line, w + i * 4)
+            std.simd.f32x4.store_slice(v2, mut s.line, w * 2 + i * 4)
+            std.simd.f32x4.store_slice(v3, mut s.line, w * 3 + i * 4)
+        }
+        first = end
+    }
+}
+
 /// Sample `k` of a row, of 1, 2, 4 or 8 bits.
 @inline(always)
 @overflow(wrap)
@@ -462,7 +527,7 @@ fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
 struct Convert {
     /// One component of 8 bits or less.
     lut: Vec<u32> = []
-    /// The same colours, four floats each, if the picture has more than `FEW_SAMPLES`.
+    /// The same colours, four floats each.
     tones: Vec<f32> = []
     /// RGB of 8 bits as it is.
     plain: bool = false
@@ -481,9 +546,6 @@ struct Convert {
 /// Samples of tables that a picture may read for its colours, if each of its pixels had another one: about 2 s of a thread or two. What
 /// goes past it is said by the size of the picture and its tables alone, not by the clock: a file has the same pixels everywhere.
 const MOST_AROUND: u64 = 1 << 29
-
-/// Samples from which a table of floats is worth filling: a page may have thousands of pictures of a few.
-const FEW_SAMPLES: u64 = 4096
 
 /// Colours kept of those whose samples do not fit in a number.
 const WIDE_MEMO: u64 = 1024
@@ -520,7 +582,7 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
             x[0] = c.lo[0] + v.to_f64() * c.step[0]
             let q = to_rgb(s.spaces, s.fns, pic.space, x).pack()
             c.lut.push(q)
-            if pic.w * pic.h > FEW_SAMPLES { for k in 0u32..4 { c.tones.push(((q >> (k * 8)) & 255).to_f32()) } }
+            for k in 0u32..4 { c.tones.push(((q >> (k * 8)) & 255).to_f32()) }
         }
     } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
         // a value that belongs in another place, so that no sample is there to begin with
@@ -897,8 +959,18 @@ priv fn squeeze_rows(px: [u8], s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64
         let q = r.clone()
         let own = all.clone()
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
-        for j in 0..to.len() / wide {
+        let four: Vec<u8> = if r.fours(pic) { Vec.filled(pic.w * 16, 0) } else { [] }
+        let next: u64 = 0
+        while next < to.len() / wide {
+            let j = next
             let i = b * size + j
+            if four.len() > 0 && j + 4 <= to.len() / wide && own.sees(y + i) && own.sees(y + i + 3) {
+                q.squeeze_four(s, pic, px[i * rows.row..(i + 4) * rows.row], mut four, mut own)
+                for x in 0..wide * 4 { to[j * wide + x] = own.line[x] }
+                next += 4
+                continue
+            }
+            next += 1
             if !own.sees(y + i) { continue }
             q.squeeze(s, pic, px[i * rows.row..(i + 1) * rows.row], mut line, mut own)
             for x in 0..wide { to[j * wide + x] = own.line[x] }
@@ -1025,10 +1097,13 @@ priv fn Reader.row(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8])
     }
 }
 
+/// Whether each sample is a place in a table of colours, and nothing else has to be asked of it.
+priv fn Reader.tabled(r: Reader, pic: Pic) -> bool { r.ch == 4 && pic.key.len() < 2 && r.conv.tones.len() > 0 }
+
 /// A row of samples as wide as the grid, in `k.line`. Without a row of bytes in between, which `line` is for, if a sample is a place in a
 /// table of colours: the sums are the same, in the same order.
 priv fn Reader.squeeze(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8], mut k: Shrink) {
-    if r.ch == 4 && pic.key.len() < 2 && r.conv.tones.len() > 0 {
+    if r.tabled(pic) {
         if pic.bits == 8 { return k.tones(src, r.conv.tones, 8) }
         if pic.bits == 4 { return k.tones(src, r.conv.tones, 4) }
         if pic.bits == 2 { return k.tones(src, r.conv.tones, 2) }
@@ -1036,6 +1111,17 @@ priv fn Reader.squeeze(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [
     }
     r.row(s, pic, src, mut line)
     k.squeeze(line)
+}
+
+/// Whether its rows go four at a time. With a table of colours they gain nothing.
+priv fn Reader.fours(r: Reader, pic: Pic) -> bool { r.ch == 4 && !r.tabled(pic) && pic.w <= FOUR && pic.h >= 4 }
+
+/// `Reader.squeeze` of four rows, one after another in `src`, in `line` and in `k.line`.
+priv fn Reader.squeeze_four(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut line: [u8], mut k: Shrink) {
+    let row = src.len() / 4
+    let n = pic.w * 4
+    for j in 0u64..4 { r.row(s, pic, src[j * row..(j + 1) * row], mut line[j * n..(j + 1) * n]) }
+    k.squash_four(line)
 }
 
 /// Row `y` of samples that are at hand. False if they end before.
@@ -1058,6 +1144,19 @@ priv fn Reader.at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut lin
         blank.copy_from_slice(0, rows.data, at, rows.data.len() - at)
         r.row(s, pic, blank, mut line)
     }
+    true
+}
+
+/// `Reader.squeeze_four` of the rows from `y` on. False if one of them is not there whole.
+priv fn Reader.four_at(mut r: Reader, s: Scene, pic: Pic, rows: Rows, y: u64, mut line: [u8], mut k: Shrink) -> bool {
+    if rows.planes.n == 0 {
+        if (y + 4) * rows.row > rows.data.len() { return false }
+        r.squeeze_four(s, pic, rows.data[y * rows.row..(y + 4) * rows.row], mut line, mut k)
+        return true
+    }
+    let n = pic.w * 4
+    for j in 0u64..4 { if !r.at(s, pic, rows, y + j, mut line[j * n..(j + 1) * n]) { return false } }
+    k.squash_four(line)
     true
 }
 
@@ -1121,8 +1220,19 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let line: Vec<u8> = Vec.filled(pic.w * r.ch, 0)
         let first = std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64()
         let last = std.f64.clamp(std.f64.ceil(k.y0 + k.dh.to_f64() * sy) + 1.0, 0.0, pic.h.to_f64()).to_u64()
-        for y in first..last {
+        let four: Vec<u8> = if r.fours(pic) { Vec.filled(pic.w * 16, 0) } else { [] }
+        let next = first
+        while next < last {
+            let y = next
             if late(d.until) { break }
+            if four.len() > 0 && y + 4 <= last && k.sees(y) && k.sees(y + 3) && q.four_at(s, pic, rows, y, mut four, mut k) {
+                let lines = std.mem.take(mut k.line)
+                for j in 0u64..4 { k.pile(y + j, lines[j * n..(j + 1) * n]) }
+                k.line = lines
+                next += 4
+                continue
+            }
+            next += 1
             // a row that is whole goes from its samples to the grid
             if rows.planes.n == 0 && (y + 1) * rows.row <= rows.data.len() {
                 if k.sees(y) {
@@ -1404,8 +1514,7 @@ test "samples that go straight into the cells give the same sums as a row of col
     let grids: [(u64, u64, f64, f64); 6] = [(61, 7, 0.0, 61.0 / 7.0), (61, 61, 0.0, 1.0), (61, 40, 0.3, 1.5), (61, 90, 0.0, 61.0 / 90.0), (61, 9, -11.0, 8.3), (1, 3, 0.0, 1.0 / 3.0)]
     for (w, dw, x0, sx) in grids {
         for bits in [1u64, 2, 4, 8] {
-            // tall enough for the table
-            let pic = Pic { w, h: FEW_SAMPLES + 1, bits }
+            let pic = Pic { w, h: 1, bits }
             let r = Reader { ch: 4, conv: Convert.new(s, pic) }
             // colours that are not grey, so that no channel can be taken for another
             for i in 0..r.conv.lut.len() {
@@ -1426,6 +1535,35 @@ test "samples that go straight into the cells give the same sums as a row of col
             r.row(s, pic, src, mut line)
             k.squeeze(line)
             assert got == k.line
+        }
+    }
+}
+
+test "four rows side by side give the same sums as one by one" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let v: u32 = 1
+    // the first ones have more samples than are made floats at a time, in all and in a cell
+    let grids: [(u64, u64, f64, f64); 8] = [(2000, 90, -3.0, 22.3), (2000, 3, 0.0, 2000.0 / 3.0), (61, 7, 0.0, 61.0 / 7.0), (61, 61, 0.0, 1.0), (61, 40, 0.3, 1.5), (61, 90, 0.0, 61.0 / 90.0), (61, 9, -11.0, 8.3), (1, 3, 0.0, 1.0 / 3.0)]
+    for (w, dw, x0, sx) in grids {
+        for n in [3u64, 4] {
+            let pic = Pic { w, h: 4, n, space: (n - 2).to_u32() }
+            let r = Reader { ch: 4, conv: Convert.new(s, pic) }
+            assert r.fours(pic)
+            let row = w * n
+            let src: Vec<u8> = []
+            for _i in 0..row * 4 {
+                v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                src.push((v >> 23).to_u8())
+            }
+            let line: Vec<u8> = Vec.filled(w * 16, 0)
+            let k = Shrink.new(w, 4, 4, dw, 1, x0, 0.0, sx, 4.0)
+            let one = k.clone()
+            r.squeeze_four(s, pic, src, mut line, mut k)
+            for j in 0u64..4 {
+                r.squeeze(s, pic, src[j * row..(j + 1) * row], mut line, mut one)
+                assert one.line[0..dw * 4] == k.line[j * dw * 4..(j + 1) * dw * 4]
+            }
         }
     }
 }

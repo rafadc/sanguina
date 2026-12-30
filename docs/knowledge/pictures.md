@@ -46,11 +46,15 @@ other floats, and other pixels (`Reader.squeeze`):
 
 In the arena's huge pages this was 85 to 97% of the time, most of it in `Convert.row`; they take 39 to 68% less processor time since.
 
+Rows of colours go **four at a time** (`Shrink.squash_four`), up to 32,768 samples long. In a row each sum waits for the one before, and the other three rows go on
+meanwhile, so the sums of each row do not change. Their floats are made some 256 samples at a time: whole, those of four rows leave the nearest memory, and
+the photographs of the arena, with many samples to a cell, took 4 to 25% longer than one by one. With this they take 10 to 14% less.
+
 Left out:
 
-- Plain RGB with no row of colours, only one of floats. Its photographs of the arena, about ten samples to a cell, won 1 to 13%, and with three samples to a
-  cell it lost 13 to 19%. Taking the three bytes of each sample one by one took half as long again. What is left there is the sum itself, where each addition
-  waits for the one before. Not tried: adding several rows side by side, to hide that wait.
+- Plain RGB with no row of colours, only one of floats. Its photographs of the arena won 1 to 13%, and with three samples to a cell it lost 13 to 19%. Taking the
+  three bytes of each sample one by one took half as long again.
+- Four rows at a time for the tables of colours: from 18% less to 15% more, by kind. The pages 330, 342 and 346 won nothing.
 - Looking first whether a sample is as the one before. It wins a little in flat pictures and loses more in those with grain.
 
 ## Pictures that are magnified
