@@ -22,6 +22,10 @@ What a user sees is in [reader.md](../reader.md#fonts). This is what it means fo
 
 ## What is not obvious
 
+- **A bold letter is looked for in a bold font.** What is wanted is the letter and whether the font of ours that stands in is bold (`BOLD`, `system.blood`), and what is
+  brought says its weight in its header (`Face.bold`). Until 0.2.1 the first font with the letter served for all, and bold headings in Cyrillic or Polish came out thin on Linux
+  (`issue2840`, `issue5244`), and a font of one byte did not even say which of ours stood in for it, so its letters came as Helvetica. If only a font of the other weight has the letter, it serves, and is not brought twice. Italic is not looked for, nor serifs.
+  On macOS the Arial Unicode goes first, and it has one weight: there it changes nothing.
 - **Drawing opens no files.** A page notes the letters that it lacked (`Fonts.wanted`), `Doc.draw_whole` looks for them, and
   draws the page **again**. So the first page with such letters takes twice as long, and both drawings share one deadline.
   Whoever calls `Doc.draw` directly does not have those letters.

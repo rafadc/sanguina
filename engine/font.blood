@@ -237,6 +237,10 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
         q.face = Face.open(std.enc.base64_decode_vec(raw, .Standard) ?? [])
         q.stand_in = true
     }
+    if q.stand_in {
+        let near = stand_in(d.st.bytes(bf), flags)
+        q.family = if near < 12 { near } else { 0 }
+    }
     let tt = q.face.kind == FACE_TT || (q.face.kind == FACE_CFF && q.face.names.len() == 0)
     let own: Vec<u64> = if q.stand_in && family == 12 { own_order(SYMBOL, SYMBOL_HIGH, 160) } else if q.stand_in && family == 13 { own_order(DINGBATS, DINGBATS_HIGH, 161) } else { [] }
     if known && own.len() == 0 { d.base_names(base, mut names, mut uni, mut all) } else if q.stand_in && own.len() == 0 { standard_names(mut names, mut uni, mut all) } else if own.len() > 0 { names = own }

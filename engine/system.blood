@@ -119,22 +119,27 @@ fn table_of(path: str) -> Face needs { std.sys.Fs } {
     f
 }
 
-/// How little a font looks like the plain one of its family, to choose between two that have the same letters.
-fn oddness(path: str) -> u64 {
+/// The letters that are looked for in a bold font are noted with this.
+const BOLD: u64 = 1 << 32
+
+/// How little a font looks like the plain one of its family, or like the bold one, to choose between two that have the same letters.
+fn oddness(path: str, bold: bool) -> u64 {
     let s = bare_name(std.bytes.of_str(path))
     let n: u64 = 0
     for w in ["bold", "black", "heavy", "medium", "semi", "light", "thin", "italic", "oblique", "mono", "cond", "narrow", "serif", "math", "unifont", "display"] { if within(w, s) { n += 1 } }
+    // there is always one closer than one of the other weight
+    if bold { n = if within(b"bold", s) { n - 1 } else { n + 2 } }
     // "Sans Serif" and the like are not serifs, and a plain sans comes first
     if within(b"sans", s) { n } else { n + 1 }
 }
 
 /// Looks in the folders of Linux for the letters that the last page lacked, each one only once. True if there is any new.
 pub fn Doc.bring_letters(mut d: Doc) -> bool needs { std.sys.Fs } {
-    let left: Vec<u32> = []
-    for (u, _v) in d.fonts.wanted.entries() { if !d.sought.contains(u) { left.push(u.to_u32()) } }
+    let left: Vec<u64> = []
+    for (u, _v) in d.fonts.wanted.entries() { if !d.sought.contains(u) { left.push(u) } }
     d.fonts.wanted = Map.new()
     if left.len() == 0 { return false }
-    for u in left { d.sought.insert(u.to_u64(), true) }
+    for u in left { d.sought.insert(u, true) }
     d.list_fonts()
     // which letters each file has, by their place in `left`
     let have: Vec<(u64, Vec<u32>)> = []
@@ -142,33 +147,41 @@ pub fn Doc.bring_letters(mut d: Doc) -> bool needs { std.sys.Fs } {
         let t = table_of(d.files[i])
         if t.uni == 0 { continue }
         let some: Vec<u32> = []
-        for k in 0..left.len() { if t.look(t.uni, left[k]) != 0 { some.push(k.to_u32()) } }
+        for k in 0..left.len() { if t.look(t.uni, (left[k] % BOLD).to_u32()) != 0 { some.push(k.to_u32()) } }
         if some.len() > 0 { have.push((i, some)) }
     }
-    let found: Vec<bool> = Vec.filled(left.len(), false)
     let any = false
-    while d.brought_letters < MAX_BROUGHT {
-        let best: u64 = 0
-        let most: u64 = 0
-        let odd: u64 = 0
-        for i in 0..have.len() {
-            let n: u64 = 0
-            for k in have[i].1 { if !found[k.to_u64()] { n += 1 } }
-            if n == 0 { continue }
-            let o = oddness(d.files[have[i].0])
-            if n > most || (n == most && o < odd) {
-                best = i
-                most = n
-                odd = o
+    for bold in [false, true] {
+        // those of the other weight have their turn
+        let found: Vec<bool> = []
+        for u in left { found.push((u >= BOLD) != bold) }
+        while d.brought_letters < MAX_BROUGHT {
+            let best: u64 = 0
+            let most: u64 = 0
+            let odd: u64 = 0
+            for i in 0..have.len() {
+                let n: u64 = 0
+                for k in have[i].1 { if !found[k.to_u64()] { n += 1 } }
+                if n == 0 { continue }
+                let o = oddness(d.files[have[i].0], bold)
+                if n > most || (n == most && o < odd) {
+                    best = i
+                    most = n
+                    odd = o
+                }
             }
+            if most == 0 { break }
+            for k in have[best].1 { found[k.to_u64()] = true }
+            let b = whole(d.files[have[best].0])
+            if b.len() == 0 { continue }
+            // the only one that has them may be there already, for the other weight
+            let there = false
+            for i in 0..d.brought_letters { if d.shelf.get_view(letters_key(i)) is .Some(v) { if v.view_of().eq(b) { there = true } } }
+            if there { continue }
+            d.shelf.insert(letters_key(d.brought_letters), b)
+            d.brought_letters += 1
+            any = true
         }
-        if most == 0 { break }
-        for k in have[best].1 { found[k.to_u64()] = true }
-        let b = whole(d.files[have[best].0])
-        if b.len() == 0 { continue }
-        d.shelf.insert(letters_key(d.brought_letters), b)
-        d.brought_letters += 1
-        any = true
     }
     any
 }
@@ -196,11 +209,14 @@ fn Fonts.open_others(mut all: Fonts, d: Doc) {
 }
 
 /// Which of those fonts has a letter, plus one, and its glyph there. If none has, it is noted as wanted. `family` is
-/// the one of ours that looks most like the font that is missing.
+/// the one of ours that looks most like the font that is missing. Of those of `bring_letters`, one of its weight goes first; if only
+/// another has the letter it serves, but one of its weight is still wanted.
 fn Fonts.letter(mut all: Fonts, mut d: Doc, u: u32, family: u64) -> (u64, u32) {
     if u == 0 { return (0, 0) }
     all.open_others(d)
     // what may be a hyphen at the end of a line is one if it was written
+    let bold = family < 12 && family % 2 == 1
+    let other: (u64, u32) = (0, 0)
     let name = all.latin_name(if u == 0xad { 0x2d } else { u }) ?? 0
     for i in 0..all.others.len() {
         let g: u32 = 0
@@ -213,10 +229,13 @@ fn Fonts.letter(mut all: Fonts, mut d: Doc, u: u32, family: u64) -> (u64, u32) {
         if g == 0 { continue }
         if i == 0 { return (1, g) }
         let k = d.outline(mut all.others[i], g)
-        if all.others[i].paths[k].verbs.len() > 0 { return (i + 1, g) }
+        if all.others[i].paths[k].verbs.len() == 0 { continue }
+        if i <= OURS || all.others[i].face.bold == bold { return (i + 1, g) }
+        if other.0 == 0 { other = (i + 1, g) }
     }
-    if all.wanted.len() < MAX_WANTED && !blank(u) { all.wanted.insert(u.to_u64(), true) }
-    (0, 0)
+    let key = u.to_u64() + (if bold { BOLD } else { 0 })
+    if all.wanted.len() < MAX_WANTED && !blank(u) && !d.sought.contains(key) { all.wanted.insert(key, true) }
+    other
 }
 
 /// For tests: a font with a single letter, a Cyrillic one drawn as a square.
@@ -245,5 +264,32 @@ test "a letter that nobody has comes from the folders of Linux, and without it t
 
 test "the files of a family go by their names" {
     assert bare_name(b"/usr/share/Trebuchet_MS_Bold.ttf") == b"trebuchetmsbold".to_vec() && bare_name(b"x").len() == 0
-    assert oddness("/a/DejaVuSans.ttf") < oddness("/a/DejaVuSans-Bold.ttf") && oddness("/a/DejaVuSans.ttf") < oddness("/a/DejaVuSerif.ttf")
+    assert oddness("/a/DejaVuSans.ttf", false) < oddness("/a/DejaVuSans-Bold.ttf", false) && oddness("/a/DejaVuSans.ttf", false) < oddness("/a/DejaVuSerif.ttf", false)
+    assert oddness("/a/DejaVuSans-Bold.ttf", true) < oddness("/a/DejaVuSans.ttf", true) && oddness("/a/DejaVuSans-Bold.ttf", true) < oddness("/a/DejaVuSans-BoldOblique.ttf", true) && oddness("/a/DejaVuSans-Bold.ttf", true) < oddness("/a/DejaVuSerif-Bold.ttf", true)
+}
+
+test "a bold letter that nobody has comes from a bold font of the folders, and from another if there is none" {
+    // the bold one is half as wide, and says so in its header
+    let heavy = ONE_LETTER.replace("03e80000fc18", "01f40000fe0c").replace("03e803e800000008", "03e803e800010008")
+    let rest = "/Encoding<</Differences[65/afii10024]>>>>"
+    let file = page_of("/Font<</F <</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold$rest/G <</Type/Font/Subtype/Type1/BaseFont/Helvetica$rest>>", "BT /F 40 Tf 1 0 0 1 0 5 Tm (A) Tj /G 40 Tf 1 0 0 1 0 55 Tm (A) Tj ET", "")
+    // which of the two there are, and up to where the bold letter and the other come
+    for t in [(true, true, 20u64, 40u64), (true, false, 40, 40), (false, true, 20, 20)] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            std.sys.Fs.make_dir_all("/usr/share/fonts") ?? ()
+            if t.0 { std.sys.Fs.write("/usr/share/fonts/One.ttf", ascii_hex(ONE_LETTER)) ?? () }
+            if t.1 { std.sys.Fs.write("/usr/share/fonts/One-Bold.ttf", ascii_hex(heavy)) ?? () }
+            let d = Doc.open(file)
+            for _again in 0..2 {
+                let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
+                assert got is .Some(p) && !p.partial
+                if got is .Some(p) { for (y, wide) in [(75u64, t.2), (25, t.3)] {
+                    let row = p.px[y / BAND][y % BAND * 100..y % BAND * 100 + 100]
+                    assert row[wide - 2] == 0xff000000 && row[wide + 2] == 0xffffffff
+                } }
+            }
+            // a font is not brought twice
+            assert d.brought_letters == (if t.0 && t.1 { 2 } else { 1 })
+        }
+    }
 }
