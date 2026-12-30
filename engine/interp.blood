@@ -1814,6 +1814,14 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     g.push(o)
 }
 
+/// Whether an inline image begins at `at`. The data of another may have these two letters too, but hardly with a key after them.
+priv fn begins_picture(s: [u8], at: u64) -> bool {
+    if at == 0 || !is_space(s[at - 1]) || !has_at(s, at, b"BI") { return false }
+    let k = at + 2
+    skip_ws(s, mut k)
+    k + 1 < s.len() && s[k] == '/' && std.bytes.find(b"WHBCDFIL", 0, 8, s[k + 1..k + 2]) < 8
+}
+
 fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) needs { std.tasks.Tasks } {
     // the dictionary goes to the document's own store, in the form the rest expects
     let kv: Vec<Obj> = []
@@ -1859,10 +1867,16 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let at = d.coded_end(tag, data, p, !(early.is_num() && early.int() == 0), mut spent)
         let whole = false
         if at is .Some(q) {
-            // data that is cut goes on into the content, and may seem to end anywhere in it
+            // data that is cut goes on into the content, and may seem to end anywhere in it, even where another picture does
             let after = q
             skip_ws(data, mut after)
             whole = has_at(data, after, b"EI")
+            let i = p
+            while whole && i < q {
+                i = std.bytes.find(data, i, q, b"BI")
+                if i < q && begins_picture(data, i) { whole = false }
+                i += 1
+            }
             if whole { p = q }
         }
         if !whole { g.astray += spent }
@@ -1881,12 +1895,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         p = std.bytes.find(data, p, data.len(), b"EI")
         if letters {
             while seen < p && data[seen] != '~' {
-                if stuck < seen && data[seen] == 'B' && is_space(data[seen - 1]) && has_at(data, seen, b"BI") {
-                    // a line of data may have these two letters too, but hardly with a key after them
-                    let k = seen + 2
-                    skip_ws(data, mut k)
-                    if k + 1 < data.len() && data[k] == '/' && std.bytes.find(b"WHBCDFIL", 0, 8, data[k + 1..k + 2]) < 8 { break }
-                }
+                if stuck < seen && data[seen] == 'B' && begins_picture(data, seen) { break }
                 seen += 1
             }
             if seen < p {
@@ -2146,7 +2155,9 @@ fn drawn_with(content: str, data: [u8]) -> Vec<u32> needs { std.tasks.Tasks } {
     file.push_bytes(text[0..at])
     file.push_bytes(data)
     file.push_bytes(text[at + 1..text.len()])
-    pixels(file, 4000000)
+    // it may be partial: some of the data is no picture
+    let (px, _partial) = told(file)
+    px
 }
 
 test "an inline image ends where its filter says, whatever letters it has inside" {
@@ -2201,6 +2212,31 @@ test "an inline image ends where its filter says, whatever letters it has inside
         short.append_copy(['%', 128, 10])
         let px = drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G/F/RL ID @ 0 0 1 rg 50 50 50 50 re f", short)
         assert px[99 * 100] == 0xff0000ff && px[99] == 0xffff0000
+    }
+    // nor if it ends with the data of the next one, that has its EI
+    provide { std.tasks.PoolTasks } {
+        let next = " EI Q 1 0 0 rg 0 0 50 50 re f q 9 0 0 9 0 90 cm BI/W 8/H 8/BPC 8/CS/G/F"
+        let open: Vec<u8> = [63]
+        open.push_bytes(grey)
+        // a block that says that it goes on up to the first one of the next picture
+        let n = (64 + next.len() + "/Fl ID ".len + 2).to_u8()
+        let block: Vec<u8> = [0x78, 0x01, 0, n, 0, 255 - n, 255]
+        block.push_bytes(grey)
+        // with no end mark, and cut inside a segment
+        let photo: Vec<u8> = [0xff, 0xd8, 0xff, 0xda, 0, 2, 9, 9]
+        let torn: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 90, 9, 9]
+        let last = photo.clone()
+        last.append_copy([0xff, 0xd9])
+        for t in [("/RL ID ", open, runs.clone()), ("/Fl ID ", block, flate.clone()), ("/DCT ID ", photo, last.clone()), ("/DCT ID ", torn, last.clone())] {
+            let two = t.1
+            two.append_copy(std.bytes.of_str("$next${t.0}"))
+            two.push_bytes(t.2)
+            let spent: u64 = 0
+            let tag: u8 = if t.0 == "/RL ID " { 14 } else if t.0 == "/Fl ID " { 10 } else { F_DCT }
+            assert Doc.open([]).coded_end(tag, two, 0, true, mut spent) is .Some
+            let px = drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G/F${t.0}@ EI Q 0 0 1 rg 50 50 50 50 re f", two)
+            assert px[99 * 100] == 0xff0000ff && px[99] == 0xffff0000
+        }
     }
     // what is cut has no end, and neither has what is no such data
     let d = Doc.open([])

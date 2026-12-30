@@ -38,7 +38,7 @@ between neighbours, and the colours of a function across them were wrong by more
 wide and as tall as the page spent 57 million of the 60, and 12 s.
 
 An inline image is gone over once only to know where it ends (`Doc.coded_end`), and a Flate one is inflated for it, some 256 KB at a time. If the data has no end
-it is looked for up to the end of the content, or to where that seems to end it (so an end only counts with `EI` after it), and so in each of the next ones: `ASTRAY` (`interp.blood`) is how many bytes a page may lose so. Past them only the letters
+it is looked for up to the end of the content, or to where that seems to end it (so an end only counts with `EI` after it and no other `BI` before), and so in each of the next ones: `ASTRAY` (`interp.blood`) is how many bytes a page may lose so. Past them only the letters
 `EI` count, as they do for the filters that have no end of their own.
 
 Who does **not** look, as read in the code and not measured with a hostile file:
