@@ -66,6 +66,7 @@ Before trying one of these again, see whether its reason is still true.
 | Guessing what a content damaged in its middle meant to draw | One document, with wild lines after the damage. The page says that it is partial | the same |
 | Keeping what is unpacked of a large Flate picture that is drawn many times | Estimated from the profile, not built: at most 25 to 28% less for pages 361 and 385 of the arena and for a real page whose emoji is one picture of 2556 x 2406 drawn 73 times. It costs 25 to 31 MB more at the peak for one picture, twice the limit of the photographs that are kept | [pictures](pictures.md) |
 | Keeping such a picture as it was made smaller, for the uses of the same size and the same fraction of a pixel | They do not coincide. In that real page, of 73 uses 73 are different at 512, 1000 and 2000 pixels, 65 at 504 and 54 at 720; only at 792 (25), 1056 and 1584 (19) would it pay. By the fraction across alone there are 19 at any size, so its rows made narrower could be kept for 54 of the 73 uses with the same sums. Not tried | the same |
+| Weighing the colours of a picture by their opacity when it is made smaller, so that what lies under clear samples does not count | More exact, and away from MuPDF, PDFium and Poppler, which make colours and mask smaller apart as we do: a noise of opaque red and clear black gives them a red of 191 to 193, and weighed it is 255. Of 44 real pages whose masked pictures move by a level or more, MuPDF is nearer to what is drawn now in 37, PDFium in 33 and Poppler in 32. Never written, only measured | [PR 77](https://github.com/rafadc/sanguina/pull/77), `22060_A1_01_Plans` |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
@@ -74,7 +75,6 @@ PR 15 was measured after its text was written, on the M4 with the seed 525608750
 | Without it | 0.991 | 0.983 | 0.974 |
 | Blending in CMYK | 0.989 | 0.971 | 0.974 |
 | Overprint too | 0.988 | 0.967 | 0.974 |
-| Weighing the colours of a picture by their opacity when it is made smaller, so that what lies under clear samples does not count | More exact, and away from MuPDF, PDFium and Poppler, which make colours and mask smaller apart as we do: a noise of opaque red and clear black gives them a red of 191 to 193, and weighed it is 255. Of 44 real pages whose masked pictures move by a level or more, MuPDF is nearer to what is drawn now in 37, PDFium in 33 and Poppler in 32. Never written, only measured | [PR 77](https://github.com/rafadc/sanguina/pull/77), `22060_A1_01_Plans` |
 
 One page of the internet is no longer accepted, and 132 pages change, not the few that the pull request says from its
 smaller sample. The fall comes from interactivity.
