@@ -1841,6 +1841,31 @@ priv fn begins_picture(s: [u8], at: u64, usual: bool) -> bool {
     if usual { std.bytes.find_byte(b"WHBCDFIL", 0, 8, c) < 8 } else { (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
 }
 
+/// Where the EI is that comes after the data of an inline image that ends at `at`, with nothing but white space between them. A comment is not
+/// gone over: with many pictures it could be the same one each time.
+priv fn closed_at(s: [u8], at: u64) -> Option<u64> {
+    let p = at
+    while p < s.len() && is_space(s[p]) { p = run_end(s, p, s[p]) }
+    if has_at(s, p, b"EI") { .Some(p) } else { .None }
+}
+
+/// Whether what comes at `p`, after the letters EI, can come next to them: a space, or a sign or a Q if they stand `alone`.
+priv fn parts(s: [u8], p: u64, alone: bool) -> bool {
+    if p >= s.len() || is_space(s[p]) { return true }
+    alone && (is_delim(s[p]) || (s[p] == 'Q' && (p + 1 == s.len() || !is_regular(s[p + 1]))))
+}
+
+/// Whether it also looks like content, and not like more of a picture. A string, a name and a comment may have any byte; but one that begins
+/// just at `p`, or after letters that do not stand `alone`, is too often there by chance.
+priv fn goes_on(s: [u8], p: u64, alone: bool) -> bool {
+    for i in p..std.num.min<u64>(p + 12, s.len()) {
+        let c = s[i]
+        if alone && i > p && (c == '(' || c == '/' || c == '%') { return true }
+        if c > 126 || (c < 32 && !is_space(c)) { return false }
+    }
+    true
+}
+
 fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) needs { std.tasks.Tasks } {
     // the dictionary goes to the document's own store, in the form the rest expects
     let kv: Vec<Obj> = []
@@ -1867,6 +1892,8 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     let w = d.get2(dict, "Width", "W").int()
     let h = d.get2(dict, "Height", "H").int()
     let from = p
+    // the EI, when the data says by itself where it ends: then whatever may come after it
+    let known: Option<u64> = .None
     let f = d.get2(dict, "Filter", "F")
     if (f.k == NULL || (f.k == ARR && f.a == 0)) && w > 0 && h > 0 && w < 100000 && h < 100000 {
         let bits: i64 = if d.get2(dict, "ImageMask", "IM").truth() { 1 } else { std.num.clamp<i64>(d.get2(dict, "BitsPerComponent", "BPC").int(), 0, 16) }
@@ -1874,7 +1901,10 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let n: i64 = 1
         if cs.k != NULL { if d.space(cs, res, mut g.s.spaces, mut g.s.fns, 0) is .Some(k) { n = g.s.spaces[k.to_u64()].n.to_i64() } }
         let len = ((w * n * bits + 7) / 8 * h).to_u64()
-        if len <= data.len() - p { p += len }
+        if len <= data.len() - p {
+            p += len
+            known = closed_at(data, p)
+        }
     }
     let first = if f.k == ARR { d.at(f, 0) } else { f }
     if first.k == NAME && g.astray < ASTRAY {
@@ -1887,16 +1917,18 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         let whole = false
         if at is .Some(q) {
             // data that is cut goes on into the content, and may seem to end anywhere in it, even where another picture does
-            let after = q
-            skip_ws(data, mut after)
-            whole = has_at(data, after, b"EI")
+            let close = closed_at(data, q)
+            whole = close is .Some
             let i = p
             while whole && i < q {
                 i = std.bytes.find(data, i, q, b"BI")
                 if i < q && begins_picture(data, i, false) { whole = false }
                 i += 1
             }
-            if whole { p = q }
+            if whole {
+                p = q
+                known = close
+            }
         }
         if !whole { g.astray += spent }
         if !g.tick(spent / 4096) { return }
@@ -1904,13 +1936,16 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     // a line of ASCII85 may end in these two letters: without a space before, they count there after the ~ that ends the data. If it does
     // not come before the content ends, or another picture begins, the first ones count
     let letters = d.is(first, "A85") || d.is(first, "ASCII85Decode")
+    let coded = letters
+    let hex = d.is(first, "AHx") || d.is(first, "ASCIIHexDecode")
     let body = p
     // up to the next EI that stands alone and is followed by something like content
-    let end = data.len()
+    let end = known ?? data.len()
+    if known is .Some(e) { p = e + 2 }
     let stuck = data.len()
     let seen = p
     let turns: u64 = 0
-    while p + 1 < data.len() {
+    while known is .None && p + 1 < data.len() {
         p = std.bytes.find(data, p, data.len(), b"EI")
         if letters {
             while seen < p && data[seen] != '~' {
@@ -1924,10 +1959,32 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         }
         if p >= data.len() { break }
         let after = p + 2
+        if hex || (coded && !letters) {
+            // after the > that ends hexadecimal, or the ~> of ASCII85, it is the end whatever follows
+            let q = p
+            while q > body && is_space(data[q - 1]) { q -= 1 }
+            let shut = q > body && data[q - 1] == '>'
+            if shut && coded {
+                q -= 1
+                while q > body && is_space(data[q - 1]) { q -= 1 }
+                shut = q > body && data[q - 1] == '~'
+            }
+            if shut {
+                end = p
+                p = after
+                break
+            }
+        }
         let alone = p == body || is_space(data[p - 1])
-        if (alone || f.k != NULL) && (after >= data.len() || is_space(data[after])) {
-            let ok = true
-            for i in after..std.num.min<u64>(after + 12, data.len()) { if data[i] > 126 || (data[i] < 32 && !is_space(data[i])) { ok = false } }
+        // in ASCII85 the signs are letters too
+        let apart = alone && !letters
+        if (alone || f.k != NULL) && parts(data, after, apart) {
+            let ok = goes_on(data, after, apart)
+            if !ok && apart {
+                // it counts if there is no better one, and at once when much was gone over in vain
+                if stuck == data.len() { stuck = p }
+                if g.astray >= ASTRAY { break }
+            }
             if ok && (alone || !letters) {
                 end = p
                 p = after
@@ -1947,6 +2004,7 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         p += 1
     }
     if end == data.len() {
+        g.astray += data.len() - stuck
         end = stuck
         p = std.num.min<u64>(stuck + 2, data.len())
     }
@@ -2292,6 +2350,36 @@ test "an inline image ends where its filter says, whatever letters it has inside
     let jpeg: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9, 0xff, 0xda, 0, 2, 9, 0xff, 0, 0xff, 0xd0, 9, ' ', 'E', 'I', ' ', 0xff, 0xd9, 7]
     assert d.coded_end(F_DCT, jpeg, 0, true, mut spent) == .Some(jpeg.len() - 1)
     assert d.coded_end(F_DCT, jpeg[0..20], 0, true, mut spent) is .None
+}
+
+/// Draws an inline image with `after` next to its EI, where each # is a byte of 200, and then a red square.
+fn followed(filter: str, data: Vec<u8>, after: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let two = data.clone()
+    two.append_copy(std.bytes.of_str(" EI"))
+    for c in std.bytes.of_str(after) { two.push(if c == '#' { 200 } else { c }) }
+    drawn_with("q 100 0 0 100 0 0 cm BI/W 8/H 8/BPC 8/CS/G$filter ID @ 1 0 0 rg 0 0 50 50 re f", two)
+}
+
+test "what comes after an inline image is drawn, however it is written" {
+    let grey: Vec<u8> = Vec.filled(64, 128)
+    let flate: Vec<u8> = [0x78, 0x01, 1, 64, 0, 191, 255]
+    flate.push_bytes(grey)
+    flate.append_copy([1, 2, 3, 4])
+    let hex: Vec<u8> = []
+    let text: Vec<u8> = []
+    for _i in 0..64 { hex.push_bytes(b"80") }
+    hex.push('>')
+    // four bytes of 128 in ASCII85
+    for _i in 0..16 { text.push_bytes(b"J:N0#") }
+    text.push_bytes(b"~>")
+    provide { std.tasks.PoolTasks } {
+        // the last one is in a filter that is not looked at to know where it ends
+        for t in [("", grey), ("/F/Fl", flate), ("/F/AHx", hex), ("/F/A85", text), ("/F/CCF", [0, 1, 0, 1])] {
+            let good = followed(t.0, t.1, " Q")
+            assert good[99 * 100] == 0xff0000ff
+            for after in [" Q (###) pop", " (###) pop Q", "(###) pop Q", "Q", "Q (###) pop", "/### gs Q", " /### gs Q", "%###\n Q", " %###\n Q", "[] 0 d Q"] { assert followed(t.0, t.1, after) == good }
+        }
+    }
 }
 
 test "data full of the beginnings of pictures is gone over once" {
