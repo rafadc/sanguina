@@ -43,6 +43,8 @@ const S_SIN: u8 = 21
 const S_RUN: u8 = 22
 /// 1 where the comparison `to` of a with b holds, or with v if there is no b; 0 elsewhere.
 const S_IS: u8 = 23
+/// Notes whether a is not a number somewhere.
+const S_NOTE: u8 = 24
 
 @derive(Copy)
 struct Step {
@@ -68,8 +70,22 @@ struct Run { from: u64, to: u64, takes: Vec<u8> = [], gives: Vec<u8> = [] }
 @derive(Copy)
 struct Known { reg: u8 = NOWHERE, v: f64 = 0.0, whole: bool = false, lo: f64 = -1e300, hi: f64 = 1e300 }
 
+/// The same work written many times over, one after another. A calculator has no loops, so a program that wants one is written so.
+/// `body` does one round, and in `steps` all of them go from `from` to `end`.
+struct Unrolled {
+    from: u64
+    end: u64
+    rounds: u64
+    body: Vec<Step> = []
+    /// Registers that a round changes and somebody reads later: those that decide what comes next, and those that only add
+    /// whole numbers to themselves in some points.
+    state: Vec<u8> = []
+    tallies: Vec<u8> = []
+}
+
 pub struct Batch {
     steps: Vec<Step> = []
+    loops: Vec<Unrolled> = []
     links: Vec<Link> = []
     runs: Vec<Run> = []
     regs: u64 = 0
@@ -407,9 +423,224 @@ pub fn batch(f: Func) -> Option<Batch> {
     let b = Batch { regs: m.uses.len() }
     for i in m.st.len() - f.nout..m.st.len() { b.outs.push(m.st[i]) }
     b.steps = std.mem.take(mut m.steps)
+    b.find_loops()
     b.leaps()
     b.join()
     .Some(b)
+}
+
+// ---------------------------------------------------------------- loops written out
+
+/// Rounds that a loop needs to be worth it, blocks that a round may have, and steps that a program needs to be looked at.
+const FEW_ROUNDS: u64 = 16
+const MOST_BLOCKS: u64 = 4
+const SHORT_PROGRAM: u64 = 128
+/// Registers that a round may change, and sums told apart in a program: a real one repeats them.
+const MOST_STATE: u64 = 8
+const MOST_SUMS: u64 = 1048576
+/// What a tally may add at once: a million rounds of these are whole numbers that are exact.
+const MOST_ADDED: f64 = 1048576.0
+
+/// A set of registers.
+@derive(Copy)
+struct RegSet { w: [u64; 4] = [0; 4] }
+priv fn RegSet.has(q: RegSet, r: u8) -> bool { (q.w[(r >> 6).to_u64()] >> (r & 63).to_u64()) & 1 == 1 }
+priv fn RegSet.add(mut q: RegSet, r: u8) { q.w[(r >> 6).to_u64()] |= 1u64 << (r & 63).to_u64() }
+priv fn RegSet.join(mut q: RegSet, o: RegSet) { for i in 0..4 { q.w[i] |= o.w[i] } }
+priv fn RegSet.take(mut q: RegSet, r: u8) { if q.has(r) { q.w[(r >> 6).to_u64()] ^= 1u64 << (r & 63).to_u64() } }
+
+/// The registers that a step reads.
+priv fn Step.reads(s: Step) -> [u8; 4] {
+    let out: [u8; 4] = [NOWHERE; 4]
+    if s.op == S_SET { return out }
+    out[0] = s.a
+    let two = s.op == S_ADD || s.op == S_SUB || s.op == S_MUL || s.op == S_XOR || s.op == S_LT || s.op == S_TWO || s.op == S_IS
+    if two || s.op == S_KEEP || s.op == S_PICK || s.op == S_ELSE { out[1] = s.b }
+    if s.op == S_PICK { out[2] = s.to.to_u8() }
+    if s.op == S_KEEP || s.op == S_ELSE { out[3] = s.d }
+    out
+}
+priv fn Step.jumps(s: Step) -> bool { s.op == S_NONE || s.op == S_ALL }
+
+/// A block that ends where no jump goes over: what it does, in numbers that are the same for the same sums however they are written.
+@derive(Copy)
+struct Bout { from: u64, to: u64, what: u32 = 0, live: RegSet = RegSet {} }
+
+/// A value as the operation that makes it, with the numbers of its operands.
+@derive(Copy)
+struct Value { op: u8, a: u32 = 0, b: u32 = 0, c: u32 = 0, v: u64 = 0 }
+
+struct Values {
+    ids: Map<(u64, u64, u64), u32> = Map.new()
+    nodes: Vec<Value> = []
+    /// The registers that each one depends on.
+    from: Vec<RegSet> = []
+    /// Two ways to write a comparison were taken for the same, and they are not where something is not a number.
+    loose: bool = false
+}
+
+const N_REG: u8 = 100
+const N_GIVES: u8 = 101
+priv fn Values.id(mut q: Values, n: Value) -> u32 {
+    let key = (n.op.to_u64() | (n.a.to_u64() << 8u64), n.b.to_u64() | (n.c.to_u64() << 32u64), n.v)
+    if q.ids.get_cloned(key) is .Some(i) { return i }
+    let i = q.nodes.len().to_u32()
+    let from = RegSet {}
+    if n.op == N_REG { from.add(n.a.to_u8()) } else { for k in [n.a, n.b, if n.op == S_PICK { n.c } else { 0u32 }] { if k > 0 { from.join(q.from[(k - 1).to_u64()]) } } }
+    q.nodes.push(n)
+    q.from.push(from)
+    q.ids.insert(key, i)
+    i
+}
+
+/// The number of what step `s` leaves in its register, with those of the registers now in `now`.
+priv fn Values.step(mut q: Values, s: Step, now: Vec<u32>) -> u32 {
+    let n = Value { op: s.op }
+    let r = s.reads()
+    if r[0] != NOWHERE { n.a = now[r[0].to_u64()] + 1 }
+    if r[1] != NOWHERE { n.b = now[r[1].to_u64()] + 1 }
+    if s.op == S_COPY { return n.a - 1 }
+    if s.op == S_KEEP || s.op == S_ELSE || s.op == S_PICK {
+        // where `a` is not 0, `b`; elsewhere, `c`
+        n.c = now[(if s.op == S_PICK { r[2] } else { s.d }).to_u64()] + 1
+        if s.op == S_ELSE {
+            let b = n.b
+            n.b = n.c
+            n.c = b
+        }
+        n.op = S_PICK
+        return if n.b == n.c { n.b - 1 } else { q.id(n) }
+    }
+    if s.op == S_ADD || s.op == S_MUL {
+        if n.a > n.b {
+            let a = n.a
+            n.a = n.b
+            n.b = a
+        }
+        return q.id(n)
+    }
+    if s.op == S_ONE || s.op == S_TWO || s.op == S_IS || s.op == S_XOR { n.c = s.to }
+    if s.op != S_ADD && s.op != S_SUB && s.op != S_LT && s.op != S_TWO && s.op != S_ONE && s.op != S_ABS && (s.op != S_IS || s.b == NOWHERE) { n.v = s.v.to_bits() }
+    if n.a > 0 {
+        let x = q.nodes[(n.a - 1).to_u64()]
+        // the size of a difference is the same from both sides
+        if s.op == S_ABS && x.op == S_FROM && x.v == 0 {
+            n.a = x.a
+            x = q.nodes[(n.a - 1).to_u64()]
+        }
+        if s.op == S_ABS && x.op == S_SUB && x.a > x.b { n.a = q.id(Value { op: S_SUB, a: x.b, b: x.a }) + 1 }
+        // not at least is less, but for what is not a number: a loop looks for that
+        if s.op == S_FROM && s.v == 1.0 && x.op == S_IS && x.b == 0 && (x.c == I_GE.to_u32() || x.c == I_LE.to_u32()) {
+            n = Value { op: if x.c == I_GE.to_u32() { S_LTV } else { S_GTV }, a: x.a, v: x.v }
+            q.loose = true
+        }
+    }
+    q.id(n)
+}
+
+/// Whether value `n` is that of register `r` with whole numbers added in some points, and `r` has no say in which.
+priv fn Values.tally(q: Values, n: u32, r: u8, depth: u32) -> bool {
+    let x = q.nodes[n.to_u64()]
+    if x.op == N_REG { return x.a == r.to_u32() }
+    if depth > 8 { return false }
+    if x.op == S_ADDV {
+        let v = std.f64.from_bits(x.v)
+        return std.f64.abs(v) <= MOST_ADDED && std.f64.floor(v) == v && q.tally(x.a - 1, r, depth + 1)
+    }
+    x.op == S_PICK && !q.from[(x.a - 1).to_u64()].has(r) && q.tally(x.b - 1, r, depth + 1) && q.tally(x.c - 1, r, depth + 1)
+}
+
+/// Looks for the same blocks one after another, by turns of up to MOST_BLOCKS of them. Before `leaps`, that changes the jumps.
+priv fn Batch.find_loops(mut b: Batch) {
+    let n = b.steps.len()
+    if n < SHORT_PROGRAM { return }
+    let blocks: Vec<Bout> = []
+    let from: u64 = 0
+    let reach: u64 = 0
+    for i in 0..n {
+        if b.steps[i].jumps() { reach = std.num.max<u64>(reach, b.steps[i].to.to_u64()) }
+        if reach == i + 1 {
+            blocks.push(Bout { from, to: i + 1 })
+            from = i + 1
+        }
+    }
+    if blocks.len() < FEW_ROUNDS { return }
+    // the registers that are read later, from the end to the beginning. Without the jumps a step only leaves less to be read
+    let live = RegSet {}
+    for k in b.outs { if k.reg != NOWHERE { live.add(k.reg) } }
+    let at = blocks.len()
+    for back in 0..n {
+        let i = n - 1 - back
+        if at > 0 && blocks[at - 1].to == i + 1 {
+            at -= 1
+            blocks[at].live = live
+        }
+        let s = b.steps[i]
+        if !s.jumps() { live.take(s.d) }
+        for r in s.reads() { if r != NOWHERE { live.add(r) } }
+    }
+    let q = Values {}
+    let first: Vec<u32> = []
+    for r in 0..b.regs { first.push(q.id(Value { op: N_REG, a: r.to_u32() })) }
+    let now: Vec<u32> = first.clone()
+    for i in 0..blocks.len() {
+        let e = blocks[i]
+        for r in 0..b.regs { now[r] = first[r] }
+        for k in e.from..e.to { if !b.steps[k].jumps() { now[b.steps[k].d.to_u64()] = q.step(b.steps[k], now) } }
+        let what: u32 = 0
+        for r in 0..b.regs { if e.live.has(r.to_u8()) { what = q.id(Value { op: N_GIVES, a: what, b: now[r], c: r.to_u32() }) + 1 } }
+        blocks[i].what = what
+        if q.nodes.len() > MOST_SUMS { return }
+    }
+    let i: u64 = 0
+    while i < blocks.len() {
+        let best: u64 = 0
+        let turn: u64 = 1
+        for p in 1..MOST_BLOCKS + 1 {
+            let k = i
+            while k + p < blocks.len() && blocks[k].what == blocks[k + p].what { k += 1 }
+            let all = if k == i { 0u64 } else { (k + p - i) / p * p }
+            if all > best {
+                best = all
+                turn = p
+            }
+        }
+        if best / turn < FEW_ROUNDS {
+            i += 1
+            continue
+        }
+        if b.loop_of(blocks.slice(i, i + best), turn, mut q, first) is .Some(l) { b.loops.push(l) }
+        i += best
+    }
+}
+
+/// The loop of these blocks, `turn` of them in each round.
+priv fn Batch.loop_of(b: Batch, blocks: Vec<Bout>, turn: u64, mut q: Values, first: Vec<u32>) -> Option<Unrolled> {
+    let from = blocks[0].from
+    let to = blocks[turn - 1].to
+    let l = Unrolled { from, end: blocks[blocks.len() - 1].to, rounds: blocks.len() / turn }
+    let now = first.clone()
+    // where each step goes, once there are notes between them
+    let moved: Vec<u32> = []
+    for k in from..to {
+        let s = b.steps[k]
+        moved.push(l.body.len().to_u32())
+        if !s.jumps() { now[s.d.to_u64()] = q.step(s, now) }
+        if q.loose && (s.op == S_LTV || s.op == S_GTV || s.op == S_IS) { l.body.push(Step { op: S_NOTE, a: s.a }) }
+        l.body.push(s)
+    }
+    moved.push(l.body.len().to_u32())
+    for k in 0..l.body.len() { if l.body[k].jumps() { l.body[k].to = moved[l.body[k].to.to_u64() - from] } }
+    let live = blocks[turn - 1].live
+    let changed: Vec<u8> = []
+    for r in 0..b.regs { if live.has(r.to_u8()) && now[r] != first[r] { changed.push(r.to_u8()) } }
+    if changed.len() > MOST_STATE { return .None }
+    for r in changed {
+        let alone = q.tally(now[r.to_u64()], r, 0)
+        for o in changed { if o != r && q.from[now[o.to_u64()].to_u64()].has(r) { alone = false } }
+        if alone { l.tallies.push(r) } else { l.state.push(r) }
+    }
+    .Some(l)
 }
 
 /// Link that steps `i` to `i + 3` are, if nobody looks at what they have in between.
@@ -641,14 +872,113 @@ priv fn sine(a: simd<f64, 4>) -> simd<f64, 4> {
 const SERIES: [f64; 8] = [-2.1915353447830204e-05, 0.00046630280576761234, -0.007370430945714348, 0.08214588661112819, -0.5992645293207919, 2.550164039877345, -5.167712780049969, 3.141592653589793]
 
 /// Runs the program, with the inputs in the first registers.
-@overflow(wrap)
 fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8>; 8192]>) {
     let pc: u64 = 0
-    let n = b.steps.len()
+    let odd = false
+    for l in b.loops {
+        pc = b.go(b.steps, pc, l.from, mut r, mut light, mut odd)
+        // a jump may have gone over its beginning
+        if pc == l.from && b.spin(l, mut r, mut light) { pc = l.end }
+    }
+    let _ = b.go(b.steps, pc, b.steps.len(), mut r, mut light, mut odd)
+}
+
+/// Rounds from one look at the state to the next, at first: they double each time.
+const FIRST_LOOK: u64 = 8
+/// Of the rounds since then, how many go by between two comparisons with it. After any whole number of turns a point is where it was, so all that
+/// come back are found, some later. Comparing in each round, a short loop that never comes back took 1.75 times as long, and now 1.1.
+const LOOKS: u64 = 8
+
+/// Runs a loop. What a round leaves depends only on the state, so a point whose state was there before, to the last bit, goes
+/// round the same way for ever: of the rounds that are left it needs only what is over after going round whole times, and its tallies
+/// get what those add. Returns false, with all as it was, if something was not a number: the blocks may not be the same then.
+@overflow(wrap)
+priv fn Batch.spin(b: Batch, l: Unrolled, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8>; 8192]>) -> bool {
+    let all: Vec<u8> = []
+    for k in l.state { all.push(k) }
+    for k in l.tallies { all.push(k) }
+    let ns = l.state.len()
+    let begin: Vec<simd<f64, 4>> = []
+    for k in all { for i in 0..ROWS { begin.push(r[at(k, i)]) } }
+    // the state at round `since`, and what each point had when it stopped
+    let old = begin.clone()
+    let since: u64 = 0
+    let span = FIRST_LOOK
+    let done: Vec<f64> = Vec.filled(all.len() * TILE, 0.0)
+    let more: Vec<f64> = Vec.filled(l.tallies.len() * TILE, 0.0)
+    let stop: [u64; 256] = [0; 256]
+    // the points of each row that have not been anywhere twice, and those that have not stopped
+    let new: [u32; 64] = [15; 64]
+    let left = TILE
+    let going = TILE
+    let soon = std.u64.MAX
+    let round: u64 = 0
+    while round < l.rounds && going > 0 {
+        round += 1
+        let odd = false
+        b.go(l.body, 0, l.body.len(), mut r, mut light, mut odd)
+        if odd {
+            for k in 0..all.len() { for i in 0..ROWS { r[at(all[k], i)] = begin[k * ROWS + i] } }
+            return false
+        }
+        if left > 0 && (round - since) % LOOKS == 0 { for i in 0..ROWS {
+            let same = new[i]
+            for k in 0..ns { same &= (r[at(l.state[k], i)] == old[k * ROWS + i]).bitmask() }
+            if same == 0 { continue }
+            for j in 0..4 {
+                if (same >> j.to_u32()) & 1 == 0 { continue }
+                let sure = true
+                for k in 0..ns { if std.simd.f64x4.lane(r[at(l.state[k], i)], j).to_bits() != std.simd.f64x4.lane(old[k * ROWS + i], j).to_bits() { sure = false } }
+                let turn = round - since
+                let times = ((l.rounds - round) / turn).to_f64()
+                for k in ns..all.len() {
+                    let v = std.simd.f64x4.lane(r[at(all[k], i)], j)
+                    let was = std.simd.f64x4.lane(old[k * ROWS + i], j)
+                    if !(std.f64.abs(v) < EXACT && std.f64.abs(was) < EXACT && std.f64.floor(v) == v && std.f64.floor(was) == was) { sure = false }
+                    more[(k - ns) * TILE + i * 4 + j] = (v - was) * times
+                }
+                if !sure { continue }
+                new[i] ^= 1u32 << j.to_u32()
+                left -= 1
+                stop[i * 4 + j] = round + (l.rounds - round) % turn
+                soon = std.num.min<u64>(soon, stop[i * 4 + j])
+            }
+        } }
+        if round == soon {
+            soon = std.u64.MAX
+            for i in 0..TILE {
+                if stop[i] > round { soon = std.num.min<u64>(soon, stop[i]) }
+                if stop[i] != round { continue }
+                going -= 1
+                for k in 0..all.len() {
+                    let v = std.simd.f64x4.lane(r[at(all[k], i / 4)], i % 4)
+                    done[k * TILE + i] = if k >= ns && more[(k - ns) * TILE + i] != 0.0 { v + more[(k - ns) * TILE + i] } else { v }
+                }
+            }
+        }
+        if left > 0 && round - since == span {
+            since = round
+            span *= 2
+            for k in 0..all.len() { for i in 0..ROWS { old[k * ROWS + i] = r[at(all[k], i)] } }
+        }
+    }
+    for k in 0..all.len() { for i in 0..ROWS {
+        let v = std.simd.f64x4.to_array(r[at(all[k], i)])
+        for j in 0..4 { if stop[i * 4 + j] != 0 { v[j] = done[k * TILE + i * 4 + j] } }
+        r[at(all[k], i)] = std.simd.f64x4.from_array(v)
+    } }
+    true
+}
+/// Whole numbers up to here stay exact with all that the tallies of a loop may add.
+const EXACT: f64 = 1e15
+
+/// Runs `steps` from `pc` on, up to `n` or where a jump over it goes. Says where it stopped.
+@overflow(wrap)
+priv fn Batch.go(b: Batch, steps: Vec<Step>, move pc: u64, n: u64, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8>; 8192]>, mut odd: bool) -> u64 {
     let zero = std.simd.f64x4.splat(0.0)
     let one = std.simd.f64x4.splat(1.0)
     while pc < n {
-        let s = b.steps[pc]
+        let s = steps[pc]
         pc += 1
         let d = s.d
         let x = s.a
@@ -724,9 +1054,11 @@ fn Batch.run(b: Batch, mut r: [simd<f64, 4>; 16384], mut light: Vec<[simd<f32, 8
                     r[at(d, i)] = if op == I_GE { std.simd.f64x4.select(p >= q, one, zero) } else if op == I_LE { std.simd.f64x4.select(p <= q, one, zero) } else if op == I_EQ { std.simd.f64x4.select(p == q, one, zero) } else { std.simd.f64x4.select(p != q, one, zero) }
                 }
             }
+            24u8 => { for i in 0..ROWS { odd = odd || (r[at(x, i)] != r[at(x, i)]).bitmask() != 0 } }
             _ => { for i in 0..ROWS { r[at(d, i)] = r[at(x, i)] } }
         }
     }
+    pc
 }
 
 /// The function at TILE points: `x` and `y` in, the outputs one after another in `out`, already within the range.
@@ -833,4 +1165,69 @@ test "rounds of whole numbers in 32 bits say the same as point by point" {
     }
     // many of them go that way
     assert links > 500
+}
+
+/// Copies of `round`, each written in one of its ways, taken by turns that do not repeat.
+priv fn written_out(before: str, ways: [str], n: u64, after: str) -> Vec<u8> {
+    let src: Vec<u8> = []
+    let seed: u32 = 11
+    src.push_bytes(before)
+    for _i in 0..n { src.push_bytes(ways[luck(mut seed, ways.len().to_u32()).to_u64()]) }
+    src.push_bytes(after)
+    src
+}
+
+/// The outputs at a tile over `lo` to `hi`, with the loops found or without them, and how many there were.
+priv fn at_tile(src: [u8], loops: bool, lo: f64, hi: f64) -> Option<(Vec<f64>, u64, u64)> {
+    let f = Func { kind: 4, nin: 2, nout: 3, domain: [-1e300, 1e300, -1e300, 1e300], range: [-1e300, 1e300, -1e300, 1e300, -1e300, 1e300] }
+    if !compile_ps(src, mut f.code) { return .None }
+    let b = batch(f) ?? return .None
+    let n = b.loops.len()
+    let tallies: u64 = 0
+    for l in b.loops { tallies += l.tallies.len() }
+    if !loops { b.loops.clear() }
+    let x: [f64; 256] = [0.0; 256]
+    let y: [f64; 256] = [0.0; 256]
+    for i in 0..TILE {
+        x[i] = lo + (hi - lo) * (i % 16).to_f64() / 15.0
+        y[i] = lo + (hi - lo) * (i / 16).to_f64() / 15.0
+    }
+    let r = Bank {}
+    let out: Vec<f64> = Vec.filled(3 * TILE, 0.0)
+    b.eval(f, mut r, x, y, mut out)
+    .Some((out, n, tallies))
+}
+
+test "a loop written out is run until each point comes back to where it was" {
+    let step: [str] = [
+        "2 copy dup mul exch dup mul add 4 lt { 2 copy mul 1.9 mul 3 1 roll dup mul exch dup mul exch sub abs 4 index add exch 3 index add 3 -1 roll 1 add 3 1 roll } if "
+        "2 copy dup mul exch dup mul add 4 ge not { 2 copy mul 1.90 mul 3 -2 roll dup mul exch dup mul sub neg abs 4 index add exch 3 index add 3 2 roll -1 sub 3 -2 roll } if "
+        "2 copy dup mul exch dup mul add 4 exch gt { 2 copy mul 1.9 mul 3 1 roll 0 index mul exch dup mul 2 -1 roll sub abs 4 index add exch 3 index add 3 -1 roll 1 exch add 3 1 roll } if "
+    ]
+    let both: Vec<str> = []
+    for s in step { both.push("$s 2 copy 30866 mul sin exch 30866 mul sin mul .841 gt { exch pop 100 exch } if ") }
+    let all: Vec<(Vec<u8>, f64, f64, u64)> = [
+        // points that go away, that stay and that go round, with a count that is seen
+        (written_out("{ 0 0 0 ", step[0..2], 700, " }"), -0.6, 0.5, 1)
+        (written_out("{ 0 0 0 ", step, 700, " }"), -0.6, 0.5, 1)
+        (written_out("{ 0 0 0 ", both, 300, " }"), -0.3, 0.3, 1)
+        // a round of three blocks, and a count that also goes down
+        (written_out("{ 0 ", ["2 index 0.5 lt { 1 add } if 1 index 0.2 gt { 7 sub } if 1 index 0.1 lt { 3 -1 roll neg 3 1 roll } if "], 90, " }"), -1.0, 1.0, 1)
+        // nothing comes back
+        (written_out("{ 0 ", ["1 index 1000000000 lt { exch 1.01 mul 0.3 add exch 1 add } if "], 400, " }"), 0.0, 1.0, 1)
+        // what is not a number is less than nothing, and not at least anything
+        (written_out("{ 0 ", ["2 index dup sub 1 index add 4 lt { 1 add } if ", "2 index dup sub 1 index add 4 ge not { 1 add } if "], 100, " }"), 0.0, 1.0, 1)
+        (written_out("{ 0 ", ["1 index dup mul dup sub 4 lt { 1 add } if ", "1 index dup mul dup sub 4 ge not { 1 add } if "], 100, " }"), 0.0, 1e200, 1)
+        // each round is another
+        (written_out("{ 0 ", ["1 index 0.5 lt { 1 add } if ", "1 index 0.4 lt { 1 add } if ", "1 index 0.3 gt { 2 add } if "], 200, " }"), 0.0, 1.0, 0)
+    ]
+    for c in all {
+        let (fast, n, _t) = at_tile(c.0, true, c.1, c.2) ?? return assert false
+        let (slow, _n, _u) = at_tile(c.0, false, c.1, c.2) ?? return assert false
+        assert (n > 0) == (c.3 > 0)
+        for i in 0..fast.len() { assert fast[i].to_bits() == slow[i].to_bits() }
+    }
+    // the count of a loop goes apart: with it in the state, a point that stays would never be where it was
+    let (_o, _n, t) = at_tile(all[0].0, true, -0.6, 0.5) ?? return assert false
+    assert t == 1
 }

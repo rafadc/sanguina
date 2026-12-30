@@ -86,7 +86,18 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   (`speck.blood`): 12 of 8032 pages change, and none is worse by more than 0.001 levels. With the usual numbers no page of the samples is large enough.
 - It is one long Flate stream too. A thread that inflated from the middle could take a false end for the real one, and then
   everything was done again by a single thread (a096418).
-- firmamento cannot go to 32 bits: its sines need 64. At most 1.4 times is left there (PR 14).
+- **firmamento is loops written out** (`Batch.find_loops`, `Batch.spin`). A calculator has no loops, so whoever needs one writes its rounds one after another: here
+  some 10,000 of z² + c, the first 415 alone and the rest with a sine that tests each. What a round leaves depends only on a few registers, its
+  state, so a point whose state comes back to the last bit goes round the same way for ever and needs no more rounds. In firmamento all of them do, and
+  some 3.4% of the work is needed. The rounds are found by numbering what each step computes, whatever the order it is written in, and
+  nothing is taken for granted: a loop whose sums are not whole numbers, or that meets one that is not a number, runs step by step as before.
+  With 3 threads on a busy x86-64 server at 1000 pixels: 155 s and 366 of processor (cut at 80, with 239, in the usual engine) → 7 to 12 s and 15 to 19, in the
+  four writings, with the same bytes. oraculo has such loops too: 56 to 71 s of processor → 22 to 25. enigma has none that come back, and takes the same.
+  Not measured on the M4: the 6.9 and 1.3 s of the table are from before.
+  The state is compared every 8 rounds (`LOOKS`). In each round, a loop of three steps that never comes back took 1.75 times as long as without all this; now 1.1.
+- **Where the time of the others goes** (samples of all the threads, 3 of them, x86-64, December 2026). helipuerto: nothing has more than 9%; `marked`, `Gen.quick`
+  and `next_op` have 8 to 9 each, `Acc.line` 7, `Band.speck` 6. It took 72 to 81 s on the busy server, with some 205 of processor. fractal:
+  `Band.join` 34%, `Band.lay_copy` 29, `Moments.under` 9, `Band.widen` 5: the sums that keep it sharp. gigapixel: below.
 - helipuerto took 8.1 GB before the batches of b09dbf2. gigapixel takes up to 2.5 GB, the pages of the file included.
 - Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in ovillo and
   babel: the seconds are in [results.md](../results.md).
@@ -314,6 +325,8 @@ with other work, so they are approximate.
   use it too. Without it, 202 MB and not 326 at 100 pixels; the drawing itself takes the same.
 - One in ASCII85 over Flate, as some of those writings, is unpacked by one thread ([ideas left out](left-out.md)).
 - gigapixel is one Flate stream with a predictor. With fewer than 4 threads a single one inflates it, and that is most of its time; with more, many do
-  (`MANY_HANDS`, in [threads](threads.md)).
+  (`MANY_HANDS`, in [threads](threads.md)). Its rows take the five predictors by turns, so `paeth4`, which wants four rows of Paeth together, never serves there.
+  Half of the samples are in `huffman`. The predictors were 46 for each 100 of those, and are 32 since the pixel on the left stays at hand and
+  Paeth is chosen with fewer steps that wait for it (`nearest`): some 7% of the page.
 
 **Change this card when** the way of one of these pages changes, or after a round whose times are far from the table.

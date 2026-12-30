@@ -828,6 +828,8 @@ pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
         for i in bpp..n { cur[i] = cur[i] + cur[i - bpp] }
     } else if tag == 2 {
         for i in 0..std.num.min<u64>(n, up.len()) { cur[i] = cur[i] + up[i] }
+    } else if tag >= 3 && bpp == 3 && n >= 3 && up.len() >= n {
+        if tag == 3 { average_three(mut cur, up) } else if tag == 4 { paeth_three(mut cur, up) }
     } else if tag == 3 && up.len() >= n {
         for i in 0..n {
             let a = if i >= bpp { cur[i - bpp].to_u32() } else { 0 }
@@ -849,6 +851,45 @@ pub fn png_row(tag: u8, bpp: u64, mut cur: [u8], up: [u8]) {
             cur[i] = cur[i] + q.to_u8()
         }
     }
+}
+
+/// The two that look at the left and above, for pixels of three bytes. As with the first predictor, the pixel on the left stays at hand.
+@overflow(wrap)
+priv fn average_three(mut cur: [u8], up: [u8]) {
+    let n = cur.len()
+    let a: [u32; 3] = [0; 3]
+    for i in 0..n / 3 { for k in 0..3 {
+        a[k] = (cur[i * 3 + k].to_u32() + ((a[k] + up[i * 3 + k].to_u32()) >> 1)) & 255
+        cur[i * 3 + k] = a[k].to_u8()
+    } }
+    for i in n / 3 * 3..n { cur[i] = cur[i] + ((cur[i - 3].to_u32() + up[i].to_u32()) >> 1).to_u8() }
+}
+
+@overflow(wrap)
+priv fn paeth_three(mut cur: [u8], up: [u8]) {
+    let n = cur.len()
+    let a: [i32; 3] = [0; 3]
+    let c: [i32; 3] = [0; 3]
+    for i in 0..n / 3 { for k in 0..3 {
+        let b = up[i * 3 + k].to_i32()
+        a[k] = (cur[i * 3 + k].to_i32() + nearest(a[k], b, c[k])) & 255
+        c[k] = b
+        cur[i * 3 + k] = a[k].to_u8()
+    } }
+    for i in n / 3 * 3..n { cur[i] = cur[i] + nearest(cur[i - 3].to_i32(), up[i].to_i32(), up[i - 3].to_i32()).to_u8() }
+}
+
+/// What the fourth predictor takes of the left, above and the corner: the same as `paeth`, with less to wait for from the left.
+/// Where the corner is not between the other two, it is the one of them that is farther from it. Between them, a + b - c is
+/// too, and it is nearer to the larger one, to the smaller one or to the corner by where 3c - a - b falls.
+@inline(always)
+@overflow(wrap)
+priv fn nearest(a: i32, b: i32, c: i32) -> i32 {
+    let t = c * 3 - b - a
+    let low = if a < b { a } else { b }
+    let high = if a < b { b } else { a }
+    let q = if high <= t { low } else { c }
+    if t <= low { high } else { q }
 }
 
 /// Undoes `n` PNG rows of `row` bytes, each one after its tag. They go in `px` after its first row, the one above them.
@@ -1449,4 +1490,31 @@ test "a list of parameters goes with a list of filters, and not with the name of
         assert d.get(p, "Predictor").int() == t.2
         assert d.parms(o, 1).is_null()
     }
+}
+
+test "the fourth predictor chooses the same in fewer steps" {
+    for a in 0i32..256 { for b in 0i32..256 { for c in 0i32..256 {
+        if nearest(a, b, c).to_u8() != paeth(a, b, c) { return assert false }
+    } } }
+}
+
+test "rows of three bytes are undone as those of any other" {
+    let seed: u32 = 5
+    for n in 1u64..40 { for tag in 3u8..5 {
+        let up: Vec<u8> = []
+        let src: Vec<u8> = []
+        for _i in 0..n {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+            up.push((seed >> 16).to_u8())
+            src.push((seed >> 24).to_u8())
+        }
+        let got = src.clone()
+        png_row(tag, 3, mut got, up)
+        for i in 0..n {
+            let a = if i < 3 { 0 } else { got[i - 3].to_i32() }
+            let c = if i < 3 { 0 } else { up[i - 3].to_i32() }
+            let want = if tag == 3 { ((a + up[i].to_i32()) >> 1).to_u8() } else { paeth(a, up[i].to_i32(), c) }
+            assert got[i] == src[i].wrapping_add(want)
+        }
+    } }
 }

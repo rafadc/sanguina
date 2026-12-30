@@ -16,7 +16,10 @@ Before trying one of these again, see whether its reason is still true.
 | A list of names of fonts that need their glyph programs | Nobody knew where it came from, and it recognises names. Now they are known by what they do, with the same pages | 97800e9 |
 | Courier New of the system | Paler than in any other reader | 4ba27a5 |
 | Drawing the cells of a pattern one by one | The joints between them are seen. They come from one finer picture | 1fd1e7d |
-| firmamento with numbers of 32 bits | Its sines need 64 bits, and at most 1.4 times is left | [PR 14](https://github.com/rafadc/sanguina/pull/14) |
+| firmamento with numbers of 32 bits | Its sines need 64 bits. What it had left was in rounds that nobody needs, not in the size of its numbers | [PR 14](https://github.com/rafadc/sanguina/pull/14), [monsters](monsters.md) |
+| Paeth in one vector for a pixel, in rows alone | By itself 3.1 ns a pixel on x86-64, where `nearest` takes 3.5 and the old way 18. By the model of an M1 (llvm-mca) 21 cycles, and 19 for `nearest`. Not worth a second way | [monsters](monsters.md) |
+| Without the checks of the bounds in `paeth_three` | The compiler then puts two of the three colours in vectors and moves them back and forth. Seen in its code, not timed | the same |
+| Rounding a pixel of a deep layer (`round_to`) in vectors | `Band.join` has the same 34% of the samples of fractal | the same |
 | The giant page in 210 ms | Drawing it as it is read leaves 510 ms. Inflating and the first reading alone are 240, and they come before | [monsters](monsters.md) |
 | Larger blocks to inflate it, or more of them at once | No gain that can be told from the noise. On the M4 batches of 40, 48 or 64 strands, or strands of 128 KB, are worse than 32 | the same |
 | Reading the numbers of the giant page eight digits at a time, or with masks | Nothing, or slower: 484 ms of thread in `Gen.quick`, and 500 to 668 with each of three ways. It already runs at 4.8 instructions for each cycle | the same |
