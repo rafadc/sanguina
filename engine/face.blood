@@ -75,13 +75,23 @@ pub fn name_key(s: [u8]) -> u64 {
     h
 }
 
+/// Bytes from which a font is kept without what comes after its last table. The usual ones are as they come: some say less than they use.
+const HUGE_FONT: u64 = 67108864
+
+/// Its tables, if there is more after them than in them.
+fn tables_of(move data: Vec<u8>) -> Vec<u8> {
+    let end: u64 = 12
+    for i in 0..u16at(data, 4) { end = std.num.max<u64>(end, u32at(data, 20 + i * 16) + u32at(data, 24 + i * 16)) }
+    if end < data.len() / 2 { data[0..end].to_vec() } else { data }
+}
+
 pub fn Face.open(move data: Vec<u8>) -> Face {
     let f = Face {}
     let n = data.len()
     if n < 4 { return f }
     let tag = u32at(data, 0)
     if tag == 0x4f54544f || tag == 0x00010000 || tag == 0x74727565 || tag == 0x74746366 {
-        f.data = data
+        f.data = if n > HUGE_FONT && tag != 0x74746366 { tables_of(data) } else { data }
         let base: u64 = if tag == 0x74746366 { u32at(f.data, 12) } else { 0 }
         f.sfnt(base)
         return f
@@ -748,7 +758,7 @@ struct Pencil {
 }
 
 priv fn Pencil.move_by(mut q: Pencil, dx: f64, dy: f64, mut p: Path) {
-    if q.open { p.close() }
+    if q.open && !p.only_moved() { p.close() }
     q.open = true
     q.x += dx
     q.y += dy
@@ -1312,6 +1322,21 @@ pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
     let w: f64 = 0.0
     if f.kind == FACE_TT { f.tt_outline(gid.to_u64(), mut p, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
     (p, w)
+}
+
+test "what comes after the last table of a huge font is let go" {
+    // two tables of 20 bytes, at 60 and 100
+    let d: Vec<u8> = Vec.filled(400, 0)
+    d[5] = 2
+    d[23] = 60
+    d[27] = 20
+    d[39] = 100
+    d[43] = 20
+    assert tables_of(d.clone()).len() == 120
+    // too little after it, or a table that says to go on beyond the end
+    assert tables_of(d[0..200].to_vec()).len() == 200
+    d[42] = 9
+    assert tables_of(d).len() == 400
 }
 
 test "absurd numbers in the dictionaries and letters of a CFF font are no place at all" {
