@@ -816,6 +816,7 @@ priv fn Gen.tint(mut g: Gen, c: u8, c1: u8, v: [f64; 8], n: u64, res: Obj) -> bo
     let from: u64 = 0
     if l == 's' && c1 | 32 == 'c' && (c1 < 'a') == stroke {
         if id.to_u64() >= g.s.spaces.len() || g.s.spaces[id.to_u64()].kind == CS_PATTERN { return false }
+        if id == 0 && n >= 3 { return false }
         from = n.saturating_sub(g.s.spaces[id.to_u64()].n)
     } else {
         let i: u64 = if l == 'g' && c1 == 0 && n == 1 { 0 } else if l == 'r' && c1 | 32 == 'g' && (c1 < 'a') == stroke && n == 3 { 1 } else if l == 'k' && c1 == 0 && n == 4 { 2 } else { return false }
@@ -1302,7 +1303,14 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     let name = d.st.put(NAME, t.bytes(o))
     let v = g.named(mut d, res, "ColorSpace", t.bytes(o))
     let id = d.space_in(if v.k == ARR { v } else { name }, res, mut g.s)
-    if id == NONE { return }
+    if id == NONE {
+        // one that is there but makes no sense may be of inks, where 1 is not white
+        if v.k == ARR { return }
+        // nobody knows what it is: grey, until the values of a colour say how many it has
+        if g.s.spaces.len() == 0 { base_spaces(mut g.s.spaces) }
+        g.begin_space(0, stroke)
+        return
+    }
     g.space_name = t.bytes(o).to_vec()
     g.space_res = if res.k == DICT && g.spare.k != DICT { res.b + 1 } else { 0 }
     g.space_id = id
@@ -1346,6 +1354,11 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
         return
     }
     if g.s.spaces[id.to_u64()].kind == CS_PATTERN { return }
+    // three values are no grey: the space was not known, or is not the one that the page meant
+    if id == 0 && a.len() >= 3 {
+        // only for this colour: one value after it is a grey again
+        id = if a.len() == 3 { 1 } else { 2 }
+    }
     let n = std.num.min<u64>(g.s.spaces[id.to_u64()].n, 32)
     let from = if a.len() > n { a.len() - n } else { 0 }
     for i in from..a.len() { c[i - from] = a[i].num() }
@@ -2074,6 +2087,22 @@ test "the letters EI at the end of a line of an inline image in ASCII85 are part
         let bare = "$one/A85 ID +0AE\nabcdeEI"
         assert drawn("", "$bare$after", "") == drawn("", "$one/A85 ID +0AE\nabcde~> EI$after", "")
         assert drawn("", "$bare Q $one/A85 ID +0AE\nabcde~> EI$after", "") == drawn("", "$one/A85 ID +0AE\nabcde~> EI Q $one/A85 ID +0AE\nabcde~> EI$after", "")
+    }
+}
+
+test "a colour in a space that is not known goes by how many values it has" {
+    provide { std.tasks.PoolTasks } {
+        // three values in the grey of the page are a colour, and one after them is a grey again
+        assert drawn("", "/DeviceGray cs 1 0 0 sc 1 sc 0 0 100 100 re f", "")[5050] == 0xffffffff
+        // a space of inks that makes no sense leaves the colour that there was
+        assert drawn("/ColorSpace<</N[/Separation/Ink/Unknown 5 0 R]>>", "1 0 0 rg /N cs 1 scn 0 0 100 100 re f", "")[5050] == 0xff0000ff
+        for t in [("0 0 1 scn", 0xffff0000u32), ("1 0 0 sc", 0xff0000ff), ("0 scn", 0xff000000), ("1 scn", 0xffffffff), ("", 0xff000000), ("0 0 1 scn 0 1 0 scn", 0xff00ff00), ("0 0 1 scn 1 scn", 0xffffffff)] {
+            // null, or not there at all, and after another colour
+            for name in ["/N", "/M"] {
+                let px = drawn("/ColorSpace<</N null>>", "1 0 0 rg $name cs ${t.0} 0 0 100 100 re f", "")
+                assert px[5050] == t.1
+            }
+        }
     }
 }
 

@@ -95,6 +95,8 @@ are read by many threads.
   background, as OpenOffice writes them. Nor were the boxes and circles of buttons that are off, in forms that bring only the drawing of when they are on, or one without a box.
 - A sign of a symbolic TrueType font was not seen if the map of the font takes its code to an empty glyph and the document names the
   right one, as with the diameter sign of a technical drawing.
+- Text and shapes in a colour space that the file leaves empty or does not have could come out white, and so not be seen. Now the number of values
+  of the colour says what it is: grey, red, green and blue, or inks.
 
 What gets worse:
 
