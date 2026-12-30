@@ -147,7 +147,8 @@ priv fn Maker.one(mut m: Maker, op: u8) -> bool {
     }
     if op == I_NOT && a.logic() { return m.emit(Step { op: S_FROM, a: a.reg, v: 1.0 }, a, Known {}, true, 0.0, 1.0) }
     let small = a.lo > -2e9 && a.hi < 2e9
-    if op == I_CVR || (a.whole && (op == I_CVI || op == I_TRUNC || op == I_ROUND || op == I_FLOOR || op == I_CEIL)) || (op == I_ABS && a.lo >= 0.0) {
+    // from 0 on, it may be -0
+    if op == I_CVR || (a.whole && (op == I_CVI || op == I_TRUNC || op == I_ROUND || op == I_FLOOR || op == I_CEIL)) || (op == I_ABS && a.lo > 0.0) {
         m.st.push(a)
         return true
     }
@@ -1011,9 +1012,10 @@ priv fn Batch.go(b: Batch, steps: Vec<Step>, move pc: u64, n: u64, mut r: [simd<
             8u8 => { for i in 0..ROWS { r[at(d, i)] = std.simd.f64x4.select(r[at(x, i)] < r[at(y, i)], one, zero) } }
             9u8 => { for i in 0..ROWS { r[at(d, i)] = std.simd.f64x4.select(r[at(x, i)] < v, one, zero) } }
             10u8 => { for i in 0..ROWS { r[at(d, i)] = std.simd.f64x4.select(r[at(x, i)] > v, one, zero) } }
+            // with the equal, that of -0 is 0 too
             11u8 => { for i in 0..ROWS {
                 let a = r[at(x, i)]
-                r[at(d, i)] = std.simd.f64x4.select(a < zero, zero - a, a)
+                r[at(d, i)] = std.simd.f64x4.select(a <= zero, zero - a, a)
             } }
             12u8 => { for i in 0..ROWS { r[at(d, i)] = v } }
             13u8 => { for i in 0..ROWS { r[at(d, i)] = std.simd.f64x4.select(r[at(x, i)] != zero, r[at(y, i)], r[at(d, i)]) } }
@@ -1230,4 +1232,25 @@ test "a loop written out is run until each point comes back to where it was" {
     // the count of a loop goes apart: with it in the state, a point that stays would never be where it was
     let (_o, _n, t) = at_tile(all[0].0, true, -0.6, 0.5) ?? return assert false
     assert t == 1
+}
+
+test "the absolute value of -0 is 0" {
+    // -1 exp tells one from the other. The first is known not to be less than 0, and nothing is known of the second
+    for src in ["{ 0 3 1 roll -1 mul 0 mul abs -1 exp }", "{ 0 3 1 roll 1 index dup sub mul -1 mul abs -1 exp }"] {
+        let (out, _n, _t) = at_tile(std.bytes.of_str(src), true, 1.0, 2.0) ?? return assert false
+        for i in 0..TILE { assert out[2 * TILE + i] == 1e300 }
+    }
+    // written both ways, of -0 and 0
+    let round: [str] = [
+        "1 index 9 lt { pop dup neg abs } if ", "1 index 9 lt { pop dup abs } if "
+        "1 index 9 lt { pop dup dup dup sub sub abs } if ", "1 index 9 lt { pop dup dup sub 1 index sub abs } if "
+    ]
+    for ways in [round[0..1], round[1..2], round[0..2], round[2..3], round[3..4], round[2..4]] {
+        let src = written_out("{ exch pop dup dup sub mul -1 mul 0 ", ways, 60, " -1 exp dup }")
+        let (fast, n, _t) = at_tile(src, true, 1.0, 2.0) ?? return assert false
+        let (slow, _m, _u) = at_tile(src, false, 1.0, 2.0) ?? return assert false
+        assert n == 1
+        for i in 0..fast.len() { assert fast[i].to_bits() == slow[i].to_bits() }
+        for i in TILE..fast.len() { assert fast[i] == 1e300 }
+    }
 }
