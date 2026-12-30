@@ -104,6 +104,7 @@ are read by many threads.
 - A picture in Flate or LZW whose filter is one name and whose parameters are a list, as some writers leave them, is drawn as other readers do,
   without those parameters. A logo came out torn and grey.
 - A Type 1 font whose ciphered part begins with a zero has its letters. A title was missing.
+- A CFF font inside the file that is cut short is not used, and its text is drawn with a stand-in. Its letters came out in pieces.
 
 What gets worse:
 

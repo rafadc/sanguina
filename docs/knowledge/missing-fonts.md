@@ -10,7 +10,8 @@ What a user sees is in [reader.md](../reader.md#fonts). This is what it means fo
 
 ## The order
 
-1. The font inside the file, always, if it can be read.
+1. The font inside the file, always, if it can be read. A CFF font whose private part would end after the data does not count: something was
+   lost in it, and its letters are out of place.
 2. If it names one of the known families (`FAMILIES`, `font.blood`: Arial, Times New Roman, Georgia and others), the one of
    the system. It is brought before drawing, by `Doc.bring_fonts`. A font of two bytes is asked for the
    character if the file says it, and else for the glyph of that number.
