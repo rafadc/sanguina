@@ -30,7 +30,7 @@ JUDGES = ('mupdf', 'pdfium', 'poppler', 'pdfkit')
 ADAPTERS = ['medir/adaptadores/' + n for n in ('mupdf.c', 'pdfium.c', 'poppler.cpp', 'pdfkit.swift', 'comun.h')]
 CORPORA = ('reales_corpus.json', 'internet_corpus.json')
 ROOM = 20               # GB that the files of a checkout may take: 13 of monsters, in their four writings, and the answers
-CAP = 8 << 30           # bytes that one process of the engine may use
+CAP = 12 << 30          # bytes that one process of the engine may use: the arena allows 24 GB, and two hostile files take 9
 PASSES = 4              # of the check of the clock
 NOISE = 0.05            # two whole runs of one engine, on the same day, differ by up to this (26 Dec 2026)
 TOO_NOISY = 0.10        # if the passes of the check differ by more than this, the machine is busy
@@ -77,6 +77,7 @@ def scripts(arena):
     """A hash of the arena's scripts, lists and judges' adapters, and of the page that computes the score."""
     names = [n + '.py' for n in ('generar', 'conforme', 'hostil', 'corrientes', 'figuras')] + ['medir/%s.py' % n for n in (
         'arena', 'conformidad', 'estabilidad', 'interactividad', 'internet', 'paginas_corrientes', 'reales', 'referencia', 'versiones')]
+    names += [n for n in ('conforme_fallos.py', 'hostil_fallos.py', 'medir/sorpresa.py', 'medir/fino.py') if os.path.exists(os.path.join(arena, n))]
     files = ['medir/internet_lista.json', 'docs/visor.js', *ADAPTERS, *given(arena)]
     return sha(*(n + code(read(arena, n)) for n in names),
                *(n + hashlib.sha256(read(arena, n, mode='rb')).hexdigest() for n in sorted(files)))
@@ -91,6 +92,11 @@ def judges(arena):
             if step.get('paso') == 'motor':
                 res[j] = step['version']
     return res
+
+
+def surprises(arena):
+    """Whether that commit of the arena has the surprise PDFs, since 87e449d1."""
+    return os.path.exists(os.path.join(arena, 'medir/sorpresa.py'))
 
 
 def corpora_id(folder):
@@ -309,7 +315,10 @@ def consensus(arenas, now, all_lines):
         else:
             print('consensus: the lists or the judges are new, so the judges draw everything', flush=True)
             for s in ('reales', 'internet'):
-                script(first, 'medir/' + s, 'consenso')
+                if s == 'reales' and surprises(first):      # that arena also wants Ghostscript, which may not be here
+                    script(first, os.path.join(HERE, 'nogs'), s, 'consenso')
+                else:
+                    script(first, 'medir/' + s, 'consenso')
         os.makedirs(keep, exist_ok=True)
         for c in CORPORA:
             shutil.copy2(os.path.join(mine, c), keep)
@@ -318,6 +327,9 @@ def consensus(arenas, now, all_lines):
     for a in arenas:
         for c in CORPORA:
             shutil.copy2(os.path.join(keep, c), os.path.join(a, 'medir'))
+    for a in arenas:        # the surprise PDFs of its seed: 600 MB to download, and the judges draw them
+        if surprises(a) and not os.path.exists(os.path.join(a, 'out/sorpresa/%d/detalle.json' % seed_of(a))):
+            script(a, os.path.join(HERE, 'nogs'), 'sorpresa', 'nueva', '--semilla', str(seed_of(a)))
     return corpora_id(keep)
 
 
@@ -330,7 +342,7 @@ def score(arena):
 
 def overall(scores):
     """The score of the arena's page, from those of its axes."""
-    return statistics.fmean(scores[k] for k in ('conformance', 'performance', 'stability', 'fidelity', 'interactivity')) * (
+    return statistics.fmean(scores[k] for k in ('conformance', 'performance', 'stability', 'fidelity', 'interactivity') if k in scores) * (
         scores['everyday'] + scores['real']) / 2
 
 
@@ -388,6 +400,7 @@ def summary(folder, binary, seed, s):
     monsters, hostile, tests = rows('resultados', 'pdf', 'sesion'), rows('estabilidad', 'caso'), rows('conformidad', 'prueba')
     versions = rows('versiones', 'pdf', 'sesion', 'version')        # each monster, written in other ways
     everyday, pdfjs, web, inter = (rows(n)[()] for n in ('paginas_corrientes', 'reales', 'internet', 'interactividad'))
+    surprise = rows('sorpresa')[()] if os.path.exists(os.path.join(folder, 'sorpresa.jsonl')) else None
     fuzz = hostile.pop(('fuzz',))
     good = lambda r: r['cuenta'].get('bien', 0)
     suites = {'everyday': [good(everyday), everyday['paginas']],
@@ -396,7 +409,8 @@ def summary(folder, binary, seed, s):
               'versions': [sum(not any(r['mal'].values()) for r in versions.values()), len(versions)],
               'hostile': [sum(r['estado'] == 'aguanta' for r in hostile.values()), len(hostile)],
               'mutations': [fuzz['cuenta']['aguanta'], fuzz['n']],
-              'pdfjs': [good(pdfjs), pdfjs['juzgadas']], 'internet': [good(web), web['juzgadas']]}
+              'pdfjs': [good(pdfjs), pdfjs['juzgadas']], 'internet': [good(web), web['juzgadas']],
+              **({'surprise': [good(surprise), surprise['juzgadas']]} if surprise else {})}
     if [suites[k][0] for k in ('everyday', 'conformance', 'hostile')] != [s['cu'][k] for k in ('corr', 'conf', 'est')]:
         raise SystemExit('the score of %s is not that of its results: %s, %s' % (folder, suites, s['cu']))
     heaviest = lambda d: max((round(r['rss_mb']), k[0]) for k, r in d.items())
@@ -405,7 +419,7 @@ def summary(folder, binary, seed, s):
     return {'date': max(r['fecha'] for r in everything), 'version': monsters['babel', 'portada']['motor'].get('version'),
             'suites': suites, 'scores': {n: round(s['ax'][k], 5) for n, k in (
                 ('everyday', 'corr'), ('conformance', 'conf'), ('performance', 'rend'), ('stability', 'estab'), ('real', 'real'),
-                ('fidelity', 'fid'), ('interactivity', 'inter'))}, 'overall': round(s['m'], 5),
+                ('fidelity', 'fid'), ('interactivity', 'inter')) if k in s['ax']}, 'overall': round(s['m'], 5),
             'times': {'monsters_s': {p if n == 'portada' else p + '/' + n: round(sum(x.get('s', 0) for x in r['pasos'] if x['paso'] == 'pagina'), 3)
                                      for (p, n), r in monsters.items()},
                       'versions_s': {'%s, writing %d' % (p if n == 'portada' else p + '/' + n, v): round(sum(t or 0 for t in r['tiempos'].values()), 3)
@@ -424,16 +438,20 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
     first, t0 = arenas[0], time.time()
     run = lambda jobs: [script(a, 'medir/' + s, 'medir', '--lectores', 'sanguina') for a, s in jobs]
     try:
-        # Here time does not count, so three queues at once. The hostile files, one seed after another: some take 3.5 GB.
-        with ThreadPoolExecutor(3) as ex:
-            list(ex.map(run, ([(a, 'estabilidad') for a in arenas], [(a, 'conformidad') for a in arenas],
-                              [(first, 'reales')] + [(a, 'paginas_corrientes') for a in arenas])))
+        # The hostile files alone: some take 9 GB, and others two thirds of the time that they are given. What may need a correction goes first.
+        run([(a, s) for a in arenas for s in ('estabilidad', 'conformidad', 'arena', 'versiones')])
         traps.look(os.path.join(first, 'lectores/bin/sanguina'), [os.path.join(a, 'out/hostil') for a in arenas])     # the arena does not count them
+        # Here time does not count, so two queues at once.
+        with ThreadPoolExecutor(2) as ex:
+            list(ex.map(run, ([(first, 'reales')], [(a, 'paginas_corrientes') for a in arenas])))
+        for a in arenas:
+            if surprises(a):
+                script(a, 'medir/sorpresa', 'medir', '--semilla', str(seed_of(a)), '--lectores', 'sanguina')
         run([(first, 'internet')])      # from here on there is a clock: nothing else may run
         for a in arenas[1:]:            # the real pages do not depend on the seed
             for r in ('reales.jsonl', 'internet.jsonl'):
                 shutil.copy2(os.path.join(first, 'medir', r), os.path.join(a, 'medir'))
-        run([(a, s) for a in arenas for s in ('arena', 'versiones', 'interactividad')])
+        run([(a, 'interactividad') for a in arenas])
     finally:
         stop.set()
     with ThreadPoolExecutor(len(arenas)) as ex:
@@ -477,7 +495,7 @@ def results_of(ref, arenas, nows, again=False):
 ROWS = (('Everyday pages', 'everyday'), ('Conformance', 'conformance'), ('Performance (monsters drawn and accepted)', 'monsters'),
         ('The monsters in other writings', 'versions'),
         ('Stability, hostile files', 'hostile'), ('Stability, mutations', 'mutations'), ('Real pages, pdf.js', 'pdfjs'),
-        ('Real pages, internet', 'internet'))
+        ('Real pages, internet', 'internet'), ('Real pages, surprise', 'surprise'))
 
 PARTS = {'pasar': 'turn a page', 'abrir': 'open', 'ampliar': 'zoom', 'scroll': 'scroll', 'salto': 'jump', 'zoom': 'zoom of the scroll', 'gigante': 'giant page'}
 
@@ -495,7 +513,8 @@ def table(after, before=None, short=False):
             full.append({'everyday': 'everyday pages', 'hostile': 'hostile files', 'versions': 'the monsters in other writings'}.get(k, k))
         else:
             rows.append((name, map(cell, cells)))
-    for name, f in (('Fidelity', lambda l: '%.3f' % l['scores']['fidelity']), ('Interactivity', lambda l: '%.3f' % l['scores']['interactivity']),
+    for name, f in (('Fidelity', lambda l: '%.3f' % l['scores']['fidelity']) if all('fidelity' in l['scores'] for l in every) else
+                    ('Hard pages, by how near they are', lambda l: '%.3f' % l['scores']['performance']), ('Interactivity', lambda l: '%.3f' % l['scores']['interactivity']),
                     ('**Overall, as the arena computes it**', lambda l: '%.3f' % l['overall'])):
         rows.append((name, map(cell, pair(f))))
     by = [l['strict'].get('slower', 1.45) if 'strict' in l else None for l in every]

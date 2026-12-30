@@ -96,8 +96,17 @@ The engine of before is measured again, by itself, when:
 If the passes of that check differ from each other by more than 10%, the machine is busy: the command stops without
 measuring.
 
-The judges draw again only if they or the lists change. The suites without a clock run at the same time; those with one run
-alone, and the command does not start if another measurement is running.
+The judges draw again only if they or the lists change. The hostile files go first and alone, because the arena gives them 45 s, then the rest
+in the order in which a correction may be needed. Only the pages of pdf.js and the everyday ones, which have no clock, run at the same time. The command
+does not start if another measurement is running.
+
+From 87e449d1 on, the arena has no fidelity apart: each hard page is worth 1 less a sixteenth of its distance from the computed answer. It also has surprise
+PDFs, 600 of the internet that are drawn by lot with the seed. The first round of a seed downloads them (600 MB) and the judges draw them.
+
+That arena uses Ghostscript as a witness of which pages may be looked at closely. Without it, `nogs.py` goes in its place: for the pages of pdf.js it takes the choice
+that the arena publishes, and for the surprise PDFs nobody takes pages out, so that part is somewhat stricter than the arena's.
+
+An engine that uses over 12 GB is stopped, and the arena allows 24. The command says `KILLED`: then measure that file again by itself before counting it as a failure.
 
 The table also has an estimate of the score on the arena's own Mac, an M1 Pro: the times measured here, made longer by what that Mac takes in
 each kind of page (`SLOWER` in `slowest.py`: from 1.0 to turn a page to 1.38 to open one), with the arena's own sums and the times of the judges

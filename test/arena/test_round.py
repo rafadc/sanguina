@@ -38,6 +38,7 @@ for l in T.lines():
 # An engine measured again on the same day does not change the figures of a version, if they say the hour.
 one = dict(T.lines()[-1], seed=T.SEEDS[0], commit='aaaaaaa', engine='x', date='2026-01-01T02:59:59')
 one['suites'] = {k: v for k, v in one['suites'].items() if k != 'versions'}      # as the lines from before the other writings
+one['scores'] = {'fidelity': 0.9, **one['scores']}      # and from before 87e449d1
 again = dict(one, date='2026-01-01T03:00:00', overall=0.5)
 log = lambda when: '<!-- figures aaaaaaa %s -->\n%s\n' % (when, T.table([one], short=True))
 assert T.check(log('2026-01-01T02'), [one, again]) == [] and T.check(log('2026-01-01'), [one, again]) != []
@@ -45,6 +46,13 @@ assert T.check(log('2026-01-01T02'), [one, again]) == [] and T.check(log('2026-0
 writings = dict(one, suites={**one['suites'], 'versions': [47, 48]}, times={**one['times'], 'versions_s': {'babel, writing 2': 3.25}})
 assert '| The monsters in other writings | 47 / 48 |' in T.table([writings]) and '3.2 babel, writing 2' in T.table([writings])
 assert 'writing' not in T.table([writings], [one])
+
+# The arena has no fidelity apart since 87e449d1: the score is the mean of four, and the table names the hard pages. It has surprise PDFs too.
+four = {'conformance': 0.9, 'performance': 0.8, 'stability': 1, 'interactivity': 0.9, 'everyday': 1, 'real': 0.5}
+assert abs(T.overall(four) - 0.9 * 0.75) < 1e-9
+last = dict(one, scores=four, suites={**one['suites'], 'surprise': [1273, 1275]})
+assert '| Hard pages, by how near they are | 0.800 |' in T.table([last]) and '| Real pages, surprise | 1273 / 1275 |' in T.table([last])
+assert 'Fidelity' not in T.table([last]) and '| Fidelity |' in T.table([one])
 
 # An old estimate, with one number for everything, says so, and is not put beside a new one.
 new = dict(one, strict=dict(one['strict'], slower=T.SLOWER))
