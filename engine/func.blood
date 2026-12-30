@@ -203,6 +203,7 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
             d.short = true
             return .None
         }
+        f.code = settled(f.code)
         if d.samples + f.code.len() > MAX_SAMPLES {
             d.short = true
             return .None
@@ -298,6 +299,33 @@ fn compile_ps(s: [u8], mut code: Vec<Ins>) -> bool {
         code.push(Ins { op: k })
     }
     false
+}
+
+/// The same calculator without the jumps that go to the next instruction, nor the conditions that are written as `true`: each
+/// block leaves one, and it is run for each pixel. A `false` jumps always.
+fn settled(code: [Ins]) -> Vec<Ins> {
+    // where some other jump goes
+    let aim: Vec<bool> = Vec.filled(code.len() + 1, false)
+    for c in code { if c.op == I_JMP || c.op == I_JZ { aim[c.to.to_u64()] = true } }
+    let out: Vec<Ins> = []
+    // the new place of each one
+    let place: Vec<u32> = Vec.filled(code.len() + 1, 0)
+    let i: u64 = 0
+    while i < code.len() {
+        place[i] = out.len().to_u32()
+        let known = i + 1 < code.len() && (code[i].op == I_TRUE || code[i].op == I_FALSE) && code[i + 1].op == I_JZ && !aim[i + 1]
+        if known {
+            place[i + 1] = out.len().to_u32()
+            if code[i].op == I_FALSE { out.push(Ins { op: I_JMP, to: code[i + 1].to }) }
+            i += 2
+            continue
+        }
+        if !(code[i].op == I_JMP && code[i].to.to_u64() == i + 1) { out.push(code[i]) }
+        i += 1
+    }
+    place[i] = out.len().to_u32()
+    for k in 0..out.len() { if out[k].op == I_JMP || out[k].op == I_JZ { out[k].to = place[out[k].to.to_u64()] } }
+    out
 }
 
 fn int_of(v: f64) -> i64 { if v > 2147483647.0 { 2147483647 } else if v < -2147483648.0 { -2147483648 } else { v.to_i64() } }
@@ -713,6 +741,24 @@ test "pictures whose colours come from a table of 24 inputs end with the time of
     provide { std.tasks.PoolTasks } {
         let (_c, partial, took) = many_inks(5, 200, 1000000000)
         assert partial && took < 5 * GRACE_NS
+    }
+}
+
+test "what a calculator knows beforehand is not asked for each pixel" {
+    for t in [("{ true { true { 3 add } if } if }", 2u64), ("{ dup 1 gt { true { 3 add } { 5 add } ifelse } { false { 7 add } if 2 mul } ifelse }", 99), ("{ dup 5 lt true and { 1 add } if }", 99), ("{ false { 1 add } { true { 2 add } if } ifelse }", 99), ("{ true }", 1), ("{ true false { pop 9 } if pop }", 99)] {
+        let code: Vec<Ins> = []
+        assert compile_ps(std.bytes.of_str(t.0), mut code)
+        let less = settled(code)
+        assert less.len() < code.len() + 1 && less.len() <= t.1
+        for x in [0.0f64, 1.0, 2.0, 7.0] {
+            let one: [f64; 104] = [0.0; 104]
+            let two: [f64; 104] = [0.0; 104]
+            one[0] = x
+            two[0] = x
+            let n = run_ps(code, mut one, 1)
+            assert run_ps(less, mut two, 1) == n
+            for i in 0..n { assert one[i] == two[i] }
+        }
     }
 }
 
