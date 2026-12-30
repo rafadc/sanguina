@@ -37,6 +37,8 @@ are read by many threads.
 - A picture written inside the content in Flate, LZW, run lengths or JPEG ends where its data says, and not at the first letters `EI` that are followed by
   something like content. One that had them inside was cut there, and what came after was run as if it were the page.
 - A tiny JPEG 2000 picture that asks for millions of precincts, made to keep the reader busy, takes about a third of the work.
+- Calculator functions with conditions written as `true`, or with many blocks, run fewer steps. One of 47,000 conditions one inside another takes half a second and
+  not all the time of the page.
 - A JPEG 2000 picture that is cut short, or that lacks some of its tiles, says that the page is partial. What was missing was left grey or blurred in silence.
 - Forms, groups, patterns, soft masks and Type 3 letters one inside another are drawn up to some 600 forms or 200 of the others deep, where it was 110 of any. Past that the
   page says that it is partial: what was deeper was left out in silence.
