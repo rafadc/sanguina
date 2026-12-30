@@ -1,0 +1,220 @@
+/// Pictures that lie side by side. A scan or a logo is often cut in strips or tiles, and their sides fall inside pixels. Painted one
+/// after another, each fades what the one before left there, and the paper is seen in between: a quarter of it where two share a
+/// pixel by halves, and a third of the ink is lost if eight do. Here a pixel remembers which part of it is covered, and by how much
+/// colour, until something else than a picture comes. What lies on what is there hides it, and what lies beside it is added.
+namespace sg
+
+/// A pixel that pictures cover in part.
+@derive(Copy)
+struct Seam {
+    at: u32 = 0
+    /// Colours by the part of the pixel that they cover, and in the last place what they hide.
+    sum: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    /// How much of each sixteenth is covered, four by four. In one that two cover in part they are taken to lie side by side, as far as they fit.
+    parts: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+}
+
+struct Seams {
+    cells: Vec<Seam> = []
+    /// For each pixel of the band its place in `cells`, plus one.
+    place: Vec<u32> = []
+    /// In each row of the band, from where to where there may be some: most pictures cover none, and need not look.
+    rows: Vec<(u32, u32)> = []
+}
+
+/// Whether an element is an upright picture, or something else with colours of its own in a rectangle, laid over what there is.
+@inline
+fn Scene.tile(s: Scene, o: Op) -> bool { o.kind == O_RECT && o.paint != 0 && o.blend == 0 && !o.replace && !s.is_group(o) }
+
+/// Adds a colour, premultiplied, in the part of a pixel between those columns and rows, in quarters of it. `part` is how much of the pixel that is.
+@inline(always)
+fn Seam.add(mut c: Seam, color: u32, cols: simd<f32, 4>, rows: [f32; 4], part: f32) {
+    let none = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let had = none
+    let both = none
+    for i in 0u64..4 {
+        let q = c.parts[i]
+        let s = q + cols * std.simd.f32x4.splat(rows[i])
+        had = had + q
+        both = both + max4(s - one, none)
+        c.parts[i] = min4(s, one)
+    }
+    let v = std.simd.f32x4.from_array([(color & 255).to_f32(), ((color >> 8) & 255).to_f32(), ((color >> 16) & 255).to_f32(), (color >> 24).to_f32()])
+    let over = four_sum(both)
+    if over > 0.0 { c.sum = c.sum * std.simd.f32x4.splat(1.0 - min32(over / four_sum(had), 1.0) * (color >> 24).to_f32() / 255.0) }
+    c.sum = c.sum + v * std.simd.f32x4.splat(part)
+}
+
+@inline(always)
+priv fn four_sum(v: simd<f32, 4>) -> f32 {
+    let a = std.simd.f32x4.to_array(v)
+    a[0] + a[1] + a[2] + a[3]
+}
+
+/// How much of each quarter of the pixel at `x` is between two places.
+priv fn in_quarters(a: f32, b: f32, x: f32) -> [f32; 4] {
+    let out: [f32; 4] = [0.0; 4]
+    for i in 0u64..4 { out[i] = overlap((a - x) * 4.0, (b - x) * 4.0, i.to_f32()) }
+    out
+}
+
+/// What pictures left in a pixel, over what it had.
+priv fn Band.close_seam(mut b: Band, i: u64) {
+    let c = b.seams.cells[i]
+    let v = std.simd.f32x4.to_array(c.sum)
+    let a = min32(v[3], 255.0)
+    if !(a > 0.0) { return }
+    let at = c.at.to_u64()
+    let top = b.layers.len() - 1
+    let rest = 1.0 - a / 255.0
+    if b.layers[top].deep.len() > 0 && b.layers[top].spread.len() == 0 {
+        for j in 0u64..4 { b.layers[top].deep[at * 4 + j] = min32(b.layers[top].deep[at * 4 + j].to_f32() * rest + v[j] * 256.0 + 0.5, 65280.0).to_u32().to_u16() }
+        return
+    }
+    let d = b.layers[top].get(at)
+    let out: u32 = 0
+    if b.layers[top].deep.len() == 0 {
+        for j in 0u64..4 { out |= min32(((d >> (j * 8).to_u32()) & 255).to_f32() * rest + v[j] + 0.5, 255.0).to_u32() << (j * 8).to_u32() }
+        b.layers[top].px[at] = out
+        return
+    }
+    let full: u32 = 0
+    for j in 0u64..4 {
+        let by = (j * 8).to_u32()
+        out |= min32(((d >> by) & 255).to_f32() * rest + v[j] + 0.5, 255.0).to_u32() << by
+        full |= min32(v[j] * 255.0 / a + 0.5, 255.0).to_u32() << by
+    }
+    b.layers[top].set(at, out, full, a)
+}
+
+fn Band.close_seams(mut b: Band) {
+    for i in 0..b.seams.cells.len() {
+        b.close_seam(i)
+        b.seams.place[b.seams.cells[i].at.to_u64()] = 0
+    }
+    b.seams.cells.clear()
+    fill(mut b.seams.rows.slice_mut(0, b.seams.rows.len()), (NONE, 0))
+}
+
+/// Paints a picture that has others before or after it. The clips that are rectangles cut it, and do not fade it: a strip often
+/// has one of its own size.
+fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
+    let o = s.ops[id.to_u64()]
+    let k = b.k.to_f32()
+    let c = s.clips[o.clip.to_u64()].box
+    let box: [f32; 4] = [0.0; 4]
+    for i in 0u64..2 {
+        box[i] = max32(o.box[i], c[i]) * k
+        box[i + 2] = min32(o.box[i + 2], c[i + 2]) * k
+    }
+    let x0 = std.num.clamp<i32>(box[0].floor().to_i32(), all.x0, all.x1).to_u64()
+    let x1 = std.num.clamp<i32>(box[2].ceil().to_i32(), all.x0, all.x1).to_u64()
+    if x0 >= x1 || !(box[3] > box[1]) { return }
+    let mask = b.clip_mask(s, o.clip, id)
+    b.prof.turn(T_IMAGE)
+    b.deepen(s, o.sheer, false)
+    let size = b.w * (b.y1 - b.y0).to_u64()
+    if b.seams.place.len() < size { b.seams.place = Vec.filled(size, 0) }
+    let tall = (b.y1 - b.y0).to_u64()
+    if b.seams.rows.len() < tall { b.seams.rows = Vec.filled(tall, (NONE, 0)) }
+    // the columns that are covered from side to side
+    let from = std.num.clamp<i32>(box[0].ceil().to_i32(), x0.to_i32(), x1.to_i32()).to_u64()
+    let to = std.num.clamp<i32>(box[2].floor().to_i32(), from.to_i32(), x1.to_i32()).to_u64()
+    // the first and the last column, the only ones that may be covered in part
+    let left = std.simd.f32x4.from_array(in_quarters(box[0], box[2], x0.to_f32()))
+    let right = std.simd.f32x4.from_array(in_quarters(box[0], box[2], (x1 - 1).to_f32()))
+    let one = std.simd.f32x4.splat(1.0)
+    let alpha = Rgb.byte(o.alpha)
+    let n = b.k.to_u64()
+    let last: i32 = -1
+    for y in all.y0..all.y1 {
+        let high = overlap(box[1], box[3], y.to_f32())
+        if !(high > 0.0) { continue }
+        if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if last != y / b.k {
+            last = y / b.k
+            b.colours(s, o.paint, last, x0 / n, (x1 + n - 1) / n)
+            for x in x0..x1 { b.wide[x] = b.row[x / n] }
+        }
+        let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
+        let at = (y - b.y0).to_u64() * b.w
+        let rows = in_quarters(box[1], box[3], y.to_f32())
+        let line = (y - b.y0).to_u64()
+        let some = b.seams.rows[line]
+        if high < 1.0 || from > x0 || to < x1 { b.seams.rows[line] = (std.num.min<u32>(some.0, x0.to_u32()), std.num.max<u32>(some.1, x1.to_u32())) }
+        let x = x0
+        while x < x1 {
+            if high >= 1.0 && x == from && from < to {
+                x = to
+                continue
+            }
+            let q = if alpha == 255 { row[x] } else { mul8(row[x], alpha) }
+            if mask is .Some(m) { q = mul8(q, b.masks[m].m[at + x].to_u32()) }
+            let i = b.seams.place[at + x].to_u64()
+            if i == 0 {
+                b.seams.cells.push(Seam { at: (at + x).to_u32() })
+                i = b.seams.cells.len()
+                b.seams.place[at + x] = i.to_u32()
+            }
+            let whole = x >= from && x < to
+            b.seams.cells[i - 1].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
+            x += 1
+        }
+        if high >= 1.0 && from < to {
+            // what others left in part goes below
+            for x in std.num.max<u64>(from, some.0.to_u64())..std.num.min<u64>(to, some.1.to_u64()) {
+                let i = b.seams.place[at + x].to_u64()
+                if i == 0 { continue }
+                b.close_seam(i - 1)
+                b.seams.cells[i - 1] = Seam { at: (at + x).to_u32() }
+            }
+            fill(mut b.cov.slice_mut(from, to), 255)
+            if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
+            b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip)
+        }
+        if b.k == 1 { b.row = row } else { b.wide = row }
+    }
+}
+
+test "nothing is seen between pictures that lie side by side, nor is any ink lost" {
+    let cell = "/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q "
+    provide { std.tasks.PoolTasks } {
+        // strips from much thinner than a pixel to some pixels high, of several widths, each with a clip of its own or none, and tiles
+        for high in [0.05f64, 0.12, 0.5, 0.77, 1.3, 7.7] { for clip in [false, true] {
+            let text = ""
+            for i in 0..(60.0 / high).to_i32() {
+                let y = 20.3 + i.to_f64() * high
+                let x = 10.0 - (i % 3).to_f64() * 0.3
+                text.push("q ")
+                if clip { text.push("$x $y 30.6 $high re W n ") }
+                text.push("30.6 0 0 $high $x $y cm BI $cell")
+            }
+            if high > 0.4 { for i in 0..(60.0 / high).to_i32() { for j in 0..(30.0 / high).to_i32() {
+                text.push("q $high 0 0 $high ${50.6 + j.to_f64() * high} ${20.3 + i.to_f64() * high} cm BI $cell")
+            } } }
+            // what covers them is not seen through, and leaves nothing of them
+            text.push("q 10 0 0 10 20 40 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID ff> EI Q ")
+            let px = drawn("", text, "")
+            for y in 32u64..76 { for x in 12u64..38 {
+                let v = px[y * 100 + x] & 255
+                if x >= 20 && x < 30 && y >= 50 && y < 60 { assert v == 255 } else { assert v <= 1 }
+            } }
+            if high > 0.4 { for y in 32u64..76 { for x in 52u64..70 { assert px[y * 100 + x] & 255 <= 1 } } }
+        } }
+    }
+}
+
+test "pictures that lie on each other hide what is below, by what they let through" {
+    let c = Seam {}
+    let all = std.simd.f32x4.splat(1.0)
+    let half: [f32; 4] = [1.0, 1.0, 0.0, 0.0]
+    // the same half twice, the second time with half of the ink
+    c.add(0xff0000ff, all, half, 0.5)
+    c.add(0x80008000, all, half, 0.5)
+    let v = std.simd.f32x4.to_array(c.sum)
+    assert v[0] > 63.0 && v[0] < 64.5 && v[1] == 64.0 && v[3] > 127.0 && v[3] < 128.0
+    // and white over all of it
+    c.add(0xffffffff, all, [1.0; 4], 1.0)
+    let v = std.simd.f32x4.to_array(c.sum)
+    for i in 0..4 { assert v[i] > 254.9 && v[i] < 255.1 }
+}

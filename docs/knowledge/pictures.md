@@ -1,7 +1,7 @@
 ---
 type: Engine note
 title: Pictures that wait, and JPEG from the middle
-description: Which pictures are unpacked together, which are not, and the trap of reading a JPEG from the middle.
+description: Which pictures are unpacked together, which are not, how those side by side share a pixel, and the trap of reading a JPEG from the middle.
 ---
 
 # Pictures that wait, and JPEG from the middle
@@ -56,6 +56,27 @@ Left out:
   three bytes of each sample one by one took half as long again.
 - Four rows at a time for the tables of colours: from 18% less to 15% more, by kind. The pages 330, 342 and 346 won nothing.
 - Looking first whether a sample is as the one before. It wins a little in flat pictures and loses more in those with grain.
+
+## Pictures side by side
+
+A scan or a logo is often written as strips or tiles, and their sides fall inside pixels. **Painted one after another, each fades what the one before left there**:
+two that share a pixel by halves let a quarter of the paper through, 64 levels under black, and in a logo of 600 rows to the inch, seen at 73, eight share each pixel and a
+third of its ink was lost. Until 0.2.1 it was so with any picture in strips. MuPDF, PDFium and Poppler take whole pixels for each picture, so they have no seams, but the sides are ragged.
+
+`Band.tile` (`seam.blood`) paints a picture that comes just before or after another. What it covers whole goes as always. A pixel that it covers in part is noted (`Seam`): how much of
+each of its sixteenths is covered, and the colours by their part. A colour hides what there was where it lies on it, and is added where it lies beside. In a sixteenth that two cover in part they
+are taken to lie side by side, as far as they fit, so strips may be of any height. Whatever else comes, a group or a letter, closes the seams first (`Band.run`).
+
+- A corner that is looked for, as `Band.join_sides` does for plain rectangles, was not enough: the strips of a logo have each its own width, and share no corner.
+- The rectangle of the clip cuts the picture and does not fade it. A strip often has a clip of its own size, and with both its sides were faded twice.
+- Only in runs of pictures, by the list of the band: one that is alone is painted as before. Quarter turns count as upright. Those at another angle (`PT_WARP`) are shapes, and still have seams.
+- Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
+
+What it costs: a page of thousands of small pictures takes 7 to 15% more processor time, others nothing that can be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
+something was left there (now `Seams.rows` says where in the row), took up to twice the time of before.
+
+With made pages of strips from 0.05 to 7.7 pixels high (`strips`, `test/odd.py`) the distance to the exact answer goes from 0.7 to 19 levels, and up to 48 with a clip for each, to 0.04 to 0.19. Of the 23 pages of
+`compare.py --all` that change by more than a level, 20 are nearer to themselves drawn 4 times larger.
 
 ## Pictures that are magnified
 

@@ -21,7 +21,7 @@ a small header, of which only `type` is required. There is nothing to run.
 * [Curves and strokes](edges.md) - How a curve becomes lines and a stroke becomes sides without losing area or counting ink twice.
 * [Fonts that the file lacks](missing-fonts.md) - Which font is used instead, in which order, and why the same PDF differs between machines.
 * [Colour](colour.md) - Why CMYK has a formula of its own, what is done with ICC profiles, and that all blending is in RGB.
-* [Pictures that wait, and JPEG from the middle](pictures.md) - Which pictures are unpacked together, which are not, and the trap of reading a JPEG from the middle.
+* [Pictures that wait, and JPEG from the middle](pictures.md) - Which pictures are unpacked together, which are not, how those side by side share a pixel, and the trap of reading a JPEG from the middle.
 * [The giant page and the monsters](monsters.md) - What each hard page of the arena is, which part of the engine draws it and what is slow.
 
 ## The work around it
