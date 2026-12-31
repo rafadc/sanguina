@@ -507,7 +507,8 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
                 out[j].px = px
                 continue
             }
-            // what is hidden still says how fine the grid is, or what is over it would be drawn in another way. Nobody has to paint it
+            // Nobody has to paint what is hidden. It still counts for how fine the grid is, or what is over it would be drawn in another way, but not for the
+            // corners that others share with it (`meet_corners`) nor for whether the layer needs 16 bits: a pixel may change by a level
             if tops[i * run + j] >= n {
                 list = list[tops[i * run + j]..list.len()]
                 n = 0
