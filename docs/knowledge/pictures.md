@@ -116,7 +116,8 @@ points that took the nearest sample, as before, a border had only four places to
 loses to the eye ([left out](left-out.md)). Each side has its own width: a picture of two rows, very stretched, has a sharp border too.
 
 The colours and the mask share those samples, so there are as many as the one that has more, or as pixels if the others would be cut
-(`shared_side`), up to `MAX_CUT`. They were those of the colours, and a flat colour of one sample with a logo in its mask, turned a little, came out as a faint box.
+(`shared_side`). They were those of the colours, and a flat colour of one sample with a logo in its mask, turned a little, came out as a faint box. Where they would be over `MAX_CUT`, there are as many as fit in it, in the same proportion:
+until 0.3.2 it went back to those of the colours, and the faint box with it.
 
 ## Photographs that are drawn many times
 
