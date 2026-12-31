@@ -18,7 +18,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
-- Pages with hundreds of soft masks take from 7 to 70 times less, and those that ran out of time come out whole.
+- Pages with hundreds of soft masks take some 10 to 50 times less, and those that ran out of time come out whole.
 
 ## 0.3.0 (2026-12-30)
 
