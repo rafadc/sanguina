@@ -21,6 +21,7 @@ pub struct Face {
     glyf_len: u64 = 0
     long: bool = false
     hmtx: u64 = 0
+    hmtx_len: u64 = 0
     nhm: u64 = 0
     /// Where the programs are: `cvt `, `fpgm` and `prep` with their lengths, and `maxp`, which says how much they use.
     code: [u64; 8] = [0; 8]
@@ -136,7 +137,10 @@ fn Face.sfnt(mut f: Face, base: u64) {
                 f.glyf_len = std.num.min<u64>(len, f.data.len() - off)
             }
             0x68686561 => { f.nhm = u16at(f.data, off + 34) }
-            0x686d7478 => { f.hmtx = off }
+            0x686d7478 => {
+                f.hmtx = off
+                f.hmtx_len = std.num.min<u64>(len, f.data.len() - off)
+            }
             0x636d6170 => { cmap = off }
             0x706f7374 => {
                 post = off
@@ -266,6 +270,33 @@ pub fn Face.advance(f: Face, gid: u32) -> f64 {
     if f.hmtx == 0 || f.nhm == 0 { return -1.0 }
     let i = std.num.min<u64>(gid.to_u64(), f.nhm - 1)
     u16at(f.data, f.hmtx + i * 4).to_f64() * f.m.a
+}
+
+/// How far a TrueType glyph has to be moved, in units of the font, for its left side to be where `hmtx` says. A glyph made of others may take
+/// the measures of one of them.
+fn Face.shift(f: Face, gid: u64) -> f64 {
+    if f.hmtx == 0 || f.nhm == 0 { return 0.0 }
+    let d = f.data.view_of()
+    let g = gid
+    for _i in 0..6 {
+        let (a, b) = f.tt_place(g) ?? break
+        let q = f.glyf + a
+        if i16at(d, q) >= 0 { break }
+        q += 10
+        let end = f.glyf + std.num.min<u64>(b, f.glyf_len)
+        let own = g
+        while q + 4 <= end {
+            let flags = u16at(d, q)
+            if flags & 0x200 != 0 { g = u16at(d, q + 2) }
+            q += 4 + if flags & 1 != 0 { 4 } else { 2 } + if flags & 8 != 0 { 2 } else if flags & 0x40 != 0 { 4 } else if flags & 0x80 != 0 { 8 } else { 0 }
+            if flags & 0x20 == 0 { break }
+        }
+        if g == own { break }
+    }
+    let (a, _b) = f.tt_place(g) ?? return 0.0
+    let at = if g < f.nhm { g * 4 + 2 } else { f.nhm * 4 + (g - f.nhm) * 2 }
+    let left: i64 = if at + 2 <= f.hmtx_len { i16at(d, f.hmtx + at) } else { 0 }
+    (left - i16at(d, f.glyf + a + 2)).to_f64()
 }
 
 /// The points of a TrueType glyph, in units of the font. `ends`: the last point of each contour.
@@ -401,6 +432,8 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
 fn Face.tt_outline(f: Face, gid: u64, mut p: Path, mut fuel: u64) {
     let o = Points {}
     f.tt_glyph(gid, mut o, 0, mut fuel)
+    let dx = f.shift(gid)
+    for i in 0..o.x.len() { o.x[i] += dx }
     let from: u64 = 0
     for e in o.ends {
         contour(f.m, o.x[from..e + 1], o.y[from..e + 1], o.flag[from..e + 1], e + 1 - from, mut p)

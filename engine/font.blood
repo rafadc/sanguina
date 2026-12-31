@@ -527,6 +527,23 @@ test "a symbolic font goes by its own map, but not to an empty glyph if the name
     }
 }
 
+test "the left side of a TrueType glyph is where the table of widths says, and that of one made of others may be that of its part" {
+    // A is a square from 0 to 400 whose left side should be at 600, and B is made of A and takes its measures
+    let file = "000100000007004000020030636d6170000c00950000010000000034676c79662ccb33e20000013c00000028686561642f5bf7000000007c000000366868656103e903ea000000b400000024686d747806400000000000f8000000086c6f6361000c001400000134000000086d6178700007000b000000d800000020000100000001000006e257105f0f3cf5000103e800000000e75bd91c00000000e75bd91c00000000019003e80000000300020000000000000001000000000000000003e80000000003e8000100000000000000000000000000000001000100000003000400010004000100020000000000000000000000000001000103e8000002580000000000020000000300000014000300010000001400040020000000040004000100000042ffff00000041ffffffc000010000000000000000000c0014000100000000019003e80003000031112111019003e8fc18ffff00000000019003e8020600010000"
+    // the same, with a table of widths that ends before the sides: they are 0
+    let hmtx = file.find("686d7478") ?? 0
+    let cut = "${file[0..hmtx + 24]}00000002${file[hmtx + 32..file.len()]}"
+    provide { std.tasks.PoolTasks } {
+        for t in [(true, "A", true), (true, "B", true), (false, "A", false)] {
+            let hex = if t.0 { "$file" } else { "$cut" }
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 65/LastChar 66/Widths[1000 1000]/Encoding/WinAnsiEncoding/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 32/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n"
+            let page = drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td (${t.1}) Tj ET", more)
+            assert (page[5060] == 0xff000000) == t.2
+            assert (page[5030] == 0xff000000) == !t.2
+        }
+    }
+}
+
 test "glyphs of outlines with CIDs of their own are found by them, but in an OpenType file of TrueType kind" {
     // three glyphs, of which only the last has something, a square, and its CID is 7. The same in an OpenType file
     let bare = "0100040100010101025800010101281c01871c01881d000000000c1e1d0000004b0f1d00000054111d0000006f0c241d000000500c2500020101060e41646f62654964656e746974790000000005000700000000000301010203150e0e1c00001c0000151c03e81c03e81cfc18060e000101010c1d000000001d0000006f12"
