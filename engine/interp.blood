@@ -1531,7 +1531,9 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
     let c: [f64; 32] = [0.0; 32]
     if last.k == NAME {
         let p = g.named(mut d, res, "Pattern", t.bytes(last))
-        if p.k != DICT && p.k != STREAM {
+        let kind = d.get(p, "PatternType")
+        // one that is no pattern leaves the colour as it was
+        if (p.k != DICT && p.k != STREAM) || !kind.is_num() || (kind.int() != 1 && kind.int() != 2) {
             g.lost()
             return
         }
@@ -2399,6 +2401,17 @@ test "a pattern space paints nothing until a pattern is chosen, and an unknown s
     provide { std.tasks.PoolTasks } {
         for (content, c) in [("1 0 0 rg /Pattern cs $all", 0xffffffu32), ("1 0 0 RG /Pattern CS $line", 0xffffff), ("/Pattern cs /P scn $all", 0x00ff00), ("/Pattern cs 0 0 1 rg $all", 0xff0000), ("1 0 0 rg /Nope cs $all", 0x0000ff), ("1 0 0 RG /Nope CS $line", 0x0000ff), ("1 0 0 rg /Nope cs 0 0 1 sc $all", 0xff0000)] {
             assert drawn("/Pattern<</P 5 0 R>>", content, cell)[5050] & 0xffffff == c
+        }
+    }
+}
+
+test "a pattern of no known type leaves the colour as it was" {
+    let cell = "/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9/Resources<<>>/Length 21>>stream\n0 1 0 rg 0 0 9 9 re f\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for (kind, c) in [("/PatternType 1", 0x00ff00u32), ("", 0xff0000), ("/PatternType null", 0xff0000), ("/PatternType 3", 0xff0000)] {
+            let file = page_of("/Pattern<</P 5 0 R/Q 6 0 R>>", "/Pattern cs /P scn /Q scn 0 0 100 100 re f", "5 0 obj<</PatternType 1${cell.replace("0 1 0 rg", "0 0 1 rg")}6 0 obj<<$kind$cell")
+            let (px, partial) = told(file)
+            assert px[5050] & 0xffffff == c && partial == (c != 0x00ff00)
         }
     }
 }
