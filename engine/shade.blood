@@ -377,7 +377,7 @@ struct Cut { down: u32 = 0, a: i32 = 0, b: i32 = 0, much: u32 = 0 }
 
 /// The places between two rows of the picture where a pixel is taken to begin. All the pixels of a page have the same shape in the picture, so
 /// what lies under one only changes with that.
-const PLACES: u64 = 64
+const PLACES: u64 = 128
 
 /// A number of the picture with 32 bits for what is after the point.
 const POINT: f64 = 4294967296.0
@@ -418,7 +418,7 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
     if twice { most *= 2 }
     let cuts: Vec<Cut> = Vec.filled(PLACES * most, Cut {})
     // one more than how many each place has, or 0 if nobody asked for it
-    let known: [u8; 64] = [0; 64]
+    let known: [u8; 128] = [0; 128]
     let py = y.to_f64() + 0.5
     let (all_u, all_v) = ((w * POINT).to_i64(), (h * POINT).to_i64())
     let du = turned_in((m.a * POINT).to_i64(), all_u)
@@ -427,7 +427,7 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
     let u = turned_in((lapped(m.x(0.5, py), w) * POINT).to_i64() + x0.to_i64() * du, all_u)
     let v = turned_in((lapped(m.y(0.5, py) - tall, h) * POINT).to_i64() + x0.to_i64() * dv, all_v)
     for x in x0..x1 {
-        let place = ((v >> 26) & 63).to_u64()
+        let place = ((v >> 25) & 127).to_u64()
         if known[place] == 0 { known[place] = cuts_of(place, tall, twice, slope, half, mut cuts.slice_mut(place * most, (place + 1) * most)) + 1 }
         let mid = (u >> 20).to_i32()
         let first = (v >> 32).to_u64()
