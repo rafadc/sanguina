@@ -232,7 +232,9 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
     let ws = d.nums(wo)
     let desc = d.get(f, "FontDescriptor")
     let missing = d.get(desc, "MissingWidth").num().to_f32()
-    q.width = Vec.filled(256, if ws.len() > 0 { missing } else { -1.0 })
+    // only a letter of a Type 3 font may go backwards: in the others less than 0 is that nothing is said
+    let mine = d.has(f, "Subtype", "Type3")
+    q.width = Vec.filled(256, if ws.len() > 0 || mine { missing } else { -1.0 })
     for i in 0..ws.len() {
         let c = first + i.to_i64()
         if c >= 0 && c < 256 { q.width[c.to_u64()] = ws[i].to_f32() }
@@ -243,7 +245,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
     let enc = d.get(f, "Encoding")
     let base = if enc.k == NAME { enc } else { d.get(enc, "BaseEncoding") }
     let known = base.k == NAME && (d.is(base, "WinAnsiEncoding") || d.is(base, "MacRomanEncoding") || d.is(base, "StandardEncoding"))
-    if d.has(f, "Subtype", "Type3") {
+    if mine {
         d.load_type3(f, enc, if known { base } else { Obj {} }, mut q, mut all)
         return
     }
@@ -1441,7 +1443,6 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         let pos = Mat { a: size * g.g.tz, d: size, f: g.g.ts }.then(g.tm)
         if q.type3 {
             let w = q.width[code.to_u64()].to_f64()
-            if w < 0.0 { w = 0.0 }
             if seen && mode != 3 {
                 if q.lost[code.to_u64()] { g.partial = true }
                 g.type3(mut d, q, code, pos)
@@ -1791,6 +1792,18 @@ test "letters of a Type 3 font without resources take those of the form, and the
     provide { std.tasks.PoolTasks } {
         for t in [("/G 8 0 R", "", 0xff0000ffu32), ("", "/G 9 0 R", 0xffff0000), ("/G 8 0 R", "/G 9 0 R", 0xff0000ff)] {
             assert drawn("/XObject<</X 5 0 R${t.1}>>", "/X Do", more.replace("HERE", t.0))[5050] == t.2
+        }
+    }
+}
+
+test "a letter of a Type 3 font with a width below 0 goes backwards, and one without a width stays" {
+    provide { std.tasks.PoolTasks } {
+        // a square of 20, twice, from 50: the second is at 20 or over the first
+        for t in [("/Widths[-30]", true), ("", false)] {
+            let glyph = "0 0 20 20 re f"
+            let font = "5 0 obj<</Type/Font/Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 20 20]/FirstChar 97/LastChar 97${t.0}/Encoding<</Differences[97/a]>>/CharProcs<</a 6 0 R>>/Resources<<>>>>endobj\n6 0 obj<</Length ${glyph.len}>>stream\n$glyph\nendstream endobj\n"
+            let px = drawn("/Font<</F 5 0 R>>", "BT /F 1 Tf 50 40 Td (aa) Tj ET", font)
+            assert px[5060] == 0xff000000 && (px[5030] == 0xff000000) == t.1 && px[5080] == 0xffffffff
         }
     }
 }
