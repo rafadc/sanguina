@@ -284,6 +284,8 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - **Specks under a 64th of a pixel (`DUST`) are only added up while they are one tiling** (`Tiler`): each one goes on with its row, always towards the same end, or begins the row
   next to it, always at the same side. So no two of a tiling can lie on each other. What is of another tiling, or of none, is laid over it beyond `DUSTY`, which is right for dust at random.
   A tiling cut between two runs is followed by what `Dots` notes of its beginning and its end. Squares side by side in another order (mixed, or like a chessboard) still leave 93 of 255 of what is below.
+- A tiling that covers only part of a pixel and is painted again in the very same place comes out darker than before tilings were known: painted twice, from 12.4 to 19.8 levels off, and three
+  times, from 24.7 to 31.3. Each coat is exact now, and one is laid over the other as if they had nothing to do with each other, as with any edge painted twice. Painted once it goes from 6.7 off to 0.7.
 - Tried and left out, for dust: a place among the eighths and the finer grid when they lie on others (dust and thin lines at random lost up to 31 levels of their ink on its points, and by
   pieces it was not asked for, so the drawing went by the threads); and to take as a tiling whatever touches the speck before, up to what fits in the eighths that are taken (they grow quicker
   than the ink, so rows of 6 at random were added up until all was black).
