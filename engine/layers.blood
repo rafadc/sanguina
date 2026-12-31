@@ -75,6 +75,14 @@ priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
             if once { said.insert(id, true) }
         }
     }
+    // one that the document does not list is seen, as in `veiled`
+    let listed: Map<u64, bool> = Map.new()
+    list = d.get(props, "OCGs")
+    for i in 0..d.count_of(list) {
+        let r = d.st.raw_at(list, i)
+        if !d.spend(1) { break }
+        if r.k == REF { listed.insert(r.a.to_u64(), true) }
+    }
     let shut: Map<u64, bool> = Map.new()
     list = d.get(conf, "Locked")
     for i in 0..d.count_of(list) {
@@ -85,7 +93,7 @@ priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
     for i in 0..out.all.len() {
         let id = out.all[i].id
         if id == 0 { continue }
-        out.all[i].on = !(off.get_cloned(id) ?? false)
+        out.all[i].on = !(listed.contains(id) && (off.get_cloned(id) ?? false))
         out.all[i].locked = shut.contains(id)
     }
     let groups = d.get(conf, "RBGroups")
@@ -204,7 +212,7 @@ test "the layers of a document, in its order, with their groups and how they are
     assert g.len() == 2 && g[0] == [5, 6] && g[1] == [6, 8]
     // what a layer says of itself, and names that try to deceive
     let own = "10 0 obj<</Type/OCG/Name<FEFF0041202E000A0042>/Usage<</View<</ViewState/OFF>>>>>>endobj\n11 0 obj<</Type/OCG/Name 5>>endobj\n"
-    let e = Doc.open(layered("", "", 1, "/Order[10 0 R 11 0 R 5 0 R]/AS[<</Event/View/Category[/View]/OCGs[10 0 R]>>]", own))
+    let e = Doc.open(layered("", "", 6, "/Order[10 0 R 11 0 R 5 0 R]/AS[<</Event/View/Category[/View]/OCGs[10 0 R]>>]", own))
     assert in_words(e.layers(0)) == "0-A B;0+;0+Layer 1;"
     let none = Doc.open(page_of("", "", ""))
     assert none.layers(0).all.len() == 0

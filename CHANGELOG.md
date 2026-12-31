@@ -33,6 +33,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A picture whose colour space makes no sense is not drawn, as in other readers, and the page says that it is not whole. Its colours were guessed, in silence.
 - A colour profile (ICC) that is damaged gives way to the plain space with as many colours, as in other readers. What was left of it was used, and the page came out black or in other colours.
 - A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first. If it has fewer inks in one of its colours than in the other, the page says that it is partial.
+- A layer that is off is seen if the document does not list it among its layers, as in other readers.
 
 ## 0.3.1 (2026-12-31)
 
