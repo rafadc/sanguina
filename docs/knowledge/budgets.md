@@ -30,7 +30,7 @@ Who looks, and at a cancelled drawing too:
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `Band.apply_clip`, `scene.blood` | every 64 clips of a chain, and every `LOOK` sides of one. The mask of a chain that is cut hides all, and is not kept |
 | `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS`, or a table with more than that many samples around a point, is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time a calculator says 0 and a table its nearest sample, and `any_cut` makes the page partial |
-| `Doc.spare_time`, `doc.blood` | before each function, colour space or profile |
+| `Doc.spare_time`, `doc.blood` | before each function, colour space or profile, and each of the maps of codes that are built one on another (`Doc.cmap`: up to `MAX_PARENTS`, and past them the page is partial) |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
 An array or dictionary has a limit of things (`MOST_ITEMS`, `obj.blood`), and so have all of a document (`ALL_ITEMS`). One past it reads as `LOST`, and `skip_rest`

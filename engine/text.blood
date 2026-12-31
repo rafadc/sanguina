@@ -196,7 +196,7 @@ fn Doc.map_of(mut d: Doc, mut all: Fonts, o: Obj) -> u64 {
     }
     let at: u64 = 0
     if all.codes < MAX_CODES {
-        let c = d.cmap(o, 0)
+        let c = d.cmap(o)
         // each long one is a list of its own
         all.codes += c.ranges.len() + c.long.len() * 8 + 100
         at = all.maps.len()
@@ -925,7 +925,7 @@ test "a page with many fonts that say long things ends in time, and they share w
         let got = d.read_page(0, t + 10000000000)
         assert got.string(0, 8) == "ABCDEFGI" && got.letters.len() > 200 && d.fonts.maps.len() == 2
         // drawing keeps nothing of this
-        assert d.cmap(d.get(d.fonts.asked[0], "ToUnicode"), 0).long.len() == 0
+        assert d.cmap(d.get(d.fonts.asked[0], "ToUnicode")).long.len() == 0
         // and a deadline is kept from one font to the next, though each one says other things
         let own = ""
         for i in 0..60 { own.push("${i + 10} 0 obj<</Length ${map.len}>>stream\n$map\nendstream endobj\n") }
