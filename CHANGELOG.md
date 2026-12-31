@@ -30,6 +30,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Letters of a Type 1 font that lists its codes in octal or one after another, or that does not say them, are seen. They were boxes.
+- A page with many thousands of fonts or pictures in one list finds each at once. The time grew with the square of how many there were.
 - Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
 - A code that the table of a font gives twice shows what the last one says, as in other readers.
 - Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.

@@ -19,6 +19,8 @@ const MAX_NEST: u32 = 200
 /// What one array or dictionary may have, and all of a document: 64 MB and 2 GB. More read as `LOST`.
 const MOST_ITEMS: u64 = 4194304
 const ALL_ITEMS: u64 = 134217728
+/// A dictionary that is read with more keys than these has their order after it (`Store.sort_keys`). More than an inline picture may have.
+const MANY_KEYS: u64 = 128
 /// The bytes that may be gone over in all to find where those that are too long end.
 const MOST_SKIP: u64 = 268435456
 /// The null that stands for what had no room: who asks for it has lost something.
@@ -26,6 +28,7 @@ const LOST: Obj = Obj { a: 1 }
 pub fn Obj.lost(o: Obj) -> bool { o.k == NULL && o.a == 1 }
 
 /// One object. NAME/STR: `a` bytes at `b` of the pool. ARR: `a` items at `b`. DICT: `a` key/value pairs at `b`.
+/// With more than `MANY_KEYS`, after them come `a` more things: `b` is the `name_key` of a key and `a` which one it is, in that order.
 /// REF: object `a`, generation `b`. STREAM: entry `b` of the stream table.
 @derive(Copy)
 pub struct Obj {
@@ -288,13 +291,49 @@ pub fn Store.raw(st: Store, d: Obj, key: str) -> Obj { st.under(d, key) }
 pub fn Store.under(st: Store, d: Obj, key: [u8]) -> Obj {
     let o = if d.k == STREAM { st.streams[d.b].dict } else { d }
     if o.k != DICT { return Obj {} }
-    let i = o.b + o.a.to_u64() * 2
+    let looked: u64 = 0
+    st.last_of(o, key, mut looked)
+}
+
+/// `looked`: how many keys were looked at.
+@inline(always)
+priv fn Store.last_of(st: Store, o: Obj, key: [u8], mut looked: u64) -> Obj {
+    let end = o.b + o.a.to_u64() * 2
+    if o.a.to_u64() > MANY_KEYS {
+        // up to the first that is greater, and back from there
+        let h = name_key(key)
+        let lo: u64 = 0
+        let hi = o.a.to_u64()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            looked += 1
+            if st.items[end + mid].b > h { hi = mid } else { lo = mid + 1 }
+        }
+        while lo > 0 && st.items[end + lo - 1].b == h {
+            lo -= 1
+            looked += 1
+            let at = o.b + st.items[end + lo].a.to_u64() * 2
+            if st.bytes(st.items[at]).eq(key) { return st.items[at + 1] }
+        }
+        return Obj {}
+    }
+    let i = end
     while i > o.b {
         i -= 2
+        looked += 1
         let n = st.items[i]
         if n.a.to_u64() == key.len() && st.pool[n.b..n.b + n.a.to_u64()].eq(key) { return st.items[i + 1] }
     }
     Obj {}
+}
+
+/// Puts after a dictionary with many keys their order, those of one name as they were written: each search in a list of thousands of
+/// fonts went through all of it. By a number and not by the bytes, for two million names took 2 s.
+priv fn Store.sort_keys(mut st: Store, at: u64, n: u64) {
+    let order: Vec<Obj> = []
+    for i in 0..n { order.push(Obj { a: i.to_u32(), b: name_key(st.bytes(st.items[at + i * 2])) }) }
+    order.sort_by() { p, q => if p.b != q.b { p.b.cmp(q.b) } else { p.a.cmp(q.a) } }
+    st.items.append_copy(order)
 }
 
 /// What is at a place of an array, not followed either.
@@ -478,12 +517,14 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
         if tmp.len() & 1 == 1 && dict { tmp.push(Obj {}) }
         let at = st.items.len()
         let n = tmp.len()
-        if n > MOST_ITEMS || at + n > ALL_ITEMS {
+        let many = dict && n / 2 > MANY_KEYS
+        if n > MOST_ITEMS || at + n + (if many { n / 2 } else { 0 }) > ALL_ITEMS {
             st.full = true
             st.items.truncate(base)
             return LOST
         }
         st.items.append_copy(tmp)
+        if many { st.sort_keys(at, n / 2) }
         return if dict { Obj { k: DICT, a: (n / 2).to_u32(), b: at } } else { Obj { k: ARR, a: n.to_u32(), b: at } }
     }
     if is_delim(c) {
@@ -611,6 +652,28 @@ test "of a key that a dictionary has twice the last one counts" {
     let d = st.parse(b"<</A 1/B 2/A 3/C 4>>", mut p, false, 0, 0)
     assert st.raw(d, "A").int() == 3 && st.raw(d, "B").int() == 2 && st.raw(d, "D").k == NULL
     assert st.raw_name(d, st.items[d.b]).int() == 3
+}
+
+test "a key is found among many without looking at all of them, and the last one counts" {
+    for n in [MANY_KEYS, MANY_KEYS + 1, 64000] {
+        // each key is there twice, but for the last one, and K0 three times
+        let half = n / 2
+        let s = "<<"
+        for i in 0..n { s.push("/K${i % half} $i") }
+        s.push("/K0 -1/Z 7>>")
+        let st = Store {}
+        let p: u64 = 0
+        let d = st.parse(std.bytes.of_str(s), mut p, false, 0, 0)
+        assert d.a.to_u64() == n + 2 && st.bytes(st.items[d.b]).eq(b"K0") && st.items[d.b + 1].int() == 0
+        let looked: u64 = 0
+        for i in 1..half {
+            let last = if i + half * 2 < n { i + half * 2 } else { i + half }
+            assert st.last_of(d, std.bytes.of_str("K$i"), mut looked).int() == last.to_i64()
+        }
+        assert st.raw(d, "K0").int() == -1 && st.raw(d, "Z").int() == 7
+        assert st.raw(d, "A").k == NULL && st.raw(d, "K").k == NULL && st.raw(d, "ZZ").k == NULL
+        assert looked <= half * 18
+    }
 }
 
 test "dictionaries inside dictionaries without end" {
