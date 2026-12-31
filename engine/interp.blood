@@ -2066,7 +2066,8 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
 }
 
 /// What a name stands for. One that the resources of a form, a pattern or a letter lack is looked for in those of the page: they are
-/// often left out there, and other readers find them.
+/// often left out there. For forms MuPDF, PDFium and Poppler do so (PDFium not if the form has a list of that kind), for tiles only MuPDF, and for the letters of a
+/// Type 3 font with resources of its own only Poppler. It is done for all, for it draws what the file plainly meant.
 fn Gen.named(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj { d.resolve(g.named_raw(mut d, res, kind, name)) }
 
 fn Gen.named_raw(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
