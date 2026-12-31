@@ -5,6 +5,10 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- Text whose Type 1 font is damaged or cut short is drawn with another font. Its letters were missing.
+
 ## 0.3.1 (2026-12-31)
 
 About fifty corrections. Letters that came out as boxes, as other letters or out of their place are right, enlarged pictures are smooth when they ask for it, forms and patterns take the
