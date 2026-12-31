@@ -218,6 +218,10 @@ The page is the first one unless it says another. The last column is of the seed
   (`LAID`): without it the page went to laying 65,536 pictures. With 64 pixels for a cell a page of 1008 pixels takes half the time, but at 2000 the pictures fill `CELLS_ROOM` in eight levels and it does not end.
   Not in a knockout group, nor if something in the cells blends, nor over `MOST_AGAIN` pixels: at 4000 pixels, with a copy for each list inside another, it took 3.4 GB. Those end at the clock, as before.
   A list that the clock stopped is not painted: each has its own `GRACE_NS`, and it went 17 s past its time.
+  The pixels that the cells paint count as well (`PLAIN`). By their number alone, 20 patterns at 2100 pixels had a picture only after 131,072 cells of 400,000 pixels, and it took 24 s where cells one by one took 16:
+  the list of a picture is shorter than that of the page, so `Scene.detail` gives it a finer grid, with 4 or 16 times the pixels. Now it is 2 s. With 2048 for `PLAIN`, 15 patterns at 1000 pixels took three times as long as one by one.
+  Between 16 and 17 patterns at 1000 pixels, each with boxes of its own, it still takes up to half as long again (1.5 and 2.3 s), for that same grid. With 30 of those at 2100 pixels, or 40 at 1000, there is a picture for each box and the page ends at the clock.
+  An opaque rectangle over all the page forgets what was dear (`Scene.hides_all`): a pattern hidden each time had a picture that nobody saw. A picture made only when it is seen would need the lists of all those inside it kept until then.
 - **Marks that blend, in cells that come from a picture.** In the picture there is no page behind. If all that the cell paints has one blend mode (`Scene.one_blend`), the picture is laid
   with it. That is exact for `Multiply` and `Screen`, also where marks overlap. With several modes they still blend only among themselves.
 - **Marks far from the start of their cell.** One step of a pattern whose box reaches over many is made of copies of the cell. Up to `MOST_OVER` steps each way all are drawn. Past that

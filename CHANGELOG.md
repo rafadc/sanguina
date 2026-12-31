@@ -36,7 +36,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first. If it has fewer inks in one of its colours than in the other, the page says that it is partial.
 - A layer that is off is seen if the document does not list it among its layers, as in other readers.
 - What an opaque rectangle over the whole width of the page hides is not painted: a page filled thousands of times takes a moment, and not half a minute.
-- Dozens of patterns that each paint several times with the next one are drawn whole in some seconds. The page ended half drawn after half a minute.
+- Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole in some seconds. The page ended half drawn after half a minute. It still does if there are some 30 and each has boxes of its own, or if the page has more than 4.5 million pixels.
 
 ## 0.3.1 (2026-12-31)
 

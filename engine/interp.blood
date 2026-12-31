@@ -155,6 +155,8 @@ pub struct Gen {
     /// Cells painted one by one, and the work of those in `dear`, that will not be done again.
     cells: u64 = 0
     saved: i64 = 0
+    /// Pixels under all that was listed.
+    under: u64 = 0
     /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
     /// the specks and lines that were added up as they were read.
     laid: u64 = 0
@@ -247,6 +249,9 @@ fn Gen.push(mut g: Gen, o: Op) {
     q.level = g.level
     // also with no opacity: it leaves a hole, as the standard says (11.4.6). MuPDF, PDFium and Poppler leave there what was below
     if g.knock { q.replace = true }
+    g.under += around(q.r).0
+    // a page that begins again: what was dear under it may be hidden the next time too, and then a picture of it would be for nobody
+    if q.kind == O_RECT && !g.apart && !g.in_cell && g.dear.len() > 0 && g.opens.len() == 0 && g.s.hides_all(q) { g.dear = Map.new() }
     if g.may && g.hold(q) { return }
     g.s.ops.push(q)
 }
@@ -701,11 +706,13 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
 
 /// Pixels of a picture of cells that count as one cell.
 const LAID: u64 = 256
+/// And pixels painted in one colour.
+const PLAIN: u64 = 8192
 /// The most pixels of one: each list inside another that lays it has a copy.
 const MOST_AGAIN: u64 = 4500000
 
 /// What painting cells one by one has taken in this list. Only the difference of two says something: a batch makes the list shorter.
-priv fn Gen.cells_work(g: Gen) -> i64 { (g.s.edges.len() + g.s.ops.len() + g.laid + g.cells).to_i64() - g.saved }
+priv fn Gen.cells_work(g: Gen) -> i64 { (g.s.edges.len() + g.s.ops.len() + g.laid + g.cells + g.under / PLAIN).to_i64() - g.saved }
 
 /// A number for the cells of a pattern under the box of a shape, wherever the box is.
 priv fn Gen.cells_key(g: Gen, m: Mat, pat: Obj, o: Op, color: Option<u32>) -> u64 {
@@ -740,7 +747,8 @@ priv fn Gen.cells_again(mut g: Gen, mut d: Doc, pat: Obj, o: Op, m: Mat, key: u6
         made = APART
         if !sub.s.blends() {
             let px: Vec<u32> = []
-            if w.to_i64() * h.to_i64() < 1000000 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+            // dear as they are, the threads are worth it for a small one too
+            for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) }
             g.take_back(mut sub)
             made = g.pics.len().to_u32()
             g.pics.push(Image { w, h, px })

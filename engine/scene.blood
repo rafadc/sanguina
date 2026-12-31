@@ -557,6 +557,13 @@ priv fn Scene.opaque_box(s: Scene, o: Op) -> bool {
     o.kind == O_RECT && o.paint == 0 && o.color >> 24 == 255 && o.alpha >= 1.0 && o.blend == 0 && !o.replace && c.mask == 0 && !c.sheer
 }
 
+/// Whether nothing of what was painted before `o` is seen.
+fn Scene.hides_all(s: Scene, o: Op) -> bool {
+    if !s.opaque_box(o) { return false }
+    for b in 0..(s.h.to_u64() + BAND - 1) / BAND { if !s.fills(o, b) { return false } }
+    true
+}
+
 /// Whether one of those has none of its sides, nor of those of its clip, in band `b`.
 priv fn Scene.fills(s: Scene, o: Op, b: u64) -> bool {
     let c = s.clips[o.clip.to_u64()].box

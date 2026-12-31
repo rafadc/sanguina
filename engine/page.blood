@@ -951,6 +951,26 @@ test "patterns that each paint twice with the next one are painted whole, and th
     }
 }
 
+test "cells that are painted again come from a picture by the pixels they paint too, and not if the page began again" {
+    provide { std.tasks.PoolTasks } {
+        let fill = "/Pattern cs /P scn 0 0 100 100 re f "
+        let hide = "1 1 0 rg 0 0 100 100 re f "
+        let few = doubles(12, "1 1 1", "0 0 1 rg 20 20 30 30 re f")
+        // more than `DEAR` by itself
+        let dear = doubles(1, "1 1 1", "0 0 1 rg ${"20 20 30 30 re f ".repeat(110000)}")
+        for (one, side, content, some) in [(false, 100i32, "$fill$fill", false), (false, 2100, "$fill$fill", true), (true, 100, "$fill", false), (true, 100, "$fill$fill", true), (true, 100, "$fill$hide$fill$hide", false), (true, 100, "$hide$fill$fill", true)] {
+            let d = Doc.open(if one { dear.view_of() } else { few.view_of() })
+            let q = d.page(0) ?? return
+            let g = Gen.new(side, side, 0)
+            base_spaces(mut g.s.spaces)
+            g.base = Mat { a: side.to_f64() / 100.0, d: side.to_f64() / 100.0 }
+            g.g.m = g.base
+            g.run(mut d, std.bytes.of_str(content), q.res)
+            assert (g.pics.len() > 0) == some
+        }
+    }
+}
+
 test "a mark many steps away from the start of its cell is painted" {
     provide { std.tasks.PoolTasks } {
         // the left half of each cell of 10, painted by a copy that begins far away: across, and both ways
