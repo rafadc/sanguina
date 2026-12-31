@@ -181,14 +181,25 @@ fn Doc.bring_broken(mut d: Doc) -> bool needs { std.sys.Fs } {
     any
 }
 
-/// Draws a page as `draw` does, with the fonts of the system that it needs.
+/// Draws a page as `draw` does, with the fonts of the system that it needs. Both drawings share the deadline: the second is not begun
+/// only for a broken copy if less time is left than the first took.
 pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
     d.bring_fonts(n)
+    let from = std.perf.now_ns()
     let p = d.draw(n, side, deadline)
     if (d.fonts.wanted.len() == 0 && d.fonts.broken.len() == 0) || std.tasks.scope_cancelled() { return p }
     let letters = d.fonts.wanted.len() > 0 && d.bring_letters()
+    let now = std.perf.now_ns()
+    if !letters && deadline != 0 && now + (now - from) > deadline { return p }
     if !d.bring_broken() && !letters { return p }
-    d.draw(n, side, deadline)
+    better(move p, d.draw(n, side, deadline))
+}
+
+/// Of two drawings of a page the second, that has its fonts, unless it was cut and the first is whole.
+fn better(move first: Option<Drawn>, move second: Option<Drawn>) -> Option<Drawn> {
+    let whole = first is .Some(p) && !p.partial
+    let cut = !(second is .Some(q) && !q.partial)
+    if whole && cut { first } else { second }
 }
 
 /// Ours, in `Fonts.others`: their number there is one more than what `standard_font` calls them. Each is opened when it is needed.
@@ -281,6 +292,36 @@ test "a font whose copy in the file is broken comes from the system, as one that
                 let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
                 assert got is .Some(_)
                 if got is .Some(p) { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == t.4 && p.partial == !t.4 }
+            }
+        }
+    }
+}
+
+test "a page that is whole does not come out cut for want of time to draw it again with a font of the system" {
+    for t in [(false, false, 2u64), (false, true, 1), (true, false, 2), (true, true, 2)] {
+        let got = better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.0 }), .Some(Drawn { w: 2, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.1 }))
+        assert got is .Some(p) && p.w == t.2
+    }
+    assert better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [] }), .None) is .Some(_)
+    let bad = ONE_LETTER.replace("5f0f3cf5", "0f3cf500")
+    let work = ""
+    for _i in 0..5000 { work.push("0 0 1 1 re n 0 0 m 1 1 l n ") }
+    let file = page_of("/Font<</F <</Type/Font/Subtype/TrueType/BaseFont/TimesNewRoman/Encoding/WinAnsiEncoding/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>>>>>", "${work}BT /F 60 Tf 20 20 Td (A) Tj ET", "5 0 obj<</Filter/ASCIIHexDecode/Length ${bad.len}>>stream\n$bad\nendstream endobj\n")
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all(FOLDER) ?? ()
+        std.sys.Fs.write("${FOLDER}Times New Roman.ttf", ascii_hex(ONE_LETTER)) ?? ()
+        // time for one drawing and a half: the second is not begun, and the copy is still noted for a page with more time
+        let one: u64 = 0
+        for i in 0..6 {
+            let d = Doc.open(file.clone())
+            let from = std.perf.now_ns()
+            if i < 4 {
+                let _p = d.draw(0, 100, 0)
+                let took = std.perf.now_ns() - from
+                if one == 0 || took < one { one = took }
+            } else {
+                assert d.draw_whole(0, 100, if i == 4 { from + one + one / 2 } else { 0 }) is .Some(_)
+                assert (d.fonts.broken.len() == 1) == (i == 4)
             }
         }
     }
