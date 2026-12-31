@@ -351,6 +351,9 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
   through both. Strips of 0.2 pixels that touch came out half as dark, and many programs write gradients so. A side is shared if at one of
   its ends another rectangle has the *opposite* side, and then both go to the same line of the grid. A rule drawn twice has the same sides, not
   opposite ones, and stays exact. All or nothing for each rectangle that touches others was not enough: strips thinner than a point were left.
+- **Strips thinner than a point, joined on both sides, do not go to the lines of the grid.** Each point has one strip, the one under a place of the point that changes from row to row (`chosen`), so strips of
+  several colours by turns leave the mean of them. On the lines, the same strip had every point if the width of the strips went a whole number of times in it: at 1/8 of a pixel one colour was all that was seen.
+  PDFium and Poppler do that still. Thin slanted strips, and thin strokes side by side, are as they were.
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
   average, against 83 before; and upright hairs of 0.001 to 0.005 at random, up to 54, against 106 to 120. A speck with both ends in one place is near itself, so those are never joined.
 - Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
