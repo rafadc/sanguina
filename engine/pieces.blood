@@ -1101,7 +1101,10 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
     std.sync.Channel.release(move todo)
     std.sync.Channel.release(move ready)
     d.prof.take_in(mut hands, d.prof.clock() - waited)
-    for h in hands { for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) } }
+    for h in hands {
+        for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) }
+        for w in h.g.fonts.broken { if !g.fonts.broken.contains(w) { g.fonts.broken.push(w.clone()) } }
+    }
     // as after the last operator
     while g.stack.try_pop() is .Some(x) { g.g = x }
     g.hide = 0
