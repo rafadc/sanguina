@@ -146,6 +146,9 @@ pub struct Gen {
     laid: u64 = 0
     /// What was spent so far on each group, in edges, ops and that, and what its last copy took.
     spent: Map<u64, (u64, u64)> = Map.new()
+    /// The groups that paint with a pattern from outside: each copy has another part of it. And whether something did since this was last set.
+    lent: Map<u64, bool> = Map.new()
+    borrows: bool = false
     /// Last soft clip made: clip, mask and result.
     soft_clip: [u32; 3] = [0; 3]
     busy: Vec<u64> = []
@@ -300,6 +303,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
         g.push(q)
         return
     }
+    if (if stroke { g.g.sb } else { g.g.fb }) is .Some(_) { g.borrows = true }
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat, g.anchor(stroke)) ?? return
         let sh = d.get(pat, "Shading")
@@ -308,7 +312,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
         if b.len() >= 4 {
             let save = g.g
             let mo = d.get(pat, "Matrix")
-            g.g.m = (d.matrix(mo) ?? Mat {}).then(g.base)
+            g.g.m = (d.matrix(mo) ?? Mat {}).then(g.anchor(stroke))
             g.g.clip = q.clip
             g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) })
             q.clip = g.g.clip
@@ -766,6 +770,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.joined = std.mem.take(mut g.joined)
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
+    c.lent = std.mem.replace(mut g.lent, Map.new())
     c.busy = g.busy.clone()
     c.in_cell = g.in_cell
     c.in_large = g.in_large
@@ -795,6 +800,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.joined = std.mem.take(mut c.joined)
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
+    g.lent = std.mem.replace(mut c.lent, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
     g.grouped = c.grouped
@@ -1693,11 +1699,16 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let group = !bare && !g.reads && grp.k == DICT && d.has(grp, "S", "Transparency")
         let open: u64 = 0
         let key: u64 = 0
+        // the same if it paints with a pattern from outside
+        let there: u64 = 0
+        let borrows = g.borrows
+        g.borrows = false
         let before: u64 = 0
         if group {
             let c = g.clip_now()
             if d.get(grp, "I").truth() && b.len() >= 4 {
                 key = g.group_key(x, own)
+                there = g.key_there(key)
                 let knocks = d.get(grp, "K").truth()
                 let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
                 d.prof.enter(P_GROUP)
@@ -1706,9 +1717,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 g.g.clip = save.clip
                 let outer = g.clip_now()
                 g.g.clip = inner
-                let kept = g.group_picture(mut d, x, own, area, key, outer, knocks)
+                let kept = g.group_picture(mut d, x, own, area, key, there, outer, knocks)
                 d.prof.leave()
                 if kept {
+                    g.borrows = borrows || g.is_lent(key)
                     g.path = path
                     g.pend = 0
                     g.g = save
@@ -1731,10 +1743,13 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.knock = knock
         if group { g.end(open) }
         if key != 0 {
+            if g.borrows { g.lent.insert(key, true) }
+            if g.is_lent(key) { key = there }
             let now = g.s.edges.len() + g.s.ops.len() + g.laid
             let cost = (if now > before { now - before } else { 0 }) + 1
             g.spent.insert(key, ((g.spent.get_cloned(key) ?? (0, 0)).0 + cost, cost))
         }
+        if borrows { g.borrows = true }
     }
     g.path = path
     g.pend = 0
@@ -1764,9 +1779,17 @@ fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
         h = (h ^ v.to_bits()) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
-    // an inherited pattern stays where it was, so another copy has another part of it
-    if s.m.inverse() is .Some(inv) { for (p, at) in [(s.fp, s.fb), (s.sp, s.sb)] { if p.k != NULL && at is .Some(b) { h = b.then(inv).key(h) } } }
     if g.fixed { h ^= 1 }
+    h | 2
+}
+
+fn Gen.is_lent(g: Gen, group: u64) -> bool { g.lent.get_cloned(group) is .Some(_) }
+
+/// The number of a group that paints with a pattern from outside: that stays where it was, so another copy has another part of it.
+fn Gen.key_there(g: Gen, group: u64) -> u64 {
+    let s = g.g
+    let h = group
+    if s.m.inverse() is .Some(inv) { for (p, at) in [(s.fp, s.fb), (s.sp, s.sb)] { if p.k != NULL && at is .Some(b) { h = b.then(inv).key(h) } } }
     h | 2
 }
 
@@ -1797,7 +1820,8 @@ const MODEST: f64 = 512.0
 /// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
 /// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
 /// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
-fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
+fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
+    let group = if g.is_lent(own) { there } else { own }
     let (spent, last) = g.spent.get_cloned(group) ?? (0, 0)
     if spent < DEAR { return false }
     let m = g.g.m
@@ -1847,13 +1871,19 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.base = big
         sub.clip_box(big.box(box))
         sub.stream(mut d, x, res)
+        // the copies before may have been cut where it paints with a pattern from outside
+        if sub.borrows && group == own && there != own {
+            g.take_back(mut sub)
+            g.lent.insert(own, true)
+            return false
+        }
         let work: u64 = 0
         if finer {
             for o in sub.s.ops { work += around(o.r).0 / PAINTED + EACH_OP }
             if work > FINER {
                 g.take_back(mut sub)
                 g.finer = FINER
-                return g.group_picture(mut d, x, res, box, group, clip, knock)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock)
             }
         }
         if side <= 256.0 { let _px = serial(mut sub.s, mut d.prof) } else { let _px = sub.s.paint(false, mut d.prof) }
@@ -1916,6 +1946,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if r.empty() || !(b.x1 - b.x0 < 1e9 && b.y1 - b.y0 < 1e9) { return }
     let under: u32 = 0
     if stencil && g.g.fp.k != NULL {
+        if g.g.fb is .Some(_) { g.borrows = true }
         if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp, g.anchor(false)) ?? return } else {
             // tiles seen through the stencil: it becomes a soft mask, on top of the one there may be already
             let save = g.g
