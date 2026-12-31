@@ -162,7 +162,8 @@ fn Face.sfnt(mut f: Face, base: u64) {
     f.long = i16at(f.data, head + 50) != 0
     f.m = Mat { a: 1.0 / em.to_f64(), d: 1.0 / em.to_f64() }
     f.kind = FACE_TT
-    if f.glyphs == 0 { f.glyphs = 65535 }
+    // one that says that it has none, has none
+    if f.code[6] == 0 { f.glyphs = 65535 }
     if post != 0 && u32at(f.data, post) == 0x00020000 { f.post(post, post + post_len) }
 }
 
@@ -792,6 +793,8 @@ struct Pencil {
     open: bool = false
     done: bool = false
     fuel: u64 = 2000000
+    /// Type 2: whether it asked for what is not there, or for more than fits.
+    bad: bool = false
     /// Type 2: what `put` keeps for `get`.
     kept: [f64; 32] = [0.0; 32]
     // Type 1
@@ -844,8 +847,15 @@ fn Face.cff_glyph(f: Face, gid: u64, mut p: Path, dx: f64, dy: f64, depth: u32) 
     if fd >= f.subs.len() { fd = 0 }
     let q = Pencil { m: if f.cid && fd < f.fdm.len() { f.fdm[fd] } else { f.m }, x: dx, y: dy }
     let ls = if f.subs.len() > 0 { f.subs[fd] } else { Index {} }
+    let verbs = p.verbs.len()
+    let points = p.pts.len()
     f.type2(d, a, b, ls, mut q, mut p, 0, depth)
     if q.open { p.close() }
+    // what is left of a damaged one is no letter: a stain
+    if q.bad {
+        p.verbs.truncate(verbs)
+        p.pts.truncate(points)
+    }
     let k: f64 = if q.m.a != 0.0 { q.m.a } else { 0.001 }
     if fd >= f.wd.len() { return 0.0 }
     k * if q.extra is .Some(w) { f.wd[fd][1] + w } else { f.wd[fd][0] }
@@ -875,9 +885,12 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                 v = i16at(d, i).to_f64() + u16at(d, i + 2).to_f64() / 65536.0
                 i += 4
             }
-            if q.n < 513 {
+            if q.n < 48 {
                 q.st[q.n] = v
                 q.n += 1
+            } else {
+                q.bad = true
+                return
             }
             continue
         }
@@ -900,14 +913,17 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                 i += (q.hints + 7) / 8
             }
             21 => {
+                if n < 2 { q.bad = true }
                 if n >= 2 { q.move_by(q.st[n - 2], q.st[n - 1], mut p) }
                 q.n = 0
             }
             22 => {
+                if n < 1 { q.bad = true }
                 if n >= 1 { q.move_by(q.st[n - 1], 0.0, mut p) }
                 q.n = 0
             }
             4 => {
+                if n < 1 { q.bad = true }
                 if n >= 1 { q.move_by(0.0, q.st[n - 1], mut p) }
                 q.n = 0
             }
@@ -977,7 +993,10 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                 q.n = 0
             }
             10 | 29 => {
-                if n == 0 { return }
+                if n == 0 {
+                    q.bad = true
+                    return
+                }
                 q.n -= 1
                 let s = if c == 10 { ls } else { f.gsub }
                 let k = std.f64.clamp(q.st[n - 1], -1e6, 1e6).to_i64() + bias(s.n)
@@ -985,6 +1004,8 @@ fn Face.type2(f: Face, d: [u8], a: u64, b: u64, ls: Index, mut q: Pencil, mut p:
                     let (x, y) = s.at(d, k.to_u64())
                     f.type2(d, x, y, ls, mut q, mut p, deep + 1, seac)
                 }
+                if k < 0 || k >= s.n.to_i64() { q.bad = true }
+                if q.bad { return }
             }
             11 => { return }
             14 => {
@@ -1513,6 +1534,11 @@ test "the place of a part of a TrueType glyph may be in the units of the part" {
     let (p, _w) = f.outline(2)
     assert p.verbs.len() > 0
     for i in 0..p.pts.len() { assert p.pts[i] > 0.399 && p.pts[i] < 0.601 }
+    // the same font, which now says that it has no glyphs
+    let none = ascii_hex(file)
+    none[153] = 0
+    let (q, _v) = Face.open(none).outline(2)
+    assert q.verbs.len() == 0
 }
 
 test "what comes after the last table of a huge font is let go" {
@@ -1597,6 +1623,22 @@ test "the ciphered part of a Type 1 font may begin with a zero or a form feed" {
         assert s[17] == t.1
         f.type1(s)
         assert f.t1chars.len() == 2 && f.names.get_cloned(name_key(b"A")) == .Some(1u32)
+    }
+}
+
+test "nothing is seen of a CFF letter that asks for what is not there" {
+    // a line, and after it a piece that is not there, a move without its numbers, and more numbers than there may be
+    let many: Vec<u8> = Vec.filled(49, 139)
+    let good: Vec<u8> = []
+    for (more, seen) in [(good, true), ([139, 10], false), ([10], false), ([139, 21], false), ([22], false), (many, false)] {
+        let run: Vec<u8> = [239, 239, 21, 189, 239, 5]
+        run.push_bytes(more)
+        run.push_byte(14)
+        let d: Vec<u8> = [0, run.len().to_u8()]
+        d.push_bytes(run)
+        let f = Face { m: Mat {}, kind: FACE_CFF, chars: Index { n: 1, size: 1, off: 0, data: 2 }, data: d }
+        let (p, _w) = f.outline(0)
+        assert (p.verbs.len() > 0) == seen && (p.pts.len() > 0) == seen
     }
 }
 

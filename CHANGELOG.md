@@ -13,6 +13,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A damaged Type 1 font whose matrix lacks numbers gives way to a stand-in, as in other readers. Its text was not seen.
 - A page far down in a document whose pages hang one from another, a million levels deep, opens sooner and with less than half the memory, and the pages near it at once.
 - Drawings with thousands of clips one inside another take half the time when there is something faint under them, and are nearer to what they should be.
+- Nothing is seen of a letter of a damaged CFF font whose program breaks, as in other readers. What was left of it was a stain that could cover the page.
+- A TrueType font that says that it has no letters shows none. Whatever was in it was drawn, and could cover the page.
 
 ## 0.3.1 (2026-12-31)
 
