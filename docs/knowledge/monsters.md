@@ -197,7 +197,7 @@ The page is the first one unless it says another. The last column is of the seed
   with it. That is exact for `Multiply` and `Screen`, also where marks overlap. With several modes they still blend only among themselves.
 - **Marks far from the start of their cell.** One step of a pattern whose box reaches over many is made of copies of the cell. Up to `MOST_OVER` steps each way all are drawn. Past that
   only the 16 nearest were, and marks further away were lost in silence. Now the cell is run once with nothing painted (`Gen.reach`) and only the copies that leave something in the
-  step are drawn. If they are more than `MOST_COPIES` it is as before, and the page is partial unless those drawn, which go on top, cover it all.
+  step are drawn. If they are more than `MOST_COPIES` it is as before, and the page is partial unless those drawn, which go on top, cover it all and nothing in the cell blends.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.
