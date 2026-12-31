@@ -91,6 +91,9 @@ PR 15 was measured after its text was written, on the M4 with the seed 525608750
 
 One page of the internet is no longer accepted, and 132 pages change, not the few that the pull request says from its
 smaller sample. The fall comes from interactivity.
+| Adding up the samples of a turned cell four at a time (`Image.tile_row`) | The same pixels, 2 to 9% less time and 3% fewer instructions, for fifteen lines more | the same |
+| Laying a colour or a row over what there is eight pixels at a time, by hand (`Band.solid`, `Band.blend`) | The compiler does it already: the same time in seven pages, and 0.5% more instructions | [budgets](budgets.md) |
+| Painting a string or a dashed line of many millions of sides in parts, so that the list never has more than 8 million | The memory of two hostile files goes from 2.2 to 0.9 GB and from 2.0 to 0.6, but they take 6.5 → 9.6 s and 10 → 30 s: a shorter list has a finer grid. With parts of 16 and 32 million it is as slow, with more memory. Both pages are partial before and after | the same |
 
 What the standard has and the engine does not do is in [COVERAGE.md](../../COVERAGE.md), and what the reader does not do in
 [reader.md](../reader.md#what-it-does-not-do).
