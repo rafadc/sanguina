@@ -1,0 +1,373 @@
+/// A page far down in a very deep tree. Each level is an object in some stream of objects, so to go down a million levels nearly all of them have to be
+/// unpacked. Reading all that is in them, in one thread, was most of the time; but a level only says its kids and how many pages it has.
+/// Here many threads unpack them and keep that alone, a few bytes for each object, and going down is a walk over a table.
+namespace sg
+
+/// Levels that are gone down as always before this is worth it: a sound tree has a few, and one of two kids for each level as many as this only with 16 million pages.
+const LEVELS: u64 = 24
+/// Kids that a level may have to be here, and bytes that a stream may give.
+const FEW_KIDS: u32 = 16
+const SKIM_STREAM: u64 = 67108864
+/// What is unpacked in all, and streams at the same time.
+const SKIM_ALL: u64 = 2147483648
+const SKIM_BATCH: u64 = 64
+
+const T_NONE: u8 = 0
+/// Something that has to be looked at itself, a page or what counts as one, and a level.
+const T_ODD: u8 = 1
+const T_LEAF: u8 = 2
+const T_NODE: u8 = 3
+
+/// What an object is in a tree of pages. Of a level, `n` kids at `at` of a list and the pages that it says. In `gives`, a bit for each attribute
+/// that what is below may take from it.
+@derive(Copy)
+struct Twig { kind: u8 = T_NONE, gives: u8 = 0, n: u16 = 0, at: u32 = 0, count: u32 = 0 }
+
+/// The twigs of all the objects, by number, and the kids of all of them.
+pub struct Skim {
+    twigs: Vec<Twig> = []
+    kids: Vec<u32> = []
+    /// It has been made, or somebody who has threads has to make it.
+    done: bool = false
+    wanted: bool = false
+    /// What has been unpacked for it.
+    out: u64 = 0
+    /// The last way down: the levels that give something, from the top, and a mark every so many levels, for the next page to start there.
+    gave: Vec<(u32, u8)> = []
+    marks: Vec<Mark> = []
+}
+
+/// A level of the last way down: its object, its pages, from `from` up to `to`, and how many above it give something.
+@derive(Copy)
+struct Mark { num: u32, from: u64, to: u64, gave: u64 }
+
+/// Levels from one mark to the next.
+const STRIDE: u64 = 1024
+
+/// What a thread brings from one stream of objects.
+struct Handful { stream: Obj = Obj {}, num: u32 = 0, n: i64 = 0, first: u64 = 0, whose: Vec<u32> = [], twigs: Vec<Twig> = [], kids: Vec<u32> = [], out: u64 = 0 }
+
+const TAKEN: [str; 4] = ["MediaBox", "CropBox", "Rotate", "Resources"]
+
+/// What an object says by itself: if it needs others to say it, it is odd.
+fn Store.twig(st: Store, o: Obj, mut kids: Vec<u32>) -> Twig {
+    if o.k != DICT { return Twig { kind: T_ODD } }
+    let odd = Twig { kind: T_ODD }
+    let k = st.raw(o, "Kids")
+    if k.k == REF { return odd }
+    if k.k != ARR { return Twig { kind: T_LEAF } }
+    let t = st.raw(o, "Type")
+    let c = st.raw(o, "Count")
+    if t.k == REF || st.is(t, "Page") || c.k != INT || c.int() < 0 || c.int() > 0xffffffff || k.a > FEW_KIDS { return odd }
+    let at = kids.len()
+    if at > 0xfffffff0 { return odd }
+    for i in 0..k.a.to_u64() { if st.items[k.b + i].k != REF { return odd } }
+    for i in 0..k.a.to_u64() { kids.push(st.items[k.b + i].a) }
+    let gives: u8 = 0
+    for i in 0u64..4 { if !st.raw(o, TAKEN[i]).is_null() { gives |= 1u8 << i.to_u8() } }
+    Twig { kind: T_NODE, gives, n: k.a.to_u16(), at: at.to_u32(), count: c.int().to_u32() }
+}
+
+/// The objects of a stream, as `Doc.load_objstm` reads them, but nothing is kept of each one except its twig.
+priv fn Handful.read(mut h: Handful, raw: [u8], xref: Vec<Xref>) {
+    let bad = false
+    let data = inflate_told(raw, SKIM_STREAM, mut bad)
+    h.out = data.len()
+    // what is not whole is left for who reads them all
+    if bad || data.len() >= SKIM_STREAM { return }
+    let st = Store {}
+    let p: u64 = 0
+    let i: i64 = 0
+    let left = data.len() * 8 + 1000000
+    while i < h.n && p < data.len() && left > 0 {
+        skip_ws(data, mut p)
+        if p >= data.len() || !is_digit(data[p]) { break }
+        let num = read_number(data, mut p).int().to_u64()
+        skip_ws(data, mut p)
+        let off = read_number(data, mut p).int().to_u64()
+        i += 1
+        if num >= xref.len() || h.first > data.len() || off > data.len() - h.first { continue }
+        let x = xref[num]
+        if x.kind != 2 || x.off != h.num.to_u64() { continue }
+        let q = h.first + off
+        st.items.clear()
+        st.pool.clear()
+        let o = st.parse(data, mut q, false, 0, 0)
+        left = left.saturating_sub(q - h.first - off)
+        h.whose.push(num.to_u32())
+        h.twigs.push(if st.full { Twig { kind: T_ODD } } else { st.twig(o, mut h.kids) })
+        st.full = false
+    }
+}
+
+/// Fills the table of twigs, or a part of it: what is not in it is read as always.
+priv fn Doc.skim(mut d: Doc) needs { std.tasks.Tasks } {
+    let nums = d.shelves()
+    let from: u64 = 0
+    while d.handfuls(nums, mut from) is .Some(hands) {
+        d.prof.enter(P_OBJECT)
+        let busy = d.prof.busy()
+        read_hands(d, mut hands, busy)
+        d.prof.shared(move busy)
+        d.prof.leave()
+        d.gather(hands)
+    }
+}
+
+/// The same for who has no threads.
+fn Doc.skim_alone(mut d: Doc) {
+    let nums = d.shelves()
+    let from: u64 = 0
+    while d.handfuls(nums, mut from) is .Some(hands) {
+        d.prof.enter(P_OBJECT)
+        for i in 0..hands.len() {
+            let s = hands[i].stream
+            let raw = d.raw_stream(s)
+            hands[i].read(raw, d.xref)
+        }
+        d.prof.leave()
+        d.gather(hands)
+    }
+}
+
+/// The streams of objects of the document, with an empty table for what is in them.
+priv fn Doc.shelves(mut d: Doc) -> Vec<u32> {
+    d.pages.skim = Skim { done: true }
+    let nums: Vec<u32> = []
+    if d.st.crypt.on { return nums }
+    let seen: Vec<bool> = Vec.filled(d.xref.len(), false)
+    for i in 0..d.xref.len() {
+        let x = d.xref[i]
+        if x.kind == 2 && x.off < seen.len() && !seen[x.off] {
+            seen[x.off] = true
+            nums.push(x.off.to_u32())
+        }
+    }
+    if nums.len() > 0 { d.pages.skim.twigs = Vec.filled(d.xref.len(), Twig {}) }
+    nums
+}
+
+/// The next streams to unpack at the same time. Nothing at the end, or if it is enough.
+priv fn Doc.handfuls(mut d: Doc, nums: Vec<u32>, mut from: u64) -> Option<Vec<Handful>> {
+    let hands: Vec<Handful> = []
+    if d.pages.skim.out >= SKIM_ALL || d.inflated >= MAX_INFLATED || !d.spare_time() || std.tasks.scope_cancelled() { return .None }
+    let was = d.repaired
+    while from < nums.len() && hands.len() < SKIM_BATCH {
+        let num = nums[from]
+        from += 1
+        if num.to_u64() >= d.xref.len() || d.xref[num.to_u64()].kind != 1 { continue }
+        let s = d.load(num)
+        // looking for an object may start the whole document again, with other numbers
+        if d.repaired != was {
+            d.pages.skim = Skim { done: true }
+            return .None
+        }
+        if !d.plain_flate(s) || !d.parms(s, 0).is_null() { continue }
+        hands.push(Handful { stream: s, num, n: d.get(s, "N").int(), first: d.get(s, "First").int().to_u64() })
+    }
+    if hands.len() > 0 { .Some(hands) } else { .None }
+}
+
+priv fn read_hands(d: Doc, mut hands: Vec<Handful>, busy: std.sync.Mutex<Tasks>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut h =>
+        let t = std.perf.now_ns()
+        let s = h[0].stream
+        let raw = d.raw_stream(s)
+        h[0].read(raw, d.xref)
+        worked(busy, t)
+    }
+}
+
+/// Puts in the table what the threads bring.
+priv fn Doc.gather(mut d: Doc, hands: Vec<Handful>) {
+    for h in hands {
+        let base = d.pages.skim.kids.len()
+        d.pages.skim.out += h.out
+        d.inflated += h.out
+        if base + h.kids.len() > 0xfffffff0 { continue }
+        for k in h.kids { d.pages.skim.kids.push(k) }
+        for i in 0..h.whose.len() {
+            let to = h.whose[i].to_u64()
+            // of two with the same number the first one counts
+            if d.pages.skim.twigs[to].kind != T_NONE { continue }
+            let t = h.twigs[i]
+            t.at += base.to_u32()
+            d.pages.skim.twigs[to] = t
+        }
+    }
+}
+
+/// What is known of object `num`, that is looked at itself if it was not in the table.
+priv fn Doc.twig_of(mut d: Doc, num: u32) -> Twig {
+    let i = num.to_u64()
+    if i < d.pages.skim.twigs.len() && d.pages.skim.twigs[i].kind != T_NONE { return d.pages.skim.twigs[i] }
+    let there = d.load(num)
+    let o = d.plain_dict(there)
+    let kids = std.mem.take(mut d.pages.skim.kids)
+    let t = d.st.twig(o, mut kids)
+    d.pages.skim.kids = kids
+    if i < d.pages.skim.twigs.len() { d.pages.skim.twigs[i] = t }
+    t
+}
+
+/// Page `n`, from 0, for who has threads: it is the same as `Doc.page`, and sooner in a tree of very many levels.
+pub fn Doc.far_page(mut d: Doc, n: u64) -> Option<Page> needs { std.tasks.Tasks } {
+    if d.page_by(n, true) is .Some(p) { return .Some(p) }
+    if !d.pages.skim.wanted { return .None }
+    d.pages.skim.wanted = false
+    d.skim()
+    d.page_by(n, false)
+}
+
+/// Page `n` of a tree that says how many it has in each level, from the top. Nothing if something in the way is odd: then it is looked for as always.
+fn Doc.fall(mut d: Doc, n: u64) -> Option<Page> {
+    if d.pages.skim.twigs.len() == 0 { return .None }
+    let root = d.trail("Root")
+    let top = d.st.raw(root, "Pages")
+    if top.k != REF { return .None }
+    let m = Mark { num: top.a, from: 0, to: 0, gave: 0 }
+    let i = d.pages.skim.marks.len()
+    while i > 0 {
+        i -= 1
+        let k = d.pages.skim.marks[i]
+        if n >= k.from && n < k.to {
+            m = k
+            i += 1
+            break
+        }
+    }
+    d.pages.skim.marks.truncate(i)
+    d.pages.skim.gave.truncate(m.gave)
+    let num = m.num
+    let first = m.from
+    let steps: u64 = 0
+    while true {
+        let t = d.twig_of(num)
+        if t.kind == T_LEAF { break }
+        if t.kind != T_NODE { return .None }
+        // the mark goes before what this level gives, which is looked at again from it
+        if steps > 0 && steps % STRIDE == 0 { d.pages.skim.marks.push(Mark { num, from: first, to: first + t.count.to_u64(), gave: d.pages.skim.gave.len() }) }
+        steps += 1
+        if steps > d.xref.len() { return .None }
+        if t.gives != 0 { d.pages.skim.gave.push((num, t.gives)) }
+        let next: Option<u32> = .None
+        for i in 0..t.n.to_u64() {
+            let k = d.pages.skim.kids[t.at.to_u64() + i]
+            let q = d.twig_of(k)
+            if q.kind != T_LEAF && q.kind != T_NODE { return .None }
+            let c = if q.kind == T_NODE { q.count.to_u64() } else { 1 }
+            if n - first < c {
+                next = .Some(k)
+                break
+            }
+            first += c
+        }
+        num = next ?? return .None
+    }
+    // only the last that gives each thing is read whole
+    let last: Vec<u32> = [num]
+    let missing: u8 = 15
+    i = d.pages.skim.gave.len()
+    while i > 0 && missing != 0 {
+        i -= 1
+        let (k, gives) = d.pages.skim.gave[i]
+        if gives & missing == 0 { continue }
+        missing &= ~gives
+        last.push(k)
+    }
+    let q = Page {}
+    while last.try_pop() is .Some(k) {
+        let there = d.load(k)
+        let o = d.plain_dict(there)
+        if o.k != DICT { return .None }
+        q = d.inherit(q, o)
+    }
+    // something that was not what it should be would have left in its place that of a level above
+    let own = [q.media, q.crop, q.rotate, q.res]
+    for i in 0u64..4 { if (missing >> i.to_u8()) & 1 == 0 && own[i].is_null() { return .None } }
+    .Some(q)
+}
+
+/// A file of `n` pages, each in a level of its own that hangs from the one before, all in two streams of objects. Some levels give a box, a turn or nothing.
+priv fn ladder(n: u64, odd: u64) -> Vec<u8> {
+    let f: Vec<u8> = b"%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 10 0 R>>endobj\n".to_vec()
+    let rows: Vec<(u64, u64)> = []
+    for half in 0u64..2 {
+        let heads = ""
+        let body = ""
+        for i in 0..n {
+            // the levels are the even numbers, one half in each stream, and the pages the odd ones, the other way round
+            for page in 0u64..2 {
+                if (i + page) % 2 != half { continue }
+                heads.push("${10 + i * 2 + page} ${body.len} ")
+                if page == 1 {
+                    body.push("<</Type/Page/N $i${if i % 11 == 0 { "/Rotate 180" } else { "" }}>>")
+                    continue
+                }
+                body.push("<</Type/Pages/Count ${n - i}/Kids[${11 + i * 2} 0 R")
+                if i + 1 < n { body.push(" ${12 + i * 2} 0 R") }
+                body.push("]${if i % 97 == 0 { "/MediaBox[0 0 ${i + 1} 9]" } else { "" }}${if i % 500 == 3 { "/Rotate 90" } else { "" }}")
+                body.push(if i == 0 { "/Resources<</A 1>>" } else if i == odd { "/CropBox 7/Rotate(x)" } else { "" })
+                body.push(">>")
+            }
+        }
+        let text = "$heads$body"
+        let raw: [u8] = text
+        let z: Vec<u8> = [0x78, 1]
+        let p: u64 = 0
+        while p < raw.len() {
+            let k = std.num.min<u64>(raw.len() - p, 65535)
+            z.push(if p + k == raw.len() { 1 } else { 0 })
+            for v in [k, 65535 - k] {
+                z.push((v & 255).to_u8())
+                z.push((v >> 8).to_u8())
+            }
+            z.push_bytes(raw[p..p + k])
+            p += k
+        }
+        rows.push((f.len(), heads.len()))
+        f.push_bytes("${half + 2} 0 obj<</Type/ObjStm/N $n/First ${heads.len}/Filter/FlateDecode/Length ${z.len()}>>stream\n")
+        f.push_bytes(z)
+        f.push_bytes("\nendstream endobj\n")
+    }
+    let at = f.len()
+    let t: Vec<u8> = []
+    for i in 0..10 + n * 2 {
+        let (kind, off): (u8, u64) = if i == 1 { (1, 9) } else if i == 2 || i == 3 { (1, rows[i - 2].0) } else if i >= 10 { (2, 2 + (i / 2 + i % 2 + 1) % 2) } else { (0, 0) }
+        t.push(kind)
+        for s in 0u64..4 { t.push(((off >> (24 - s * 8)) & 255).to_u8()) }
+    }
+    f.push_bytes("9 0 obj<</Type/XRef/Size ${10 + n * 2}/W[1 4 0]/Root 1 0 R/Length ${t.len()}>>stream\n")
+    f.push_bytes(t)
+    f.push_bytes("\nendstream endobj\nstartxref\n$at\n%%EOF\n")
+    f
+}
+
+test "a page far down in a tree of many levels is the one, with what the levels above give" {
+    // the second has a level that gives what is of no use, and what is above it counts
+    for odd in [1u64 << 40, 15000] {
+        let n: u64 = 20500
+        let f = ladder(n, odd)
+        provide { std.tasks.PoolTasks } {
+            let slow = Doc.open(f)
+            slow.pages.skim.done = true
+            let alone = Doc.open(f)
+            let d = Doc.open(f)
+            assert d.page_count() == n && !d.pages.walked && !d.repaired
+            // far, back a little, back a lot, and up to the end
+            for k in [20000u64, 20001, 19500, 5000, 15001, 3, n - 1] {
+                let a = slow.page(k) ?? Page {}
+                let b = d.far_page(k) ?? Page {}
+                let c = alone.page(k) ?? Page {}
+                assert slow.get(a.dict, "N").int() == k.to_i64() && d.get(b.dict, "N").int() == k.to_i64() && alone.get(c.dict, "N").int() == k.to_i64()
+                let turn = if k % 11 == 0 { 180 } else if k >= 3 { 90 } else { 0 }
+                assert a.rotate.int() == turn && b.rotate.int() == turn && c.rotate.int() == turn
+                let box = (k / 97 * 97 + 1).to_i64()
+                assert slow.at(a.media, 2).int() == box && d.at(b.media, 2).int() == box && alone.at(c.media, 2).int() == box
+                assert b.crop.is_null() && b.res.k == DICT && c.res.k == DICT
+            }
+            assert d.pages.skim.done && !d.pages.walked && d.far_page(n).is_none()
+            assert odd == 15000 || (d.pages.skim.marks.len() > 10 && slow.pages.skim.marks.len() == 0)
+        }
+    }
+}

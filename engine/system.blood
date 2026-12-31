@@ -184,6 +184,8 @@ fn Doc.bring_broken(mut d: Doc) -> bool needs { std.sys.Fs } {
 /// Draws a page as `draw` does, with the fonts of the system that it needs. Both drawings share the deadline: the second is not begun
 /// only for a broken copy if less time is left than the first took.
 pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
+    // who looks for the fonts has no threads to find the page with
+    let _ = d.far_page(n) ?? return .None
     d.bring_fonts(n)
     let from = std.perf.now_ns()
     let p = d.draw(n, side, deadline)

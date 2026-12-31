@@ -227,7 +227,7 @@ fn Face.characters(f: Face, mut all: Fonts) -> Map<u64, u32> {
 
 /// Reads page `n` (from 0). It stops like `draw`: at `deadline`, or if its scope is cancelled.
 pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.tasks.Tasks } {
-    let p = d.page(n) ?? return PageText {}
+    let p = d.far_page(n) ?? return PageText {}
     d.inflated = 0
     let before = d.until
     d.until = deadline

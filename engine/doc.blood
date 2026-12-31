@@ -565,6 +565,7 @@ pub fn Doc.repair(mut d: Doc) {
     d.prof.enter(P_REPAIR)
     d.xref.clear()
     d.cache.clear()
+    d.pages.skim = Skim {}
     let old = d.trailer
     d.trailer = Obj {}
     let stms: Vec<u32> = []
@@ -1234,6 +1235,8 @@ pub struct Pages {
     last: Option<(u64, Page)> = .None
     /// And the place in the last long list of kids where it was found: the next one is usually near.
     near: Near = Near {}
+    /// What each object is in a tree that is very deep, once a page far down is asked for.
+    skim: Skim = Skim {}
 }
 
 /// A kid of a list, and how many pages there are before it in that list.
@@ -1375,7 +1378,10 @@ fn Doc.kid_with(mut d: Doc, kids: Obj, left: u64) -> (Obj, u64) {
 }
 
 /// Page `n`, from 0. In huge trees it goes down by /Count, without visiting the rest.
-pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
+pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> { d.page_by(n, false) }
+
+/// With `ask` it stops where the tree is too deep to go down like this, once, and `skim.wanted` says so.
+fn Doc.page_by(mut d: Doc, n: u64, ask: bool) -> Option<Page> {
     let total = d.page_count()
     if n >= total { return .None }
     if d.pages.walked { return .Some(d.pages.list[n]) }
@@ -1392,6 +1398,17 @@ pub fn Doc.page(mut d: Doc, n: u64) -> Option<Page> {
     while d.is_tree_node(node) {
         steps += 1
         if steps > d.xref.len() { break }
+        if steps == LEVELS {
+            if ask && !d.pages.skim.done {
+                d.pages.skim.wanted = true
+                return .None
+            }
+            if !d.pages.skim.done { d.skim_alone() }
+            if d.fall(n) is .Some(p) {
+                d.pages.last = .Some((n, p))
+                return .Some(p)
+            }
+        }
         let kids = d.get(node, "Kids")
         let (next, before) = d.kid_with(kids, left)
         left -= before
