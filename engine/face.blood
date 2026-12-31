@@ -409,7 +409,10 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
         q += 1
         flag.push(c)
         if c & 8 != 0 {
-            for _i in 0..u8at(d, q) { if flag.len() < np { flag.push(c) } }
+            let more = u8at(d, q)
+            if flag.len() + more > np { o.bad = true }
+            if o.bad { return }
+            for _i in 0..more { flag.push(c) }
             q += 1
         }
     }
@@ -1536,13 +1539,14 @@ test "a TrueType glyph begins where the table of widths says" {
     }
 }
 
-test "nothing is seen of a TrueType glyph whose contours go back or whose points end after it" {
-    // a triangle with one contour or two, of which the first ends at a point after the last, and a whole that has it as its part
-    for (contours, size, seen) in [(1u8, 30u8, true), (2, 32, false), (1, 26, false)] {
+test "nothing is seen of a TrueType glyph whose contours go back, whose points end after it or whose flags are too many" {
+    // a triangle with one contour or two, of which the first ends at a point after the last, and a whole that has it as its part.
+    // Its last flag may be there one time more than it has points
+    for (contours, size, flag, seen) in [(1u8, 30u8, 1u8, true), (2, 32, 1, false), (1, 26, 1, false), (1, 30, 9, false)] {
         let d: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, size + 16]
         let g: Vec<u8> = [0, contours, 0, 0, 0, 0, 0, 100, 0, 100]
         if contours == 2 { g.push_bytes([0, 5]) }
-        g.push_bytes([0, 2, 0, 0, 1, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
+        g.push_bytes([0, 2, 0, 0, 1, 1, flag, if flag == 1 { 0 } else { 1 }, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
         g.truncate(size.to_u64())
         d.push_bytes(g)
         d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, 0, 2, 0, 0, 50, 0])
