@@ -52,6 +52,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - In a knockout group, a group with smooth edges over other things no longer has a thin line around it, of the colour that is below all of them.
 - Lines and curves with no point to begin at are not drawn, as in other readers.
 - The colour space that a picture inside the content of a form names is looked for in the page too.
+- - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 
 ## 0.3.0 (2026-12-30)
 
