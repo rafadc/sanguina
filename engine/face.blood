@@ -28,6 +28,8 @@ pub struct Face {
     hints: Hints = Hints {}
     /// Offsets of the character maps, by (platform, encoding).
     pub uni: u64 = 0
+    /// Whether it has a map of Unicode for Windows.
+    windows: bool = false
     pub sym: u64 = 0
     pub mac: u64 = 0
     pub other: u64 = 0
@@ -172,6 +174,7 @@ fn Face.maps(mut f: Face, cmap: u64) {
         let q = u16at(f.data, e + 2)
         let at = cmap + u32at(f.data, e + 4)
         if at >= f.data.len() || u16at(f.data, at) == 14 { continue }
+        if p == 3 && (q == 1 || q == 10) { f.windows = true }
         if p == 3 && q == 0 { f.sym = at } else if (p == 3 && q == 1 && f.uni == 0) || (p == 3 && q == 10) || (p == 0 && f.uni == 0) { f.uni = at } else if p == 1 { f.mac = at } else { f.other = at }
     }
 }
