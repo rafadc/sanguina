@@ -22,6 +22,8 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 
 - **A closed outline with dashes is not closed.** Where its last dash meets the first there is no join, only the two ends, also if one dash goes all the way round: MuPDF, PDFium and Poppler do so,
   and the standard does not say. Until 0.3.0 the two were one dash with a corner.
+- **A dash that would begin where the line ends is not begun**: with caps it would be a dot. The three judges leave it out, and draw one that begins just before. The lengths are sums of roots, so "where it ends" has some room
+  (a ten-millionth of the segment).
 
 ## Parts of a path that touch
 
