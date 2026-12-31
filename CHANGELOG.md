@@ -61,6 +61,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Shadings made by a program so steep that the last bit of a number is seen are worked out from the size of the page, and not from a rounded scale.
 - - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - - Patches of a mesh that share a side that bends have no white dots between them.
+- Heavy drawings whose content comes in many long streams take less time and much less memory.
 
 ## 0.3.0 (2026-12-30)
 

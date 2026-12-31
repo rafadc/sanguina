@@ -49,6 +49,10 @@ description: What each thread copies, what is shared, and what is forgotten when
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
   their order (`Canvas.lattice`).
+- **The streams of a content share one buffer** (`Long`), that takes room once: what is out for what was read, times what is left to read of all of them. Up to
+  0.3.0 each long stream guessed alone, and counted as its own what the ones before had given: from the second on it asked for much more than all the content, up to the
+  limit, and moved everything again. A writing of helipuerto in 40 streams, 0.8 GB, took 9.1 GB on macOS. On Linux, 4 threads on 2 processors, only unpacking it:
+  1.69 → 1.03 GB, and 17.4 → 11.4 s of processor, of which the system 6.6 → 2.7.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 

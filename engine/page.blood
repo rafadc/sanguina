@@ -112,43 +112,58 @@ const MAX_FONTS: u64 = 200
 const MAX_CONTENT: u64 = 1600000000
 
 fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tasks } {
-    let out: Vec<u8> = []
     if c.k != ARR {
+        let out: Vec<u8> = []
         if d.add_huge(c, MAX_CONTENT, mut out) { return out }
         let one = d.decode_together(c, MAX_CONTENT)
         if one.bad { g.partial = true }
         return one.data
     }
-    for i in 0..c.a.to_u64() {
+    let l = Long {}
+    let n = c.a.to_u64()
+    for i in 0..n {
+        let s = d.at(c, i)
+        if s.k == STREAM { l.ahead += d.raw_stream(s).len() }
+    }
+    for i in 0..n {
         let s = d.at(c, i)
         if s.k != STREAM { continue }
-        if out.len() >= MAX_CONTENT { g.partial = true
+        if l.n >= MAX_CONTENT { g.partial = true
             break }
-        let left = MAX_CONTENT - out.len()
-        if d.add_huge(s, left, mut out) { out.push_byte(10)
-            continue }
-        let one = d.decode_together(s, left)
-        if one.bad { g.partial = true }
-        // a long one is not there twice
-        if out.len() == 0 { out = one.data } else { out.push_bytes(one.data) }
-        out.push_byte(10)
+        let len = d.raw_stream(s).len()
+        l.ahead -= std.num.min<u64>(l.ahead, len)
+        if d.add_long(s, MAX_CONTENT - l.n, mut l) { l.add([], len, MAX_CONTENT + 1) } else {
+            let one = d.decode_together(s, MAX_CONTENT - l.n)
+            if one.bad { g.partial = true }
+            l.add(one.data, len, MAX_CONTENT + 1)
+        }
+        l.read += len
     }
-    out
+    l.done()
 }
 
 /// Adds a long content that is only compressed, with many threads. False if it is not so, or it cannot be done.
 fn Doc.add_huge(mut d: Doc, s: Obj, most: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    let n = out.len()
+    let l = Long { buf: std.mem.take(mut out), n }
+    let done = d.add_long(s, most, mut l)
+    out = l.done()
+    done
+}
+
+/// The same after the streams that are there already.
+fn Doc.add_long(mut d: Doc, s: Obj, most: u64, mut l: Long) -> bool needs { std.tasks.Tasks } {
     if !d.plain_flate(s) || d.inflated >= MAX_INFLATED { return false }
     let pm = d.parms(s, 0)
     if !pm.is_null() { return false }
     let e = d.st.streams[s.b]
     if e.off >= d.file.len() { return false }
-    let had = out.len()
+    let had = l.n
     let end = std.num.min<u64>(d.file.len(), e.off + e.len)
     d.prof.enter(P_FLATE)
-    let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(most, MAX_INFLATED - d.inflated), mut out)
+    let done = l.wide(d.file[e.off..end], std.num.min<u64>(most, MAX_INFLATED - d.inflated))
     d.prof.leave()
-    d.inflated += out.len() - had
+    d.inflated += l.n - had
     done
 }
 
