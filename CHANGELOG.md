@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
+- A code that the table of a font gives twice shows what the last one says, as in other readers.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 
 ## 0.3.0 (2026-12-30)
