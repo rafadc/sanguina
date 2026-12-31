@@ -806,6 +806,33 @@ test "a cell wider than its step reaches all the cells it falls on" {
     }
 }
 
+test "a pattern stays with the content that chose it when a form paints with it" {
+    provide { std.tasks.PoolTasks } {
+        // red in the left half of each 40, whatever moves the form
+        let band = "1 0 0 rg 0 0 20 100 re f"
+        let tile = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 40 100]/XStep 40/YStep 100/Resources<<>>/Length ${band.len}>>stream\n$band\nendstream endobj\n"
+        let ramp = "5 0 obj<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 100 0]/Function<</FunctionType 3/Domain[0 1]/Bounds[.2 .4 .6]/Encode[0 1 0 1 0 1 0 1]/Functions[6 0 R 7 0 R 6 0 R 7 0 R]>>>>>>endobj\n6 0 obj<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[1 0 0]/N 1>>endobj\n7 0 obj<</FunctionType 2/Domain[0 1]/C0[1 1 1]/C1[1 1 1]/N 1>>endobj\n"
+        for (pattern, end) in [(tile.clone(), 100u64), (ramp, 80)] {
+            for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>"] {
+                let body = "-50 0 300 200 re f"
+                let form = "8 0 obj<</Type/XObject/Subtype/Form/BBox[-50 0 300 200]$group/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n"
+                for cm in ["1 0 0 1 20 0", ".5 0 0 .5 7 0"] {
+                    let px = drawn("/Pattern<</P 5 0 R>>/XObject<</X 8 0 R>>", "/Pattern cs /P scn $cm cm /X Do", "$pattern$form")
+                    for x in 0u64..end { if x % 20 > 0 && x % 20 < 19 { assert px[5000 + x] == (if x % 40 < 20 { 0xff0000ff } else { 0xffffffff }) } }
+                }
+            }
+        }
+        // copies of a group that is dear enough to be drawn once
+        let body = "0 0 10 10 re f "
+        for i in 0i32..12000 { body.push("${i % 100 - 300} ${i / 100} .2 .2 re f ") }
+        let form = "8 0 obj<</Type/XObject/Subtype/Form/BBox[-400 0 10 200]/Group<</S/Transparency/I true>>/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n"
+        let page = "/Pattern cs /P scn "
+        for i in 0i32..100 { page.push("q 1 0 0 1 ${i % 10 * 10} ${i / 10 * 10} cm /X Do Q ") }
+        let px = drawn("/Pattern<</P 5 0 R>>/XObject<</X 8 0 R>>", page, "$tile$form")
+        for y in 0u64..100 { for x in 0u64..100 { if y % 10 > 0 && y % 10 < 9 && x % 10 > 0 && x % 10 < 9 { assert px[y * 100 + x] == (if x % 40 < 20 { 0xff0000ff } else { 0xffffffff }) } } }
+    }
+}
+
 test "a shading whose function takes other inputs paints nothing" {
     provide { std.tasks.PoolTasks } {
         for domain in ["0 1", "0 1 0 1"] {

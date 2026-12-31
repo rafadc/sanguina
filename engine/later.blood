@@ -476,7 +476,7 @@ test "the clock is looked at before each shading" {
                 base_spaces(mut g.s.spaces)
                 let all = d.get(p.res, if pattern { "Pattern" } else { "Shading" })
                 let one = d.get(all, if pattern { "P" } else { "S" })
-                if pattern { let _p = g.shade_paint(mut d, one) } else { g.shade(mut d, one, p.res) }
+                if pattern { let _p = g.shade_paint(mut d, one, g.base) } else { g.shade(mut d, one, p.res) }
                 assert g.partial == late && g.stop == late && g.s.images.len() == (if late { 0 } else { 1 })
             }
         }
