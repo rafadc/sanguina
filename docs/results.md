@@ -45,7 +45,7 @@ the internet by lot in each round, and has 277 hostile files, with 45 s for each
 on pictures that touch, 0.994. Those two rounds are not in `results.jsonl`.
 
 - What is left: how near the hard pages are takes away 0.0039, conformance 0.0021 and the real pages 0.0005.
-- Two pages of conformance fail, `type3_modo` and `tinta_diminuta`; one of pdf.js, `bug1050040`, as before; and one of the surprise PDFs, page 1 of 4272707.
+- Two pages of conformance fail, `type3_modo`, where the arena says that its test is wrong ([ideas left out](knowledge/left-out.md)), and `tinta_diminuta`; one of pdf.js, `bug1050040`, as before; and one of the surprise PDFs, page 1 of 4272707.
 - The memory in the table is of the hard pages as the arena gives them. In another writing helipuerto took 6.9 GB, and the most that a process held, with what macOS
   compresses, was 8.1 GB. The limit was 12 GB here, and not the 8 of the rounds below; the arena allows 24.
 - It was not measured by turns against v0.2.1, so there are no times of before beside these.

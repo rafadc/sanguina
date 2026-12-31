@@ -80,6 +80,8 @@ pub struct Font {
     wides: Vec<f64> = []
     /// Area of each outline, in units of the em squared.
     inks: Vec<f64> = []
+    /// Whether each outline goes round as those of TrueType: with the clock.
+    back: Vec<bool> = []
     /// The same by the code of a letter, below 0 if not known yet.
     ink_at: Vec<f64> = []
     have: Map<u64, u32> = Map.new()
@@ -1271,6 +1273,7 @@ fn Font.new_path(mut q: Font, gid: u32) -> u64 {
     let area: f64 = 0.0
     for e in sides { area += (e.x0.to_f64() * e.y1.to_f64() - e.x1.to_f64() * e.y0.to_f64()) * 0.5 }
     q.inks.push(std.f64.abs(area) / 10000.0)
+    q.back.push(if area == 0.0 { q.face.kind == FACE_TT } else { area < 0.0 })
     q.paths.push(p)
     q.boxes.push(b)
     q.have.insert(gid.to_u64(), id.to_u32())
@@ -1611,9 +1614,11 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     if mode < 4 && (r.x1 + pad < clip.x0.to_f64() || r.y1 + pad < clip.y0.to_f64() || r.x0 - pad > clip.x1.to_f64() || r.y0 - pad > clip.y1.to_f64()) { return }
     let _t = g.tick(1)
     // outlines always turn the same way, so that glyphs on top of each other add up instead of cancelling out
-    let flip = (m.det() < 0.0) != (q.face.kind == FACE_TT)
+    let flip = (m.det() < 0.0) != q.back[k]
     if mode >= 4 {
+        let a = g.tclip.len()
         let c = q.paths[k].fill(m, mut g.tclip)
+        if flip { turn(mut g.tclip, a) }
         g.tbox.add(c.x0, c.y0)
         g.tbox.add(c.x1, c.y1)
     }
@@ -1689,6 +1694,31 @@ test "a clip of spaces hides all that comes after, and one of nothing does not c
         for t in [("7 Tr ( ) Tj", false, false), ("5 Tr [( ) -200 ( )] TJ", false, false), ("7 Tr () Tj", true, true), ("7 Tr", true, true), ("7 Tr ( ) Tj -60 -10 Td (I) Tj", true, false), ("7 Tr ( ) Tj ET BT", false, false)] {
             let px = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>", "q BT /F 100 Tf 95 25 Td ${t.0} ET 1 0 0 rg 0 0 100 100 re f Q 0 0 1 rg 0 0 9 9 re f", "")
             assert (px[5050] == 0xff0000ff) == t.1 && (px[205] == 0xff0000ff) == t.2 && px[9505] == 0xffff0000
+        }
+    }
+}
+
+test "letters that are drawn the other way round do not make a hole where they lie on others" {
+    // two squares, a and b, with their sides in opposite order: in CFF and in TrueType
+    let cff = "78da6364606164606464648a0091824798babb7f06fc0c605dc7df7d5568932003103032383132303332b208c8fe0ce0fb19d02d0652f137809d0f448b8198200e0082b6162c>"
+    let tt = "78da63606460606067706060623048ce4d2c60e061d8cac00012643049cfa94c7379182b01e4db00f94619a98929069dc77a80ec1a2036cb000ab0de63fc06646f0162958cdc920aa63d20ad0c3f809823273f3911689e2450bf09889f9b5851c0c0cac00664df006205b035407cbd26532b9edfe62b0333f30b90e6e7d1072b9069a63d605399816e8400a01e6685ff162019883cc4c14880112cc2ccc0029561429387ea84cb3103b108906404d32c40b731004988eea4ffff8164e2ffffff1720d903f21723dc7540fd86828a8220f65f17547145b0f85f17b00c0300df3f37a0>"
+    provide { std.tasks.PoolTasks } {
+        for (kind, key, more, data) in [("Type1", "FontFile3", "/Subtype/Type1C", cff), ("TrueType", "FontFile2", "", tt)] {
+            let font = "/Font<</F<</Type/Font/Subtype/$kind/BaseFont/X/Encoding/WinAnsiEncoding/FirstChar 97/LastChar 98/Widths[700 700]/FontDescriptor<</Type/FontDescriptor/FontName/X/Flags 32/$key 5 0 R>>>>>>/ExtGState<</H<</ca .5>>>>"
+            let file = "5 0 obj<<$more/Filter[/ASCIIHexDecode/FlateDecode]/Length ${data.len}>>stream\n$data\nendstream endobj\n"
+            // each square is 42 wide, and the second begins 21 after the first, or the other one ends where it would
+            for (content, green) in [
+                ("BT /F 60 Tf -21 Tc 20 30 Td (ab) Tj ET", 0u32), ("BT /F 60 Tf -21 Tc 20 30 Td (ba) Tj ET", 0), ("/H gs BT /F 60 Tf -21 Tc 20 30 Td (ab) Tj ET", 128)
+                ("BT 7 Tr /F 60 Tf -21 Tc 20 30 Td (ab) Tj ET 0 0 100 100 re f", 0), ("BT 7 Tr /F 60 Tf 20 30 Td (a) Tj -1 0 0 1 83 30 Tm (a) Tj ET 0 0 100 100 re f", 0)
+            ] {
+                let px = drawn(font, "1 0 0 rg $content", file)
+                // the first alone, both, and the second alone
+                for x in [30u64, 51, 72] {
+                    let g = (px[5000 + x] >> 8) & 255
+                    assert g + 1 >= green && g <= green + 1
+                }
+                assert (px[5010] >> 8) & 255 == 255
+            }
         }
     }
 }
