@@ -252,7 +252,7 @@ fn Nest.enter(mut n: Nest, s: Scene, node: u32, mut left: u64) -> bool {
     while todo.try_pop() is .Some(i) {
         let c = s.clips[i.to_u64()]
         let edges = s.edges.view_of()[c.a.to_u64()..c.b.to_u64()]
-        if !thick(edges, POINTS.to_f32()) || !n.clip(edges, c.eo) { return false }
+        if c.inner || !thick(edges, POINTS.to_f32()) || !n.clip(edges, c.eo) { return false }
         n.node = i
     }
     true

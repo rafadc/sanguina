@@ -147,6 +147,8 @@ pub struct Gen {
     busy: Vec<u64> = []
     /// In the picture of a cell of a pattern.
     in_cell: bool = false
+    /// Inside a large cell that is painted one by one over its picture. One in another would be read several times at each level.
+    in_large: bool = false
     page_res: Obj = Obj {}
     /// The resources of what is being run, and those of the page if they are to be tried after them: see `Gen.named`.
     near: Obj = Obj {}
@@ -315,7 +317,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     }
     if pat.k == STREAM {
         d.prof.enter(P_PATTERN)
-        g.tiling(mut d, pat, q, stroke)
+        g.tiling(mut d, pat, q, stroke, true)
         d.prof.leave()
     }
 }
@@ -374,7 +376,8 @@ fn Gen.joint_room(g: Gen) -> bool {
 }
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
-fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std.tasks.Tasks } {
+/// Without `direct`, large turned cells are not painted one by one: it was tried, and the page would be seen between them.
+fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: bool) needs { std.tasks.Tasks } {
     if g.too_deep() || g.busy.contains(pat.b) || g.stop { return }
     let mo = d.get(pat, "Matrix")
     let m = (d.matrix(mo) ?? Mat {}).then(g.base)
@@ -411,16 +414,23 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     let ny = std.f64.ceil((y1 - y0) / ys - 1e-6)
     // Turned cells side by side would show the page along their joints.
     let turned = std.f64.min(std.f64.abs(m.a) + std.f64.abs(m.d), std.f64.abs(m.b) + std.f64.abs(m.c)) > 1e-6 * m.scale()
-    let whole = (count > 16.0 && (count > 4000.0 || area < 400.0)) || (turned && nx * ny <= 1.0 && count > 1.0 && area < 1e6)
+    let lone = turned && nx * ny <= 1.0 && count > 1.0
+    // The picture of a cell almost as large as all that is seen of them reads once more the pictures of the patterns inside it, which blurs them, and costs
+    // many times the page. Such cells are painted one by one, each in the pixels wholly inside it, over a picture no finer than the page that is seen only
+    // where they meet. That picture has to hide the page. Not for small shapes: there may be thousands of them, and each would read the cell again.
+    let seen_area = (o.r.x1 - o.r.x0).to_f64() * (o.r.y1 - o.r.y0).to_f64()
+    let under = direct && lone && !g.in_large && area >= LARGE_CELL && area < seen_area * 16.0 && g.s.w.to_f64() * g.s.h.to_f64() <= seen_area * 16.0 && g.g.soft == 0 && !g.knock && (area >= 1e6 || area * 2.0 > seen_area && d.get(d.get(pat, "Resources"), "Pattern").k == DICT)
+    let whole = (count > 16.0 && (count > 4000.0 || area < 400.0)) || (lone && area < 1e6)
     // and so would straight ones, where a joint is not between two pixels and there is something in the pixel that it cuts
     let one = !whole && !turned && nx * ny <= 1.0 && area < LARGE_CELL
     let split = [one && m.splits(true, x0, xs, i0, i1), one && m.splits(false, y0, ys, j0, j1)]
-    if whole || split[0] || split[1] {
+    let below: u32 = 0
+    if whole || under || split[0] || split[1] {
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
         // small ones cost little: each side is seen better the finer they are. One inside another would not get smaller
-        let fine = if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
+        let fine = if under { 1.0 } else if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
         // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
         let held: u64 = 0
         if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
@@ -460,15 +470,17 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         if flat_y { key ^= 4 }
         if split[0] { key ^= 8 }
         if split[1] { key ^= 16 }
+        if under { key ^= 32 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
-        if made == NONE && !whole && !g.joint_room() { made = APART }
+        if made == NONE && !whole && !under && !g.joint_room() { made = APART }
         if made == NONE {
         // each one takes a while
         if !g.tick(2048) { return }
         let sub = g.child(w.to_i32(), h.to_i32())
         sub.busy.push(pat.b)
         sub.in_cell = true
+        if under { sub.in_large = true }
         sub.depth += HEAVIER
         sub.base = cm
         sub.g.m = cm
@@ -496,8 +508,12 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         let px: Vec<u32> = []
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
-        if !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        if under && sub.s.blends() || !under && !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         g.take_back(mut sub)
+        if under { for c in px { if c >> 24 != 255 {
+            made = APART
+            break
+        } } }
         if made != APART {
             // of a cell smaller than a pixel only its mean is seen
             let iw = if small || flat_x { 1u64 } else { w.to_u64() }
@@ -508,6 +524,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         }
         g.pic_ids.insert(key, made)
         }
+        if under && made == APART && whole { return g.tiling(mut d, pat, o, stroke, false) }
         if made != APART {
             let q = o
             let image = g.pic(made)
@@ -517,15 +534,18 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
                 cm.f = 0.0 }
             g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
             q.paint = g.s.paints.len().to_u32()
-            g.push(q)
-            return
+            if !under {
+                g.push(q)
+                return
+            }
+            below = q.paint
         }
     }
     // the shape becomes a clip and the cells are painted inside, all of them one object
     let save = g.g
     let base = g.base
     let fixed = g.fixed
-    let group = o.alpha < 1.0 || o.blend != 0 || g.g.soft != 0 || g.knock
+    let group = o.alpha < 1.0 || o.blend != 0 || g.g.soft != 0 || g.knock || below != 0
     let knock = g.knock
     let open: u64 = 0
     if group { open = g.begin(o.alpha, o.blend, true, o.clip, o.r) }
@@ -536,6 +556,14 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
         g.s.clips.push(Clip { parent: g.g.clip, mask: id, eo: o.eo, a: o.a, b: o.b, box: c.box, r: o.r })
         g.g.clip = id
     } else { g.clip_box(Box4 { x0: o.box[0].to_f64(), y0: o.box[1].to_f64(), x1: o.box[2].to_f64(), y1: o.box[3].to_f64() }) }
+    if below != 0 {
+        // the shape cuts the group, and not twice what is in it
+        g.s.ops[open].clip = g.g.clip
+        g.g.clip = 0
+        let r = o.r
+        g.clip_box(Box4 { x0: r.x0.to_f64(), y0: r.y0.to_f64(), x1: r.x1.to_f64(), y1: r.y1.to_f64() })
+        g.push(Op { kind: O_RECT, r, box: [r.x0.to_f32(), r.y0.to_f32(), r.x1.to_f32(), r.y1.to_f32()], paint: below, clip: g.g.clip })
+    }
     let clip = g.g.clip
     g.busy.push(pat.b)
     let st = Gs { m, clip }
@@ -546,6 +574,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     }
     g.knock = false
     let apart = g.apart
+    let in_large = g.in_large
+    if below != 0 { g.in_large = true }
     g.apart = true
     g.depth += HEAVIER
     let path = std.mem.take(mut g.path)
@@ -558,6 +588,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
             g.g.m = Mat { e: i * xs, f: j * ys }.then(m)
             g.base = g.g.m
             g.clip_box_of(cell)
+            // what its sides cut is left to the picture below
+            if below != 0 { g.s.clips[g.g.clip.to_u64()].inner = true }
             g.stream(mut d, pat, ro)
             i += 1.0
         }
@@ -571,6 +603,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool) needs { std
     g.fixed = fixed
     g.knock = knock
     g.apart = apart
+    g.in_large = in_large
     if group { g.end(open) }
 }
 
@@ -653,6 +686,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.spent = std.mem.replace(mut g.spent, Map.new())
     c.busy = g.busy.clone()
     c.in_cell = g.in_cell
+    c.in_large = g.in_large
     c.depth = g.depth + 1
     c.hide = 0
     c.apart = true

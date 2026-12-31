@@ -52,6 +52,8 @@ pub struct Clip {
     pub b: u32 = 0
     /// Soft mask number plus one.
     pub soft: u32 = 0
+    /// Only the pixels wholly inside it, and none that its sides cut.
+    pub inner: bool = false
     /// There is a soft mask in the chain.
     sheer: bool = false
     /// All the rectangles of the chain, with their fractions, and the whole pixels it can touch.
@@ -992,6 +994,7 @@ fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
         let at = (y.to_i32() + r.y0 - b.y0).to_u64() * b.w + r.x0.to_u64()
         let (lo, hi) = b.acc.row(y, c.eo, mut b.cov)
         if snap { snap_row(mut b.cov.slice_mut(lo, hi)) }
+        if c.inner { for x in lo..hi { if b.cov[x] < 255 { b.cov[x] = 0 } } }
         let line = m.slice_mut(at, at + n)
         for x in 0..lo { line[x] = 0 }
         if hi > lo { mul_row(mut line[lo..hi], b.cov.view_of()[lo..hi]) }

@@ -621,6 +621,44 @@ test "turned cells side by side show nothing between them" {
     }
 }
 
+test "large turned cells with patterns inside are drawn as by hand, and the page is not seen between them" {
+    provide { std.tasks.PoolTasks } {
+        // cells of 300 pixels in a page of 400, on black or on nothing, full of small cells with bars of a pixel
+        let bars = ""
+        for i in 0..5 { bars.push("1 0 0 rg ${i * 2} 0 .25 10 re f ") }
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 10 10]/XStep 10/YStep 10/Matrix[.96 .28 -.28 .96 1 2]/Resources<<>>/Length ${bars.len}>>stream\n$bars\nendstream endobj\n"
+        for back in ["0 g 0 0 75 75 re f ", ""] {
+            let cell = "$back/Pattern cs /Q scn 0 0 75 75 re f"
+            let same = "/Resources<</Pattern<</Q 5 0 R>>>>/BBox[0 0 75 75]/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+            let all = "${more}6 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/XStep 75/YStep 75/Matrix[.8 .6 -.6 .8 3 4]${same}7 0 obj<</Type/XObject/Subtype/Form$same"
+            let hand = ".8 .6 -.6 .8 3 4 cm"
+            for j in -2i32..3 { for i in -2i32..3 { hand.push(" q 1 0 0 1 ${i * 75} ${j * 75} cm /F Do Q") } }
+            let px: Vec<Vec<u32>> = []
+            for content in ["/Pattern cs /P scn 0 0 100 100 re f", hand] {
+                let d = Doc.open(page_of("/Pattern<</P 6 0 R>>/XObject<</F 7 0 R>>", content, all))
+                let one: Vec<u32> = []
+                if d.draw(0, 400, std.perf.now_ns() + 20000000000) is .Some(p) { for b in p.px { one.append_copy(b) } }
+                assert one.len() == 160000
+                px.push(one)
+            }
+            for k in 0..160000u64 {
+                // the ones by hand show the page in their joints
+                if back.len > 0 { assert (px[0][k] >> 8) & 255 <= 1 }
+                // and everywhere else they are the same
+                let x = ((k % 400).to_f64() + 0.5) / 4.0 - 3.0
+                let y = 96.0 - ((k / 400).to_f64() + 0.5) / 4.0
+                let u = (0.8 * x + 0.6 * y) / 75.0
+                let v = (0.8 * y - 0.6 * x) / 75.0
+                let far = std.f64.min(std.f64.abs(u - std.f64.round(u)), std.f64.abs(v - std.f64.round(v))) * 300.0 > 1.5
+                for c in 0u32..3 {
+                    let (a, b) = (((px[0][k] >> (c * 8)) & 255).to_i32(), ((px[1][k] >> (c * 8)) & 255).to_i32())
+                    if back.len > 0 && far { assert a - b <= 1 && b - a <= 1 }
+                }
+            }
+        }
+    }
+}
+
 test "a page turned by who reads it is one that says it is turned" {
     provide { std.tasks.PoolTasks } {
         let file = page_of("", "1 0 0 rg 0 0 50 20 re f", "")
