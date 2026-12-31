@@ -115,7 +115,7 @@ The page is the first one unless it says another. The last column is of the seed
 
 | Page | 0.1.9 | 0.2.0 | after it | the other seed, 0.2.0 → after it |
 |---|---|---|---|---|
-| oraculo | 1.136 | 0.500 | the same | |
+| oraculo | 1.136 | 0.500 | 0.052 | |
 | fractal | 0.835 | 0.911 | 0.166 | 0.824 → 0.194 |
 | infinito, pages 1, 982335 and 999999 | 0.579, 0.404, 0.570 | 0.547, 0.382, 0.538 | 0.339, 0.236, 0.330 | 0.485, 0.423, 0.377 → 0.240, 0.297, 0.263 |
 | guiones | 0.408 | 0.251 | 0.120 | 0.276 → 0.115 |
@@ -125,7 +125,7 @@ The page is the first one unless it says another. The last column is of the seed
 | helipuerto, gigapixel, firmamento, enigma | 0.161, 0.125, 0.055, 0.049 | the same | not measured | |
 
 - **oraculo**: a function that turns the last bit of its input into another colour. The coordinates rounded only once from their
-  exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself (`Mat.back`) is a
+  exact value are as far from the arena's answer (1.13) as any others. Going back through each matrix by itself is a
   little more exact, and is what most who write it by hand do, so more bits are the same: most of what is gained is that agreement,
   not a better drawing.
   **It is only seen with the arena's scripts from 26 December 2026 on** (e4924dd). Since then its own sum multiplies in the order that the file
@@ -140,9 +140,19 @@ The page is the first one unless it says another. The last column is of the seed
   | 929882226 | 1.058 → 0.698 | 0.400 → 0.394 |
   | 840069937 | 1.194 → 0.635 | 0.375 → 0.373 |
 
-  A matrix turned by a quarter goes back with a division for each coordinate, as an upright one. In 40 made up, the error goes from 0.38 to 0.31 of the
-  last bit, and the coordinates that are those of the arena from 25% to 40%: more in 30 of them, fewer in the others. 980886247 is
-  one of those (33% → 30%, and 0.743 → 0.798 levels). Upright and any other angle are as they were.
+  **What was left was the arithmetic from the pixel to the function**, not the function: where the coordinates are, bit by bit, those of the arena, the
+  drawing is 0.05 levels off. From 33% to 58% of them were. Two sums make them all the same (`View.back` and `Mat.back`): the point of the page
+  is `x · width / pixels` and `height − y · height / pixels`, from the numbers of the box and not from a scale that is rounded already, and the matrix of the
+  shading goes back with the inverse of its numbers. One without the other leaves 48% to 80%, or 62% to 72%. The error is about the same
+  as before, some 0.3 to 0.4 of the last bit: it agrees with the usual way of writing it, and is not more exact.
+  It is for shadings laid on the page itself. Inside a scaled form, or in the picture of a group, the matrix is another and goes back whole.
+
+  | Seed, four writings | Before | After |
+  |---|---|---|
+  | 344430630 | 0.499 | 0.052 |
+  | 638306376 | 0.659 | 0.061 |
+  | 840069937 | 0.632 | 0.054 |
+  | 980886247, turned by 90 | 0.743 | 0.050 |
 
 - **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them, added up in 16 bits
   (`Layer.deep`). What was left was the colour of each line, in bytes: `Op.rest` has what the byte lacks (0.251 → 0.121).

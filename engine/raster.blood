@@ -33,6 +33,7 @@ pub fn Mat.then(m: Mat, n: Mat) -> Mat {
 pub fn Mat.x(m: Mat, x: f64, y: f64) -> f64 { m.a * x + m.c * y + m.e }
 @inline(always)
 pub fn Mat.y(m: Mat, x: f64, y: f64) -> f64 { m.b * x + m.d * y + m.f }
+pub fn Mat.same(m: Mat, n: Mat) -> bool { m.a == n.a && m.b == n.b && m.c == n.c && m.d == n.d && m.e == n.e && m.f == n.f }
 /// A number for the pair of a matrix and `seed`, to find again what was made with them.
 @overflow(wrap)
 pub fn Mat.key(m: Mat, seed: u64) -> u64 {
@@ -60,11 +61,25 @@ pub fn Mat.inverse(m: Mat) -> Option<Mat> {
 pub fn Mat.back(m: Mat, x: f64, y: f64) -> (f64, f64) {
     let u = x - m.e
     let v = y - m.f
-    if m.b == 0.0 && m.c == 0.0 { return (u / m.a, v / m.d) }
-    // a quarter turn is as exact as none
-    if m.a == 0.0 && m.d == 0.0 { return (v / m.b, u / m.c) }
+    // two divisions would be a little more exact, but the last bits would not be those of whoever inverts the matrix first
+    if m.b == 0.0 && m.c == 0.0 { return (u * (1.0 / m.a), v * (1.0 / m.d)) }
+    if m.a == 0.0 && m.d == 0.0 { return (v * (1.0 / m.b), u * (1.0 / m.c)) }
     let det = m.det()
     ((u * m.d - v * m.c) / det, (v * m.a - u * m.b) / det)
+}
+
+/// How a page is seen: its box, its quarter turns, and the size in pixels. Its matrix is that of `facing`.
+@derive(Copy)
+pub struct View { pub b: Box4, pub turn: u32 = 0, pub w: f64 = 1.0, pub h: f64 = 1.0, pub m: Mat = Mat {} }
+
+/// The point of the page under a pixel, from the numbers of the box and not from those of the matrix, that are rounded already.
+pub fn View.back(v: View, x: f64, y: f64) -> (f64, f64) {
+    let bw = v.b.x1 - v.b.x0
+    let bh = v.b.y1 - v.b.y0
+    if v.turn == 0 { return (v.b.x0 + x * bw / v.w, v.b.y1 - y * bh / v.h) }
+    if v.turn == 1 { return (v.b.x0 + y * bw / v.h, v.b.y0 + x * bh / v.w) }
+    if v.turn == 2 { return (v.b.x1 - x * bw / v.w, v.b.y0 + y * bh / v.h) }
+    (v.b.x1 - y * bw / v.h, v.b.y1 - x * bh / v.w)
 }
 
 @derive(Copy)
@@ -763,6 +778,25 @@ test "the smaller and the larger of two, also if one is not a number" {
 /// How far from (x, y) `n` takes (u, v), with each product rounded only once.
 priv fn off(n: Mat, u: f64, v: f64, x: f64, y: f64) -> f64 {
     std.f64.abs(std.f64.fma(n.a, u, std.f64.fma(n.c, v, n.e - x))) + std.f64.abs(std.f64.fma(n.b, u, std.f64.fma(n.d, v, n.f - y)))
+}
+
+test "the point of the page under a pixel is that of its matrix" {
+    let b = Box4 { x0: 10.5, y0: -20.0, x1: 610.5, y1: 772.0 }
+    for turn in 0u32..4 {
+        let (w, h) = if turn & 1 == 1 { (1000.0f64, 757.5757f64) } else { (757.5757f64, 1000.0f64) }
+        let m = facing(b, turn, w, h)
+        for (x, y) in [(0.5f64, 0.5f64), (300.5, 41.5), (756.5, 720.5)] {
+            let (u, v) = View { b, turn, w, h, m }.back(x, y)
+            assert std.f64.abs(m.x(u, v) - x) < 1e-9 && std.f64.abs(m.y(u, v) - y) < 1e-9
+        }
+    }
+    // and from the left the nearest number to it
+    let square = View { b: Box4 { x0: 0.0, y0: 0.0, x1: 1000.0, y1: 1000.0 }, w: 992.0, h: 992.0 }
+    for i in 0..992 {
+        let x = i.to_f64() + 0.5
+        let (u, v) = square.back(x, x)
+        assert u == x * 1000.0 / 992.0 && v == 1000.0 - u
+    }
 }
 
 test "going back through a matrix loses less than its inverse" {

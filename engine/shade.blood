@@ -29,7 +29,8 @@ pub struct Paint {
     pub fun: Vec<u32> = []
     pub space: u32 = 0
     pub box: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
-    /// For a function of two numbers, from its space to that of the shading, and from there to the device.
+    /// For a function of two numbers, from its space to that of the shading, and from there to the device. The second one is not there if
+    /// it is that of the page: see `View.back`.
     /// In a list, because every paint is copied and few have them.
     via: Vec<Mat> = []
     /// Pictures: size, place on the grid, pixels.
@@ -718,8 +719,8 @@ pub fn Scene.shade_color(s: Scene, fun: Vec<u32>, space: u32, input: [f64]) -> u
 /// What a function of two numbers is asked at a point of the device. It goes back through each matrix by itself: a function may
 /// be so steep that the last bit is seen. Not inlined: that makes the loops of all the other paints a tenth slower.
 @inline(never)
-priv fn Paint.point(p: Paint, x: f64, y: f64) -> (f64, f64) {
-    let (u, v) = p.via[1].back(x, y)
+priv fn Paint.point(p: Paint, view: Option<View>, x: f64, y: f64) -> (f64, f64) {
+    let (u, v) = if p.via.len() > 1 { p.via[1].back(x, y) } else if view is .Some(w) { w.back(x, y) } else { (x, y) }
     p.via[0].back(u, v)
 }
 
@@ -732,7 +733,7 @@ fn Scene.func_row(s: Scene, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32
             fill(mut row.slice_mut(x, x1), p.back)
             return
         }
-        let (u, v) = p.point(x.to_f64() + 0.5, py)
+        let (u, v) = p.point(s.view, x.to_f64() + 0.5, py)
         row[x] = if u < p.box[0] || u > p.box[1] || v < p.box[2] || v > p.box[3] { p.back } else { s.shade_color(p.fun, p.space, [u, v]) }
     }
 }
@@ -756,7 +757,7 @@ priv fn Scene.func_tiles(q: Scene, p: Paint, b: Batch, r: Rect, mut prof: Prof) 
             for k in 0..TILE {
                 let dx = r.x0.to_f64() + (x0 + (k % TILE_SIDE)).to_f64() + 0.5
                 let dy = r.y0.to_f64() + (i * TILE_SIDE + (k / TILE_SIDE)).to_f64() + 0.5
-                let (u, v) = p.point(dx, dy)
+                let (u, v) = p.point(q.view, dx, dy)
                 xs[k] = u
                 ys[k] = v
             }
@@ -829,7 +830,7 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         let mo = d.get(sh, "Matrix")
         let first = d.matrix(mo) ?? Mat {}
         p.inv = first.then(m).inverse() ?? return .None
-        p.via = [first, m]
+        p.via = if s.view is .Some(w) && w.m.same(m) { [first] } else { [first, m] }
         if p.fun.len() == 1 && !r.empty() {
             if batch(s.fns[p.fun[0].to_u64()]) is .Some(b) {
                 // only where it is defined
