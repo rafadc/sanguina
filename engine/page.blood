@@ -1671,7 +1671,7 @@ test "a copy inside a knockout group sees all of each pixel of its picture" {
 
 test "what a picture hides does not take the place of others in a knockout group" {
     // a blue pixel over red, in a group over green: hidden by a soft mask, half hidden, by a mask, by its colour, seen, and with no opacity
-    let cases: [(str, str, u32); 7] = [("/SMask 7 0 R", "", 0x0000ff), ("/SMask 8 0 R", "", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x0000ff), ("/SMask 8 0 R", "/H gs ", 0x3f4080)]
+    let cases: [(str, str, u32); 7] = [("/SMask 7 0 R", "", 0x0000ff), ("/SMask 8 0 R", "", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x00ff00), ("/SMask 8 0 R", "/H gs ", 0x3f4080)]
     provide { std.tasks.PoolTasks } {
         for (masks, state, seen) in cases { for turned in [false, true] {
             let w = "1 0 0 rg 0 0 100 100 re f ${state}${if turned { "0 100 -100 0 100 0" } else { "100 0 0 100 0 0" }} cm /I Do"
@@ -1682,6 +1682,18 @@ test "what a picture hides does not take the place of others in a knockout group
             let got = drawn("/XObject<</F 5 0 R>>", "0 1 0 rg 0 0 100 100 re f /F Do", more)[5050]
             for z in [0u32, 8, 16] { assert levels_off((got >> z) & 255, (seen >> z) & 255) <= 2 }
         } }
+    }
+}
+
+test "what has no opacity takes the place of others in a knockout group" {
+    // over green, a group with red and something in its left half that is not seen
+    provide { std.tasks.PoolTasks } {
+        for what in ["0 0 50 100 re f", "0 0 m 50 0 l 50 100 l 0 100 l f", "0 0 50 100 re W n /S sh", "/Pattern cs /P scn 0 0 50 100 re f"] {
+            let w = "1 0 0 rg 0 0 100 100 re f /G gs 0 0 1 rg $what"
+            let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</ExtGState<</G<</ca 0>>>>/Shading<</S 6 0 R>>/Pattern<</P<</PatternType 2/Shading 6 0 R>>>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n6 0 obj<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 50 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[0 0 1]/C1[0 0 1]/N 1>>>>endobj\n"
+            let px = drawn("/XObject<</F 5 0 R>>", "0 1 0 rg 0 0 100 100 re f /F Do", more)
+            assert px[5025] == 0xff00ff00 && px[5075] == 0xff0000ff
+        }
     }
 }
 

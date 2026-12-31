@@ -19,7 +19,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A letter of a CFF font whose end is damaged is drawn, as in other readers.
 - The letters of a Type 3 font without `/FontMatrix` are as large as they say, as in other readers. They were a thousand times smaller.
 - Documents protected with AES-256 open almost five times sooner.
-- In a knockout group, what a picture hides with a mask, a soft mask or a colour, and what has no opacity, no longer erases what is below it.
+- In a knockout group, what a picture hides with a mask, a soft mask or a colour no longer erases what is below it.
 - A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
 - A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits. A soft mask with such a number is left out, with its picture if it has more than 16 bits, and the page says so too.
 - A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
