@@ -186,6 +186,7 @@ struct Band {
     /// A row of colours blended already with what is below.
     mixed: Vec<u32> = []
     stretch: Stretch = Stretch {}
+    cuts: Cuts = Cuts {}
     /// Work since the last look at the clock, and whether it was too late.
     work: u64 = 0
     over: bool = false
@@ -1478,7 +1479,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
 /// The colours of a paint in a row of the page, into `row`.
 fn Band.colours(mut b: Band, s: Scene, paint: u32, y: i32, x0: u64, x1: u64) {
     let p = (paint - 1).to_u64()
-    if s.paints[p].kind == PT_GROW { b.stretch.row(s.paints[p], paint, s.images[s.paints[p].image.to_u64()], y, x0, x1, mut b.row) } else { s.paint_row(paint - 1, y, x0, x1, mut b.row) }
+    if s.paints[p].kind == PT_GROW { b.stretch.row(s.paints[p], paint, s.images[s.paints[p].image.to_u64()], y, x0, x1, mut b.row) } else { s.paint_row(paint - 1, y, x0, x1, mut b.row, mut b.cuts) }
 }
 
 @overflow(wrap)

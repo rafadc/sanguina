@@ -160,9 +160,9 @@ priv fn texel(i: i64, n: i32, tile: bool) -> u64 {
 priv fn greys(from: [u8], mut to: [u32]) { for x in 0..std.num.min<u64>(from.len(), to.len()) { to[x] = (from[x].to_u32() * 0x010101) | 0xff000000 } }
 
 /// Premultiplied row of paint `id` in columns x0..x1.
-pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec<u32>, mut cuts: Cuts) {
     let p = s.paints[id.to_u64()]
-    if p.under != 0 { s.paint_row(p.under - 1, y, x0, x1, mut row) }
+    if p.under != 0 { s.paint_row(p.under - 1, y, x0, x1, mut row, mut cuts) }
     let m = p.inv
     let py = y.to_f64() + 0.5
     if p.kind == PT_GRID {
@@ -229,7 +229,7 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let half = n / 2
         // one line goes through each row: where the picture has less than two for each pixel, as in very long cells, it is not enough
         if tile && fine && step <= MOST_READ && std.f64.abs(m.det()) > 1.0 && std.f64.hypot(m.b, m.d) > 1.9 {
-            im.tile_row(m, y, x0, x1, mut row)
+            im.tile_row(m, y, x0, x1, mut row, mut cuts)
             return
         }
         for x in x0..x1 {
@@ -379,6 +379,42 @@ struct Cut { down: u32 = 0, a: i32 = 0, b: i32 = 0, much: u32 = 0 }
 /// what lies under one only changes with that.
 const PLACES: u64 = 128
 
+/// The lines under a pixel for each place that was asked for. A thread keeps them from one row to the next: thin shapes have rows of one pixel,
+/// where to work them out costs more than all the rest.
+pub struct Cuts {
+    // the shape of the pixel that they are for
+    tall: f64 = 0.0
+    slope: [f64; 2] = [0.0; 2]
+    half: [f64; 2] = [0.0; 2]
+    lines: Vec<Cut> = []
+    // where those of each place begin, and one more than how many they are, or 0 if nobody asked for it
+    begins: [u16; 128] = [0; 128]
+    known: [u8; 128] = [0; 128]
+}
+
+/// Forgets all if the pixel has another shape.
+priv fn Cuts.fit(mut t: Cuts, tall: f64, slope: [f64; 2], half: [f64; 2]) {
+    if t.tall == tall && t.slope[0] == slope[0] && t.slope[1] == slope[1] && t.half[0] == half[0] && t.half[1] == half[1] { return }
+    t.tall = tall
+    t.slope = slope
+    t.half = half
+    t.lines.clear()
+    t.known = [0; 128]
+}
+
+/// Works out the lines of a place, each `part` of a row tall.
+priv fn Cuts.work_out(mut t: Cuts, place: u64, part: f64) {
+    t.begins[place] = t.lines.len().to_u16()
+    let begin = (place.to_f64() + 0.5) / PLACES.to_f64()
+    let j: f64 = 0.0
+    while j < begin + t.tall * 2.0 {
+        let c = cut_of(j, begin, t.tall, part, t.slope, t.half)
+        if c.much > 0 { t.lines.push(c) }
+        j += part
+    }
+    t.known[place] = (t.lines.len() - t.begins[place].to_u64()).to_u8() + 1
+}
+
 /// A number of the picture with 32 bits for what is after the point.
 const POINT: f64 = 4294967296.0
 
@@ -389,7 +425,7 @@ priv fn lanes(v: u32) -> u64 { (v & 0xffff).to_u64() | ((v >> 16).to_u64() << 32
 /// A row of cells: each pixel is the mean of all that is under it. A line goes through the middle of each row of the picture, or two if the
 /// pixel has few rows, and what of it is inside the pixel counts, its ends by how much. Points, even many, see some places twice as much as others.
 @overflow(wrap)
-priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
+priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec<u32>, mut cuts: Cuts) {
     let w = im.w.to_f64()
     let h = im.h.to_f64()
     let wide = im.w.to_u64()
@@ -414,11 +450,8 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
     }
     // of straight cells one says it all
     let twice = tall < 3.0 && half[0] < 1e9 && half[1] < 1e9
-    let most = (tall * 2.0).to_u64() + 2
-    if twice { most *= 2 }
-    let cuts: Vec<Cut> = Vec.filled(PLACES * most, Cut {})
-    // one more than how many each place has, or 0 if nobody asked for it
-    let known: [u8; 128] = [0; 128]
+    let part = if twice { 0.5 } else { 1.0 }
+    cuts.fit(tall, slope, half)
     let py = y.to_f64() + 0.5
     let (all_u, all_v) = ((w * POINT).to_i64(), (h * POINT).to_i64())
     let du = turned_in((m.a * POINT).to_i64(), all_u)
@@ -428,50 +461,13 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
     let v = turned_in((lapped(m.y(0.5, py) - tall, h) * POINT).to_i64() + x0.to_i64() * dv, all_v)
     for x in x0..x1 {
         let place = ((v >> 25) & 127).to_u64()
-        if known[place] == 0 { known[place] = cuts_of(place, tall, twice, slope, half, mut cuts.slice_mut(place * most, (place + 1) * most)) + 1 }
         let mid = (u >> 20).to_i32()
         let first = (v >> 32).to_u64()
-        // red and blue, and green and opacity
-        let rb: u64 = 0
-        let ga: u64 = 0
-        let all: u32 = 0
-        for c in cuts[place * most..place * most + known[place].to_u64() - 1] {
-            // in parts of 64 of a pixel
-            let from = (mid + c.a) >> 6
-            let long = (((mid + c.b) >> 6) - from).to_u32()
-            if long == 0 { continue }
-            let line = first + c.down.to_u64()
-            while line >= high { line -= high }
-            line *= wide
-            let head = (from & 63).to_u32()
-            let at = from >> 6
-            while at < 0 { at += im.w }
-            while at >= im.w { at -= im.w }
-            let k = at.to_u64()
-            let last = (head + long - 1) / 64
-            let tail = (last + 1) * 64 - head - long
-            // all of them whole, two channels in each number, and then what is too much at the ends
-            let c0 = im.px[line + k]
-            let c1 = c0
-            let p: u32 = 0
-            let q: u32 = 0
-            let left = last.to_u64() + 1
-            while left > 0 {
-                let n = std.num.min<u64>(left, wide - k)
-                let run = im.px[line + k..line + k + n]
-                for v in run {
-                    p += v & 0xff00ff
-                    q += (v >> 8) & 0xff00ff
-                }
-                c1 = run[n - 1]
-                left -= n
-                k = 0
-            }
-            rb += (lanes(p) * 64 - lanes((c0 & 0xff00ff) * head + (c1 & 0xff00ff) * tail)) * c.much.to_u64()
-            ga += (lanes(q) * 64 - lanes(((c0 >> 8) & 0xff00ff) * head + ((c1 >> 8) & 0xff00ff) * tail)) * c.much.to_u64()
-            all += long * c.much
-        }
-        row[x] = mean_of([rb.to_u32(), ga.to_u32(), (rb >> 32).to_u32(), (ga >> 32).to_u32()], all)
+        let sum = Under {}
+        if cuts.known[place] == 0 { cuts.work_out(place, part) }
+        let begin = cuts.begins[place].to_u64()
+        for c in cuts.lines[begin..begin + cuts.known[place].to_u64() - 1] { im.add_cut(c, mid, first, mut sum) }
+        row[x] = mean_of([sum.rb.to_u32(), sum.ga.to_u32(), (sum.rb >> 32).to_u32(), (sum.ga >> 32).to_u32()], sum.all)
         u += du
         if u >= all_u { u -= all_u }
         v += dv
@@ -482,28 +478,65 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
 /// `v` in a picture that repeats each `n`.
 priv fn lapped(v: f64, n: f64) -> f64 { v - n * std.f64.floor(v / n) }
 
-/// The lines under a pixel that begins `place` of `PLACES` after a row of the picture, and how many they are.
-priv fn cuts_of(place: u64, tall: f64, twice: bool, slope: [f64; 2], half: [f64; 2], mut to: [Cut]) -> u8 {
-    let part = if twice { 0.5 } else { 1.0 }
-    let begin = (place.to_f64() + 0.5) / PLACES.to_f64()
-    let n: u64 = 0
-    let j: f64 = 0.0
-    while j < begin + tall * 2.0 && n < to.len() {
-        // of the first row and the last there may be only a part
-        let top = std.f64.max(j, begin)
-        let end = std.f64.min(j + part, begin + tall * 2.0)
-        let off = (top + end) / 2.0 - begin - tall
-        let much = if end > top { ((end - top) * 64.0 + 0.5).to_u32() } else { 0 }
-        let a = std.f64.max(off * slope[0] - half[0], off * slope[1] - half[1])
-        let b = std.f64.min(off * slope[0] + half[0], off * slope[1] + half[1])
-        // half of a part of 64 more, for what is cut after it to be rounded
-        if b > a && much > 0 {
-            to[n] = Cut { down: j.to_u32(), a: std.f64.floor(a * 4096.0).to_i32() + 32, b: std.f64.floor(b * 4096.0).to_i32() + 32, much }
-            n += 1
+/// The line that begins `j` rows after the first one, `part` of a row tall, under a pixel that begins `begin` after it. `much` is 0 if it is not under it.
+@inline(always)
+priv fn cut_of(j: f64, begin: f64, tall: f64, part: f64, slope: [f64; 2], half: [f64; 2]) -> Cut {
+    // of the first row and the last there may be only a part
+    let top = if j > begin { j } else { begin }
+    let end = if j + part < begin + tall * 2.0 { j + part } else { begin + tall * 2.0 }
+    if !(end > top) { return Cut {} }
+    let off = (top + end) / 2.0 - begin - tall
+    let a = off * slope[0] - half[0]
+    let b = off * slope[0] + half[0]
+    if off * slope[1] - half[1] > a { a = off * slope[1] - half[1] }
+    if off * slope[1] + half[1] < b { b = off * slope[1] + half[1] }
+    if !(b > a) { return Cut {} }
+    // half of a part of 64 more, for what is cut after it to be rounded. A pixel goes less than 32 to any side, so nothing is under zero when it is cut
+    Cut { down: j.to_u32(), a: (a * 4096.0 + 1048576.0).to_i32() - 1048544, b: (b * 4096.0 + 1048576.0).to_i32() - 1048544, much: ((end - top) * 64.0 + 0.5).to_u32() }
+}
+
+/// What is added up under a pixel: red and blue, green and opacity, each with 32 bits, and how much it is.
+struct Under { rb: u64 = 0, ga: u64 = 0, all: u32 = 0 }
+
+/// Adds what a line has of the picture under a pixel whose middle is at `mid`, in parts of 4096, and that begins in the row `first`.
+@inline(always)
+@overflow(wrap)
+priv fn Image.add_cut(im: Image, c: Cut, mid: i32, first: u64, mut sum: Under) {
+    let (wide, high) = (im.w.to_u64(), im.h.to_u64())
+    // in parts of 64 of a pixel
+    let from = (mid + c.a) >> 6
+    let long = (((mid + c.b) >> 6) - from).to_u32()
+    if c.much == 0 || long == 0 { return }
+    let line = first + c.down.to_u64()
+    while line >= high { line -= high }
+    line *= wide
+    let head = (from & 63).to_u32()
+    let at = from >> 6
+    while at < 0 { at += im.w }
+    while at >= im.w { at -= im.w }
+    let k = at.to_u64()
+    let last = (head + long - 1) / 64
+    let tail = (last + 1) * 64 - head - long
+    // all of them whole, two channels in each number, and then what is too much at the ends
+    let c0 = im.px[line + k]
+    let c1 = c0
+    let p: u32 = 0
+    let q: u32 = 0
+    let left = last.to_u64() + 1
+    while left > 0 {
+        let n = std.num.min<u64>(left, wide - k)
+        let run = im.px[line + k..line + k + n]
+        for v in run {
+            p += v & 0xff00ff
+            q += (v >> 8) & 0xff00ff
         }
-        j += part
+        c1 = run[n - 1]
+        left -= n
+        k = 0
     }
-    n.to_u8()
+    sum.rb += (lanes(p) * 64 - lanes((c0 & 0xff00ff) * head + (c1 & 0xff00ff) * tail)) * c.much.to_u64()
+    sum.ga += (lanes(q) * 64 - lanes(((c0 >> 8) & 0xff00ff) * head + ((c1 >> 8) & 0xff00ff) * tail)) * c.much.to_u64()
+    sum.all += long * c.much
 }
 
 /// The mean of what is added in `acc`, which weighs `all`.
@@ -1562,6 +1595,7 @@ priv fn coons(mut g: [Vert; 16]) {
 }
 
 test "greys as bytes are painted as whole pixels, also out of the page" {
+    let cuts = Cuts {}
     for at in [(-3i32, -2i32), (0, 0), (4, 1), (9, 3), (12, 0), (-8, 0)] {
         let s = Scene.new(10, 6)
         let im = Image { w: 5, h: 4, x: at.0, y: at.1 }
@@ -1575,14 +1609,15 @@ test "greys as bytes are painted as whole pixels, also out of the page" {
         for y in 0i32..6 { for x0 in 0u64..10 { for x1 in x0..11 {
             let a: Vec<u32> = Vec.filled(10, 7)
             let b: Vec<u32> = Vec.filled(10, 7)
-            s.paint_row(0, y, x0, x1, mut a)
-            s.paint_row(1, y, x0, x1, mut b)
+            s.paint_row(0, y, x0, x1, mut a, mut cuts)
+            s.paint_row(1, y, x0, x1, mut b, mut cuts)
             assert a == b
         } } }
     }
 }
 
 test "a pixel over cells is the mean of all that is under it, by how much, also turned" {
+    let cuts = Cuts {}
     // a cell of 15 x 15 with nothing regular in it, and pixels of six of its points, of 5.5, of six backwards, and turned a little and a lot
     let px: Vec<u32> = []
     for i in 0u32..225 { px.push(((i * 7919 % 251) * 0x010101) | 0xff000000) }
@@ -1593,7 +1628,7 @@ test "a pixel over cells is the mean of all that is under it, by how much, also 
         s.paints.push(Paint { kind: PT_TILE, inv: m })
         let row: Vec<u32> = Vec.filled(40, 0)
         for y in 0i32..4 {
-            s.paint_row(0, y, 0, 40, mut row)
+            s.paint_row(0, y, 0, 40, mut row, mut cuts)
             for x in 0u64..40 {
                 let sum: f64 = 0.0
                 for k in 0u64..2304 {
@@ -1612,6 +1647,7 @@ test "a pixel over cells is the mean of all that is under it, by how much, also 
 }
 
 test "a turned cell smaller than a pixel is read as many times as it fits, and a pixel is the same wherever its row begins" {
+    let cuts = Cuts {}
     // 4 x 6 points, and pixels of 9 to 25 of them, near the page and far from where the cells begin
     let px: Vec<u32> = []
     for i in 0u32..24 { px.push(((i * 97 % 251) * 0x010101) | 0xff000000) }
@@ -1620,18 +1656,24 @@ test "a turned cell smaller than a pixel is read as many times as it fits, and a
         s.images.push(Image { w: 4, h: 6, px: px.clone() })
         s.paints.push(Paint { kind: PT_TILE, inv: Mat { a, b, c: -b, d: a, e, f: -e } })
         let row: Vec<u32> = Vec.filled(64, 0)
-        s.paint_row(0, 1, 0, 64, mut row)
+        s.paint_row(0, 1, 0, 64, mut row, mut cuts)
         // the mean of the whole cell is 122: so many points hide where each one is
         for c in row { assert c >> 24 == 255 && std.f64.abs((c & 255).to_f64() - 122.0) < 9.0 }
         for x in [1u64, 17, 40, 63] {
             let part: Vec<u32> = Vec.filled(64, 0)
-            s.paint_row(0, 1, x, 64, mut part)
+            let alone = Cuts {}
+            s.paint_row(0, 1, x, 64, mut part, mut alone)
             for i in x..64 { assert part[i] == row[i] }
+            // what was worked out for the first row is not worked out again
+            let had = cuts.lines.len()
+            s.paint_row(0, 1, x, x + 1, mut part, mut cuts)
+            assert had > 0 && cuts.lines.len() == had && part[x] == row[x]
         }
     }
 }
 
 test "a turned picture keeps the squares of its samples, and a pixel has of each what it covers" {
+    let cuts = Cuts {}
     let px: Vec<u32> = []
     for i in 0u32..225 { px.push(if i * 7919 % 251 < 125 { 0xff000000 } else { 0xffffffff }) }
     // drawn as large as it is, 1.7 and 5 times larger, and stretched to one side only
@@ -1643,7 +1685,7 @@ test "a turned picture keeps the squares of its samples, and a pixel has of each
         let row: Vec<u32> = Vec.filled(12, 0)
         let off: f64 = 0.0
         for y in 2i32..10 {
-            s.paint_row(0, y, 2, 10, mut row)
+            s.paint_row(0, y, 2, 10, mut row, mut cuts)
             for x in 2u64..10 {
                 let sum: f64 = 0.0
                 for k in 0u64..2304 {
@@ -1662,7 +1704,7 @@ test "a turned picture keeps the squares of its samples, and a pixel has of each
         s.images.push(Image { w: 15, h: 15, px: px.clone() })
         s.paints.push(Paint { kind: PT_WARP, inv: Mat { a: k, b: 0.1, c: 0.1, d: k, e: k, f: 0.0 } })
         let row: Vec<u32> = Vec.filled(12, 0)
-        s.paint_row(0, 3, 0, 12, mut row)
+        s.paint_row(0, 3, 0, 12, mut row, mut cuts)
     }
 }
 
