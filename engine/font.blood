@@ -1684,6 +1684,20 @@ fn Gen.end_text(mut g: Gen) {
     g.clip_edges(a, b, false)
 }
 
+test "letters of a Type 3 font that take their colour from outside take a pattern with its colours" {
+    provide { std.tasks.PoolTasks } {
+        let glyph = "1 0 0 0 1 1 d1 0 0 1 1 re f"
+        let font = "5 0 obj<</Type/Font/Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 6 0 R>>/Resources<<>>>>endobj\n6 0 obj<</Length ${glyph.len}>>stream\n$glyph\nendstream endobj\n"
+        // cells painted one by one, and cells from a picture
+        for (step, half) in [(50i32, 25i32), (4, 2)] {
+            let cell = "1 0 0 rg 0 0 $half $step re f 0 0 1 rg $half 0 $half $step re f"
+            let tile = "7 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 $step $step]/XStep $step/YStep $step/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+            let px = drawn("/Font<</F 5 0 R>>/Pattern<</P 7 0 R>>", "/Pattern cs /P scn BT /F 100 Tf 0 0 Td (a) Tj ET", "$font$tile")
+            for x in 0i32..100 { assert px[5000 + x.to_u64()] == (if x % step < half { 0xff0000ff } else { 0xffff0000 }) }
+        }
+    }
+}
+
 test "letters that are drawn the other way round do not make a hole where they lie on others" {
     // two squares, a and b, with their sides in opposite order: in CFF and in TrueType
     let cff = "78da6364606164606464648a0091824798babb7f06fc0c605dc7df7d5568932003103032383132303332b208c8fe0ce0fb19d02d0652f137809d0f448b8198200e0082b6162c>"
