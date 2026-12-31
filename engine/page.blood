@@ -850,6 +850,22 @@ test "a cell wider than its step reaches all the cells it falls on" {
 /// A form with one shape in it, as object 5.
 priv fn form_of(group: str, box: str, body: str) -> str { "5 0 obj<</Type/XObject/Subtype/Form/BBox[$box]$group/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n" }
 
+test "the side of a clip over tiles on a crowded page stays where it is" {
+    // marks enough for a finer grid, all hidden, and tiles that touch
+    let c = ""
+    for y in 0i32..25 { for x in 0i32..50 { c.push("${x * 2} ${y * 4} m ${x * 2 + 2} ${y * 4} l ${x * 2} ${y * 4 + 6} l f ") } }
+    c.push("1 g 0 0 100 100 re f 0 0 100 50.3 re W n 0 g ")
+    for y in 0i32..76 { for x in 0i32..76 { c.push("${x.to_f64() * 1.3} ${y.to_f64() * 1.3} 1.3 1.3 re f ") } }
+    provide { std.tasks.PoolTasks } {
+        let px = drawn("", c, "")
+        for x in 1u64..98 {
+            assert px[4800 + x] == 0xffffffff && px[5000 + x] & 255 <= 1
+            // three tenths of the row, and not a quarter
+            assert px[4900 + x] & 255 >= 176 && px[4900 + x] & 255 <= 181
+        }
+    }
+}
+
 test "what ends with the box of its form is cut once" {
     provide { std.tasks.PoolTasks } {
         for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>"] {
