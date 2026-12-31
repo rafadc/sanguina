@@ -240,7 +240,11 @@ fn Gen.push(mut g: Gen, o: Op) {
     if o.r.empty() { return }
     let q = o
     q.level = g.level
-    if g.knock { q.replace = true }
+    if g.knock {
+        // in other readers, what is not seen at all does not take the place of others
+        if q.kind <= O_RECT && q.alpha <= 0.0 { return }
+        q.replace = true
+    }
     if g.may && g.hold(q) { return }
     g.s.ops.push(q)
 }

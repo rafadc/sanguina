@@ -19,6 +19,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A letter of a CFF font whose end is damaged is drawn, as in other readers.
 - The letters of a Type 3 font without `/FontMatrix` are as large as they say, as in other readers. They were a thousand times smaller.
 - Documents protected with AES-256 open almost five times sooner.
+- In a knockout group, what a picture hides with a mask, a soft mask or a colour, and what has no opacity, no longer erases what is below it.
 
 ## 0.3.1 (2026-12-31)
 
