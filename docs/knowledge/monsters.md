@@ -161,8 +161,8 @@ The page is the first one unless it says another. The last column is of the seed
   Compare these pages with one thread (`BLOOD_THREADS=1`): with three, the processor time of the same page goes from one to three times from run to run.
 - **Large turned cells** (`under` in `Gen.tiling`). In babel enlarged the cells that matter have 1000 x 1000 pixels, just the size from which a cell was not made a picture, so
   rounding decided: in about half of the seeds they came from a picture of 4000 x 4000, and the pictures of the cells inside them were read twice. That blurs
-  marks of a pixel (0.92 of the 1.157 levels of the seed 638306376 were there), and took 117 s of processor and 436 MB. Now cells of `LARGE_CELL` or more that have patterns inside and are
-  at least half as large as all that is seen of them are painted one by one, and so are those of a million pixels, as before. Below them goes a picture of the cell no finer than the page, and each cell only paints the pixels
+  marks of a pixel (0.92 of the 1.157 levels of the seed 638306376 were there), and took 117 s of processor and 436 MB. Now cells from `LARGE_CELL` to a million pixels that have patterns inside and are
+  at least half as large as all that is seen of them are painted one by one. Below them goes a picture of the cell no finer than the page, and each cell only paints the pixels
   wholly inside it (`Clip.inner`): the page is not seen in the joints. By seed, before and after, on Linux:
 
   | Seed | levels | processor | memory |
@@ -170,9 +170,12 @@ The page is the first one unless it says another. The last column is of the seed
   | 638306376 | 1.157 → 0.368 | 117 → 36 s | 436 → 80 MB |
   | 840069937 | 0.372 → 0.272 | 154 → 49 s | 440 → 79 MB |
   | 929882226 | 0.517 → 0.393 | 116 → 50 s | 356 → 80 MB |
-  | 525608750 | 0.332 → 0.322 | 21 → 21 s | 65 → 77 MB |
+  | 525608750, with cells of a million pixels or more | 0.332, the same | the same | the same |
 
   Most of what is left is of the arena's answer: with 16 x 16 points in each pixel it is 0.22 to 0.33 levels from one with 53 x 53.
+  A shape that more than `MOST_LARGE` of them reach takes the finer picture as before: with sides almost parallel, 3.5 million cells of 600,000 pixels reached a page, and it took 38 s of
+  processor and not 2.4, and came out partial. A square cell that is large enough touches 16 at most, however it is turned, and those of babel never passed 4 (11 seeds, and sides from 500 to 3000 in two of them).
+  Each shape reads its cells again, where the finer picture was read once for all: 50 bars across the page, with 5000 marks in the cell, take 92 s of processor and not 38, and with 500 bars the clock stops both, with 419 MB and not 88.
   Only the cells of one level go this way (`Gen.in_large`). With all of them, six levels of cells one inside another took 49 s of processor instead of 5. As it is, ten levels take twice what they took.
   Without patterns inside, the finer picture is nearer to the exact page, and nothing changes ([left out](left-out.md)).
 - `Path.alike`, which turns parts of a path that touch, has a card of its own: [edges](edges.md).

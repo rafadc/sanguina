@@ -659,6 +659,22 @@ test "large turned cells with patterns inside are drawn as by hand, and the page
     }
 }
 
+test "large cells with sides almost parallel, of which hundreds reach a shape, come from one picture" {
+    provide { std.tasks.PoolTasks } {
+        // of 10000 pixels by 9, in a page of 400
+        let (c, s) = (std.f64.cos(0.7), std.f64.sin(0.7))
+        let (e, t) = (std.f64.cos(0.7009), std.f64.sin(0.7009))
+        let cell = "0 g 0 0 1 1 re f 1 0 0 rg .1 .1 .5 .5 re f"
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 1 1]/XStep 1/YStep 1/Matrix[${c * 10000.0} ${s * 10000.0} ${e * 10000.0} ${t * 10000.0} 3 4]/Resources<</Pattern<</Q 5 0 R>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        let d = Doc.open(page_of("/Pattern<</P 5 0 R>>", "", more))
+        let q = d.page(0) ?? return
+        let g = Gen.new(400, 400, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, b"/Pattern cs /P scn 0 0 400 400 re f", q.res)
+        assert g.pics.len() == 1 && g.s.ops.len() == 1 && g.s.clips.len() < 5
+    }
+}
+
 test "a page turned by who reads it is one that says it is turned" {
     provide { std.tasks.PoolTasks } {
         let file = page_of("", "1 0 0 rg 0 0 50 20 re f", "")

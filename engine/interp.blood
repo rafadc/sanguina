@@ -351,6 +351,8 @@ const CELLS_ROOM: u64 = 32000000
 const SMALL_CELL: f64 = 400.0
 /// And from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
 const LARGE_CELL: f64 = 40000.0
+/// Large turned cells in a shape past which they come from a picture all the same: each one runs its content.
+const MOST_LARGE: f64 = 16.0
 /// Shared pictures, and pixels in them, from which no more are drawn so fine: a page may have thousands of patterns.
 const FINE_CELLS: u64 = 256
 const FINE_PIXELS: u64 = 400000
@@ -417,15 +419,17 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
     let lone = turned && nx * ny <= 1.0 && count > 1.0
     // The picture of a cell almost as large as all that is seen of them reads once more the pictures of the patterns inside it, which blurs them, and costs
     // many times the page. Such cells are painted one by one, each in the pixels wholly inside it, over a picture no finer than the page that is seen only
-    // where they meet. That picture has to hide the page. Not for small shapes: there may be thousands of them, and each would read the cell again.
+    // where they meet. That picture has to hide the page. Not for small shapes: there may be thousands of them, and each would read the cell again. Nor if the
+    // cells are many, as those whose sides are almost parallel: millions of them may reach a shape.
     let seen_area = (o.r.x1 - o.r.x0).to_f64() * (o.r.y1 - o.r.y0).to_f64()
-    let under = direct && lone && !g.in_large && area >= LARGE_CELL && area < seen_area * 16.0 && g.s.w.to_f64() * g.s.h.to_f64() <= seen_area * 16.0 && g.g.soft == 0 && !g.knock && (area >= 1e6 || area * 2.0 > seen_area && d.get(d.get(pat, "Resources"), "Pattern").k == DICT)
+    let large = lone && area >= LARGE_CELL && area < 1e6 && count <= MOST_LARGE && area * 2.0 > seen_area && area < seen_area * 16.0
+    let under = direct && large && !g.in_large && g.s.w.to_f64() * g.s.h.to_f64() <= seen_area * 16.0 && g.g.soft == 0 && !g.knock && d.get(d.get(pat, "Resources"), "Pattern").k == DICT
     let whole = (count > 16.0 && (count > 4000.0 || area < 400.0)) || (lone && area < 1e6)
     // and so would straight ones, where a joint is not between two pixels and there is something in the pixel that it cuts
     let one = !whole && !turned && nx * ny <= 1.0 && area < LARGE_CELL
     let split = [one && m.splits(true, x0, xs, i0, i1), one && m.splits(false, y0, ys, j0, j1)]
     let below: u32 = 0
-    if whole || under || split[0] || split[1] {
+    if whole || split[0] || split[1] {
         // a small picture of one cell, repeated
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
@@ -473,7 +477,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         if under { key ^= 32 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
-        if made == NONE && !whole && !under && !g.joint_room() { made = APART }
+        if made == NONE && !whole && !g.joint_room() { made = APART }
         if made == NONE {
         // each one takes a while
         if !g.tick(2048) { return }
@@ -508,7 +512,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         let px: Vec<u32> = []
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
-        if under && sub.s.blends() || !under && !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         g.take_back(mut sub)
         if under { for c in px { if c >> 24 != 255 {
             made = APART
@@ -524,7 +528,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         }
         g.pic_ids.insert(key, made)
         }
-        if under && made == APART && whole { return g.tiling(mut d, pat, o, stroke, false) }
+        if under && made == APART { return g.tiling(mut d, pat, o, stroke, false) }
         if made != APART {
             let q = o
             let image = g.pic(made)
