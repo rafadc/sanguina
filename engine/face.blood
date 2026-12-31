@@ -633,7 +633,7 @@ fn Face.cff(mut f: Face, base: u64) {
     f.chars = read_index(d, top.pos(17))
     if top.pos(17) == 0 || f.chars.n == 0 { return }
     // a font cut short has its letters out of place: a stand-in is better than pieces of them
-    if f.chars.end > d.len() || (top.pos(18) > 0 && place_of(top.get(18, 1) ?? 0.0) + top.pos(18) > d.len()) { return }
+    if f.gsub.end > d.len() || f.chars.end > d.len() || (top.pos(18) > 0 && place_of(top.get(18, 1) ?? 0.0) + top.pos(18) > d.len()) { return }
     f.glyphs = f.chars.n
     f.kind = FACE_CFF
     f.cid = top.get(1230, 0) is .Some(_)
@@ -650,7 +650,13 @@ fn Face.cff(mut f: Face, base: u64) {
             let qm = q.matrix()
             f.fdm.push(if qm is .Some(x) { if tm is .Some(y) { x.then(y) } else { x } } else { f.m })
         }
-    } else { f.private(d, top) }
+    } else {
+        f.private(d, top)
+        if f.subs[0].end > d.len() {
+            f.kind = 0
+            return
+        }
+    }
     // charset
     let cs = top.pos(15)
     f.charset.push(0)
@@ -1644,6 +1650,11 @@ test "a CFF font that ends before its private part or its last letter is not use
     // header, a name, a dictionary with the place of the letters and of the private part, no strings, no subroutines, and one letter
     for (size, last, kind) in [(2u8, 2u8, FACE_CFF), (3, 2, 0), (2, 4, FACE_CFF), (2, 5, 0)] {
         let f = Face.open([1, 0, 4, 1, 0, 1, 1, 1, 2, 65, 0, 1, 1, 1, 6, 139 + 24, 17, 139 + size, 139 + 30, 18, 0, 0, 0, 0, 0, 1, 1, 1, last, 14, 139, 20])
+        assert f.kind == kind
+    }
+    // the same with a private part that says where its subroutines are: one, which ends with the font or after it
+    for (last, kind) in [(2u8, FACE_CFF), (3, 0)] {
+        let f = Face.open([1, 0, 4, 1, 0, 1, 1, 1, 2, 65, 0, 1, 1, 1, 6, 139 + 24, 17, 139 + 2, 139 + 30, 18, 0, 0, 0, 0, 0, 1, 1, 1, 2, 14, 141, 19, 0, 1, 1, 1, last, 11])
         assert f.kind == kind
     }
 }

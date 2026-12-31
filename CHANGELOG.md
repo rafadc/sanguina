@@ -65,6 +65,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Heavy drawings whose content comes in many long streams take less time and memory.
 - Text whose Type 1 or CFF font is damaged or cut short is drawn with another font. Its letters were missing.
 - Text whose table of codes (CMap) is damaged or cut short uses what there is of it. It lost up to a hundred codes at a time, in silence.
+- A damaged CFF font whose subroutines end after it gives way to a stand-in, as in other readers. Most of its letters were lost.
 
 ## 0.3.0 (2026-12-30)
 
