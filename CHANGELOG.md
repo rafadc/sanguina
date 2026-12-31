@@ -17,6 +17,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Translucent letters of Type 3 fonts, and those with a fill and a line,** take the place of the others of their text object where they overlap, as those of other fonts did. They were mixed.
 - **Strings of letters smaller than a pixel**, one after another in one colour, are painted as one shape. Each was painted over the one before, and what is below was seen through a text that covers all of it.
 - **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
+- **Soft masks made of very many small shapes** that lie side by side cover all that they should. Paper was seen between the shapes.
 
 ## 0.3.2 (2027-01-01)
 
