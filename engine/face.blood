@@ -285,8 +285,8 @@ pub fn Face.advance(f: Face, gid: u32) -> f64 {
 }
 
 /// The points of a TrueType glyph, in units of the font. `ends`: the last point of each contour.
-/// `left`: where the origin is among them.
-struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [], left: f64 = 0.0 }
+/// `left`: where the origin is among them. `bad`: its data make no sense, and no part of it is drawn.
+struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [], left: f64 = 0.0, bad: bool = false }
 
 /// How far to the right of the origin a TrueType glyph begins, in units of the font, if `hmtx` says it.
 fn Face.bearing(f: Face, gid: u64) -> Option<f64> {
@@ -391,7 +391,13 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
     }
     if nc == 0 { return }
     let ends: Vec<u64> = []
-    for i in 0..nc.to_u64() { ends.push(u16at(d, q + i * 2)) }
+    for i in 0..nc.to_u64() {
+        let e = u16at(d, q + i * 2)
+        if i > 0 && e < ends[i - 1] { o.bad = true }
+        ends.push(e)
+    }
+    // the numbers of a damaged font: what they draw may cover the page
+    if o.bad { return }
     q += nc.to_u64() * 2
     let np = ends[ends.len() - 1] + 1
     let code = q + 2
@@ -407,7 +413,8 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
             q += 1
         }
     }
-    if flag.len() < np { return }
+    if flag.len() < np { o.bad = true }
+    if o.bad { return }
     for axis in 0..2 {
         let v: i64 = 0
         let short: u8 = if axis == 0 { 2 } else { 4 }
@@ -424,6 +431,7 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
             if axis == 0 { o.x.push(v.to_f64()) } else { o.y.push(v.to_f64()) }
         }
     }
+    if q > end { o.bad = true }
     for c in flag { o.flag.push(c) }
     let from: u64 = 0
     for e in ends {
@@ -437,6 +445,7 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
 fn Face.tt_outline(f: Face, gid: u64, mut p: Path, mut fuel: u64) {
     let o = Points {}
     f.tt_glyph(gid, mut o, 0, mut fuel)
+    if o.bad { return }
     let from: u64 = 0
     for e in o.ends {
         for i in from..e + 1 { o.x[i] -= o.left }
@@ -1524,6 +1533,21 @@ test "a TrueType glyph begins where the table of widths says" {
         let (p, _) = f.outline(gid)
         for i in 0..p.pts.len() / 2 { least = std.f64.min(least, p.pts[i * 2]) }
         assert least == x
+    }
+}
+
+test "nothing is seen of a TrueType glyph whose contours go back or whose points end after it" {
+    // a triangle with one contour or two, of which the first ends at a point after the last, and a whole that has it as its part
+    for (contours, size, seen) in [(1u8, 30u8, true), (2, 32, false), (1, 26, false)] {
+        let d: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, size + 16]
+        let g: Vec<u8> = [0, contours, 0, 0, 0, 0, 0, 100, 0, 100]
+        if contours == 2 { g.push_bytes([0, 5]) }
+        g.push_bytes([0, 2, 0, 0, 1, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
+        g.truncate(size.to_u64())
+        d.push_bytes(g)
+        d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, 0, 2, 0, 0, 50, 0])
+        let f = Face { m: Mat {}, kind: FACE_TT, glyphs: 2, long: true, loca: 0, glyf: 12, glyf_len: size.to_u64() + 16, data: d }
+        for gid in [0u32, 1] { assert (f.outline(gid).0.verbs.len() > 0) == seen }
     }
 }
 

@@ -15,6 +15,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Drawings with thousands of clips one inside another take half the time when there is something faint under them, and are nearer to what they should be.
 - Nothing is seen of a letter of a damaged CFF font whose program breaks, as in other readers. What was left of it was a stain that could cover the page.
 - A TrueType font that says that it has no letters shows none. Whatever was in it was drawn, and could cover the page.
+- Of a TrueType glyph whose data are damaged nothing is seen, as in other readers. What came after it was read as its points, and could cover the page.
 
 ## 0.3.1 (2026-12-31)
 
