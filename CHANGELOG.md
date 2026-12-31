@@ -27,6 +27,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - The marks of a pattern that lie many steps away from the start of their cell are drawn. They were lost in silence.
 - A drawing whose content is one stream of more than 1 GB is drawn whole, up to 1.6 GB, as when it comes in many. Its end was missing.
 - Pages with hundreds of soft masks take some 10 to 50 times less, and those that ran out of time come out whole.
+- Text of only spaces used as a clip hides what comes after it. A picture or a gradient that filled it covered the page.
 
 ## 0.3.0 (2026-12-30)
 
