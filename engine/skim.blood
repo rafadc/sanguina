@@ -44,8 +44,8 @@ struct Mark { num: u32, from: u64, to: u64, gave: u64 }
 /// Levels from one mark to the next.
 const STRIDE: u64 = 1024
 
-/// What a thread brings from one stream of objects.
-struct Handful { stream: Obj = Obj {}, num: u32 = 0, n: i64 = 0, first: u64 = 0, whose: Vec<u32> = [], twigs: Vec<Twig> = [], kids: Vec<u32> = [], out: u64 = 0 }
+/// What a thread brings from one stream of objects, that has `holds` of them as the table of the document says.
+struct Handful { stream: Obj = Obj {}, num: u32 = 0, holds: u64 = 0, n: i64 = 0, first: u64 = 0, whose: Vec<u32> = [], twigs: Vec<Twig> = [], kids: Vec<u32> = [], out: u64 = 0 }
 
 const TAKEN: [str; 4] = ["MediaBox", "CropBox", "Rotate", "Resources"]
 
@@ -68,8 +68,10 @@ fn Store.twig(st: Store, o: Obj, mut kids: Vec<u32>) -> Twig {
     Twig { kind: T_NODE, gives, n: k.a.to_u16(), at: at.to_u32(), count: c.int().to_u32() }
 }
 
-/// The objects of a stream, as `Doc.load_objstm` reads them, but nothing is kept of each one except its twig.
-priv fn Handful.read(mut h: Handful, raw: [u8], xref: Vec<Xref>) {
+/// The objects of a stream, as `Doc.load_objstm` reads them, but nothing is kept of each one except its twig. The header may name one again and again:
+/// no more are kept than the table has there. What is left out, for that or because the time ends, is looked at itself.
+priv fn Handful.read(mut h: Handful, raw: [u8], xref: Vec<Xref>, until: u64) {
+    if late(until) { return }
     let bad = false
     let data = inflate_told(raw, SKIM_STREAM, mut bad)
     h.out = data.len()
@@ -79,7 +81,8 @@ priv fn Handful.read(mut h: Handful, raw: [u8], xref: Vec<Xref>) {
     let p: u64 = 0
     let i: i64 = 0
     let left = data.len() * 8 + 1000000
-    while i < h.n && p < data.len() && left > 0 {
+    while i < h.n && p < data.len() && left > 0 && h.whose.len() < h.holds {
+        if i & 1023 == 1023 && late(until) { break }
         skip_ws(data, mut p)
         if p >= data.len() || !is_digit(data[p]) { break }
         let num = read_number(data, mut p).int().to_u64()
@@ -93,10 +96,12 @@ priv fn Handful.read(mut h: Handful, raw: [u8], xref: Vec<Xref>) {
         st.items.clear()
         st.pool.clear()
         let o = st.parse(data, mut q, false, 0, 0)
-        left = left.saturating_sub(q - h.first - off)
+        let long = q - h.first - off
+        left = left.saturating_sub(long)
         h.whose.push(num.to_u32())
         h.twigs.push(if st.full { Twig { kind: T_ODD } } else { st.twig(o, mut h.kids) })
         st.full = false
+        if long > 65536 && late(until) { break }
     }
 }
 
@@ -123,37 +128,38 @@ fn Doc.skim_alone(mut d: Doc) {
         for i in 0..hands.len() {
             let s = hands[i].stream
             let raw = d.raw_stream(s)
-            hands[i].read(raw, d.xref)
+            hands[i].read(raw, d.xref, d.until)
         }
         d.prof.leave()
         d.gather(hands)
     }
 }
 
-/// The streams of objects of the document, with an empty table for what is in them.
-priv fn Doc.shelves(mut d: Doc) -> Vec<u32> {
+/// The streams of objects of the document and how many objects the table has in each, with an empty table for what is in them.
+priv fn Doc.shelves(mut d: Doc) -> Vec<(u32, u32)> {
     d.pages.skim = Skim { done: true }
-    let nums: Vec<u32> = []
+    let nums: Vec<(u32, u32)> = []
     if d.st.crypt.on { return nums }
-    let seen: Vec<bool> = Vec.filled(d.xref.len(), false)
+    let holds: Vec<u32> = Vec.filled(d.xref.len(), 0)
     for i in 0..d.xref.len() {
         let x = d.xref[i]
-        if x.kind == 2 && x.off < seen.len() && !seen[x.off] {
-            seen[x.off] = true
-            nums.push(x.off.to_u32())
+        if x.kind == 2 && x.off < holds.len() {
+            if holds[x.off] == 0 { nums.push((x.off.to_u32(), 0)) }
+            holds[x.off] += 1
         }
     }
+    for i in 0..nums.len() { nums[i].1 = holds[nums[i].0.to_u64()] }
     if nums.len() > 0 { d.pages.skim.twigs = Vec.filled(d.xref.len(), Twig {}) }
     nums
 }
 
 /// The next streams to unpack at the same time. Nothing at the end, or if it is enough.
-priv fn Doc.handfuls(mut d: Doc, nums: Vec<u32>, mut from: u64) -> Option<Vec<Handful>> {
+priv fn Doc.handfuls(mut d: Doc, nums: Vec<(u32, u32)>, mut from: u64) -> Option<Vec<Handful>> {
     let hands: Vec<Handful> = []
     if d.pages.skim.out >= SKIM_ALL || d.inflated >= MAX_INFLATED || !d.spare_time() || std.tasks.scope_cancelled() { return .None }
     let was = d.repaired
-    while from < nums.len() && hands.len() < SKIM_BATCH {
-        let num = nums[from]
+    while from < nums.len() && hands.len() < SKIM_BATCH && d.spare_time() {
+        let (num, holds) = nums[from]
         from += 1
         if num.to_u64() >= d.xref.len() || d.xref[num.to_u64()].kind != 1 { continue }
         let s = d.load(num)
@@ -163,7 +169,7 @@ priv fn Doc.handfuls(mut d: Doc, nums: Vec<u32>, mut from: u64) -> Option<Vec<Ha
             return .None
         }
         if !d.plain_flate(s) || !d.parms(s, 0).is_null() { continue }
-        hands.push(Handful { stream: s, num, n: d.get(s, "N").int(), first: d.get(s, "First").int().to_u64() })
+        hands.push(Handful { stream: s, num, holds: holds.to_u64(), n: d.get(s, "N").int(), first: d.get(s, "First").int().to_u64() })
     }
     if hands.len() > 0 { .Some(hands) } else { .None }
 }
@@ -173,7 +179,7 @@ priv fn read_hands(d: Doc, mut hands: Vec<Handful>, busy: std.sync.Mutex<Tasks>)
         let t = std.perf.now_ns()
         let s = h[0].stream
         let raw = d.raw_stream(s)
-        h[0].read(raw, d.xref)
+        h[0].read(raw, d.xref, d.until)
         worked(busy, t)
     }
 }
@@ -181,17 +187,17 @@ priv fn read_hands(d: Doc, mut hands: Vec<Handful>, busy: std.sync.Mutex<Tasks>)
 /// Puts in the table what the threads bring.
 priv fn Doc.gather(mut d: Doc, hands: Vec<Handful>) {
     for h in hands {
-        let base = d.pages.skim.kids.len()
         d.pages.skim.out += h.out
         d.inflated += h.out
-        if base + h.kids.len() > 0xfffffff0 { continue }
-        for k in h.kids { d.pages.skim.kids.push(k) }
         for i in 0..h.whose.len() {
             let to = h.whose[i].to_u64()
             // of two with the same number the first one counts
             if d.pages.skim.twigs[to].kind != T_NONE { continue }
             let t = h.twigs[i]
-            t.at += base.to_u32()
+            let base = d.pages.skim.kids.len()
+            if base > 0xfffffff0 { return }
+            for k in 0..t.n.to_u64() { d.pages.skim.kids.push(h.kids[t.at.to_u64() + k]) }
+            t.at = base.to_u32()
             d.pages.skim.twigs[to] = t
         }
     }
@@ -210,12 +216,17 @@ priv fn Doc.twig_of(mut d: Doc, num: u32) -> Twig {
     t
 }
 
-/// Page `n`, from 0, for who has threads: it is the same as `Doc.page`, and sooner in a tree of very many levels.
-pub fn Doc.far_page(mut d: Doc, n: u64) -> Option<Page> needs { std.tasks.Tasks } {
+/// Page `n`, from 0, for who has threads: it is the same as `Doc.page`, and sooner in a tree of very many levels. The streams are unpacked until `deadline`:
+/// after it the page is still found, with what there is.
+pub fn Doc.far_page(mut d: Doc, n: u64, deadline: u64) -> Option<Page> needs { std.tasks.Tasks } {
     if d.page_by(n, true) is .Some(p) { return .Some(p) }
     if !d.pages.skim.wanted { return .None }
     d.pages.skim.wanted = false
+    // what is there is that of the page before, or nothing
+    let before = d.until
+    d.until = deadline
     d.skim()
+    d.until = before
     d.page_by(n, false)
 }
 
@@ -289,12 +300,14 @@ fn Doc.fall(mut d: Doc, n: u64) -> Option<Page> {
 }
 
 /// A file of `n` pages, each in a level of its own that hangs from the one before, all in two streams of objects. Some levels give a box, a turn or nothing.
-priv fn ladder(n: u64, odd: u64) -> Vec<u8> {
+/// The header of each stream names its first object `again` times more.
+priv fn ladder(n: u64, odd: u64, again: u64) -> Vec<u8> {
     let f: Vec<u8> = b"%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 10 0 R>>endobj\n".to_vec()
     let rows: Vec<(u64, u64)> = []
     for half in 0u64..2 {
         let heads = ""
         let body = ""
+        for _i in 0..again { heads.push("${10 + half} 0 ") }
         for i in 0..n {
             // the levels are the even numbers, one half in each stream, and the pages the odd ones, the other way round
             for page in 0u64..2 {
@@ -326,7 +339,7 @@ priv fn ladder(n: u64, odd: u64) -> Vec<u8> {
             p += k
         }
         rows.push((f.len(), heads.len()))
-        f.push_bytes("${half + 2} 0 obj<</Type/ObjStm/N $n/First ${heads.len}/Filter/FlateDecode/Length ${z.len()}>>stream\n")
+        f.push_bytes("${half + 2} 0 obj<</Type/ObjStm/N ${n + again}/First ${heads.len}/Filter/FlateDecode/Length ${z.len()}>>stream\n")
         f.push_bytes(z)
         f.push_bytes("\nendstream endobj\n")
     }
@@ -347,7 +360,7 @@ test "a page far down in a tree of many levels is the one, with what the levels 
     // the second has a level that gives what is of no use, and what is above it counts
     for odd in [1u64 << 40, 15000] {
         let n: u64 = 20500
-        let f = ladder(n, odd)
+        let f = ladder(n, odd, 0)
         provide { std.tasks.PoolTasks } {
             let slow = Doc.open(f)
             slow.pages.skim.done = true
@@ -357,7 +370,7 @@ test "a page far down in a tree of many levels is the one, with what the levels 
             // far, back a little, back a lot, and up to the end
             for k in [20000u64, 20001, 19500, 5000, 15001, 3, n - 1] {
                 let a = slow.page(k) ?? Page {}
-                let b = d.far_page(k) ?? Page {}
+                let b = d.far_page(k, 0) ?? Page {}
                 let c = alone.page(k) ?? Page {}
                 assert slow.get(a.dict, "N").int() == k.to_i64() && d.get(b.dict, "N").int() == k.to_i64() && alone.get(c.dict, "N").int() == k.to_i64()
                 let turn = if k % 11 == 0 { 180 } else if k >= 3 { 90 } else { 0 }
@@ -366,8 +379,39 @@ test "a page far down in a tree of many levels is the one, with what the levels 
                 assert slow.at(a.media, 2).int() == box && d.at(b.media, 2).int() == box && alone.at(c.media, 2).int() == box
                 assert b.crop.is_null() && b.res.k == DICT && c.res.k == DICT
             }
-            assert d.pages.skim.done && !d.pages.walked && d.far_page(n).is_none()
+            assert d.pages.skim.done && !d.pages.walked && d.far_page(n, 0).is_none()
             assert odd == 15000 || (d.pages.skim.marks.len() > 10 && slow.pages.skim.marks.len() == 0)
+        }
+    }
+}
+
+test "a stream of objects that names one many times gives no more than what is in it, and the page is found without time too" {
+    // with fewer all the tree is walked
+    let n: u64 = 20500
+    provide { std.tasks.PoolTasks } {
+        for (again, deadline) in [(0u64, 0u64), (200000, 0), (200000, 1), (0, 1)] {
+            let f = ladder(n, 1 << 40, again)
+            let d = Doc.open(f)
+            let nums = d.shelves()
+            let from: u64 = 0
+            let hands = d.handfuls(nums, mut from) ?? []
+            assert hands.len() == 2
+            for i in 0u64..2 {
+                let s = hands[i].stream
+                let raw = d.raw_stream(s)
+                hands[i].read(raw, d.xref, deadline)
+                assert hands[i].whose.len() == (if deadline == 0 { n } else { 0 }) && hands[i].twigs.len() == hands[i].whose.len()
+            }
+            // a level that is named many times leaves its kids once
+            d.gather(hands)
+            assert d.pages.skim.kids.len() == (if deadline != 0 { 0 } else if again == 0 { n * 2 - 1 } else { 2 })
+            d.pages.skim = Skim {}
+            for k in [n - 5, 7] {
+                let p = d.far_page(k, deadline) ?? Page {}
+                assert d.get(p.dict, "N").int() == k.to_i64() && d.at(p.media, 2).int() == (k / 97 * 97 + 1).to_i64()
+            }
+            assert d.pages.skim.kids.len() <= n * 2 && d.until == 0 && !d.pages.walked
+            assert (d.pages.skim.out == 0) == (deadline != 0)
         }
     }
 }
