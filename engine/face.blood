@@ -1148,6 +1148,8 @@ fn Face.type1(mut f: Face, data: [u8]) {
         let v: [f64; 6] = [0.0; 6]
         for k in 0..6 {
             skip_ws(clear, mut p)
+            // a damaged one: a stand-in is better than letters of any size
+            if p < clear.len() && clear[p] == ']' { return }
             if p < clear.len() {
                 let e = p
                 while e < clear.len() && !is_space(clear[e]) && clear[e] != ']' { e += 1 }
@@ -1557,6 +1559,14 @@ test "a Type 1 font that breaks off among its letters does not open" {
     for t in [("/.notdef 1 RD a ND /A 1 RD b ND end", true), ("/A 1 RD b ND\nend\nend\nreadonly put", true), ("/A 1 RD b ND end mark /x9 1 @ zz", true), ("/A 1 RD b ND /B 1 R", false), ("/A 1 RD b ND ;x9 /B @@", false), ("end", false), ("", false)] {
         let f = Face {}
         f.type1(std.bytes.of_str("%!FontName /lenIV -1 def /CharStrings 2 dict begin ${t.0}"))
+        assert (f.kind == FACE_T1) == t.1
+    }
+}
+
+test "a Type 1 font whose matrix lacks numbers does not open" {
+    for t in [("[0.001 0 0 0.001 0 0]", true), ("[0.001 0 0 0.001 0 0 ]", true), ("[0.001 0 00.001 0 0]", false), ("[]", false)] {
+        let f = Face {}
+        f.type1(std.bytes.of_str("%!FontName /FontMatrix ${t.0} readonly def /lenIV -1 def /CharStrings 2 dict begin /A 1 RD b ND end"))
         assert (f.kind == FACE_T1) == t.1
     }
 }
