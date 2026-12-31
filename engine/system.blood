@@ -191,19 +191,27 @@ pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Dr
     let p = d.draw(n, side, deadline)
     if (d.fonts.wanted.len() == 0 && d.fonts.broken.len() == 0) || std.tasks.scope_cancelled() { return p }
     let letters = d.fonts.wanted.len() > 0 && d.bring_letters()
-    if !letters && !time_again(from, std.perf.now_ns(), deadline) { return p }
+    let time = letters || time_again(from, std.perf.now_ns(), deadline)
     if !d.bring_broken() && !letters { return p }
+    if !time { return short_of(move p) }
     better(move p, d.draw(n, side, deadline))
 }
 
 /// Whether what began at `from` and ended at `now` can be done again before the deadline, if there is one.
 fn time_again(from: u64, now: u64, deadline: u64) -> bool { deadline == 0 || now + (now - from) <= deadline }
 
-/// Of two drawings of a page the second, that has its fonts, unless it was cut and the first is whole.
+/// A drawing with a font that is not the one that there would be with more time: it says so, or the same page would be another one on a slower computer.
+fn short_of(move p: Option<Drawn>) -> Option<Drawn> {
+    let q = p ?? return .None
+    q.partial = true
+    .Some(q)
+}
+
+/// Of two drawings of a page the second, that has its fonts, unless it was cut and the first is whole but for them.
 fn better(move first: Option<Drawn>, move second: Option<Drawn>) -> Option<Drawn> {
     let whole = first is .Some(p) && !p.partial
     let cut = !(second is .Some(q) && !q.partial)
-    if whole && cut { first } else { second }
+    if whole && cut { short_of(move first) } else { second }
 }
 
 /// Ours, in `Fonts.others`: their number there is one more than what `standard_font` calls them. Each is opened when it is needed.
@@ -304,7 +312,8 @@ test "a font whose copy in the file is broken comes from the system, as one that
 test "a page that is whole does not come out cut for want of time to draw it again with a font of the system" {
     for t in [(false, false, 2u64), (false, true, 1), (true, false, 2), (true, true, 2)] {
         let got = better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.0 }), .Some(Drawn { w: 2, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.1 }))
-        assert got is .Some(p) && p.w == t.2
+        // and then it says that it is not as it would be with more time
+        assert got is .Some(p) && p.w == t.2 && p.partial == (t.0 && t.1 || t.2 == 1)
     }
     assert better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [] }), .None) is .Some(_)
     // it took 25, and there are 25 left, 24, none, less than none, or all the time

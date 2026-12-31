@@ -32,6 +32,7 @@ is left out. So it is not a general warning, and it must not appear in pages tha
 - A document that is still locked: all its pages (`Doc.draw`).
 - A letter without a font that has it. But not if the file's own font draws its mark for missing letters: every reader shows
   the same box (5da3746).
+- A page with one of our fonts where there was no time to draw it again with that of the system (`short_of`, `system.blood`).
 - Letters that are guessed from glyph numbers because the font is nowhere (c62c29e).
 - An object that the page names and is not in the file (970d6fe).
 - Contents one inside another past `MAX_DEPTH` (`Gen.too_deep`). One that is inside itself is left out without a word: it has no end, and no reader draws it.

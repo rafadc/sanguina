@@ -34,7 +34,8 @@ What a user sees is in [reader.md](../reader.md#fonts). This is what it means fo
 - `Doc.bring_fonts` only brings the families that the file does not carry: to know whether a copy is broken it has to be unpacked. So a font whose copy
   cannot be opened is noted while drawing (`Fonts.broken`), `Doc.bring_broken` brings its family, and the page is drawn **again**, with all the fonts read anew.
   Only then: a page whose copies are good pays nothing. The page was already whole, with a font of ours, and must not come out cut for this: the second drawing
-  is not begun if less time is left than the first took, and if it is cut the first one is given.
+  is not begun if less time is left than the first took, and if it is cut the first one is given. The clock decides then which letters are seen, so that page is partial
+  (`short_of`); not if the system has no such font, for more time would change nothing.
 - `bug1050040` of pdf.js was the only real page that the arena refused, for this: a broken copy of Times New Roman, and one of ours in its place. By the arena's
   sums 2.16% of its blocks were other than those of Poppler with Times New Roman (it allows 1%), and now none.
 - That copy cannot be mended. It lost a byte inside `glyf`, and with it put back the tables after it have the right sums again, but the letters from J to Z and
