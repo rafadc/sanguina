@@ -288,11 +288,14 @@ fn gives_up(file: [u8]) -> bool needs { std.tasks.Tasks } {
 }
 
 /// The first page, and whether it is partial.
-fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
+fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } { told_by(file, std.perf.now_ns() + 10000000000) }
+
+/// The same with another deadline, or with none if it is 0.
+fn told_by(file: [u8], deadline: u64) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
     let d = Doc.open(file)
     let out: Vec<u32> = []
     let partial = false
-    if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
+    if d.draw(0, 100, deadline) is .Some(p) {
         for strip in p.px { for c in strip { out.push(c) } }
         partial = p.partial
     }
@@ -941,13 +944,16 @@ fn doubles(n: u64, under: str, last: str) -> Vec<u8> {
 
 test "patterns that each paint twice with the next one are painted whole, and those that blend do it with the page" {
     provide { std.tasks.PoolTasks } {
-        // 2^40 cells, from pictures, and four, one by one. The first shape of each cell shows all of the next one, up to what ends inside a pixel
-        let (px, partial) = told(doubles(40, "1 1 1", "0 0 1 rg 20 20 30 30 re f"))
+        // no deadline: with the checks of threads and of numbers it takes many times longer, and cell by cell it would never end. A thousand small
+        // marks in the last cell, and some hundred of them are already dear
+        let marks = "20 20 30 30 re f ${"30 30 2 2 re f ".repeat(1000)}"
+        // 2^23 cells, from pictures, and four, one by one. The first shape of each cell shows all of the next one, up to what ends inside a pixel
+        let (px, partial) = told_by(doubles(24, "1 1 1", "0 0 1 rg $marks"), 0)
         assert !partial
-        assert px == told(doubles(3, "1 1 1", "0 0 1 rg 20 20 30 30 re f")).0
+        assert px == told_by(doubles(3, "1 1 1", "0 0 1 rg 20 20 30 30 re f"), 0).0
         assert px[60 * 100 + 30] == 0xffff0000 && px[10 * 100 + 90] == 0xffffffff
-        // cyan over yellow is green, and in a picture there would be no yellow
-        assert told(doubles(18, "1 1 0", "/M gs 0 1 1 rg 20 20 30 30 re f")).0[60 * 100 + 30] == 0xff00ff00
+        // cyan over yellow is green, and in a picture there would be no yellow. The first box to come again is that of the third pattern, dear with 128 cells
+        assert told_by(doubles(10, "1 1 0", "/M gs 0 1 1 rg $marks"), 0).0[60 * 100 + 30] == 0xff00ff00
     }
 }
 
