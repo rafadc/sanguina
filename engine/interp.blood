@@ -327,6 +327,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat, g.anchor(stroke)) ?? return
         g.shade_box(mut d, pat, stroke, mut q)
+        d.shade_state(pat, mut q)
         g.push(q)
         return
     }
@@ -351,6 +352,16 @@ fn Gen.shade_box(mut g: Gen, mut d: Doc, pat: Obj, stroke: bool, mut q: Op) {
     q.clip = g.g.clip
     q.r = q.r.meet(g.s.clips[q.clip.to_u64()].r)
     g.g = save
+}
+
+/// What a shading pattern says of its own state (ISO 32000-1, 11.6.7): how it blends and how much is seen of it. Its group is not isolated, so it blends with the page.
+/// MuPDF, PDFium and Poppler leave it out. If what it paints has a mode too, both would count: the one of the page rules.
+fn Doc.shade_state(mut d: Doc, pat: Obj, mut q: Op) {
+    let e = d.get(pat, "ExtGState")
+    if e.k != DICT { return }
+    if q.blend == 0 { q.blend = d.blending(d.get(e, "BM")) ?? 0 }
+    let v = d.get(e, "ca")
+    if v.is_num() { q.alpha *= std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
 }
 
 /// Whether a shading is of those that are kept as a picture, and no more of them fit.
@@ -1718,20 +1729,24 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
         g.g.size = z.num()
     }
     v = d.get(e, "BM")
-    if v.k == NAME { g.g.blend = d.blend_mode(v) ?? 0 } else if v.k == ARR {
-        g.g.blend = 0
-        for i in 0..std.num.min<u64>(v.a.to_u64(), 64) {
-            let x = d.at(v, i)
-            if d.blend_mode(x) is .Some(k) { g.g.blend = k
-                break }
-        }
-    }
+    if d.blending(v) is .Some(k) { g.g.blend = k }
     v = d.get(e, "SMask")
     if v.k == NAME { g.g.soft = 0 } else if v.k == DICT && !g.reads {
         d.prof.enter(P_SOFT)
         g.g.soft = g.soft(mut d, v, res)
         d.prof.leave()
     }
+}
+
+/// The mode of a /BM, which may be a list of them: the first one that is known.
+fn Doc.blending(mut d: Doc, v: Obj) -> Option<u8> {
+    if v.k == NAME { return .Some(d.blend_mode(v) ?? 0) }
+    if v.k != ARR { return .None }
+    for i in 0..std.num.min<u64>(v.a.to_u64(), 64) {
+        let x = d.at(v, i)
+        if d.blend_mode(x) is .Some(k) { return .Some(k) }
+    }
+    .Some(0)
 }
 
 fn Doc.blend_mode(d: Doc, o: Obj) -> Option<u8> {
@@ -2146,8 +2161,23 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if under != 0 {
         let pat = g.g.fp
         g.shade_box(mut d, pat, false, mut o)
+        d.shade_state(pat, mut o)
     }
     g.push(o)
+}
+
+test "a shading pattern has a state of its own" {
+    let more = "5 0 obj<</Subtype/Image/ImageMask true/Width 1/Height 1/BitsPerComponent 1/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // yellow over cyan: the pattern alone, multiplied, a half of it, and multiplied by what the page says
+        for (state, page, want) in [("", "", 0xff00ffffu32), ("/BM/Multiply", "", 0xff00ff00), ("/BM[/None/Multiply]", "", 0xff00ff00), ("/ca .5", "", 0xff80ff80), ("/BM/Normal", "/G gs ", 0xff00ff00)] {
+            let res = "/ExtGState<</G<</BM/Multiply>>>>/Pattern<</P<</PatternType 2/ExtGState<<$state>>/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 1 0]/C1[1 1 0]>>>>>>>>/XObject<</I 5 0 R>>"
+            for how in ["0 0 100 100 re f", "100 w 0 50 m 100 50 l S", "q 100 0 0 100 0 0 cm /I Do Q"] {
+                let px = drawn(res, "0 1 1 rg 0 0 100 100 re f $page/Pattern cs /P scn /Pattern CS /P SCN $how", more)
+                for c in [0u32, 8, 16] { assert std.f64.abs((px[5050] >> c & 255).to_f64() - (want >> c & 255).to_f64()) <= 1.0 }
+            }
+        }
+    }
 }
 
 test "a stencil painted with a shading pattern is cut by the box of the shading" {
