@@ -63,6 +63,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
+- A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
 
 ## 0.3.0 (2026-12-30)
 
