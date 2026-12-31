@@ -63,6 +63,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
+- Nothing is seen of a letter of a damaged CFF font whose program breaks, as in other readers. What was left of it was a stain that could cover the page.
+- A TrueType font that says that it has no letters shows none. Whatever was in it was drawn, and could cover the page.
 
 ## 0.3.0 (2026-12-30)
 
