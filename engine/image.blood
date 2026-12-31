@@ -1429,6 +1429,9 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let want = wanted(m)
     let kept = o.k == STREAM && own is .None && under == 0
     if kept { if d.again(mut s, o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
+    // one whose colour space makes no sense is not drawn. One that has none is, by its samples, and so is a soft mask
+    let cs = d.get2(o, "ColorSpace", "CS")
+    if !stencil && cs.k != NULL && d.space_in(cs, res, mut s) == NONE { return .None }
     if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
     let p = d.placed(o, m, pic.w, pic.h, vis) ?? return .None
     let sm = d.get(o, "SMask")
@@ -1812,6 +1815,19 @@ test "of a picture too large to be kept whole there is only what is seen" {
             for c in row { if c & 255 < 128 { black += 1 } }
             // from the 64th to the 70th sample, whichever way they go
             assert black > 54 && black < 66 && (row[2] & 255 == 255) != flip && (row[97] & 255 == 0) != flip
+        }
+    }
+}
+
+test "a picture whose colour space makes no sense is not drawn, and one without it is" {
+    provide { std.tasks.PoolTasks } {
+        for (cs, seen) in [("", true), ("/ColorSpace/DeviceGray", true), ("/ColorSpace null", true), ("/ColorSpace/Foo", false), ("/ColorSpace[/Foo 1]", false), ("/ColorSpace 36", false), ("/ColorSpace[/DeviceN[/A/B]/DeviceRGB null]", false), ("/ColorSpace[/Indexed/Foo 1<00>]", false)] {
+            let head = "<</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/Filter/ASCIIHexDecode/Length 3"
+            // alone, and as the soft mask of another, where all are grey
+            let more = "5 0 obj$head$cs>>stream\n40>\nendstream endobj\n6 0 obj$head/ColorSpace/DeviceGray/SMask 5 0 R>>stream\n00>\nendstream endobj\n"
+            let (px, partial) = told(page_of("/XObject<</I 5 0 R/J 6 0 R>>", "100 0 0 100 0 0 cm /I Do", more))
+            assert px[5050] == (if seen { 0xff404040 } else { 0xffffffff }) && partial == !seen
+            assert told(page_of("/XObject<</I 5 0 R/J 6 0 R>>", "100 0 0 100 0 0 cm /J Do", more)).0[5050] == 0xffbfbfbf
         }
     }
 }

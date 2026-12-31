@@ -66,6 +66,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - An ink whose function is missing or makes no sense is taken as a colour space that is not known, as in other readers. What was painted with it was black, or was not seen. The page says that it is not whole.
 - Letters past the end of a cut table of glyphs (`CIDToGIDMap`) are those of their own number, as in other readers. They were boxes.
 - A pattern that does not say which type it is leaves the colour that there was, and the page says that it is not whole. Nothing was drawn, in silence.
+- A picture whose colour space makes no sense is not drawn, as in other readers, and the page says that it is not whole. Its colours were guessed, in silence.
 
 ## 0.3.0 (2026-12-30)
 
