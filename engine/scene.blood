@@ -84,6 +84,8 @@ pub struct Scene {
     pub ops: Vec<Op> = []
     pub clips: Vec<Clip> = []
     pub softs: Vec<Soft> = []
+    /// While a list is painted, if it has soft masks: for each clip, the pixels of the elements that need it. A soft mask is only made there.
+    needed: Vec<Rect> = []
     pub dots: Vec<Dots> = []
     pub sums: Vec<Sums> = []
     /// What these two take, in sides.
@@ -305,11 +307,14 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     if copies || s.fine { s.piled = true }
     if copies { for o in s.ops { if o.blend != 0 { s.blends = true } } }
     if copies { s.copies = if s.fine { 1 } else if work <= COPY_WORK { 4 } else if work <= COPY_WORK * 4 { 2 } else { 1 } }
+    s.needed = if s.softs.len() > 0 { Vec.filled(s.clips.len(), Rect {}) } else { [] }
+    if s.softs.len() > 0 { for o in s.ops { s.needed[o.clip.to_u64()] = s.needed[o.clip.to_u64()].join(o.r) } }
     let i = s.clips.len()
     while i > 1 {
         i -= 1
         let c = s.clips[i]
         let p = c.parent.to_u64()
+        if s.needed.len() > 0 { s.needed[p] = s.needed[p].join(s.needed[i]) }
         if c.mask.to_u64() == i {
             let up = s.clips[p].mask.to_u64()
             s.clips[up].kids += 1
@@ -418,6 +423,7 @@ pub fn Scene.paint(mut s: Scene, white: bool, mut prof: Prof) -> Vec<Vec<u32>> n
     let deep: Vec<Vec<u16>> = []
     let px = s.render(white, mut deep, mut prof)
     s.fine_rows = deep
+    s.needed = []
     prof.leave()
     if s.until != 0 && (std.perf.now_ns() > s.until || std.tasks.scope_cancelled()) { s.late = true }
     // a colour asked for while the page was read may have been cut too
@@ -555,6 +561,8 @@ const CROWD: u64 = 2
 const FINE_WORK: u64 = 2000000000
 /// And the pixels of all its open groups, which are in memory at once in each thread.
 const FINE_ROOM: u64 = 8000000
+/// Pixels of soft masks in a band, on the finer grid. Each one is a painting of its own: some hundred times the work of a pixel of a fill.
+const FINE_VEILS: u64 = 16000000
 /// Pixels of a picture from which the grid is only twice as fine: enlarged, there is less in each, and it takes longer.
 const FINE_PAGE: i64 = 2000000
 
@@ -567,6 +575,9 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let sides: u64 = 0
     let work: u64 = 0
     let clip: u32 = 0
+    // pixels of soft masks, and the clip of the element before: several in a row under one mask only need it once
+    let veils: u64 = 0
+    let before: u32 = 0
     let open: u64 = 1
     let most: u64 = 1
     // sides of the specks in a row, and of the longest such row
@@ -588,6 +599,8 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
         let (a, n) = around(o.r.meet(band))
         work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
         if o.kind == O_DOTS { n = s.dots[o.a.to_u64()].sides[band.y0.to_u64() / BAND].to_u64() }
+        // one that covers all the band has its sides elsewhere
+        if o.kind == O_RECT && o.box[0] <= band.x0.to_f32() && o.box[1] <= band.y0.to_f32() && o.box[2] >= band.x1.to_f32() && o.box[3] >= band.y1.to_f32() { n = 0 }
         if o.kind == O_FILL || o.kind == O_RECT || o.kind >= O_DOTS { sides += n }
         if o.kind == O_DOTS || s.speck(o) { row += n } else { row = 0 }
         if row > long {
@@ -595,6 +608,12 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
             end = i + 1
         }
         let m = s.clips[o.clip.to_u64()].mask
+        // a soft mask has no sides of its own, wherever it ends
+        while s.clips[m.to_u64()].soft != 0 {
+            if o.clip != before && o.kind != O_END { veils += around(s.needed[m.to_u64()].meet(s.clips[m.to_u64()].r).meet(band)).0 }
+            m = s.clips[s.clips[m.to_u64()].parent.to_u64()].mask
+        }
+        before = o.clip
         if m != clip && m != 0 { sides += around(s.clips[m.to_u64()].r.meet(band)).1 }
         clip = m
     }
@@ -604,7 +623,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let room = area * most
     // with those apart, there may be nothing that asks for more
     let calm = if plain && sides - long < area * CROWD { end } else { 0 }
-    if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM { (4, calm) } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM { (2, calm) } else { (1, calm) }
+    if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM && veils * 16 <= FINE_VEILS { (4, calm) } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM && veils * 4 <= FINE_VEILS { (2, calm) } else { (1, calm) }
 }
 
 /// Rows of the page to paint at once in a band with a deep layer and much over it: a deep layer has to fit in the cache of a processor, as
@@ -968,7 +987,8 @@ priv fn Band.spare_mask(mut b: Band, size: u64) -> Vec<u8> {
 /// Multiplies a mask by one clip.
 fn Band.apply_clip(mut b: Band, s: Scene, node: u32, mut m: Vec<u8>) {
     let c = s.clips[node.to_u64()]
-    let r = c.r.times(b.k).meet(Rect { x0: 0, y0: b.y0, x1: b.w.to_i32(), y1: b.y1 })
+    let whole = if c.soft != 0 && s.needed.len() > 0 { c.r.meet(s.needed[node.to_u64()]) } else { c.r }
+    let r = whole.times(b.k).meet(Rect { x0: 0, y0: b.y0, x1: b.w.to_i32(), y1: b.y1 })
     if r.empty() { return }
     if c.soft != 0 {
         b.soft_mask(s, c.soft - 1, r, mut m)
@@ -1041,6 +1061,17 @@ fn mul255(a: u8, b: u8) -> u8 {
     ((t + (t >> 8)) >> 8).to_u8()
 }
 
+/// What a soft mask lets through where its group has the colour `c`, over its backdrop.
+@inline
+@overflow(wrap)
+priv fn Soft.lets(q: Soft, c: u32, back: u32) -> u8 {
+    let v: u8 = if q.luminosity {
+        let p = over(c, back)
+        (((p & 255) * 77 + ((p >> 8) & 255) * 151 + ((p >> 16) & 255) * 28 + 128) >> 8).to_u8()
+    } else { (c >> 24).to_u8() }
+    if q.transfer.len() == 256 { q.transfer[v.to_u64()] } else { v }
+}
+
 /// Paints the ops of a soft mask apart and turns them into coverage.
 fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
     let q = s.softs[id.to_u64()]
@@ -1060,16 +1091,20 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
     b.prof = std.mem.replace(mut sub.prof, Prof {})
     b.prof.turn(T_CLIP)
     let back = q.backdrop.pack()
+    let top = sub.layers.try_pop() ?? return
+    let last = top.px[(r.y0 - b.y0).to_u64() * b.w + r.x0.to_u64()]
+    let v = q.lets(last, back)
     for y in r.y0..r.y1 {
         let at = (y - b.y0).to_u64() * b.w
-        for x in r.x0.to_u64()..r.x1.to_u64() {
-            let c = sub.layers[0].px[at + x]
-            let v: u8 = if q.luminosity {
-                let p = over(c, back)
-                (((p & 255) * 77 + ((p >> 8) & 255) * 151 + ((p >> 16) & 255) * 28 + 128) >> 8).to_u8()
-            } else { (c >> 24).to_u8() }
-            if q.transfer.len() == 256 { v = q.transfer[v.to_u64()] }
-            m[at + x] = mul255(m[at + x], v)
+        let from = top.px.view_of()[at + r.x0.to_u64()..at + r.x1.to_u64()]
+        let line = m.slice_mut(at + r.x0.to_u64(), at + r.x1.to_u64())
+        for x in 0..from.len() {
+            // many pixels one after another are alike
+            if from[x] != last {
+                last = from[x]
+                v = q.lets(last, back)
+            }
+            line[x] = mul255(line[x], v)
         }
     }
 }
@@ -1426,6 +1461,13 @@ fn lay(mut deep: [u16], cov: [u8], from: [u32], rest: u32, alpha: f32, replace: 
             }
             if plain && (v == all).bitmask() == ONES {
                 if alpha >= 1.0 { for k in 0u64..8 { std.simd.u16x16.store_slice(color, mut deep, (i + k * 4) * 4) } } else { fade(mut deep[i * 4..i * 4 + 128], every, ink) }
+                i += 32
+                continue
+            }
+            // the same as `four`, where all of them let the same through, as under a flat soft mask
+            if one && !replace && (v == std.simd.u8x32.splat(cov[i])).bitmask() == ONES {
+                let t = high_half(every, std.simd.u16x16.splat((cov[i].to_u32() * 257).to_u16()))
+                fade(mut deep[i * 4..i * 4 + 128], high_half(t, std.simd.u16x16.splat(((from[0] >> 24) * 257).to_u16())) + std.simd.u16x16.splat(1), high_half(color, t))
                 i += 32
                 continue
             }
@@ -2075,4 +2117,44 @@ test "a group that is open when the time is over is blended, but not long after"
         b.close(s, 1)
         assert b.layers.len() == 1 && b.layers[0].px[100] == color
     }
+}
+
+test "soft masks do not crowd a band, and each one is only made where something is seen through it" {
+    provide { std.tasks.PoolTasks } {
+        // the same ones over all the page, and over a corner of it
+        for (box, seen) in [([0.0f32, 0.0, 64.0, 64.0], 4096u64), ([40.0, 8.0, 48.0, 12.0], 32)] {
+            let s = Scene.new(64, 64)
+            let whole = Rect { x1: 64, y1: 64 }
+            let r = Rect { x0: box[0].to_i32(), y0: box[1].to_i32(), x1: box[2].to_i32(), y1: box[3].to_i32() }
+            for i in 0u32..100 {
+                // a grey that lets a half through
+                s.softs.push(Soft { a: i * 2, b: i * 2 + 1, luminosity: true, r: whole })
+                s.ops.push(Op { kind: O_RECT, r: whole, box: [0.0, 0.0, 64.0, 64.0], color: 0xff808080, level: 1 })
+                s.clips.push(Clip { mask: i + 1, soft: i + 1, r: whole })
+                s.ops.push(Op { kind: O_RECT, r, box, color: 0xff0000ff, clip: i + 1 })
+            }
+            s.finish()
+            let list: Vec<u32> = []
+            for i in 0u32..100 { list.push(i * 2 + 1) }
+            if seen == 4096 { assert s.detail(list, Rect { x1: 64, y1: 32 }) == (1, 0) }
+            for i in 1u64..101 { assert around(s.needed[i]).0 == seen }
+            let prof = Prof {}
+            let px = s.paint(true, mut prof)
+            assert s.needed.len() == 0
+            let red: u64 = 0
+            for strip in px { for c in strip { if c == 0xff0000ff { red += 1 } else { assert c == 0xffffffff } } }
+            assert red == seen
+        }
+    }
+}
+
+test "a row with the same cover all along is laid as pixel by pixel" {
+    for color in [0xff2060a0u32, 0x80102030, 0xffffffff] { for cov in [1u8, 77, 128, 254, 255] { for alpha in [1.0f32, 0.37] {
+        let a: Vec<u16> = []
+        for i in 0u32..160 { a.push((i * 397 % 65281).to_u16()) }
+        let b = a.clone()
+        lay(mut a, Vec.filled(40, cov), [color], 0, alpha, false)
+        for i in 0u64..40 { lay(mut b.slice_mut(i * 4, i * 4 + 4), [cov], [color], 0, alpha, false) }
+        assert a == b
+    } } }
 }
