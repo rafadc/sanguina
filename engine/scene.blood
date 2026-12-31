@@ -1390,6 +1390,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
         // between the marks of a pattern, or beyond the ends of a shading, there is nothing to take the place of others
+        // (MuPDF, PDFium and Poppler do so with patterns; beyond the ends of a translucent shading MuPDF hides what is there)
         if hollow { for x in x0..x1 { if row[x] >> 24 == 0 { b.cov[x] = 0 } } }
         b.blend(s, y, x0, x1, row, o.blend, o.alpha, o.replace, o.clip)
         if b.k == 1 { b.row = row } else { b.wide = row }
