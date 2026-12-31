@@ -322,8 +322,12 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
     o.left = left
     q += 10
     if nc < 0 {
-        let flags: u64 = 0
-        while q + 4 <= end {
+        let flags: u64 = 0x20
+        while flags & 0x20 != 0 {
+            if q + 6 > end {
+                o.bad = true
+                return
+            }
             flags = u16at(d, q)
             let g = u16at(d, q + 2)
             q += 4
@@ -367,6 +371,9 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
                 t.f *= std.f64.hypot(t.b, t.d)
             }
             let from = o.x.len()
+            // a part that is nowhere, or whose place ends after the glyph
+            if g >= f.glyphs || q > end { o.bad = true }
+            if o.bad { return }
             f.tt_glyph(g, mut o, depth + 1, mut fuel)
             // unless the whole takes the metrics of this piece
             if flags & 0x200 == 0 { o.left = left } else { left = o.left }
@@ -384,7 +391,6 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
                     o.y[i] += dy
                 }
             }
-            if flags & 0x20 == 0 { break }
         }
         if f.hints.on && flags & 0x100 != 0 { f.hint(q + 2, q + 2 + u16at(d, q), f.advance(gid.to_u32()) / f.m.a, mut o, base) }
         return
@@ -1552,6 +1558,17 @@ test "nothing is seen of a TrueType glyph whose contours go back, whose points e
         d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, 0, 2, 0, 0, 50, 0])
         let f = Face { m: Mat {}, kind: FACE_TT, glyphs: 2, long: true, loca: 0, glyf: 12, glyf_len: size.to_u64() + 16, data: d }
         for gid in [0u32, 1] { assert (f.outline(gid).0.verbs.len() > 0) == seen }
+    }
+}
+
+test "nothing is seen of a TrueType glyph of which a part is nowhere or that ends before its last part" {
+    // a triangle, and it again by the number of a part, with a flag that says whether more parts come
+    for (more, part, seen) in [(0u8, 0u8, true), (0, 9, false), (32, 0, false)] {
+        let d: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 46]
+        d.push_bytes([0, 1, 0, 0, 0, 0, 0, 100, 0, 100, 0, 2, 0, 0, 1, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
+        d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, 0, 2 + more, 0, part, 50, 0])
+        let f = Face { m: Mat {}, kind: FACE_TT, glyphs: 2, long: true, loca: 0, glyf: 12, glyf_len: 46, data: d }
+        assert (f.outline(1).0.verbs.len() > 0) == seen
     }
 }
 
