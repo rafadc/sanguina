@@ -171,6 +171,8 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         f.c1 = d.nums(c1)
         f.c1.truncate(65)
         // what one of them leaves out is what it is without it, for as many values as the other has
+        // one that is there and does not go with the other: only MuPDF fills it so
+        if c1.k != NULL && f.c1.len() != std.num.max<u64>(f.c0.len(), 1) { d.short = true }
         let many = std.num.max<u64>(std.num.max<u64>(f.c0.len(), f.c1.len()), 1)
         while f.c0.len() < many { f.c0.push(0.0) }
         while f.c1.len() < many { f.c1.push(1.0) }
@@ -812,9 +814,14 @@ test "a gradient of a long calculator ends with the time of the page, in all its
 test "what a gradient leaves out of its first or its last colour is what it is without them" {
     provide { std.tasks.PoolTasks } {
         // almost at the end, where the last colour is seen
-        for (ends, want) in [("/C0[0 0 1]/C1[0 1 0]", 0xff00ff00u32), ("/C0[0 0 1]", 0xffffffff), ("/C0[0 0 1]/C1[0]", 0xffffff00), ("/C1[0 1 0]", 0xff00ff00)] {
-            let px = drawn("/Shading<</S<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 10 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1$ends>>>>>>", "/S sh", "")
-            assert px[5050] == want
+        for (ends, want, hurt) in [("/C0[0 0 1]/C1[0 1 0]", 0xff00ff00u32, false), ("/C0[0 0 1]", 0xffffffff, false), ("/C0[0 0 1]/C1[0]", 0xffffff00, true), ("/C1[0 1 0]", 0xff00ff00, true), ("/C0[.5]/C1[0 1 0]", 0xff00ff00, true)] {
+            let file = page_of("/Shading<</S<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 10 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1$ends>>>>>>", "/S sh", "")
+            let (px, partial) = told(file)
+            assert px[5050] == want && partial == hurt
+        }
+        // one ink, and the first colour that there is when none is said
+        for ends in ["", "/C1[1]", "/C0[1]/C1[0]"] {
+            let _px = drawn("/ColorSpace<</S[/Separation/A/DeviceGray<</FunctionType 2/Domain[0 1]/N 1$ends>>]>>", "/S cs 1 scn 0 0 100 100 re f", "")
         }
     }
 }

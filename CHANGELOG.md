@@ -68,7 +68,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A pattern that does not say which type it is leaves the colour that there was, and the page says that it is not whole. Nothing was drawn, in silence.
 - A picture whose colour space makes no sense is not drawn, as in other readers, and the page says that it is not whole. Its colours were guessed, in silence.
 - A colour profile (ICC) that is damaged gives way to the plain space with as many colours, as in other readers. What was left of it was used, and the page came out black or in other colours.
-- A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first.
+- A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first. If it has fewer inks in one of its colours than in the other, the page says that it is partial.
 
 ## 0.3.0 (2026-12-30)
 
