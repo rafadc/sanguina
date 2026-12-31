@@ -28,6 +28,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
 - Where a patch of a mesh folds over itself, the side that the standard says is above (ISO 32000-1, 8.7.4.5.7).
 - An ink whose function is missing or makes no sense is taken as a colour space that is not known, as in other readers. What was painted with it was black, or was not seen. The page says that it is not whole.
+- Letters past the end of a cut table of glyphs (`CIDToGIDMap`) are those of their own number, as in other readers. They were boxes.
 
 ## 0.3.1 (2026-12-31)
 

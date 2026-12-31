@@ -602,8 +602,8 @@ test "glyphs of outlines with CIDs of their own are found by them, but in an Ope
     let file = "4f54544f000100100000000043464620000000000000001c0000007f$bare"
     let map = "/CIDToGIDMap 9 0 R"
     provide { std.tasks.PoolTasks } {
-        // the program, the kind of the font and the code that shows the square. The map takes 1 to 7, and 3 to 2
-        for t in [(false, "0", "0007"), (true, "0", "0007"), (false, "2/CIDToGIDMap/Identity", "0007"), (true, "2/CIDToGIDMap/Identity", "0002"), (true, "2", "0002"), (false, "2$map", "0001"), (true, "2$map", "0003"), (true, "0$map", "0003")] {
+        // the program, the kind of the font and the code that shows the square. The map takes 1 to 7, and 3 to 2, and has no 7
+        for t in [(false, "0", "0007"), (true, "0", "0007"), (false, "2/CIDToGIDMap/Identity", "0007"), (true, "2/CIDToGIDMap/Identity", "0002"), (true, "2", "0002"), (false, "2$map", "0001"), (false, "2$map", "0007"), (true, "2$map", "0003"), (true, "0$map", "0003")] {
             let hex = if t.0 { "$file>" } else { "$bare>" }
             let more = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[8 0 R]>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n8 0 obj<</Type/Font/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor 6 0 R/Subtype/CIDFontType${t.1}>>endobj\n9 0 obj<</Filter/ASCIIHexDecode/Length 17>>stream\n0000000700000002>\nendstream endobj\n"
             assert drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.2}> Tj ET", more)[5050] == 0xff000000
@@ -1576,7 +1576,8 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
             }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
         } else if q.composite {
-            gid = if q.to_gid.len() > 0 { u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else { cid }
+            // past the end of a map that is cut, the number of the character is that of the glyph
+            gid = if cid.to_u64() * 2 + 1 < q.to_gid.len() { u16at(q.to_gid, cid.to_u64() * 2).to_u32() } else { cid }
             if q.face.kind == FACE_CFF && q.face.cid && !q.direct { gid = q.face.cid_gid(gid) }
             w = (q.widths.get_cloned(cid.to_u64()) ?? q.dw).to_f64()
             if gid == 0 && cid != 0 && !bare && w != 0.0 && seen && mode != 3 {
