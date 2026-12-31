@@ -5,39 +5,60 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.3.2 (2026-12-31)
 
-- Text whose Type 1 or CFF font is damaged or cut short is drawn with another font. Its letters were missing.
-- Text whose table of codes (CMap) is damaged or cut short uses what there is of it. It lost up to a hundred codes at a time, in silence.
-- A damaged CFF font whose subroutines end after it gives way to a stand-in, as in other readers. Most of its letters were lost.
-- A damaged Type 1 font whose matrix lacks numbers gives way to a stand-in, as in other readers. Its text was not seen.
-- A page far down in a document whose pages hang one from another, a million levels deep, opens sooner and with less than half the memory, and the pages near it at once.
+Damaged files come out as in other readers: with another font where theirs is broken, with no stains over the page, and with a word when something is missing. Some heavy drawings and documents
+protected with AES-256 open sooner, and a fault that 0.3.1 also has is gone: letters and shapes with an invisible outline were too thin.
+
+### What is drawn better
+
+- **Letters and shapes with an invisible outline** (a line with no opacity, `/CA 0`) keep their whole fill. Half of the width of the line was missing from it. It was so in 0.3.1.
+- **Groups that replace what is below them** (knockout) keep what is behind the hidden parts of a picture: those that a mask, a soft mask or a colour hides.
+- **Letters of Type 3 fonts that do not give their scale** (`/FontMatrix`) have the size that they say. They were a thousand times smaller.
+- **A gradient that leaves out its last colour** goes to white. It lost the inks after the first.
+- **Meshes of colours that fold over themselves** show the side that the standard says is above.
+- **A layer that is off** is seen if the document does not list it among its layers.
+
+### Damaged files
+
+Nearly all of it is now as in other readers. Where it says that the page says so, the reader tells you that the page could not be drawn whole.
+
+Text:
+
+- **Text whose font is damaged or cut short** is drawn with another one. Its letters were missing, or most of them, in Type 1 and CFF fonts.
+- **Broken letters no longer cover the page.** Nothing is seen of a letter whose data make no sense, and a TrueType font that says that it has no letters shows none. What was left of them was a stain.
+- **A letter of a CFF font of which only the end is damaged** is drawn.
+- **Text whose table of codes (CMap) is damaged** uses what there is of it. It lost up to a hundred codes at a time. Letters past the end of a cut table of glyphs (`CIDToGIDMap`) are those of their own number, and not boxes.
+
+Pictures and colours:
+
+- **A picture whose data ends early** has its last rows as samples of zero, and what is below is not seen there. If whole rows are missing, the page says so.
+- **A damaged JBIG2 picture** goes on to its last row. It ended where its data did, sometimes at two thirds.
+- **Damaged LZW and ASCII85 data** ends where it stops making sense, and the page says so. The rest was noise.
+- **A picture with an impossible number of bits or a colour space that makes no sense** is not drawn, and the page says so. A soft mask with such a number of bits is left out, with its picture if it has more than 16.
+- **A damaged colour profile (ICC)** gives way to the plain colours of its kind. The page came out black or in other colours.
+- **An ink whose function is missing or makes no sense** no longer comes out black or unseen, and the page says so. A pattern that does not say its type leaves the colour that there was, and the page says so.
+
+Whole pages:
+
+- **Pages that were blank for an odd number in a reference** (its generation) are seen.
+- **A page whose contents are something else than contents** says that it is not whole. So does one with a gradient that has fewer inks in one of its colours than in the other.
+
+### What gets quicker or lighter
+
+The times are of a busy Linux server, one page of each kind, and against 0.3.1 or the version just before each change.
+
+- Documents protected with AES-256 open almost five times sooner: 23 ms and not 118 in one of them.
+- Patterns with turned cells take up to 45% less work, above all when the page is enlarged.
+- A page filled thousands of times takes a moment, and not half a minute: what a rectangle over its whole width hides is not painted.
+- Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole in some seconds. The page ended half drawn after half a minute. It still does if there are some 30 and each has boxes of its own,
+  or if the page has more than 4.5 million pixels.
 - Drawings with thousands of clips one inside another take half the time when there is something faint under them, and are nearer to what they should be.
-- Nothing is seen of a letter of a damaged CFF font whose program breaks, as in other readers. What was left of it was a stain that could cover the page.
-- A TrueType font that says that it has no letters shows none. Whatever was in it was drawn, and could cover the page.
-- Of a TrueType glyph whose data are damaged nothing is seen, as in other readers. What came after it was read as its points, and could cover the page.
-- A letter of a CFF font whose end is damaged is drawn, as in other readers.
-- The letters of a Type 3 font without `/FontMatrix` are as large as they say, as in other readers. They were a thousand times smaller.
-- Documents protected with AES-256 open almost five times sooner.
-- In a knockout group, what a picture hides with a mask, a soft mask or a colour no longer erases what is below it.
-- A shape or a letter that is filled and has a line with no opacity (`/CA 0`) keeps its whole fill, as in other readers. Half of the width of the line was missing from it.
-- A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
-- A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits. A soft mask with such a number is left out, with its picture if it has more than 16 bits, and the page says so too.
-- A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
-- A page whose `/Contents` is something else than contents says that it is not whole.
-- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there. If whole rows are lacking, the page says that it is partial.
-- LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
-- Where a patch of a mesh folds over itself, the side that the standard says is above (ISO 32000-1, 8.7.4.5.7).
-- An ink whose function is missing or makes no sense is taken as a colour space that is not known, as in other readers. What was painted with it was black, or was not seen. The page says that it is not whole.
-- Letters past the end of a cut table of glyphs (`CIDToGIDMap`) are those of their own number, as in other readers. They were boxes.
-- A pattern that does not say which type it is leaves the colour that there was, and the page says that it is not whole. Nothing was drawn, in silence.
-- A picture whose colour space makes no sense is not drawn, as in other readers, and the page says that it is not whole. Its colours were guessed, in silence.
-- A colour profile (ICC) that is damaged gives way to the plain space with as many colours, as in other readers. What was left of it was used, and the page came out black or in other colours.
-- A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first. If it has fewer inks in one of its colours than in the other, the page says that it is partial.
-- A layer that is off is seen if the document does not list it among its layers, as in other readers.
-- What an opaque rectangle over the whole width of the page hides is not painted: a page filled thousands of times takes a moment, and not half a minute.
-- Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole in some seconds. The page ended half drawn after half a minute. It still does if there are some 30 and each has boxes of its own, or if the page has more than 4.5 million pixels.
-- Patterns with turned cells take up to 45% less time, above all when the page is enlarged.
+- A page far down in a document whose pages hang one from another, a million levels deep, opens sooner and with less than half the memory, and the pages near it at once.
+
+### What gets slower
+
+- Some 16 patterns that each paint twice with the next one, each with boxes of its own, take up to half as long again: 2.3 s and not 1.5.
 
 ## 0.3.1 (2026-12-31)
 

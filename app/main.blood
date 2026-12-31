@@ -2,7 +2,7 @@
 /// sanguina [--profile FILE] [--password TEXT] FILE.pdf SIDE PREFIX PAGE [PAGE...]
 namespace sanguina
 
-const VERSION: str = "0.3.1"
+const VERSION: str = "0.3.2"
 /// Seconds. A page that is not done by then comes out as it is, and says so. `SANGUINA_LIMIT` asks for another, for slow computers.
 const LIMIT: u64 = 30
 
