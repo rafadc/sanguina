@@ -1349,6 +1349,25 @@ fn Gen.outline_path(mut g: Gen, view: Rect) -> (Bounds, u64) {
     r
 }
 
+/// Fill and stroke with transparency are one object, a path or a letter: in a group of their own, where the stroke takes the place of the fill.
+/// Nothing if they need none.
+fn Gen.begin_both(mut g: Gen) -> Option<u64> {
+    if g.g.fa >= 1.0 && g.g.sa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 || g.knock || g.hide > 0 { return .None }
+    let c = g.clip_now()
+    let open = g.begin(1.0, g.g.blend, false, c, g.s.clips[c.to_u64()].r)
+    g.g.blend = 0
+    g.g.soft = 0
+    g.knock = true
+    .Some(open)
+}
+
+/// `save` is the state from before `begin_both`.
+fn Gen.end_both(mut g: Gen, open: u64, save: Gs) {
+    g.knock = false
+    g.end(open)
+    g.g = save
+}
+
 /// `f` and `S` in all their forms. `rule` is 0 for no fill, 1 for non-zero and 2 for even-odd.
 fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.Tasks } {
     if g.path.verbs.len() == 0 { g.pend = 0
@@ -1356,17 +1375,8 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     let _t = g.tick(g.path.verbs.len() / 16)
     let long = g.path.verbs.len() >= LONG_PATH
     if long { d.prof.enter(P_PATH) }
-    // fill and stroke with transparency are one object
-    let both = rule != 0 && stroke && (g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0) && !g.knock
-    let open: u64 = 0
     let save = g.g
-    if both {
-        let c = g.clip_now()
-        open = g.begin(1.0, g.g.blend, false, c, g.s.clips[c.to_u64()].r)
-        g.g.blend = 0
-        g.g.soft = 0
-        g.knock = true
-    }
+    let both: Option<u64> = if rule != 0 && stroke { g.begin_both() } else { .None }
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
         let a = g.s.edges.len()
@@ -1378,11 +1388,7 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
         g.fill_edges(mut d, a, b, false, true)
         g.g = dashed
     }
-    if both {
-        g.knock = false
-        g.end(open)
-        g.g = save
-    }
+    if both is .Some(open) { g.end_both(open, save) }
     if g.pend != 0 {
         g.clip_path(g.pend == 2)
         g.pend = 0

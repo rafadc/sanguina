@@ -1344,6 +1344,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     let turn = ((id.to_u64() * 2654435769 & 0xffffffff) >> 8).to_f32() / 16777216.0
     b.deepen(s, o.sheer, s.is_group(o))
     let wide: i32 = -1
+    let kind = if o.replace && o.paint != 0 { s.paints[(o.paint - 1).to_u64()].kind } else { PT_WARP }
+    let hollow = kind != PT_WARP && kind != PT_GRID && kind != PT_GROW
     for y in r.y0..r.y1 {
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
@@ -1387,6 +1389,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             for x in from..to { b.wide[x] = b.row[x / n] }
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
+        // between the marks of a pattern, or beyond the ends of a shading, there is nothing to take the place of others
+        if hollow { for x in x0..x1 { if row[x] >> 24 == 0 { b.cov[x] = 0 } } }
         b.blend(s, y, x0, x1, row, o.blend, o.alpha, o.replace, o.clip)
         if b.k == 1 { b.row = row } else { b.wide = row }
     }

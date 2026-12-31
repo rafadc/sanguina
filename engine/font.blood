@@ -1711,6 +1711,8 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         g.tbox.add(c.x0, c.y0)
         g.tbox.add(c.x1, c.y1)
     }
+    let save = g.g
+    let both: Option<u64> = if mode & 3 == 2 { g.begin_both() } else { .None }
     if mode & 3 == 0 || mode & 3 == 2 {
         let a = g.s.edges.len()
         let c = g.fonts.straight(mut q, k, m, flip, mut g.s.edges)
@@ -1736,6 +1738,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         g.fill_letter(mut d, mut q, home, a, c, true)
         g.g = dashed
     }
+    if both is .Some(open) { g.end_both(open, save) }
 }
 
 fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.tasks.Tasks } {
@@ -1819,6 +1822,35 @@ test "a clip of spaces hides all that comes after, and one of nothing does not c
         for t in [("7 Tr ( ) Tj", false, false), ("5 Tr [( ) -200 ( )] TJ", false, false), ("7 Tr () Tj", true, true), ("7 Tr", true, true), ("7 Tr ( ) Tj -60 -10 Td (I) Tj", true, false), ("7 Tr ( ) Tj ET BT", false, false)] {
             let px = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>", "q BT /F 100 Tf 95 25 Td ${t.0} ET 1 0 0 rg 0 0 100 100 re f Q 0 0 1 rg 0 0 9 9 re f", "")
             assert (px[5050] == 0xff0000ff) == t.1 && (px[205] == 0xff0000ff) == t.2 && px[9505] == 0xffff0000
+        }
+    }
+}
+
+test "the line of a letter that is filled and stroked takes the place of its fill, as in a path" {
+    provide { std.tasks.PoolTasks } {
+        let mask = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Length 21>>stream\n.5 g 0 0 100 100 re f\nendstream endobj\n"
+        let cell = "6 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 100 20]/XStep 100/YStep 20/Resources<<>>/Length 22>>stream\n0 0 1 rg 0 0 100 9 re f\nendstream endobj\n"
+        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/Pattern<</P 6 0 R>>/ExtGState<</A<</ca .5/CA .5>>/M<</SMask<</S/Luminosity/G 5 0 R>>>>>>"
+        for gs in ["A", "M"] {
+            for shape in ["BT /F 200 Tf 2 Tr 20 -20 Td (I) Tj ET", "40 -20 30 140 re B"] {
+                // half red inside, half blue around it, and never one seen through the other
+                let px = drawn(res, "/$gs gs 1 0 0 rg 0 0 1 RG 12 w $shape", "$mask$cell")
+                let red: u64 = 0
+                let blue: u64 = 0
+                for x in 0u64..100 {
+                    let r = px[5000 + x] & 255
+                    let b = (px[5000 + x] >> 16) & 255
+                    if r >= 253 && b < 131 { red += 1 } else if b >= 253 && r < 131 { blue += 1 }
+                    assert r >= 253 || b >= 253 || x > 0 && px[5000 + x - 1] != px[5000 + x]
+                }
+                assert red > 5 && blue > 20
+                // a pen of stripes lets the fill be seen between them: rows of 9 with ink and 11 without
+                let py = drawn(res, "/$gs gs 1 0 0 rg /Pattern CS /P SCN 12 w $shape", "$mask$cell")
+                let k: u64 = 0
+                while px[5000 + k] == 0xffffffff { k += 1 }
+                // well inside the line and inside the shape
+                assert (py[(99 - 45) * 100 + k + 9] >> 16) & 255 >= 253 && py[(99 - 35) * 100 + k + 9] & 255 >= 253
+            }
         }
     }
 }
