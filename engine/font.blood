@@ -293,8 +293,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
             let named = differ[c] || known || (q.stand_in && uni[c] != 0)
             // a symbolic font goes by its own map, whatever the encoding says
             if symbolic && q.face.sym != 0 {
-                g = q.face.look(q.face.sym, 0xf000 + c.to_u32())
-                if g == 0 { g = q.face.look(q.face.sym, c.to_u32()) }
+                g = q.face.symbol(c.to_u32())
                 // unless it gives a glyph with nothing in it, and the name that the document gives to the code one that is seen
                 if g != 0 && differ[c] && uni[c] != 0 && !blank(uni[c]) && q.face.kind == FACE_TT && q.face.tt_place(g.to_u64()) is .None {
                     let by = q.face.look(q.face.sym, uni[c])
@@ -314,7 +313,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
             let coded = !named || symbolic
             if g == 0 && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, c.to_u32())
-                if g == 0 { g = q.face.look(q.face.sym, 0xf000 + c.to_u32()) }
+                if g == 0 { g = q.face.symbol(c.to_u32()) }
             }
             if g == 0 && q.face.mac != 0 && coded { g = q.face.look(q.face.mac, c.to_u32()) }
             if g == 0 && q.face.uni != 0 && coded {
@@ -573,6 +572,17 @@ test "glyphs of outlines with CIDs of their own are found by them, but in an Ope
             let hex = if t.0 { "$file>" } else { "$bare>" }
             let more = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[8 0 R]>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n8 0 obj<</Type/Font/BaseFont/X/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor 6 0 R/Subtype/CIDFontType${t.1}>>endobj\n9 0 obj<</Filter/ASCIIHexDecode/Length 17>>stream\n0000000700000002>\nendstream endobj\n"
             assert drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.2}> Tj ET", more)[5050] == 0xff000000
+        }
+    }
+}
+
+test "the map of a symbolic font may have its codes from F100 or F200 on" {
+    // a square at F141 and at F242
+    let file = "000100000005004000020010636d6170f356f07c000000b400000034676c796628e334fc000000f0000000186865616431b5fed00000005c000000366c6f63610000000c000000e8000000086d617870000500060000009400000020000100000001000008ae4a855f0f3cf5000303e800000000e75bdd0400000000e75bdd040000000003e803e8000000030002000000000000000100000003000400010000000000020000000000000000000000000000000000000001000300000000000c0004002800000006000400010002f141f242ffff0000f141f242ffff0ec10dc00001000000000000000000000000000c00010000000003e803e8000300003111211103e803e8fc18"
+    provide { std.tasks.PoolTasks } {
+        for t in [("41", 4u32, true), ("42", 4, true), ("41", 32, true)] {
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 0/LastChar 0/Widths[0]/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/MissingWidth 1000/Flags ${t.1}/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
+            assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.0}> Tj ET", more)[5050] == 0xff000000) == t.2
         }
     }
 }

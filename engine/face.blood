@@ -206,6 +206,15 @@ fn Face.post(mut f: Face, at: u64, end: u64) {
     }
 }
 
+/// Glyph of a code in the map of symbols, which may have them all from a higher place on.
+pub fn Face.symbol(f: Face, c: u32) -> u32 {
+    for high in [0xf000u32, 0, 0xf100, 0xf200] {
+        let g = f.look(f.sym, high + c)
+        if g != 0 { return g }
+    }
+    0
+}
+
 /// Glyph of a character in the map at `at`; 0 if there is none.
 pub fn Face.look(f: Face, at: u64, c: u32) -> u32 {
     let d = f.data.view_of()
