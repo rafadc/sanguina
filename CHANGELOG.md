@@ -5,6 +5,11 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- **Stencils painted with a gradient** (`/ImageMask`) keep inside the box of the gradient, its `/BBox`.
+- **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
+
 ## 0.3.2 (2027-01-01)
 
 Damaged files come out as in other readers: with another font where theirs is broken, with no stains over the page, and with a word when something is missing. Some heavy drawings and documents
