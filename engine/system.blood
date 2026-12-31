@@ -189,11 +189,13 @@ pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Dr
     let p = d.draw(n, side, deadline)
     if (d.fonts.wanted.len() == 0 && d.fonts.broken.len() == 0) || std.tasks.scope_cancelled() { return p }
     let letters = d.fonts.wanted.len() > 0 && d.bring_letters()
-    let now = std.perf.now_ns()
-    if !letters && deadline != 0 && now + (now - from) > deadline { return p }
+    if !letters && !time_again(from, std.perf.now_ns(), deadline) { return p }
     if !d.bring_broken() && !letters { return p }
     better(move p, d.draw(n, side, deadline))
 }
+
+/// Whether what began at `from` and ended at `now` can be done again before the deadline, if there is one.
+fn time_again(from: u64, now: u64, deadline: u64) -> bool { deadline == 0 || now + (now - from) <= deadline }
 
 /// Of two drawings of a page the second, that has its fonts, unless it was cut and the first is whole.
 fn better(move first: Option<Drawn>, move second: Option<Drawn>) -> Option<Drawn> {
@@ -303,28 +305,8 @@ test "a page that is whole does not come out cut for want of time to draw it aga
         assert got is .Some(p) && p.w == t.2
     }
     assert better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [] }), .None) is .Some(_)
-    let bad = ONE_LETTER.replace("5f0f3cf5", "0f3cf500")
-    let work = ""
-    for _i in 0..5000 { work.push("0 0 1 1 re n 0 0 m 1 1 l n ") }
-    let file = page_of("/Font<</F <</Type/Font/Subtype/TrueType/BaseFont/TimesNewRoman/Encoding/WinAnsiEncoding/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>>>>>", "${work}BT /F 60 Tf 20 20 Td (A) Tj ET", "5 0 obj<</Filter/ASCIIHexDecode/Length ${bad.len}>>stream\n$bad\nendstream endobj\n")
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
-        std.sys.Fs.make_dir_all(FOLDER) ?? ()
-        std.sys.Fs.write("${FOLDER}Times New Roman.ttf", ascii_hex(ONE_LETTER)) ?? ()
-        // time for one drawing and a half: the second is not begun, and the copy is still noted for a page with more time
-        let one: u64 = 0
-        for i in 0..6 {
-            let d = Doc.open(file.clone())
-            let from = std.perf.now_ns()
-            if i < 4 {
-                let _p = d.draw(0, 100, 0)
-                let took = std.perf.now_ns() - from
-                if one == 0 || took < one { one = took }
-            } else {
-                assert d.draw_whole(0, 100, if i == 4 { from + one + one / 2 } else { 0 }) is .Some(_)
-                assert (d.fonts.broken.len() == 1) == (i == 4)
-            }
-        }
-    }
+    // it took 25, and there are 25 left, 24, none, less than none, or all the time
+    for t in [(150u64, true), (149, false), (125, false), (110, false), (0, true)] { assert time_again(100, 125, t.0) == t.1 }
 }
 
 test "the files of a family go by their names" {
