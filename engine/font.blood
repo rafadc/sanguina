@@ -1850,7 +1850,8 @@ fn Gen.knock_text(mut g: Gen) {
     let open = g.begin(1.0, 0, false, 0, g.s.clips[0].r)
     for o in own {
         let q = o
-        q.replace = true
+        // in other readers, what is not seen at all does not take the place of others
+        q.replace = q.alpha > 0.0
         g.s.ops.push(q)
     }
     g.end(open)
@@ -1981,7 +1982,7 @@ test "without text knockout a translucent letter is over the one before, and wit
 
 test "the strings of a text object do not mix where they lie on each other, and those of two objects do" {
     provide { std.tasks.PoolTasks } {
-        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5/CA .5>>/M<</BM/Multiply>>/N<</TK false>>>>"
+        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5/CA .5>>/Z<</ca 0>>/M<</BM/Multiply>>/N<</TK false>>>>"
         // a bar round the point 67.8, on yellow, that is written again in the same place or turned round
         let two = "1 0 0 1 40 -20 Tm (I) Tj"
         for t in [
@@ -1989,6 +1990,8 @@ test "the strings of a text object do not mix where they lie on each other, and 
             ("1 0 0 rg $two /A gs 0 0 1 rg $two", 0xff808080u32), ("1 0 0 rg $two ET BT /A gs 0 0 1 rg $two", 0xff800080)
             ("/A gs 0 0 1 rg $two $two $two", 0xff808080), ("/A gs 0 0 1 rg $two -1 0 0 1 95.6 -20 Tm (I) Tj", 0xff808080)
             ("ET /N gs BT /A gs 0 0 1 rg $two $two", 0xffbf4040)
+            // what has no opacity leaves the others as they are
+            ("1 0 0 rg $two /Z gs 0 0 1 rg $two", 0xff0000ff), ("/Z gs 0 0 1 rg $two /A gs $two /Z gs $two", 0xff808080)
             // each letter with a line is a group: they are as in two objects
             ("/A gs 0 0 1 rg 0 0 1 RG 2 Tr $two $two", 0xffbf4040)
             ("/M gs 1 0 0 rg $two 0 1 1 rg $two", 0xff00ff00), ("1 0 0 rg $two 0 0 1 rg $two", 0xffff0000)
