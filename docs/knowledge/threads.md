@@ -54,6 +54,13 @@ description: What each thread copies, what is shared, and what is forgotten when
   limit, and moved everything again. On Linux, 4 threads on 2 processors, only unpacking a writing of helipuerto in 40 streams, 0.8 GB:
   1.69 → 1.03 GB, and 17.4 → 11.4 s of processor, of which the system 6.6 → 2.7. The same page was once seen to take 9.1 GB on a Mac. Nobody has reproduced
   that, so it is not known whether this was the cause.
+- **A page far down in a tree of very many levels** (`skim.blood`). Each level of infinito is an object in some stream of objects, by lot, so all of them have to
+  be unpacked, and one thread parsed their three million objects to use two numbers of each. After 24 levels, threads unpack them and leave
+  12 bytes for each object: whether it is a level, its kids and how many pages it says. Going down is a walk over that table, and only what is given to the
+  page is read whole. A mark every 1024 levels lets the next page start near. What is odd, ciphered or not in the table goes the old way.
+  Finding page 982,335 and drawing it at 16 pixels, five turns on a busy server, 2 threads: 8.0 → 6.3 s in the middle and 4.2 → 3.1 at best, 0.77 → 0.32 GB;
+  the next pages 0.92 → 0.26 s, nearly all of it drawing. With two threads it takes more processor in all (4.2 → 4.9 s at best): the gain is in sharing it.
+  `Doc.page_size` and the links have no threads and skim alone.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 

@@ -40,6 +40,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - `obj` lexer and values; `doc` cross-references, repair, object cache, page tree; `crypt`, `flate` and the image
   codecs (`jpeg`, with `arith` and `ljpeg` for its rarer kinds, `jpx`, `jbig2`, `ccitt`, `mq`); `brotli`;
   `page` page boxes and `Doc.draw`.
+- `skim` finds a page far down in a tree of very many levels, with many threads.
 - `pieces` cuts a huge content, of the page or of a form, and runs the pieces in many threads; `wide` inflates a long stream in many threads.
 - `interp` runs a content stream, or a piece of one, in one thread, and writes a `Scene`: flat lists of edges, clips, paints
   and operations. `scene` draws it in bands of rows, in parallel. `raster` has coverage, `path`
