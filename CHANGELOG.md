@@ -7,12 +7,16 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- The corner where a dashed outline begins and ends is drawn as in the other readers: two dashes that meet there are not joined.
+- Small pictures that ask to be smooth when they are enlarged (`/Interpolate`), as many logos and photographs do, are. They were drawn in squares.
+- Fonts, pictures, colours and opacities that a form uses and its own list of resources lacks are taken from the page. They were left out.
 - Letters of CFF fonts whose numbers are left as sums (`add`, `sub`, `neg`, `roll` and the others of Type 2) come out whole. They lost pieces.
 - What comes after a picture written inside the content is drawn too when a string or a name with accents or other binary bytes follows its `EI`, or when
   `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.
 - A code without a character in the table of a font shows the one that the table has for those (`notdef` ranges), and takes its width.
 - Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
 - On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
+- Letters whose outline is drawn the other way round no longer make a hole where they lie on the one beside them, nor in text used as a clip.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.

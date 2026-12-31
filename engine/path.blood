@@ -957,9 +957,6 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
     let on = i & 1 == 0
     left = dash[i % dash.len()] * f - left
     let part = Line {}
-    let first = Line {}
-    let whole = l.closed && on
-    let start_on = on
     if on { part.add(l.x[0], l.y[0], l.soft[0]) }
     let segs = if l.closed && !(l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1]) { n } else { n - 1 }
     for k in 0..segs {
@@ -973,7 +970,7 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
         let at: f64 = 0.0
         let (seen, gone) = s.seen(x0, y0, l.x[j], l.y[j], len, view)
         while left <= len - at {
-            if !on && !whole {
+            if !on {
                 // whole periods that nobody sees
                 let skip = (if at < seen { seen } else if at >= gone { len } else { at }) - at
                 let periods = std.f64.floor(skip / cycle) - 1.0
@@ -994,16 +991,11 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
             let y = y0 + dy * at
             if on {
                 part.add(x, y, false)
-                if whole {
-                    first = std.mem.take(mut part)
-                    whole = false
-                } else {
-                    // a dash of zero length keeps the direction of the line for its square cap
-                    if part.x.len() == 1 && s.pen.cap == 2 {
-                        s.cap(mut out, x, y, dx, dy)
-                        s.cap(mut out, x, y, -dx, -dy)
-                    } else { s.line(part, mut out) }
-                }
+                // a dash of zero length keeps the direction of the line for its square cap
+                if part.x.len() == 1 && s.pen.cap == 2 {
+                    s.cap(mut out, x, y, dx, dy)
+                    s.cap(mut out, x, y, -dx, -dy)
+                } else { s.line(part, mut out) }
                 part.clear()
             } else { part.add(x, y, false) }
             on = !on
@@ -1015,16 +1007,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
         left -= len - at
         if on { part.add(l.x[j], l.y[j], l.soft[j]) }
     }
-    if l.closed && start_on {
-        if on && first.x.len() > 0 {
-            // the last dash runs into the first one
-            for k in 0..first.x.len() { part.add(first.x[k], first.y[k], first.soft[k]) }
-            s.line(part, mut out)
-        } else if first.x.len() > 0 { s.line(first, mut out) } else {
-            part.closed = on && whole
-            s.line(part, mut out)
-        }
-    } else if on { s.line(part, mut out) }
+    // also where a closed line ends in a dash and begins with another: no reader joins them, not even if one goes all the way round
+    if on { s.line(part, mut out) }
 }
 
 priv impl std.Default for Line { fn default() -> Line { Line {} } }
@@ -1153,6 +1137,23 @@ test "dashes cover their part of the line" {
     let _b = p.stroke(Mat {}, Pen { width: 2.0, phase: 1.0 }, [2.0, 1.0], Rect { x1: 12, y1: 10 }, mut e)
     let c = cover(e, Rect { x0: 0, y0: 4, x1: 12, y1: 5 }, false)
     assert c == [255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 0, 255]
+}
+
+test "the corner where a dashed outline is closed is not a join" {
+    let p = Path {}
+    p.move_to(4.0, 4.0)
+    p.line_to(12.0, 4.0)
+    p.line_to(12.0, 12.0)
+    p.line_to(4.0, 12.0)
+    p.close()
+    // a dash goes on through the corner, one goes all the way round, and no dashes
+    for (long, corner) in [(5.0f64, 0u8), (500.0, 0), (0.0, 255)] {
+        let dash: Vec<f64> = if long > 0.0 { [long, 3.0] } else { [] }
+        let e: Vec<Edge> = []
+        let _b = p.stroke(Mat {}, Pen { width: 4.0, phase: 1.0 }, dash, Rect { x1: 16, y1: 16 }, mut e)
+        let c = cover(e, Rect { x0: 0, y0: 0, x1: 16, y1: 16 }, false)
+        assert c[2 * 16 + 2] == corner && c[2 * 16 + 5] == 255
+    }
 }
 
 test "dashes far below a pixel leave their proportion" {
