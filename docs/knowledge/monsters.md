@@ -140,6 +140,10 @@ The page is the first one unless it says another. The last column is of the seed
   | 929882226 | 1.058 → 0.698 | 0.400 → 0.394 |
   | 840069937 | 1.194 → 0.635 | 0.375 → 0.373 |
 
+  A matrix turned by a quarter goes back with a division for each coordinate, as an upright one. In 40 made up, the error goes from 0.38 to 0.31 of the
+  last bit, and the coordinates that are those of the arena from 25% to 40%: more in 30 of them, fewer in the others. 980886247 is
+  one of those (33% → 30%, and 0.743 → 0.798 levels). Upright and any other angle are as they were.
+
 - **guiones**: dashes too small to be seen are whole lines with an opacity (`Gen.blur_dashes`), three layers of them, added up in 16 bits
   (`Layer.deep`). What was left was the colour of each line, in bytes: `Op.rest` has what the byte lacks (0.251 → 0.121).
 - **fractal and infinito**: see "Copies of a group" below. What is left of infinito is the noise of its small stars, whose shading is asked once for

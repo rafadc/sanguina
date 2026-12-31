@@ -61,6 +61,8 @@ pub fn Mat.back(m: Mat, x: f64, y: f64) -> (f64, f64) {
     let u = x - m.e
     let v = y - m.f
     if m.b == 0.0 && m.c == 0.0 { return (u / m.a, v / m.d) }
+    // a quarter turn is as exact as none
+    if m.a == 0.0 && m.d == 0.0 { return (v / m.b, u / m.c) }
     let det = m.det()
     ((u * m.d - v * m.c) / det, (v * m.a - u * m.b) / det)
 }
@@ -779,6 +781,14 @@ test "going back through a matrix loses less than its inverse" {
             other += off(n, inv.x(x, y), inv.y(x, y), x, y)
         }
         assert mine < other
+    }
+    // turned by a quarter it is the same as upright with x and y the other way round, to the last bit
+    let quarter = Mat { a: 0.0, b: 377.2019161857, c: -311.7, d: 0.0, e: 621.0063747124, f: 517.01180642 }
+    let upright = Mat { a: 377.2019161857, d: -311.7, e: 517.01180642, f: 621.0063747124 }
+    for i in 0..1000 {
+        let x = i.to_f64() + 0.5
+        let y = 1000.0 - x * 0.7
+        assert quarter.back(x, y) == upright.back(y, x)
     }
 }
 
