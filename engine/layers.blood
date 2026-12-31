@@ -76,13 +76,7 @@ priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
         }
     }
     // one that the document does not list is seen, as in `veiled`
-    let listed: Map<u64, bool> = Map.new()
-    list = d.get(props, "OCGs")
-    for i in 0..d.count_of(list) {
-        let r = d.st.raw_at(list, i)
-        if !d.spend(1) { break }
-        if r.k == REF { listed.insert(r.a.to_u64(), true) }
-    }
+    d.find_layers()
     let shut: Map<u64, bool> = Map.new()
     list = d.get(conf, "Locked")
     for i in 0..d.count_of(list) {
@@ -93,7 +87,7 @@ priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
     for i in 0..out.all.len() {
         let id = out.all[i].id
         if id == 0 { continue }
-        out.all[i].on = !(listed.contains(id) && (off.get_cloned(id) ?? false))
+        out.all[i].on = !(d.real.contains(id) && (off.get_cloned(id) ?? false))
         out.all[i].locked = shut.contains(id)
     }
     let groups = d.get(conf, "RBGroups")
@@ -121,6 +115,21 @@ priv fn Doc.mark_all(mut d: Doc, list: Obj, state: bool, mut all: Map<u64, bool>
         if !d.spend(1) { break }
         if r.k == REF && all.contains(r.a.to_u64()) { all.insert(r.a.to_u64(), state) }
     }
+}
+
+/// Writes down which layers the document lists, once.
+fn Doc.find_layers(mut d: Doc) {
+    if d.real_known { return }
+    d.real = Map.new()
+    let root = d.trail("Root")
+    let props = d.get(root, "OCProperties")
+    let list = d.get(props, "OCGs")
+    for i in 0..d.count_of(list) {
+        if !d.spend(1) { return }
+        let r = d.st.raw_at(list, i)
+        if r.k == REF { d.real.insert(r.a.to_u64(), true) }
+    }
+    d.real_known = !d.watch.over
 }
 
 priv fn Doc.count_of(d: Doc, list: Obj) -> u64 { if list.k == ARR { list.a.to_u64() } else { 0 } }
@@ -241,9 +250,9 @@ test "too many layers, or an order without end, do not keep the document busy" {
 }
 
 test "a group of many layers that has itself inside ends soon" {
-    let d = Doc.open(page_of("", "", "5 0 obj<</Type/OCMD/OCGs[${"5 0 R ".repeat(10000)}]>>endobj\n"))
+    let d = Doc.open(layered("", "", 1, "", "10 0 obj<</Type/OCMD/OCGs[${"10 0 R ".repeat(10000)}]>>endobj\n"))
     let t = std.perf.now_ns()
-    assert !d.hidden(Obj { k: REF, a: 5 }) && d.short && std.perf.now_ns() - t < 1000000000
+    assert !d.hidden(Obj { k: REF, a: 10 }) && d.short && std.perf.now_ns() - t < 1000000000
 }
 
 test "a page is drawn, read and followed with the layers that somebody turns on and off" {
