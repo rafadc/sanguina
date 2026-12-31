@@ -119,7 +119,8 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
   long calculator, not that limit.
 - **What is set again must not be kept again.** Each `gs` with a `/D` of 50,000 lengths took 0.4 MB: 0.8 GB for 2,000 of them. Now the pattern of a list is
-  read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`). `MAX_DASHES` is the limit of the page, for both:
+  read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`),
+  nor a long one that was set before (`Gen.dash_sums`): 400 copies of a form with one of 50,000 passed the limit. `MAX_DASHES` is the limit of the page, for both:
   more than 16 million lengths of different patterns stop it, and it is partial. 400 patterns of 50,000 do so; when `gs` had no limit they were drawn, with 556 MB.
   Both take all the lengths of a pattern: valid pages have long ones. What each stroke has to know of it (`Cadence`: its sum, its longest gap and where the phase falls) is worked
   out once for each pattern of more than 64 lengths and kept (`Gen.cadences`), and once for all the lines of a path. A path of 300,000 lines with one of 50,000
