@@ -1449,14 +1449,18 @@ fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
     let dx = x1 - x0
     let dy = y1 - y0
     let k = ink / n / n
-    if dx * up.d - dy * up.c < 0.0 { k = -k }
+    let back = dx * up.d - dy * up.c < 0.0
+    if back { k = -k }
     let px = -dy * k
     let py = dx * k
     let xs: [f64; 4] = [x0, x1, x1 + px, x0 + px]
     let ys: [f64; 4] = [y0, y1, y1 + py, y0 + py]
-    for i in 0..4 {
-        side(mut g.s.edges, xs[i], ys[i], xs[(i + 1) & 3], ys[(i + 1) & 3])
-        b.add(near(xs[i]), near(ys[i]))
+    for i in 0u64..4 {
+        // it turns the same way as the outlines
+        let j = if back { 3 - i } else { i }
+        let to = if back { (j + 3) & 3 } else { (j + 1) & 3 }
+        side(mut g.s.edges, xs[j], ys[j], xs[to], ys[to])
+        b.add(near(xs[j]), near(ys[j]))
     }
 }
 
@@ -1467,8 +1471,34 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
     if g.s.edges.len() > a && g.g.tr & 3 == 0 && !g.g.one_by_one() {
         let from = g.s.ops.len()
         g.fill_edges(mut d, a, b, false, false)
+        let em = Mat { a: g.g.size * g.g.tz, d: g.g.size }.then(g.tm).then(g.g.m)
+        if g.s.ops.len() == from + 1 && std.f64.abs(em.a) + std.f64.abs(em.b) < 1.0 && std.f64.abs(em.c) + std.f64.abs(em.d) < 1.0 {
+            if g.join_small(from) { return }
+            g.small = from + 1
+        }
         g.spoken(from)
     }
+}
+
+/// Sides that strings of small letters may have together.
+const MAX_SMALL: u32 = 1000000
+
+/// Strings of letters under a pixel, one after another in one colour, are one shape: many of them pass through each pixel, and painted
+/// one over another they let through what is below, also where they cover all of it.
+fn Gen.join_small(mut g: Gen, at: u64) -> bool {
+    // those of a run of specks have to stay in the list one by one (`Gen.hold`), and share out their pixels anyway
+    if at == 0 || g.small != at || g.row > 0 { return false }
+    let p = g.s.ops[at - 1]
+    let o = g.s.ops[at]
+    if p.kind != O_FILL || p.paint != 0 || p.b != o.a || o.b - p.a > MAX_SMALL { return false }
+    if p.color != o.color || p.rest != o.rest || p.alpha != o.alpha || p.blend != o.blend || p.clip != o.clip || p.level != o.level || p.replace != o.replace || p.eo != o.eo { return false }
+    // those that let something through mix, but not in a text object
+    if (o.alpha < 1.0 || o.blend != 0 || g.g.soft != 0) && (g.words == GONE || at <= g.words) { return false }
+    p.b = o.b
+    p.r = p.r.join(o.r)
+    g.s.ops[at - 1] = p
+    let _o = g.s.ops.try_pop()
+    true
 }
 
 fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
@@ -1889,6 +1919,36 @@ test "letters of a Type 3 font that take their colour from outside take a patter
             let px = drawn("/Font<</F 5 0 R>>/Pattern<</P 7 0 R>>", "/Pattern cs /P scn BT /F 100 Tf 0 0 Td (a) Tj ET", "$font$tile")
             for x in 0i32..100 { assert px[5000 + x.to_u64()] == (if x % step < half { 0xff0000ff } else { 0xffff0000 }) }
         }
+    }
+}
+
+test "strings of letters under a pixel are one shape: where they cover all nothing is seen through them" {
+    provide { std.tasks.PoolTasks } {
+        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5>>>>"
+        for size in [0.1f64, 0.2, 0.7] {
+            for (apart, state, low, high) in [(false, "", 0u32, 3u32), (true, "", 0, 3), (false, "/A gs", 126, 130)] {
+                // rows that are nearer than the letters are tall, also as bars with the same ink that are longer, and in each one letters that touch,
+                // in one string or in many
+                let ink = "0 g $state BT /F $size Tf "
+                let n = (6.0 / (size * 0.14)).to_u64()
+                for y in 0..(6.0 / (size * 0.3)).to_u64() {
+                    let up = 40.0 + y.to_f64() * size * 0.3
+                    if apart { for x in 0..n { ink.push("1 0 0 1 ${40.0 + x.to_f64() * size * 0.14} $up Tm (I) Tj ") } } else {
+                        ink.push("1 0 0 1 40 $up Tm [")
+                        for _x in 0..n { ink.push("(I) 138 ") }
+                        ink.push("] TJ ")
+                    }
+                }
+                ink.push("ET")
+                let px = drawn(res, ink, "")
+                for y in 42u64..45 { for x in 42u64..45 { assert px[(99 - y) * 100 + x] & 255 >= low && px[(99 - y) * 100 + x] & 255 <= high } }
+            }
+        }
+        // two colours are two shapes, and a text that is written the other way round makes no hole in the one before
+        let row = "(IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII) Tj"
+        let once = drawn(res, "0 g BT /F .2 Tf 40 50 Td $row ET", "")
+        let both = drawn(res, "0 g BT /F .2 Tf 40 50 Td $row -1 0 0 1 44.4 50 Tm $row ET", "")
+        for x in 40u64..45 { assert both[4900 + x] & 255 <= (once[4900 + x] & 255) + 1 }
     }
 }
 

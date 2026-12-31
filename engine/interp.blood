@@ -84,6 +84,8 @@ pub struct Gen {
     /// whether any but the first element lets something through.
     words: u64 = GONE
     said: u64 = 0
+    /// One more than the place of the last element, if it is of small letters: see `Gen.join_small`.
+    small: u64 = 0
     sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}
@@ -932,6 +934,7 @@ fn Gen.may_forget(g: Gen) -> bool {
 fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
     g.fetch(mut d)
     g.words = GONE
+    g.small = 0
     // what comes next in these groups goes straight on the page
     for i in 0..g.opens.len() {
         if g.opens[i] == GONE { continue }

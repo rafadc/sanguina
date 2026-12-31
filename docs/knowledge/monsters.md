@@ -360,6 +360,15 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - The picture of a group is in 16 bits, but the specks (`Specks`) are shared out in bytes: `Band.part` must `flatten` before them and
   what comes next, or all that was under them is lost.
 
+## Strings of letters under a pixel
+
+- Each pixel has parts of many strings, and one painted over another lets through what is below: a patch of text that covers all of it left 40 to 140 of 255. `Gen.join_small` makes one
+  shape of those that come one after another with the same colour, up to `MAX_SMALL` sides. If they are translucent, only in one text object, where they do not mix.
+- In one shape, two that turn in opposite ways take away from each other. The outlines of glyphs always turn the same way, and so do the bars of `Gen.smear`.
+- Not in a run of specks: `Gen.hold` counts them in the list one by one, and in the pixels they are shared out anyway. The labels of abismo that are wider than a speck are joined: against the page
+  drawn 4 times larger by 0.3.2, what changes went from 2.03 to 0.87 levels, in the same time.
+- A bar of `Gen.smear` is as long as its string and has its ink, so it is lower than the letters. Rows of letters that touch but leave most of their advance empty are still seen as grey.
+
 ## Known limits
 
 Found in the review of [PR 32](https://github.com/rafadc/sanguina/pull/32), with pages made for it. The times come from a server
