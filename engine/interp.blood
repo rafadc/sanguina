@@ -2104,6 +2104,13 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
         if d.st.raw(dict, short).k == NULL { continue }
         for i in 0..kv.len() / 2 { if d.is(kv[i * 2], long) { d.st.items[at + i * 2 + 1] = Obj {} } }
     }
+    // its space may have a name of the resources, or of those of the page
+    for i in 0..kv.len() / 2 {
+        let v = d.st.items[at + i * 2 + 1]
+        if v.k != NAME || !(d.is(kv[i * 2], "CS") || d.is(kv[i * 2], "ColorSpace")) || d.device_name(v) != NONE { continue }
+        let q = g.named(mut d, res, "ColorSpace", d.st.bytes(v).to_vec())
+        if q.k != NULL { d.st.items[at + i * 2 + 1] = q }
+    }
     let w = d.get2(dict, "Width", "W").int()
     let h = d.get2(dict, "Height", "H").int()
     let from = p
@@ -2402,6 +2409,17 @@ test "a side of a path with no point to begin at is not drawn" {
         // what is drawn, and whether it reaches the middle: the last ones have a point
         for (path, seen) in [("20 50 l 80 50 l S", false), ("20 50 50 50 80 50 c S", false), ("20 50 80 50 v S", false), ("20 50 80 50 y S", false), ("0 0 l 90 0 l 90 90 l 0 90 l f", false), ("h 20 50 l 80 50 l S", false), ("9 9 l 20 50 m 80 50 l S", true), ("20 50 m 30 50 l h 80 50 l S", true), ("20 50 9 9 re 80 50 l S", true)] {
             assert (drawn("", "8 w $path", "")[5050] & 0xffffff != 0xffffff) == seen
+        }
+    }
+}
+
+test "the colour space of a picture inside the content is looked for in the page too" {
+    let paint = "100 0 0 100 0 0 cm BI/W 1/H 1/BPC 8/CS/I/F/AHx ID 01> EI"
+    provide { std.tasks.PoolTasks } {
+        // a form without spaces, with others, and with one of this name, that rules
+        for (own, c) in [("/Font<<>>", 0xff00ff00u32), ("/ColorSpace<</J/DeviceGray>>", 0xff00ff00), ("/ColorSpace<</I[/Indexed/DeviceRGB 1<0000000000ff>]>>", 0xffff0000)] {
+            let form = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Resources<<$own>>/Length ${paint.len}>>stream\n$paint\nendstream endobj\n"
+            assert drawn("/ColorSpace<</I[/Indexed/DeviceRGB 1<00000000ff00>]>>/XObject<</F 5 0 R>>", "/F Do", form)[5050] == c
         }
     }
 }
