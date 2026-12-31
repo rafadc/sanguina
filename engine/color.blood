@@ -146,6 +146,11 @@ pub fn Doc.space(mut d: Doc, o: Obj, res: Obj, mut all: Vec<Space>, mut fns: Vec
                 if d.func(g, mut fns, 0) is .Some(k) { s.fun.push(k) }
             }
         } else if d.func(fo, mut fns, 0) is .Some(k) { s.fun.push(k) }
+        // nothing says what colour the inks have: whoever asked for one gets another
+        if s.fun.len() == 0 && !none {
+            d.short = true
+            return .None
+        }
         all.push(s)
         return .Some((all.len() - 1).to_u32())
     }
@@ -497,6 +502,23 @@ test "inks that are all /None paint nothing, whatever else is said of them" {
         for t in [("/None/None", 0xffffffffu32), ("/None/Spot", 0xff000000)] {
             let px = drawn("/ColorSpace<</A[/DeviceN[${t.0}]/DeviceRGB 5 0 R]>>", "/A cs 1 1 scn 0 0 100 100 re f", "5 0 obj$zero endobj\n")
             assert px[5050] == t.1
+        }
+    }
+}
+
+test "inks without a function that can be used are a space that makes no sense" {
+    let shade = "/ShadingType 2/Coords[0 0 100 0]/Function<</FunctionType 2/Domain[0 1]/N 1>>"
+    provide { std.tasks.PoolTasks } {
+        for base in ["DeviceGray", "DeviceRGB", "DeviceCMYK"] {
+            for f in ["null", "<</FunctionType 9/Domain[0 1]>>"] {
+                let s = "[/Separation/Spot/$base $f]"
+                // a level of the grey that there was, and nothing of a shading
+                for (content, c) in [("/A cs 0.2 scn 0 0 100 100 re f", 0xff333333u32), ("/S sh", 0xffffffff)] {
+                    let file = page_of("/ColorSpace<</A $s>>/Shading<</S<<$shade/ColorSpace $s>>>>", content, "")
+                    let (px, partial) = told(file)
+                    assert px[5050] == c && partial
+                }
+            }
         }
     }
 }
