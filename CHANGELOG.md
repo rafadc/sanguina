@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
 
 ## 0.3.0 (2026-12-30)
 

@@ -570,10 +570,11 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
     let clip = g.g.clip
     g.busy.push(pat.b)
     let st = Gs { m, clip }
+    // a letter that takes its colour from outside may be what is filled: the cell has its own all the same
+    g.fixed = plain
     if plain {
         st.fc = color
         st.sc = color
-        g.fixed = true
     }
     g.knock = false
     let apart = g.apart
