@@ -24,6 +24,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits. A soft mask with such a number is left out, with its picture if it has more than 16 bits, and the page says so too.
 - A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
 - A page whose `/Contents` is something else than contents says that it is not whole.
+- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
 
 ## 0.3.1 (2026-12-31)
 
