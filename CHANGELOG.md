@@ -26,6 +26,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Symbols of a TrueType font that has them from F100 or F200 on are seen. They were boxes.
 - An accent that a TrueType font makes smaller together with its place is where it belongs.
 - Code 219 of `MacRomanEncoding` is the sign of any currency (¤), as PDF says, and not the euro.
+- A TrueType font whose `head` table is missing or says no size gives way to another font, and one with only its signature or version wrong is used. The first drew
+  huge letters, and the second was left out.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 
 ## 0.3.0 (2026-12-30)
