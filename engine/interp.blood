@@ -70,6 +70,8 @@ pub struct Gen {
     dashes: Vec<f64> = []
     /// Where in it are the patterns of the graphics states, by the place of their list in the document.
     dash_ids: Map<u64, (u32, u32)> = Map.new()
+    /// Where the long ones are, by a sum of their lengths.
+    dash_sums: Map<u64, (u32, u32)> = Map.new()
     /// How the long ones go, by where they are.
     cadences: Map<u32, Cadence> = Map.new()
     /// Bytes gone over in inline images that did not end where their filter says. See `ASTRAY`.
@@ -1281,25 +1283,36 @@ priv fn matters(a: u8, b: u8, c: u8) -> bool {
     a == 'T' || (a == 'B' && b == 'T') || (a == 'E' && b == 'T') || (a == 'c' && b == 'm') || (a == 'D' && b == 'o') || (a == 'g' && b == 's')
 }
 
-/// Sets the dashes, for `d` and for the `/D` of a graphics state. The ones that are set already are not kept again.
+/// Sets the dashes, for `d` and for the `/D` of a graphics state. The ones that are set already are not kept again, nor a long pattern that
+/// was set before: a form may be drawn many times.
 fn Gen.dash(mut g: Gen, list: [f64], phase: f64) {
-    let from = g.g.dash0.to_u64()
-    let same = list.len() == g.g.dash1.to_u64() - from
-    let i: u64 = 0
-    while same && i < list.len() {
-        same = g.dashes[from + i] == (if list[i] > 0.0 { list[i] } else { 0.0 })
-        i += 1
-    }
-    if !same {
-        if g.dashes.len() + list.len() > MAX_DASHES { g.give_up()
-            return }
-        g.g.dash0 = g.dashes.len().to_u32()
-        // another one was there, if the list has been cut since
-        let _had = g.cadences.remove(g.g.dash0)
-        for v in list { g.dashes.push(if v > 0.0 { v } else { 0.0 }) }
-        g.g.dash1 = g.dashes.len().to_u32()
+    if !g.dashes_at(g.g.dash0, g.g.dash1, list) {
+        let long = list.len() > LONG_DASH
+        let h: u64 = list.len()
+        if long { for v in list { h = (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x9e3779b97f4a7c15) } }
+        let had = if long { g.dash_sums.get_cloned(h) ?? (0u32, 0u32) } else { (0u32, 0u32) }
+        if long && g.dashes_at(had.0, had.1, list) {
+            g.g.dash0 = had.0
+            g.g.dash1 = had.1
+        } else {
+            if g.dashes.len() + list.len() > MAX_DASHES { g.give_up()
+                return }
+            g.g.dash0 = g.dashes.len().to_u32()
+            // another one was there, if the list has been cut since
+            let _had = g.cadences.remove(g.g.dash0)
+            for v in list { g.dashes.push(if v > 0.0 { v } else { 0.0 }) }
+            g.g.dash1 = g.dashes.len().to_u32()
+            if long { g.dash_sums.insert(h, (g.g.dash0, g.g.dash1)) }
+        }
     }
     g.dash_from(phase)
+}
+
+/// Whether what is kept there is this pattern.
+fn Gen.dashes_at(g: Gen, from: u32, to: u32, list: [f64]) -> bool {
+    if list.len() != (to - from).to_u64() || to.to_u64() > g.dashes.len() { return false }
+    for i in 0..list.len() { if g.dashes[from.to_u64() + i] != (if list[i] > 0.0 { list[i] } else { 0.0 }) { return false } }
+    true
 }
 
 fn Gen.dash_from(mut g: Gen, phase: f64) { g.g.pen.phase = if std.f64.is_finite(phase) { phase } else { 0.0 }

@@ -1197,6 +1197,16 @@ test "a long pattern is work once for a path, and for each line only what it goe
     assert far >= 2000 && far < 4000
 }
 
+test "a form that sets a long pattern keeps it once however many times it is drawn" {
+    let inside = "[${"1 ".repeat(1500)}] 0 d 0 5 m 99 5 l S [${"2 ".repeat(1500)}] 0 d 0 9 m 99 9 l S"
+    let file = page_of("/XObject<</X 5 0 R>>", "", "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Length ${inside.len}>>stream\n$inside\nendstream endobj\n")
+    let d = Doc.open(file)
+    let p = d.page(0) ?? Page {}
+    let g = Gen.new(100, 100, 0)
+    provide { std.tasks.PoolTasks } { g.run(mut d, std.bytes.of_str("/X Do ".repeat(20)), p.res) }
+    assert g.dashes.len() == 3000 && !g.partial
+}
+
 test "a long pattern is gone over once for all the strokes with it" {
     let d = Doc.open(page_of("", "", ""))
     let g = Gen.new(100, 100, 0)
