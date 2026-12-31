@@ -29,7 +29,7 @@ pub fn Obj.lost(o: Obj) -> bool { o.k == NULL && o.a == 1 }
 
 /// One object. NAME/STR: `a` bytes at `b` of the pool. ARR: `a` items at `b`. DICT: `a` key/value pairs at `b`.
 /// With more than `MANY_KEYS`, after them come `a` more things: `b` is the `name_key` of a key and `a` which one it is, in that order.
-/// REF: object `a`, generation `b`. STREAM: entry `b` of the stream table.
+/// REF: object `a`. STREAM: entry `b` of the stream table.
 @derive(Copy)
 pub struct Obj {
     pub k: u8 = 0
@@ -69,6 +69,8 @@ pub fn is_regular(c: u8) -> bool { KINDS[c.to_u64()] & 3 == 0 }
 /// What each byte is: 1 white space, 2 delimiter, 4 digit.
 const KINDS: [u8; 256] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 0, 0, 0, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+/// What a number is written with, or a damaged one.
+pub fn is_numeric(c: u8) -> bool { is_digit(c) || c == '-' || c == '+' || c == '.' }
 
 pub fn hexval(c: u8) -> u8 {
     if c >= '0' && c <= '9' { return c - '0' }
@@ -431,22 +433,18 @@ priv fn Store.parse_at(mut st: Store, s: [u8], mut p: u64, ops: bool, num: u32, 
     if is_digit(c) || c == '-' || c == '+' || c == '.' {
         let n = read_number(s, mut p)
         if ops || n.k != INT || !is_digit(c) { return n }
-        // a reference?
+        // a reference? Its generation is not looked at, so any number will do
         let q = p
         skip_ws(s, mut q)
-        if q == p || q >= s.len() || !is_digit(s[q]) { return n }
-        let g: u64 = 0
-        while q < s.len() && is_digit(s[q]) && g < 100000 {
-            g = g * 10 + (s[q] - '0').to_u64()
-            q += 1
-        }
+        if q == p || q >= s.len() || !is_numeric(s[q]) { return n }
+        while q < s.len() && is_numeric(s[q]) { q += 1 }
         let r = q
         skip_ws(s, mut r)
         if r == q || r >= s.len() || s[r] != 'R' || (r + 1 < s.len() && is_regular(s[r + 1])) { return n }
         p = r + 1
         let v = n.int()
         if v < 0 || v > 0xffffffff { return Obj {} }
-        return Obj { k: REF, a: v.to_u32(), b: g }
+        return Obj { k: REF, a: v.to_u32() }
     }
     if c == '/' { return read_name(mut st, s, mut p) }
     if c == '(' {

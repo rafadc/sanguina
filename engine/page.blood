@@ -127,7 +127,9 @@ fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tas
     }
     for i in 0..n {
         let s = d.at(c, i)
-        if s.k != STREAM { continue }
+        if s.k != STREAM {
+            continue
+        }
         if l.n >= MAX_CONTENT { g.partial = true
             break }
         let len = d.raw_stream(s).len()
@@ -292,6 +294,20 @@ fn told(file: [u8]) -> (Vec<u32>, bool) needs { std.tasks.Tasks } {
         partial = p.partial
     }
     (out, partial)
+}
+
+test "a reference is one with any number as its generation" {
+    provide { std.tasks.PoolTasks } {
+        let one = str.from_utf8(page_of("/XObject<</F 5 0 R>>", "/F Do", "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Length 18>>stream\n0 0 100 100 re f  \nendstream endobj\n")) ?? ""
+        for g in ["0", "65536", "4294967296", "9223372036854775807", "99999999999999999999999", "-1", "-9223372036854775808", "+0", "1.5"] {
+            // of the content, of what it draws, and of the object itself
+            for (from, to) in [("/Contents 4 0 R", "/Contents 4 $g R"), ("/F 5 0 R", "/F 5 $g R"), ("5 0 obj", "5 $g obj")] {
+                assert one.contains(from)
+                let (px, partial) = told(std.bytes.of_str(one.replace(from, to)))
+                assert px[5050] == 0xff000000 && !partial
+            }
+        }
+    }
 }
 
 test "a field whose drawing lacks its value has it written, if the form asks for that" {
