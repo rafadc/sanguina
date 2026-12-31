@@ -15,6 +15,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A picture with a very large mask**, turned a little, has the detail of the mask. With over 16 million samples in the mask it came out as an even veil.
 - **Tables of codes (CMap) built one on another** are read up to a hundred deep, and past that the page says so. From the sixth on they were left out without a word, and letters were missing or were others.
 - **Translucent letters of Type 3 fonts, and those with a fill and a line,** take the place of the others of their text object where they overlap, as those of other fonts did. They were mixed.
+- **Strings of letters smaller than a pixel**, one after another in one colour, are painted as one shape. Each was painted over the one before, and what is below was seen through a text that covers all of it.
 
 ## 0.3.2 (2027-01-01)
 
