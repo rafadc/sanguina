@@ -107,34 +107,37 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
 
 /// Fonts kept from other pages before starting afresh.
 const MAX_FONTS: u64 = 200
+/// Bytes of a content, of one stream or of many: it is all in memory while it is run.
 const MAX_CONTENT: u64 = 1600000000
 
 fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tasks } {
     let out: Vec<u8> = []
     if c.k != ARR {
-        if d.add_huge(c, mut out) { return out }
-        let one = d.decode_together(c)
+        if d.add_huge(c, MAX_CONTENT, mut out) { return out }
+        let one = d.decode_together(c, MAX_CONTENT)
         if one.bad { g.partial = true }
         return one.data
     }
     for i in 0..c.a.to_u64() {
         let s = d.at(c, i)
         if s.k != STREAM { continue }
-        if d.add_huge(s, mut out) { out.push_byte(10)
-            continue }
-        let one = d.decode_together(s)
-        if one.bad { g.partial = true }
-        if out.len() + one.data.len() > MAX_CONTENT { g.partial = true
+        if out.len() >= MAX_CONTENT { g.partial = true
             break }
-        out.push_bytes(one.data)
+        let left = MAX_CONTENT - out.len()
+        if d.add_huge(s, left, mut out) { out.push_byte(10)
+            continue }
+        let one = d.decode_together(s, left)
+        if one.bad { g.partial = true }
+        // a long one is not there twice
+        if out.len() == 0 { out = one.data } else { out.push_bytes(one.data) }
         out.push_byte(10)
     }
     out
 }
 
 /// Adds a long content that is only compressed, with many threads. False if it is not so, or it cannot be done.
-fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
-    if !d.plain_flate(s) || out.len() >= MAX_CONTENT || d.inflated >= MAX_INFLATED { return false }
+fn Doc.add_huge(mut d: Doc, s: Obj, most: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    if !d.plain_flate(s) || d.inflated >= MAX_INFLATED { return false }
     let pm = d.parms(s, 0)
     if !pm.is_null() { return false }
     let e = d.st.streams[s.b]
@@ -142,7 +145,7 @@ fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.
     let had = out.len()
     let end = std.num.min<u64>(d.file.len(), e.off + e.len)
     d.prof.enter(P_FLATE)
-    let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(MAX_STREAM, std.num.min<u64>(MAX_CONTENT - had, MAX_INFLATED - d.inflated)), mut out)
+    let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(most, MAX_INFLATED - d.inflated), mut out)
     d.prof.leave()
     d.inflated += out.len() - had
     done
@@ -1015,6 +1018,22 @@ test "many clips do not make the page be painted at each operator" {
     }
 }
 
+test "a content in one stream may be as long as one in many, and what is not a content may not" {
+    provide { std.tasks.PoolTasks } {
+        // 6400 blanks and a square, in RunLength and hexadecimal
+        let packed = "${"8120".repeat(50)}0d302030203530203530207265206680>"
+        let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${packed.len}>>stream\n$packed\nendstream endobj\n"
+        let file = page_of("/XObject<</X 5 0 R>>", "/X Do", more)
+        let d = Doc.open(file)
+        d.most = 3000
+        if d.draw(0, 100, 0) is .Some(p) { assert !p.partial && p.px[p.px.len() - 1][0] & 0xffffff == 0 } else { assert false }
+        let form = d.load(5)
+        let all = d.decode_upto(form, MAX_CONTENT)
+        assert all.data.len() == 6414 && !all.bad && d.decode(form).bad
+        assert d.decode_upto(form, 6000).bad
+    }
+}
+
 test "dash patterns without end do not fill the memory" {
     let g = Gen.new(9, 9, 0)
     let d = Doc.open(page_of("", "", ""))
@@ -1365,7 +1384,7 @@ test "a copy inside a copy, inside others, is as sharp as the first" {
         // with no pictures larger than they need, so that only the reading counts
         g.enlarged = EXTRA * 2
         g.finer = FINER
-        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
         g.run(mut d, content, p.res)
         let prof = Prof {}
         let px: Vec<u32> = []
@@ -1485,7 +1504,7 @@ test "what the shapes of a group paint counts for the size of its picture" {
         let p = d.page(0) ?? return
         let g = Gen.new(100, 100, 0)
         base_spaces(mut g.s.spaces)
-        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
         g.run(mut d, content, p.res)
         assert g.s.groups.len() > 0 && g.finer > g.enlarged * 4
     }
@@ -1505,7 +1524,7 @@ test "copies from smaller pictures, once the larger ones are too many, are nearl
             g.enlarged = spent
             // the first is with the largest too
             if spent > 0 { g.finer = FINER }
-            let content = d.decode_together(d.get(p.dict, "Contents")).data
+            let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
             g.run(mut d, content, p.res)
             assert g.s.groups.len() > 0 && g.enlarged > spent
             let prof = Prof {}

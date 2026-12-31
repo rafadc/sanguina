@@ -810,7 +810,7 @@ pub fn Gen.stream(mut g: Gen, mut d: Doc, s: Obj, res: Obj) needs { std.tasks.Ta
     if s.k != STREAM { return }
     let at: u64 = 0
     if g.streams.get_cloned(s.b) is .Some(i) { at = i } else {
-        // a piece has its threads already
+        // a piece has its threads already, and many at once have no room for a long one each
         let got = if g.apart { d.decode(s) } else { Decoded { data: d.contents(s, mut g) } }
         if got.bad { g.partial = true }
         at = g.decoded.len()

@@ -1334,7 +1334,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     if bc < 1 || bc > 32 || bp < 1 || bp > 16 || dv.len() < 4 + n * 2 || n > 32 { return .None }
     if kind != 5 && (bf < 1 || bf > 8) { return .None }
     let data: Vec<u8> = []
-    if !d.add_huge(sh, mut data) { data = d.decode(sh).data }
+    if !d.add_huge(sh, d.most, mut data) { data = d.decode(sh).data }
     let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
     // one amount of ink is as a function of one number, and has all its steps
     let one = n == 1 && p.fun.len() == 0 && bends_colours(s.spaces[p.space.to_u64()])

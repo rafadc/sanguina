@@ -99,6 +99,14 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
+- **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
+  of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32
+  writings, of 8 seeds, it goes from 0.82 to 1.02 GiB. Only the last filter has the longer limit, and what a content of many streams has already
+  counts, so less can be in memory at once than when each of them had 1 GiB for itself. A form run by the thread of a piece keeps 1 GiB, for there are many at once.
+  With fewer than 3 threads one of them inflates, and its buffer only doubled: 0.7 GiB and then 1.4, both there while it was moved. From 64 MB on it grows to what
+  the whole will take if the rest swells as what is out (`Inflate.more`).
+  To read a content little by little would take less memory, but it is not a small change: the pieces are cut, and run again, from anywhere in it, and a `q` may be
+  closed 1 GB later.
 - What is drawn from a picture is not its size. A picture of 80,000 by 80,000 that is magnified was kept whole, one byte for each
   sample: from `MAX_WHOLE` samples on, only what falls in the page is kept (`Place.own`, `image.blood`).
 - A thing that a file names many times is there once: the symbols of JBIG2 are numbers of `Jb2.pool`. Each dictionary that brought
