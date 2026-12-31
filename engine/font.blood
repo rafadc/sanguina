@@ -964,6 +964,28 @@ priv fn laid_over(a: Vec<CRange>, b: Vec<CRange>) -> Vec<CRange> {
     out
 }
 
+/// The same ranges in order and without any over another: where they meet, the last ones given stay.
+priv fn last_wins(r: [CRange]) -> Vec<CRange> {
+    let apart = true
+    for i in 1..r.len() { if r[i].lo <= r[i - 1].hi { apart = false } }
+    if apart { return r.to_vec() }
+    laid_over(last_wins(r[0..r.len() / 2]), last_wins(r[r.len() / 2..r.len()]))
+}
+
+test "a code that a table gives twice is what the last one says" {
+    let c = CMap {}
+    c.read("1 begincodespacerange <00> <ff> <0000> <ffff> endcodespacerange 2 begincidchar <56> 10 <0056> 7 endcidchar 3 begincidrange <52> <56> 29 <03> <06> 54 <00> <03> 90 endcidrange 1 begincidchar <54> 5 endcidchar")
+    for v in [(0x56u32, 33u32), (0x52, 29), (0x54, 5), (0x55, 32), (3, 93), (4, 55), (6, 57), (0, 90), (7, 0)] { assert c.find(v.0, 1) == v.1 }
+    assert c.find(0x56, 2) == 7
+    // many of them, one inside another
+    let r: Vec<CRange> = []
+    for i in 0u32..200000 { r.push(CRange { len: 4, lo: i, hi: 1000000 - i, cid: i }) }
+    let from = std.perf.now_ns()
+    let many = CMap { ranges: last_wins(r), sorted: true }
+    assert std.perf.now_ns() - from < 2000000000
+    assert many.find(5, 4) == 5 && many.find(199999, 4) == 199999 && many.find(500000, 4) == 500000 && many.find(999999, 4) == 999999
+}
+
 test "ranges laid over others" {
     let a: Vec<CRange> = []
     let b: Vec<CRange> = []
@@ -1082,7 +1104,14 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     if st.full { c.short = true }
     c.identity = c.ranges.len() == 0 && (had || c.spaces.len() == 0)
     c.shortest_first()
-    // later ranges win: a stable sort and a search from the end keep that
+    // a code that is given twice is what the last one says; codes of another length are others
+    let all: Vec<CRange> = []
+    std.mem.swap(mut all, mut c.ranges)
+    for n in 0u8..5 {
+        let same: Vec<CRange> = []
+        for r in all { if r.len == n && r.lo <= r.hi { same.push(r) } }
+        c.ranges.append_copy(last_wins(same))
+    }
     c.ranges.sort_by { (a: CRange, b: CRange) -> Ordering => if a.lo < b.lo { .Less } else if a.lo > b.lo { .Greater } else { .Equal } }
     c.sorted = true
     for i in 1..c.ranges.len() { if c.ranges[i].lo <= c.ranges[i - 1].hi { c.sorted = false } }
