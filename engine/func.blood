@@ -95,6 +95,9 @@ const DEAR_STEPS: u64 = 10000
 /// Of one calculator. There are valid ones of more than a million.
 const MAX_STEPS: u64 = 4000000
 
+/// Pieces of one function that joins others: `Doc.nums` reads two numbers of `/Encode` for each.
+const MAX_PIECES: u64 = 50000
+
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
 pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
     if (o.k != DICT && o.k != STREAM) || depth > 8 { return .None }
@@ -181,7 +184,14 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         if f.nout > 64 || f.nin != 1 { return .None }
     } else if f.kind == 3 {
         let list = d.get(o, "Functions")
-        if list.k != ARR || list.a == 0 || list.a > 4096 || f.nin != 1 { return .None }
+        if list.k != ARR || list.a == 0 || f.nin != 1 { return .None }
+        // several functions may name the same long list, and each has its own copy
+        let room = list.a.to_u64() * 8
+        if list.a.to_u64() > MAX_PIECES || d.samples + room > MAX_SAMPLES {
+            d.short = true
+            return .None
+        }
+        d.samples += room
         for i in 0..list.a.to_u64() {
             let s = d.at(list, i)
             let id = d.func(s, mut fns, depth + 1)
@@ -483,9 +493,8 @@ fn eval_as(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64], few: bool) {
         let t = if f.n == 1.0 { x[0] } else if x[0] == 0.0 && f.n <= 0.0 { if f.n == 0.0 { 1.0 } else { 0.0 } } else { std.f64.pow(x[0], f.n) }
         for i in 0..n { out[i] = f.c0[i] + t * (f.c1[i] - f.c0[i]) }
     } else if f.kind == 3 {
-        let k: u64 = 0
         let last = f.subs.len() - 1
-        while k < last && x[0] >= f.bounds[k] { k += 1 }
+        let k = f.piece(x[0])
         let lo = if k == 0 { f.domain[0] } else { f.bounds[k - 1] }
         let hi = if k == last { f.domain[1] } else { f.bounds[k] }
         let v: [f64; 1] = [lerp(x[0], lo, hi, f.encode[k * 2], f.encode[k * 2 + 1])]
@@ -540,15 +549,25 @@ pub fn one_piece(fns: Vec<Func>, id: u32, lo: f64, hi: f64) -> bool {
         return k >= 0.0 && std.f64.max(a, b) <= std.f64.min(k + 1.0, top)
     }
     if f.kind != 3 { return false }
-    let k: u64 = 0
     let last = f.subs.len() - 1
-    while k < last && lo >= f.bounds[k] { k += 1 }
+    let k = f.piece(lo)
     if k < last && hi >= f.bounds[k] { return false }
     let from = if k == 0 { f.domain[0] } else { f.bounds[k - 1] }
     let to = if k == last { f.domain[1] } else { f.bounds[k] }
     let a = lerp(lo, from, to, f.encode[k * 2], f.encode[k * 2 + 1])
     let b = lerp(hi, from, to, f.encode[k * 2], f.encode[k * 2 + 1])
     one_piece(fns, f.subs[k], std.f64.min(a, b), std.f64.max(a, b))
+}
+
+/// The piece of a function that joins others where `x` is. There may be thousands, and each pixel asks.
+priv fn Func.piece(f: Func, x: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = f.subs.len() - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if x >= f.bounds[mid] { lo = mid + 1 } else { hi = mid }
+    }
+    lo
 }
 
 /// What it takes to read a point of a table, at most: the samples around it, two in each input, each of up to four numbers.
@@ -822,6 +841,27 @@ test "what a gradient leaves out of its first or its last colour is what it is w
         // one ink, and the first colour that there is when none is said
         for ends in ["", "/C1[1]", "/C0[1]/C1[0]"] {
             let _px = drawn("/ColorSpace<</S[/Separation/A/DeviceGray<</FunctionType 2/Domain[0 1]/N 1$ends>>]>>", "/S cs 1 scn 0 0 100 100 re f", "")
+        }
+    }
+}
+
+test "a function may join any number of others, up to what is read of a list" {
+    provide { std.tasks.PoolTasks } {
+        // red up to the middle of the page, and then blue and green by turns in all the pieces but the last, which is black
+        for n in [1u64, 2, 9, 6000, 50000, 50001] {
+            let (subs, bounds, encode) = ("", "", "")
+            for i in 0..n {
+                subs.push(if i + 1 == n { "8 0 R " } else if i * 2 < n { "5 0 R " } else if i % 2 == 0 { "6 0 R " } else { "7 0 R " })
+                if i > 0 { bounds.push("${i.to_f64() / n.to_f64()} ") }
+                encode.push("0 1 ")
+            }
+            let more = ""
+            for (i, c) in [(5u64, "1 0 0"), (6, "0 0 1"), (7, "0 1 0"), (8, "0 0 0")] { more.push("$i 0 obj<</FunctionType 2/Domain[0 1]/N 1/C0[$c]/C1[$c]>>endobj\n") }
+            more.push("9 0 obj<</FunctionType 3/Domain[0 1]/Functions[$subs]/Bounds[$bounds]/Encode[$encode]>>endobj\n")
+            let (px, partial) = told(page_of("/Shading<</S<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 100 0]/Extend[true true]/Function 9 0 R>>>>", "0 0 99.9 100 re W n /S sh", more))
+            assert partial == (n > 50000)
+            if n > 2 && !partial { assert px[5020] == 0xff0000ff && px[5080] & 0xff == 0 && px[5080] != 0xff000000 }
+            if n == 1 { assert px[5050] == 0xff000000 }
         }
     }
 }
