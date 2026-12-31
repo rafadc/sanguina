@@ -8,6 +8,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 ## Unreleased
 
 - The corner where a dashed outline begins and ends is drawn as in the other readers: two dashes that meet there are not joined.
+- Small pictures that ask to be smooth when they are enlarged (`/Interpolate`), as many logos and photographs do, are. They were drawn in squares.
 - Letters of CFF fonts whose numbers are left as sums (`add`, `sub`, `neg`, `roll` and the others of Type 2) come out whole. They lost pieces.
 - What comes after a picture written inside the content is drawn too when a string or a name with accents or other binary bytes follows its `EI`, or when
   `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.

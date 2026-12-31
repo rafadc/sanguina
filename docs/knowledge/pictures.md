@@ -98,6 +98,11 @@ mask may say a size that it does not have, so `veil_of` scales it. Such a pictur
 stream is kept in the list (`Scene.pack`, up to `MAX_LOADED` bytes, the oldest go first): 300 strips of one took 7.6 s without it. To try this way
 with all the samples, build a copy with a `MAX_WHOLE` of 10: no page may differ.
 
+**With `/Interpolate true` they go from the centre of a sample to that of the next**, along each side that is magnified, as in MuPDF and PDFium (within 0.7 levels of both on made pages; Poppler also
+smooths, half a sample away). `span` gives those weights, so all the ways have them: stretched (`PT_GROW`), on the grid of the page, and turned (`Image.warp_row`). A picture with a mask is then never
+stretched whole, but made on the grid: the colours and the mask are smoothed apart, as those two do, and each by what its own dictionary says. The product of both was 4.7 levels away from them, and apart it is 0.5.
+Without the key a sample keeps its square, at any size, though PDFium and Poppler smooth those enlarged less than some 3 or 4 times.
+
 ## Pictures that are turned
 
 A turned picture is first made about as large as it is drawn, if it had more samples, so a pixel covers at most about one of them on each side.
