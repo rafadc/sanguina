@@ -173,7 +173,7 @@ The page is the first one unless it says another. The last column is of the seed
   wrong there. A pixel read 16 points of the 36 of the picture that are under it, some twice as much as others: now all that is under it is
   added up by lines (`Image.tile_row`), which allows cells 12 times finer (`SMALL_CELL`). All the pixels have the same shape in the picture, so
   where each line begins and ends only changes with how far the pixel is from a row of it: it is worked out once for each of `PLACES`, with whole
-  numbers after it. Each thread keeps it from one row to the next (`Cuts`): done again for each row, shapes a pixel wide took half as long again as before. Enlarged pages of turned patterns take 14 to 38% less, and babel enlarged 25%. With 64 places it is 5 to 10% faster still, and babel
+  numbers after it. Each thread keeps it from one row to the next (`Cuts`): done again for each row, shapes a pixel wide took half as long again as before. Enlarged pages of turned patterns take 40 to 48% less, and thin shapes a tenth to a quarter. With 64 places it is 5 to 10% faster still, and babel
   0.001 farther from its answer; with 128 it is as near as with the exact place (0.4037 and 0.4133, 0.4036 and 0.4133 before). A picture of an odd number of pixels let the page
   be seen between the halves of its cell: its size is a multiple of 4 (0.45 → 0.40, 0.43 → 0.33). And the shapes that touch and turn against each other took
   away from one another along their side (`Path.alike`: 0.643 → 0.588, 0.629 → 0.605). Only the last reading matters, that of the page: with the
