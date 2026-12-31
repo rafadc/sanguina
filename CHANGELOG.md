@@ -17,6 +17,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A TrueType font that says that it has no letters shows none. Whatever was in it was drawn, and could cover the page.
 - Of a TrueType glyph whose data are damaged nothing is seen, as in other readers. What came after it was read as its points, and could cover the page.
 - A letter of a CFF font whose end is damaged is drawn, as in other readers.
+- The letters of a Type 3 font without `/FontMatrix` are as large as they say, as in other readers. They were a thousand times smaller.
 
 ## 0.3.1 (2026-12-31)
 
