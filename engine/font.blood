@@ -284,7 +284,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
         let symbolic = flags & 4 != 0
         for c in 0..256 {
             let g: u32 = 0
-            let named = differ[c] || (known && !symbolic) || (q.stand_in && uni[c] != 0)
+            let named = differ[c] || known || (q.stand_in && uni[c] != 0)
             // a symbolic font goes by its own map, whatever the encoding says
             if symbolic && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, 0xf000 + c.to_u32())
@@ -296,27 +296,29 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
                 }
                 named = named && g == 0
             }
-            if g != 0 { } else if named || (known && q.face.sym == 0 && q.face.mac == 0) {
+            if g == 0 && named {
                 if uni[c] != 0 { g = q.face.look(q.face.uni, uni[c]) }
                 if g == 0 && uni[c] != 0 && q.face.mac != 0 { g = q.face.look(q.face.mac, mac_code(uni[c])) }
                 if g == 0 && names[c] != 0 { g = q.face.names.get_cloned(names[c]) ?? 0 }
                 if g == 0 && uni[c] != 0 && q.face.sym != 0 { g = q.face.look(q.face.sym, uni[c]) }
                 if g == 0 && direct[c].to_u64() < q.face.glyphs { g = direct[c] }
             }
+            // the code itself, where no name says otherwise, and in a symbolic font also if its name leads to nothing
+            let coded = !named || symbolic
             if g == 0 && q.face.sym != 0 {
                 g = q.face.look(q.face.sym, c.to_u32())
                 if g == 0 { g = q.face.look(q.face.sym, 0xf000 + c.to_u32()) }
             }
-            if g == 0 && q.face.mac != 0 && !named { g = q.face.look(q.face.mac, c.to_u32()) }
-            if g == 0 && q.face.uni != 0 && !named {
+            if g == 0 && q.face.mac != 0 && coded { g = q.face.look(q.face.mac, c.to_u32()) }
+            if g == 0 && q.face.uni != 0 && coded {
                 g = q.face.look(q.face.uni, latin(c, false))
                 if g == 0 { g = q.face.look(q.face.uni, 0xf000 + c.to_u32()) }
             }
             if g == 0 && q.face.other != 0 { g = q.face.look(q.face.other, c.to_u32()) }
-            if g == 0 && q.face.uni == 0 && q.face.sym == 0 && q.face.mac == 0 && q.face.other == 0 && c < q.face.glyphs {
-                // no character map at all: names, and if not, the codes are glyphs
-                if names[c] != 0 { g = q.face.names.get_cloned(names[c]) ?? 0 }
-                if g == 0 { g = c.to_u32() }
+            if g == 0 && q.face.uni == 0 && q.face.sym == 0 && q.face.mac == 0 && q.face.other == 0 {
+                // no character map at all: names, those of Windows if that of the document leads to nothing, and in a font without them the codes are glyphs
+                for name in [names[c], all.latin_name(uni[c]) ?? 0, if coded { all.latin_name(latin(c, false)) ?? 0 } else { 0 }] { if g == 0 && name != 0 { g = q.face.names.get_cloned(name) ?? 0 } }
+                if g == 0 && q.face.names.len() == 0 && c < q.face.glyphs { g = c.to_u32() }
             }
             q.gid[c] = g
         }
@@ -523,6 +525,21 @@ test "a symbolic font goes by its own map, but not to an empty glyph if the name
             let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 71/LastChar 71/Widths[1000]/Encoding<</Differences[71${t.0}]>>/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
             let px = drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td (G) Tj ET", more)
             assert (px[5050] == 0xff000000) == t.1
+        }
+    }
+}
+
+test "an encoding counts in a symbolic font without a symbolic map, and a font without maps goes by the names of its glyphs" {
+    // three glyphs: two without anything and one, `endash`, that is a square. The map of the Macintosh takes 150 to an empty one and 151 to the square,
+    // and that of Unicode takes a dash to the square
+    let file = "000100000006004000020020636d6170204800e7000000c400000042676c796628e334fc00000110000000186865616431b5f1a20000006c000000366c6f63610000000c00000108000000086d61787000050006000000a400000020706f73746a757020000001280000002d00010000000100006970ee745f0f3cf5000303e800000000e75bd66d00000000e75bd66d0000000003e803e8000000030002000000000000000100000003000400010000000000020000000000000000000000000000000000000002000100000000001400030001000000220006000e0000009600020001000200040020000000040004000100002013ffff00002013ffffdfef0001000000000000000000000000000c00010000000003e803e8000300003111211103e803e8fc18000200000000000000000000000000000000000000000000000000000000000000030000010200b2046e6f6e65000000>"
+    let bare = file.replace("636d6170", "78787878")
+    provide { std.tasks.PoolTasks } {
+        // whether the font has its maps, the code, what the document says of it, and whether the square is seen
+        for t in [(true, "96", "/Encoding/WinAnsiEncoding", true), (true, "96", "", false), (true, "97", "/Encoding<</Differences[151/zzz]>>", true), (true, "97", "/Encoding/WinAnsiEncoding", true), (false, "96", "", true), (false, "96", "/Encoding/WinAnsiEncoding", true), (false, "97", "", false), (false, "97", "/Encoding<</Differences[151/uni2013]>>", true)] {
+            let hex = if t.0 { "$file" } else { "$bare" }
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 150/LastChar 151/Widths[1000 1000]${t.2}/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n"
+            assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.1}> Tj ET", more)[5050] == 0xff000000) == t.3
         }
     }
 }
