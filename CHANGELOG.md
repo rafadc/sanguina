@@ -46,19 +46,25 @@ Whole pages:
 
 ### What gets quicker or lighter
 
-The times are of a busy Linux server, one page of each kind, and against 0.3.1 or the version just before each change.
+The times are of one page of each kind, on a MacBook with an M4 where it is said, and else on a busy Linux server.
 
-- Documents protected with AES-256 open almost five times sooner: 23 ms and not 118 in one of them.
-- Patterns with turned cells take up to 45% less work, above all when the page is enlarged.
+- Documents protected with AES-256 whose password is checked in full open some 2.7 times sooner on the Mac.
+- Patterns with turned cells take 18 to 38% less time on the Mac, in the four pages that were tried.
 - A page filled thousands of times takes a moment, and not half a minute: what a rectangle over its whole width hides is not painted.
-- Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole in some seconds. The page ended half drawn after half a minute. It still does if there are some 30 and each has boxes of its own,
+- Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole. On the Mac two pages of them went from 15 and 33 s to less than one, and from more than 4 GB of memory to 0.13. The second ended half drawn. Such pages still do if they have some 30 and each has boxes of its own,
   or if the page has more than 4.5 million pixels.
-- Drawings with thousands of clips one inside another take half the time when there is something faint under them, and are nearer to what they should be.
-- A page far down in a document whose pages hang one from another, a million levels deep, opens sooner and with less than half the memory, and the pages near it at once.
+- Drawings with thousands of clips one inside another take much less time when there is something faint under them, and are nearer to what they should be. One went from 2.4 to 0.7 s on the Mac.
+- A page far down in a document whose pages hang one from another, a million levels deep, opens sooner and with less memory, and the pages near it at once. On the Mac one went from 1.5 to 0.4 s, and from 1.37 to 0.28 GB.
 
 ### What gets slower
 
-- Some 16 patterns that each paint twice with the next one, each with boxes of its own, take up to half as long again: 2.3 s and not 1.5.
+- Some 16 patterns that each paint twice with the next one, each with boxes of its own, take up to half as long again: 2.3 s and not 1.5, on Linux.
+- Two of the files made to do harm take a little more on the Mac: 2.75 s and not 2.46 one that asks thousands of times whether a layer is seen, and 11.9 and not 11.7 one of forms inside forms.
+
+### In the arena
+
+The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.2, on a MacBook with an M4 and with the same two seeds, is as in 0.3.1: the 353 tests of
+conformance, the 288 hostile files and the 150 damaged ones are right with both, and so are the everyday pages, but for one of 408 with the second. [The results](docs/results.md#v032) say with which engine each part was measured.
 
 ## 0.3.1 (2026-12-31)
 

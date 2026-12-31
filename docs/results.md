@@ -11,6 +11,36 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### v0.3.2
+
+**The whole score was not measured again**, so there is no total here: the one below is of v0.3.1. These parts were, on 31 December 2026, on mains power, with the arena at 5c64ab2d:
+
+| Suite | 647351059 | 512907364 |
+|---|---|---|
+| Conformance | 353 / 353 | 353 / 353 |
+| Everyday pages | 408 / 408 | 407 / 408 |
+| Stability, hostile files | 288 / 288 | 288 / 288 |
+| Stability, mutations | 150 / 150 | 150 / 150 |
+
+- **Not all is of the engine of the version**, which is 72f3896 with the turned cells of [PR 153](https://github.com/rafadc/sanguina/pull/153). Stability is of 72f3896, and what is said of 792add8 is of an engine somewhat earlier.
+- The everyday page that fails is 401, as in v0.3.1.
+- Real pages: the files of pdf.js whose drawing changes are judged right. Three pages of the internet change from v0.3.1, by one level, and are judged right. The others were not judged again.
+- Hard pages: 11 were compared with v0.3.1, in four writings and with both seeds. All are the same pixel for pixel, but for abismo in writings 2 and 3, by 0.011 levels on average. babel changes with PR 153, and is as near to its answer.
+- Text, interactivity and the surprise PDFs were not measured.
+
+| Time and memory | Before | Now |
+|---|---|---|
+| `patrones_dobles`, 647351059 | 14.75 s | 0.80 s |
+| `patrones_dobles`, 512907364 | 33.10 s, partial | 0.87 s, whole |
+| Its memory, with both | 4.1 to 4.6 GB | 0.13 GB |
+| infinito, far pages (792add8 against v0.3.1) | 1.5 s, 1.37 GB | 0.38 s, 0.28 GB |
+| cebolla (792add8 against v0.3.1) | 2.4 s | 0.6 to 0.7 s |
+| `ocmd_miles`, slower than v0.3.1 | 2.46 s | 2.75 s |
+| `forms_cuartos`, slower than v0.3.1 | 11.65 s | 11.93 s |
+
+- Documents with AES-256 whose password is checked in full open about 2.7 times faster. On Linux it was almost five.
+- Turned patterns, PR 153 against 72f3896, at 1008 and 3000 pixels: `perf_patterns_tiling_images` -31 and -32%, `issue21878` -35 and -38%, `perf_patterns_tiling_colored` -27 and -30%. babel -27%, and enlarged -18 and -23%.
+
 ### v0.3.1
 
 Measured on 31 December 2026 with two seeds and the arena at 5c64ab2d, but for the parts of fe30a05 (below), which are with it at 872c6a20, of some hours before. In between it went to 353 tests of conformance
