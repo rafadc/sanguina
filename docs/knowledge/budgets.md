@@ -42,6 +42,8 @@ not drawn, and the page is partial. `Canvas.patch` counts the cells of each way 
 out of one plane, ask for more, up to the count of the longest way: by the length alone, thin patches with curved short sides left ten times more seams
 between neighbours, and the colours of a function across them were wrong by more than 8 levels in 60 times more pixels. With one count for both, 3,500 strips a pixel
 wide and as tall as the page spent 57 million of the 60, and 12 s.
+What is left between the chords of a side that bends and those that it has by its shape alone is painted too (`Canvas.side`), so the two patches that share it meet, however each is cut.
+It is at most 512 thin triangles for a patch, and is not counted as cells.
 
 An inline image is gone over once only to know where it ends (`Doc.coded_end`), and a Flate one is inflated for it, some 256 KB at a time. If the data has no end
 it is looked for up to the end of the content, or to where that seems to end it (so an end only counts with `EI` after it and no other `BI` before), and so in each of the next ones: `ASTRAY` (`interp.blood`) is how many bytes a page may lose so. Past them only the letters

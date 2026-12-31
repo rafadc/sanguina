@@ -1095,6 +1095,43 @@ priv fn Canvas.cells(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4], n: u64, w: 
         }
         prev = line
     }
+    q.side([p[0], p[1], p[2], p[3]], c[0], c[1], w)
+    q.side([p[12], p[13], p[14], p[15]], c[3], c[2], w)
+    q.side([p[0], p[4], p[8], p[12]], c[0], c[3], n)
+    q.side([p[3], p[7], p[11], p[15]], c[1], c[2], n)
+}
+
+/// What is left between the `n` chords of a side and those that it has by its shape alone. The patch at the other side has as many
+/// of these, and may have cut its own cells in other places: there were holes of a pixel between the two.
+priv fn Canvas.side(mut q: Canvas, p: [Vert; 4], c0: [f32; 4], c1: [f32; 4], n: u64) {
+    let bent = std.f64.max(bend(p[0], p[1], p[2]), bend(p[1], p[2], p[3]))
+    // less than a thousandth of a pixel
+    if !(bent > 0.001 * (n * n).to_f64()) { return }
+    let m = std.f64.clamp(std.f64.ceil(std.f64.sqrt(bent * BENDS)), 1.0, 128.0).to_u64()
+    if m == n { return }
+    let i: u64 = 0
+    let j: u64 = 0
+    let a = Vert { x: p[0].x, y: p[0].y, c: c0 }
+    let b = a
+    while i < n || j < m {
+        // the one that is behind goes on
+        let mine = (i + 1) * m <= (j + 1) * n
+        let t = if mine { (i + 1).to_f64() / n.to_f64() } else { (j + 1).to_f64() / m.to_f64() }
+        let f = bern(t)
+        let z = Vert { c: mixv(c0, c1, t.to_f32()) }
+        for k in 0..4 {
+            z.x += f[k] * p[k].x
+            z.y += f[k] * p[k].y
+        }
+        q.tri(a, b, z)
+        if mine {
+            a = z
+            i += 1
+        } else {
+            b = z
+            j += 1
+        }
+    }
 }
 
 /// A curve is no further from its `n` chords than 3/4 of its largest bend over n^2: with so many times the bend, 0.05 pixels.
@@ -1707,6 +1744,35 @@ priv fn Canvas.plain_tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
             q.px[at] = q.color(m)
             at += 1
             x += 1
+        }
+    }
+}
+
+test "patches of any size that share a curved side leave no hole between them" {
+    // the side goes down the middle. One patch is wide, and the other narrow and its far side bends more, so they are cut into other cells
+    let side = [Vert { x: 50.0, y: 5.0 }, Vert { x: 80.3, y: 31.0 }, Vert { x: 21.7, y: 64.0 }, Vert { x: 50.0, y: 95.0 }]
+    for k in 0..40 {
+        let q = Canvas { r: Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, px: Vec.filled(10000, 0), lut: [] }
+        let off = k.to_f64() * 0.13
+        for (far, bow) in [(-45.0f64, 0.0f64), (9.0, k.to_f64() / 130.0)] {
+            let p: [Vert; 16] = [Vert {}; 16]
+            for i in 0..4 { for j in 0..4 {
+                let v = side[i]
+                p[i * 4 + j] = Vert { x: v.x + off + (far / 3.0 + (v.x - 50.0) * bow) * j.to_f64(), y: v.y }
+            } }
+            q.patch(p, [[1.0; 4]; 4])
+        }
+        for y in 10..90u64 {
+            // from the first pixel that is painted to the last one
+            let first: u64 = 100
+            let last: u64 = 0
+            let n: u64 = 0
+            for x in 0..100u64 { if q.px[y * 100 + x] != 0 {
+                if first == 100 { first = x }
+                last = x
+                n += 1
+            } }
+            assert n == last + 1 - first
         }
     }
 }

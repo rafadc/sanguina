@@ -53,6 +53,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Lines and curves with no point to begin at are not drawn, as in other readers.
 - The colour space that a picture inside the content of a form names is looked for in the page too.
 - - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
+- - Patches of a mesh that share a side that bends have no white dots between them.
 
 ## 0.3.0 (2026-12-30)
 
