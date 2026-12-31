@@ -591,7 +591,7 @@ test "a CMap that uses a vertical one is not vertical if it does not say so" {
         let map = "/Identity-V usecmap ${t.1}1 begincidchar <0061> 5 endcidchar"
         let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap/UseCMap/Identity-V${t.0}/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
         let o = d.load(5)
-        let c = d.cmap(o, 0)
+        let c = d.cmap(o)
         assert c.vertical == t.2 && c.next([0u8, 0x61], 0).2 == 5
     }
 }
@@ -765,7 +765,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
     let desc = d.get(df, "FontDescriptor")
     q.face = d.program(desc)
     let enc = d.get(f, "Encoding")
-    q.cmap = d.cmap(enc, 0)
+    q.cmap = d.cmap(enc)
     q.said = d.get(f, "ToUnicode")
     let info = d.get(df, "CIDSystemInfo")
     let ordering = d.get(info, "Ordering")
@@ -775,7 +775,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
         if d.table(mut c, of, b"unicode", 0) { q.order = .Some(c) }
     }
     // a table that gives each code itself says nothing of glyphs with numbers
-    if q.face.kind == FACE_NONE && q.said.k != NULL && d.get(df, "CIDToGIDMap").k != STREAM && d.cmap(q.said, 0).mute() { q.said = Obj {} }
+    if q.face.kind == FACE_NONE && q.said.k != NULL && d.get(df, "CIDToGIDMap").k != STREAM && d.cmap(q.said).mute() { q.said = Obj {} }
     // without anything that says the characters, the codes are glyphs of the very font that is missing
     let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
     if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face, mut all) { q.stand_in = true } else if q.face.kind == FACE_NONE {
@@ -786,7 +786,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
         let near = stand_in(d.st.bytes(d.get(df, "BaseFont")), flags)
         q.family = if near < 12 { near } else { 0 }
         q.stand_in = true
-        if q.said.k == STREAM || q.said.k == NAME { q.uni = .Some(d.cmap(q.said, 0)) }
+        if q.said.k == STREAM || q.said.k == NAME { q.uni = .Some(d.cmap(q.said)) }
         // glyph numbers of a font that nobody has: those of the usual ones follow the order of the first Macintosh
         if mute && q.cmap.identity && d.has(df, "Subtype", "CIDFontType2") {
             let names: [u8] = MAC_ORDER
@@ -859,7 +859,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
 
 /// The Unicode of a code of a composite font, as far as the font tells; 0 if it does not.
 fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
-    if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said, 0) } else { CMap { sorted: true } }) }
+    if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said) } else { CMap { sorted: true } }) }
     let u: u32 = 0
     if q.cmap.form != 0 { u = q.cmap.next(s, 0).0 } else if q.uni is .Some(t) {
         u = t.next(s, 0).2
@@ -869,29 +869,38 @@ fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
     u
 }
 
-fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
+/// How many maps may be built one on another.
+const MAX_PARENTS: u64 = 100
+
+fn Doc.cmap(mut d: Doc, o: Obj) -> CMap {
     let c = CMap { room: if d.reads { MAX_LONG_CODES } else { 0 } }
-    if o.k == NAME {
-        d.named_cmap(mut c, d.st.bytes(o).to_vec())
-        return c
+    // from the map itself to the one that they all begin from
+    let all: Vec<Obj> = []
+    let from = o
+    let again = false
+    while from.k == STREAM && all.len() < MAX_PARENTS && !again {
+        all.push(from)
+        from = d.get(from, "UseCMap")
+        for m in all { if from.k == STREAM && m.b == from.b { again = true } }
     }
-    if o.k != STREAM || depth > 4 {
-        c.identity = true
-        return c
-    }
-    let use = d.get(o, "UseCMap")
-    if use.k != NULL {
-        c = d.cmap(use, depth + 1)
+    if from.k == NAME { d.named_cmap(mut c, d.st.bytes(from).to_vec()) } else if from.k != NULL || all.len() == 0 { c.identity = true }
+    if from.k == STREAM && !again { d.short = true }
+    while all.try_pop() is .Some(m) {
+        // each one may take long
+        if !d.spare_time() {
+            d.short = true
+            break
+        }
         // the way of writing is not taken from the other one
         c.vertical = false
+        let wm = d.get(m, "WMode")
+        if wm.is_num() { c.vertical = wm.int() == 1 }
+        let data = d.decode(m).data
+        // whoever only reads the page cannot wait for more than any true one has
+        if d.reads { data.truncate(std.num.min<u64>(data.len(), MAX_MAP)) }
+        c.read(data)
+        if c.short { d.short = true }
     }
-    let wm = d.get(o, "WMode")
-    if wm.is_num() { c.vertical = wm.int() == 1 }
-    let data = d.decode(o).data
-    // whoever only reads the page cannot wait for more than any true one has
-    if d.reads { data.truncate(std.num.min<u64>(data.len(), MAX_MAP)) }
-    c.read(data)
-    if c.short { d.short = true }
     c
 }
 
@@ -1953,6 +1962,24 @@ test "the line of a letter that is filled and stroked takes the place of its fil
                 assert (py[(99 - 45) * 100 + k + 9] >> 16) & 255 >= 253 && py[(99 - 35) * 100 + k + 9] & 255 >= 253
             }
         }
+    }
+}
+
+test "a map of codes may be built on another, that one on another, and so on" {
+    // how many there are, whether the last one goes back to the first, and whether they are too many
+    for (n, round, cut) in [(1u64, false, false), (6, false, false), (21, false, false), (100, false, false), (101, false, true), (3, true, false)] {
+        let more = ""
+        for i in 0..n {
+            // only the last one has something, and all but the first are written downwards
+            let last = i == n - 1
+            let map = if last { "1 begincidchar <0061> 7 endcidchar" } else { "" }
+            let use = if !last { "/UseCMap ${6 + i} 0 R" } else if round { "/UseCMap 5 0 R" } else { "" }
+            more.push("${5 + i} 0 obj<</Type/CMap$use/WMode ${if i == 0 { 0u64 } else { 1u64 }}/Length ${map.len}>>stream\n$map\nendstream endobj\n")
+        }
+        let d = Doc.open(page_of("", "", more))
+        let o = d.load(5)
+        let c = d.cmap(o)
+        assert (c.next([0u8, 0x61], 0).2 == 7) == !cut && !c.vertical && d.short == cut
     }
 }
 

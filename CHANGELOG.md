@@ -13,6 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A dash that would begin just where a line ends** is not drawn. With round or square ends it left a dot there.
 - **Gradients made of many pieces**: a function may join up to 50,000 others. With over 4,096 the gradient was missing.
 - **A picture with a very large mask**, turned a little, has the detail of the mask. With over 16 million samples in the mask it came out as an even veil.
+- **Tables of codes (CMap) built one on another** are read up to a hundred deep, and past that the page says so. From the sixth on they were left out without a word, and letters were missing or were others.
 
 ## 0.3.2 (2027-01-01)
 
