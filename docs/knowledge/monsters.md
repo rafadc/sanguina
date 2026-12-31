@@ -194,8 +194,9 @@ The page is the first one unless it says another. The last column is of the seed
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
 - **Where a pattern is anchored.** Its matrix begins in the space of the content that has it as a resource, not of the one that paints with it (8.7.3.1). So a form keeps, for the colours that it
-  takes from outside, the space of whoever chose them (`Gs.fb` and `Gs.sb`), and copies of a group with such a colour do not share a picture unless they are in the same place of the
-  pattern. MuPDF does so too; PDFium and Poppler move the pattern with the form.
+  takes from outside, the space of whoever chose them (`Gs.fb` and `Gs.sb`), and copies of a group that paints with it do not share a picture unless they are in the same place of the
+  pattern. Only those (`Gen.lent`): a pattern is often left chosen, and with it in the key of every group 300 copies of a dear one went from 0.4 to 3-4 s and from 20 to 280 MB. A copy may
+  be cut where it would paint with it, so the picture, which has all of the group, is the last to tell. MuPDF does so too; PDFium and Poppler move the pattern with the form.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.
