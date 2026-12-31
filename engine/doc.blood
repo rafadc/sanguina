@@ -774,7 +774,7 @@ fn Doc.unfilter_upto(mut d: Doc, dict: Obj, move raw: Vec<u8>, most: u64) -> Dec
         if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
         let limit = std.num.min<u64>(if i + 1 == filters { most } else { d.most }, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
-        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur, limit) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
+        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit, mut bad) } else if tag == 12 { ascii85(cur, limit, mut bad) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
         d.prof.leave()
         d.inflated += out.len()
         if out.len() >= limit { bad = true }
@@ -1037,7 +1037,8 @@ pub fn ascii_hex(s: [u8]) -> Vec<u8> {
     out
 }
 
-pub fn ascii85(s: [u8], limit: u64) -> Vec<u8> {
+/// `bad` is set if it is damaged.
+pub fn ascii85(s: [u8], limit: u64, mut bad: bool) -> Vec<u8> {
     let out: Vec<u8> = []
     out.reserve(std.num.min<u64>(s.len() / 5 * 4 + 8, limit + 8))
     let v: u64 = 0
@@ -1054,7 +1055,12 @@ pub fn ascii85(s: [u8], limit: u64) -> Vec<u8> {
             i = to
             continue
         }
-        if c < '!' || c > 'u' { continue }
+        if is_space(c) { continue }
+        // what follows a byte that is of no group would only be noise. Other readers stop too
+        if c < '!' || c > 'u' {
+            bad = true
+            break
+        }
         v = v * 85 + (c - '!').to_u64()
         n += 1
         if n == 5 {
@@ -1089,7 +1095,8 @@ pub fn run_length(s: [u8], limit: u64) -> Vec<u8> {
     out
 }
 
-pub fn lzw(s: [u8], early: Obj, limit: u64) -> Vec<u8> {
+/// `bad` is set if it is damaged.
+pub fn lzw(s: [u8], early: Obj, limit: u64, mut bad: bool) -> Vec<u8> {
     let out: Vec<u8> = []
     let e: u64 = if early.is_num() && early.int() == 0 { 0 } else { 1 }
     // each entry is a run of the output: where it starts and how long it is
@@ -1118,10 +1125,14 @@ pub fn lzw(s: [u8], early: Obj, limit: u64) -> Vec<u8> {
         let at = out.len()
         if code < 256 { out.push_byte(code.to_u8()) } else if code < next {
             for i in 0..size[code] { out.push_byte(out[start[code] + i]) }
-        } else if plen > 0 {
+        } else if plen > 0 && code == next {
             for i in 0..plen { out.push_byte(out[prev + i]) }
             out.push_byte(out[prev])
-        } else { break }
+        } else {
+            // no code has that meaning yet: the rest would be noise
+            bad = true
+            break
+        }
         if plen > 0 && next < 4096 {
             // previous string plus the first byte of this one: they are contiguous in the output
             start[next] = prev
@@ -1544,11 +1555,25 @@ test "an object that a hybrid table hides from old readers is there" {
 }
 
 test "ASCII85 stops at its limit, and has the zeros of each z" {
-    assert ascii85("87cURzz!!!!!zzz5l~>", 1000).eq(b"Hell\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0A")
+    let bad = false
+    assert ascii85("87cURzz!!!!!zzz5l~>", 1000, mut bad).eq(b"Hell\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0A")
     let zs: Vec<u8> = Vec.filled(1000, 'z')
-    assert ascii85(zs, 4000).len() == 4000 && ascii85(zs, 1000).len() < 1008 && ascii85(zs, 0).len() == 0
+    assert ascii85(zs, 4000, mut bad).len() == 4000 && ascii85(zs, 1000, mut bad).len() < 1008 && ascii85(zs, 0, mut bad).len() == 0
     let words: Vec<u8> = Vec.filled(1000, '5')
-    assert ascii85(words, 100).len() == 100
+    assert ascii85(words, 100, mut bad).len() == 100
+}
+
+test "ASCII85 and LZW stop at what makes no sense, and say so" {
+    for (text, seen, hurt) in [("87cU\nR87cUR~>", "HellHell", false), ("87cURv87cUR~>", "Hell", true), ("87cUR87z87cUR~>", "HellH", true), ("87cUR\u{7f}", "Hell", true)] {
+        let bad = false
+        assert ascii85(std.bytes.of_str(text), 1000, mut bad).eq(std.bytes.of_str(seen)) && bad == hurt
+    }
+    // codes of 9 bits: a letter, one more, another letter and the end. 258 is the first letter twice, and 259 is nothing yet
+    for (code, seen, hurt) in [(66u64, "ABC", false), (258, "AAAC", false), (259, "A", true), (400, "A", true)] {
+        let v = (((((65u64 << 9) | code) << 9) | 67) << 9 | 257) << 4
+        let bad = false
+        assert lzw([((v >> 32) & 255).to_u8(), ((v >> 24) & 255).to_u8(), ((v >> 16) & 255).to_u8(), ((v >> 8) & 255).to_u8(), (v & 255).to_u8()], Obj {}, 1000, mut bad).eq(std.bytes.of_str(seen)) && bad == hurt
+    }
 }
 
 test "the ends of streams whose lengths lie are looked for once, in any order" {

@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
 - A page whose `/Contents` is something else than contents says that it is not whole.
 - A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
+- LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
 
 ## 0.3.1 (2026-12-31)
 
