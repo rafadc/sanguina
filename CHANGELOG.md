@@ -20,6 +20,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
+- Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 
 ## 0.3.0 (2026-12-30)

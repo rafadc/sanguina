@@ -2082,14 +2082,7 @@ fn Gen.named_raw(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
 pub fn Doc.find(mut d: Doc, dict: Obj, name: [u8]) -> Obj { d.resolve(d.find_raw(dict, name)) }
 
 fn Doc.find_raw(d: Doc, dict: Obj, name: [u8]) -> Obj {
-    if dict.k != DICT { return Obj {} }
-    let i = dict.b
-    let end = dict.b + dict.a.to_u64() * 2
-    while i < end {
-        if d.st.bytes(d.st.items[i]).eq(name) { return d.st.items[i + 1] }
-        i += 2
-    }
-    Obj {}
+    if dict.k == DICT { d.st.under(dict, name) } else { Obj {} }
 }
 
 // ---------------------------------------------------------------- optional content
