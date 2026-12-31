@@ -37,7 +37,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A layer that is off is seen if the document does not list it among its layers, as in other readers.
 - What an opaque rectangle over the whole width of the page hides is not painted: a page filled thousands of times takes a moment, and not half a minute.
 - Dozens of patterns that each paint twice with the next one, in the same boxes, are drawn whole in some seconds. The page ended half drawn after half a minute. It still does if there are some 30 and each has boxes of its own, or if the page has more than 4.5 million pixels.
-- Patterns with turned cells take up to a third less time when the page is enlarged.
+- Patterns with turned cells take up to 45% less time, above all when the page is enlarged.
 
 ## 0.3.1 (2026-12-31)
 
