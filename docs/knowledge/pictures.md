@@ -115,6 +115,9 @@ centre**. So each sample keeps its square, as ISO 32000 wants without `/Interpol
 points that took the nearest sample, as before, a border had only four places to be, and it took longer. Going from centre to centre wins in the arena and
 loses to the eye ([left out](left-out.md)). Each side has its own width: a picture of two rows, very stretched, has a sharp border too.
 
+The colours and the mask share those samples, so there are as many as the one that has more, or as pixels if the others would be cut
+(`shared_side`), up to `MAX_CUT`. They were those of the colours, and a flat colour of one sample with a logo in its mask, turned a little, came out as a faint box.
+
 ## Photographs that are drawn many times
 
 A JPEG that may be drawn again leaves its planes in the list too (`Scene.keep_photo`), as they were read: at a half, a quarter or an eighth of their size if that is

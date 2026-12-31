@@ -1327,6 +1327,8 @@ priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
 /// Samples of the largest picture that is kept whole to be stretched. Of a larger one there is only what is seen: a fax of a few bytes
 /// can say that it is 80,000 x 80,000.
 const MAX_WHOLE: u64 = 64000000
+/// The cells of a turned picture with a mask that has more samples than it. Over this, the mask is read with those of the picture.
+const MAX_CUT: u64 = 16000000
 /// Columns and paints of stretched pictures that a list may hold, in words: a picture that is already there costs a page
 /// almost nothing to draw again, and each time leaves another paint.
 const MAX_HELD: u64 = 64000000
@@ -1349,7 +1351,7 @@ priv fn Doc.made_again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: 
     if s.last { return .None }
     let k = s.made.get_cloned(o.b) ?? return .None
     if k.res.k != res.k || k.res.b != res.b || k.want != wanted(m) { return .None }
-    let p = place(m, k.w, k.h, vis, d.smooth(o)) ?? return .None
+    let p = d.placed(o, m, k.w, k.h, vis) ?? return .None
     if !p.same(k.place) { return .None }
     let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, tint, image: k.image, smooth: p.smooth }
     if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
@@ -1398,6 +1400,27 @@ priv fn seen_side(at: f64, size: f64, n: f64) -> (f64, u64) {
 /// Whether a picture asks to be smooth when it is magnified. If it says it both ways, the short name rules, as in MuPDF and PDFium.
 priv fn Doc.smooth(mut d: Doc, o: Obj) -> bool { d.get2(o, "I", "Interpolate").truth() }
 
+/// Cells for a side of `n` samples in a picture and `m` in its mask: the most of both if each has whole ones, and if not, all that will be drawn.
+priv fn shared_side(n: u64, m: i64) -> u64 {
+    let m = std.num.clamp<i64>(m, 1, 20000).to_u64()
+    let most = std.num.max<u64>(n, m)
+    if most % std.num.max<u64>(std.num.min<u64>(n, m), 1) == 0 { most } else { std.num.max<u64>(most, 20000) }
+}
+
+/// Where a picture of `w` by `h` lands. Turned, its cells have to do for its mask too: a flat colour seen through the shape of a logo has one sample of its own.
+priv fn Doc.placed(mut d: Doc, o: Obj, m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
+    let smooth = d.smooth(o)
+    let p = place(m, w, h, vis, smooth) ?? return .None
+    let veil = d.get(o, "SMask")
+    if veil.k != STREAM { veil = d.get(o, "Mask") }
+    if p.grid || veil.k != STREAM { return .Some(p) }
+    let mw = shared_side(w, d.get(veil, "Width").int())
+    let mh = shared_side(h, d.get(veil, "Height").int())
+    let q = place(m, mw, mh, vis, smooth) ?? p
+    if q.dw * q.dh <= MAX_CUT { p = Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q } }
+    .Some(p)
+}
+
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
@@ -1407,7 +1430,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let kept = o.k == STREAM && own is .None && under == 0
     if kept { if d.again(mut s, o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
     if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
-    let p = place(m, pic.w, pic.h, vis, d.smooth(o)) ?? return .None
+    let p = d.placed(o, m, pic.w, pic.h, vis) ?? return .None
     let sm = d.get(o, "SMask")
     let mk = d.get(o, "Mask")
     // A picture that grows stays as it is and is stretched while painting. Smooth with a mask it is not: what goes from one sample to the
@@ -1850,6 +1873,21 @@ test "copies of a picture that would come out the same are made once" {
             assert d.picture(mut q.s, o, Obj {}, two, all, 0, 0, .None) is .Some(_)
             assert g.s.paints[1].kind == q.s.paints[0].kind && g.s.paints[1].inv.e == q.s.paints[0].inv.e && g.s.paints[1].inv.a == q.s.paints[0].inv.a
             assert g.s.images[g.s.paints[1].image.to_u64()].px.eq(q.s.images[0].px)
+        }
+    }
+}
+
+test "a turned picture has all the detail of a mask with more samples than it" {
+    // one blue sample, and masks of 2 x 2 with the upper left and the lower right seen
+    let one = "/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Length 3/Filter/ASCIIHexDecode"
+    let two = "/Subtype/Image/Width 2/Height 2/Filter/ASCIIHexDecode"
+    let more = "5 0 obj<<$one/SMask 7 0 R/Length 7>>stream\n0000ff>\nendstream endobj\n6 0 obj<<$one/Mask 8 0 R/Length 7>>stream\n0000ff>\nendstream endobj\n7 0 obj<<$two/ColorSpace/DeviceGray/BitsPerComponent 8/Length 9>>stream\nff0000ff>\nendstream endobj\n8 0 obj<<$two/ImageMask true/BitsPerComponent 1/Length 5>>stream\n4080>\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for name in ["S", "H"] {
+            for m in ["80 0 0 80 10 10", "80 1 -1 80 10 10"] {
+                let px = drawn("/XObject<</S 5 0 R/H 6 0 R>>", "q $m cm /$name Do Q", more)
+                assert px[3030] & 0xffffff == 0xff0000 && px[7070] & 0xffffff == 0xff0000 && px[3070] & 0xffffff == 0xffffff && px[7030] & 0xffffff == 0xffffff
+            }
         }
     }
 }

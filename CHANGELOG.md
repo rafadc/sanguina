@@ -22,6 +22,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 - A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
+- A turned picture whose mask has more samples than it, such as a logo or a shadow of one flat colour, keeps its shape. It was a translucent box.
 
 ## 0.3.0 (2026-12-30)
 
