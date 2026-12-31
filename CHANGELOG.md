@@ -65,6 +65,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
 - A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
+- A page whose `/Contents` is something else than contents says that it is not whole.
 
 ## 0.3.0 (2026-12-30)
 
