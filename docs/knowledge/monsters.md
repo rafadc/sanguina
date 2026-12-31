@@ -347,6 +347,8 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
   opposite ones, and stays exact. All or nothing for each rectangle that touches others was not enough: strips thinner than a point were left.
 - The ends are noted to 1/32 of a pixel. Strips with gaps thinner than that are taken as touching, and come out up to 27 levels too dark on
   average, against 83 before; and upright hairs of 0.001 to 0.005 at random, up to 54, against 106 to 120. A speck with both ends in one place is near itself, so those are never joined.
+- A band with few sides for its size stays on the grid of pixels, but if its longest row of specks is a crowd where they are (`MIN_CROWD`, `packed` in `Scene.detail`), those share out their pixels:
+  a square of 4 pixels made of tiny ones left 90 of 255 of what is below. Squares of a third and two fifths of a pixel still leave some 90: their eighths overlap.
 - Its columns may be none, if both sides are on one line. `Band.paint` must leave there: `lay` stops the engine if it gets an empty row.
 - **Specks under a 64th of a pixel (`DUST`) are only added up while they are one tiling** (`Tiler`): each one goes on with its row, always towards the same end, or begins the row
   next to it, always at the same side. So no two of a tiling can lie on each other. What is of another tiling, or of none, is laid over it beyond `DUSTY`, which is right for dust at random.

@@ -408,6 +408,24 @@ test "dust side by side hides what was there, and rows of it at random are laid 
     }
 }
 
+test "a few specks close together share out their pixels too, in a band that has little else" {
+    provide { std.tasks.PoolTasks } {
+        // a square of 4 pixels in one corner, of pieces of a sixteenth, a tenth and a quarter of a pixel, and a line over them that is not a speck
+        for n in [16u64, 10, 4] {
+            let step = 1.0 / n.to_f64()
+            let ink = "0 0 1 rg"
+            for y in 0..n * 4 { for x in 0..n * 4 { ink.push(" ${10.0 + x.to_f64() * step} ${10.0 + y.to_f64() * step} $step $step re f") } }
+            ink.push(" 1 0 0 rg 0 12 90 1 re f")
+            let px = drawn("", ink, "")
+            for y in 10u64..14 { for x in 10u64..14 {
+                let c = px[(99 - y) * 100 + x]
+                assert if y == 12 { c == 0xff0000ff } else { c & 255 < 3 && (c >> 8) & 255 < 3 }
+            } }
+            assert px[(99 - 11) * 100 + 9] == 0xffffffff && px[(99 - 11) * 100 + 14] == 0xffffffff
+        }
+    }
+}
+
 test "eighths of a pixel" {
     assert eighths(2.0, 3.0, 2) == 255 && eighths(1.0, 2.0, 2) == 0 && eighths(2.25, 2.5, 2) == 12 && eighths(2.9, 9.0, 2) == 128
     // too thin to reach the middle of one
