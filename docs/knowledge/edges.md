@@ -20,6 +20,9 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 - **A stroke that folds back over itself still counts the fold twice**, wherever the pixel is not full, unless `piled` sends it to `Dense`. It can be corrected, and it
   takes too long: see [ideas left out](left-out.md).
 
+- **A closed outline with dashes is not closed.** Where its last dash meets the first there is no join, only the two ends, also if one dash goes all the way round: MuPDF, PDFium and Poppler do so,
+  and the standard does not say. Until 0.3.0 the two were one dash with a corner.
+
 ## Parts of a path that touch
 
 Two parts that turn against each other and share a side take away from one another in the pixels that both have, and paper is seen between them.
