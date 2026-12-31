@@ -455,11 +455,19 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
     for _i in 0..bands { lists.push([]) }
     // blending has to see that there is nothing below yet; the rest can start from the paper
     let bare = !white || s.below.len() > 0
+    // the last element of each band that hides all those before it, and where the outermost group that is open ends
+    let tops: Vec<u64> = Vec.filled(bands, 0)
+    let ends: u64 = 0
     for i in 0..s.ops.len() {
         let o = s.ops[i]
         if o.r.empty() || o.level != 0 { continue }
         if o.blend != 0 || o.replace { bare = true }
-        for b in (o.r.y0.to_u64() / BAND)..((o.r.y1.to_u64() - 1) / BAND + 1) { lists[b].push(i.to_u32()) }
+        if o.kind == O_BEGIN { ends = std.num.max<u64>(ends, o.b.to_u64()) }
+        let hides = i >= ends && s.opaque_box(o)
+        for b in (o.r.y0.to_u64() / BAND)..((o.r.y1.to_u64() - 1) / BAND + 1) {
+            if hides && s.fills(o, b) { tops[b] = lists[b].len() }
+            lists[b].push(i.to_u32())
+        }
     }
     let strips: Vec<Strip> = []
     for _i in 0..bands { strips.push(Strip {}) }
@@ -499,6 +507,11 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
                 out[j].px = px
                 continue
             }
+            // what is hidden still says how fine the grid is, or what is over it would be drawn in another way. Nobody has to paint it
+            if tops[i * run + j] >= n {
+                list = list[tops[i * run + j]..list.len()]
+                n = 0
+            }
             // the specks and what goes before them, and then the rest over it. If they do not lie apart, all of it again
             let step = if !s.fine && n == 0 && s.below.len() == 0 { s.slices(list, r, k) } else { 0 }
             if step > 0 {
@@ -535,6 +548,20 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
     }
     prof.join(all, from)
     px
+}
+
+/// Whether a rectangle lets nothing through, but at its sides.
+priv fn Scene.opaque_box(s: Scene, o: Op) -> bool {
+    let c = s.clips[o.clip.to_u64()]
+    o.kind == O_RECT && o.paint == 0 && o.color >> 24 == 255 && o.alpha >= 1.0 && o.blend == 0 && !o.replace && c.mask == 0 && !c.sheer
+}
+
+/// Whether one of those has none of its sides, nor of those of its clip, in band `b`.
+priv fn Scene.fills(s: Scene, o: Op, b: u64) -> bool {
+    let c = s.clips[o.clip.to_u64()].box
+    let y0 = (b * BAND).to_i32()
+    let y1 = std.num.min<i32>(y0 + BAND.to_i32(), s.h)
+    o.r.x0 <= 0 && o.r.y0 <= y0 && o.r.x1 >= s.w && o.r.y1 >= y1 && max32(o.box[0], c[0]) <= 0.0 && max32(o.box[1], c[1]) <= y0.to_f32() && min32(o.box[2], c[2]) >= s.w.to_f32() && min32(o.box[3], c[3]) >= y1.to_f32()
 }
 
 /// Paints some elements of band `i` on a grid `k` times finer, over `px`, of the size of the page, or if there is nothing over

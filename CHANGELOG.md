@@ -34,6 +34,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A colour profile (ICC) that is damaged gives way to the plain space with as many colours, as in other readers. What was left of it was used, and the page came out black or in other colours.
 - A gradient that leaves out its last colour goes to white, as in other readers. It lost the inks after the first. If it has fewer inks in one of its colours than in the other, the page says that it is partial.
 - A layer that is off is seen if the document does not list it among its layers, as in other readers.
+- What an opaque rectangle over the whole width of the page hides is not painted: a page filled thousands of times takes a moment, and not half a minute.
 
 ## 0.3.1 (2026-12-31)
 
