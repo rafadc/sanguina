@@ -24,9 +24,9 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits. A soft mask with such a number is left out, with its picture if it has more than 16 bits, and the page says so too.
 - A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
 - A page whose `/Contents` is something else than contents says that it is not whole.
-- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
+- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there. If whole rows are lacking, the page says that it is partial.
 - LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
-- Where a patch of a mesh folds over itself, the side that the standard says is above.
+- Where a patch of a mesh folds over itself, the side that the standard says is above (ISO 32000-1, 8.7.4.5.7).
 
 ## 0.3.1 (2026-12-31)
 

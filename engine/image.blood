@@ -13,6 +13,8 @@ struct Rows {
     pred: i64 = 1
     bpp: u64 = 1
     prev: Vec<u8> = []
+    /// Whole rows that are seen are not in the data.
+    short: bool = false
 }
 
 /// What is needed to read a picture's samples.
@@ -466,6 +468,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         if bo.int() < 0 || bo.int() > 16 { pic.bits = 0 }
         return false
     }
+    if got.torn { d.short = true }
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
@@ -1153,16 +1156,18 @@ priv fn Reader.squeeze_four(mut r: Reader, s: Scene, pic: Pic, src: [u8], mut li
 }
 
 /// The rows up to `last` that the data has not: samples of zero, as in MuPDF and PDFium. A stencil does not paint there.
-priv fn Reader.rest(mut r: Reader, s: Scene, pic: Pic, row: u64, last: u64, until: u64, mut line: [u8], mut k: Shrink) {
+/// Whether any is seen.
+priv fn Reader.rest(mut r: Reader, s: Scene, pic: Pic, row: u64, last: u64, until: u64, mut line: [u8], mut k: Shrink) -> bool {
     let y = std.num.max<u64>(k.next, std.f64.clamp(std.f64.floor(k.y0) - 1.0, 0.0, pic.h.to_f64()).to_u64())
     while y < last && !k.sees(y) { y += 1 }
-    if y >= last || r.on < 2 || late(until) { return }
+    if y >= last || r.on < 2 || late(until) { return false }
     let blank: Vec<u8> = Vec.filled(row, 0)
     r.squeeze(s, pic, blank, mut line, mut k)
     while y < last && k.sees(y) && !late(until) {
         k.pile_own(y)
         y += 1
     }
+    true
 }
 
 /// Row `y` of samples that are at hand. False if they end before.
@@ -1220,7 +1225,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         let rest = wide_rows(src, mut prof, move all, s, rows, pic, r, d.alone, d.until, mut k)
         if d.alone && rows.row * (pic.h - rest.y) > BATCH {
             long_rows(src, mut prof, move rest, s, rows, pic, r, d.until, AGAIN, mut k)
-            q.rest(s, pic, rows.row, pic.h, d.until, mut line, mut k)
+            rows.short = q.rest(s, pic, rows.row, pic.h, d.until, mut line, mut k)
             to_bytes(k.out, mut out)
             return out
         }
@@ -1230,10 +1235,15 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
                 k.pile_own(y)
             }
         }
-        q.rest(s, pic, rows.row, pic.h, d.until, mut line, mut k)
+        rows.short = q.rest(s, pic, rows.row, pic.h, d.until, mut line, mut k)
         to_bytes(k.out, mut out)
         return out
     }
+    let top = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
+    let sy = std.f64.abs(p.sy)
+    let end = std.f64.clamp(std.f64.ceil(top + p.dh.to_f64() * sy - 0.000001), 0.0, pic.h.to_f64()).to_u64()
+    // a row that is there in part is no loss to tell: there are files that lack a few bytes
+    rows.short = r.on >= 2 && rows.planes.n == 0 && rows.data.len() + rows.row <= end * rows.row
     let lines = if pic.w * pic.h * r.ch + out.len() > HELP { CHUNK } else { p.dh }
     if p.sx == 1.0 && p.sy == 1.0 && p.x0 == 0.0 && p.y0 == 0.0 && p.dw == pic.w && p.dh == pic.h {
         // the same samples
@@ -1256,8 +1266,6 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
         return out
     }
     let all = shrinker(Place { dh: 0, ..p }, pic.w, pic.h, r.ch)
-    let top = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
-    let sy = std.f64.abs(p.sy)
     let busy = prof.busy()
     std.tasks.par_for_chunks_mut(mut out, n * lines) { i, mut to =>
         let t = std.perf.now_ns()
@@ -1293,7 +1301,7 @@ fn Doc.cells(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic,
             if !q.at(s, pic, rows, y, mut line) { break }
             k.add(y, line)
         }
-        q.rest(s, pic, rows.row, last, d.until, mut line, mut k)
+        let _more = q.rest(s, pic, rows.row, last, d.until, mut line, mut k)
         to_bytes(k.out, mut to)
         worked(busy, t)
     }
@@ -1493,7 +1501,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let prof = std.mem.replace(mut d.prof, Prof {})
     let c = d.cells(mut prof, s, o, mut rows, pic, r, p)
     // its rows end when the time does
-    if late(d.until) { d.short = true }
+    if rows.short || late(d.until) { d.short = true }
     if gray && p.grid && !grow && !p.turned && p.sx > 0.0 && p.sy > 0.0 && sm.k != STREAM && mk.k != STREAM && pic.alpha.len() == 0 { im.grey = c } else { im.px = upright(c, p, im.w.to_u64(), r.ch, gray, mut prof) }
     d.prof = prof
     let total = im.px.len()
@@ -1576,7 +1584,7 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
     let prof = std.mem.replace(mut d.prof, Prof {})
     let smooth = d.smooth(o)
     let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, w, h, p, m, im, vis, smooth)
-    if late(d.until) { d.short = true }
+    if rows.short || late(d.until) { d.short = true }
     d.prof = prof
     if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) } else if !d.short { s.keep_photo(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, d.share) }
     .Some(k)
@@ -1775,7 +1783,8 @@ test "the rows that a picture lacks are samples of zero, and a stencil does not 
     provide { std.tasks.PoolTasks } {
         // half of the samples are there. What is seen of the others, the same at any size and with a filter or without it
         for (kind, n, seen) in [("/ColorSpace/DeviceRGB/BitsPerComponent 8", 3u64, 0u32), ("/ColorSpace/DeviceGray/BitsPerComponent 8/Decode[1 0]", 1, 0xffffff), ("/ColorSpace[/Indexed/DeviceRGB 1<ff000000ff00>]/BitsPerComponent 8", 1, 0x0000ff), ("/ImageMask true", 0, 0x00ff00)] {
-            for side in [8u64, 400] { for packed in [false, true] {
+            // the largest one is read little by little
+            for side in [8u64, 400, 1200] { for packed in [false, true] {
                 let raw: Vec<u8> = Vec.filled((if n == 0 { side / 8 } else { side * n }) * side / 2, 1)
                 let z = std.compress.gzip.compress(raw)
                 let data: Vec<u8> = [0x78, 1]
@@ -1785,8 +1794,25 @@ test "the rows that a picture lacks are samples of zero, and a stencil does not 
                 file.push_bytes("5 0 obj<</Type/XObject/Subtype/Image$kind/Width $side/Height $side${if packed { "/Filter/FlateDecode" } else { "" }}/Length ${data.len()}>>stream\n")
                 file.append_copy(data)
                 file.push_bytes("\nendstream endobj\n")
-                assert pixels(file, 4000000)[80 * 100 + 50] & 0xffffff == seen
+                let (px, partial) = told(file)
+                assert px[80 * 100 + 50] & 0xffffff == seen && partial == (n != 0)
             } }
+        }
+    }
+}
+
+test "a picture whose text is damaged, or that lacks whole rows, makes the page partial" {
+    provide { std.tasks.PoolTasks } {
+        // four samples, with nothing lost by what follows them; then without some of the last row, and without all of it
+        for (size, data, hurt) in [("/Width 1/Height 4", "87cUR~>", false), ("/Width 1/Height 4", "87cUR\u{7f}~>", true), ("/Width 4/Height 1", "87cUR\u{7f}~>", true), ("/Width 3/Height 2", "87cUR~>", false), ("/Width 2/Height 3", "87cUR~>", true)] {
+            for turn in ["100 0 0 100 0 0", "0 100 -100 0 100 0", "70 70 -70 70 50 -20"] {
+                let file = page_of("/XObject<</A 5 0 R>>", "$turn cm /A Do", "5 0 obj<</Type/XObject/Subtype/Image/ColorSpace/DeviceGray/BitsPerComponent 8$size/Filter/ASCII85Decode/Length ${data.len}>>stream\n$data\nendstream endobj\n")
+                let (_px, partial) = told(file)
+                assert partial == hurt
+            }
+            let inside = page_of("", "100 0 0 100 0 0 cm BI /CS/G/BPC 8${size.replace("Width", "W").replace("Height", "H")}/F/A85 ID $data EI", "")
+            let (_px, partial) = told(inside)
+            assert partial == hurt
         }
     }
 }

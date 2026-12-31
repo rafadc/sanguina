@@ -1067,7 +1067,7 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
 /// A patch as `n` rows of `w` cells, of two triangles each.
 priv fn Canvas.cells(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4], n: u64, w: u64) {
     let prev: Vec<Vert> = []
-    // where a patch folds over itself the larger v is above, and of the same v the larger u
+    // where a patch folds over itself the larger v is above, and of the same v the larger u (ISO 32000-1, 8.7.4.5.7)
     for j in 0..w + 1 {
         let v = j.to_f64() / w.to_f64()
         let bv = bern(v)

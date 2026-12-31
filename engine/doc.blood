@@ -682,6 +682,8 @@ pub struct Decoded {
     pub rest: u8 = 0
     pub parms: Obj = Obj {}
     pub bad: bool = false
+    /// LZW or ASCII85 stopped at what makes no sense. Flate says it for files that lose nothing.
+    pub torn: bool = false
 }
 
 pub fn Doc.raw_stream(d: Doc, s: Obj) -> [u8] {
@@ -760,13 +762,14 @@ fn Doc.unfilter_upto(mut d: Doc, dict: Obj, move raw: Vec<u8>, most: u64) -> Dec
     let n: u64 = if f.k == NAME { 1 } else if f.k == ARR { f.a.to_u64() } else { 0 }
     let cur = raw
     let bad = false
+    let torn = false
     let filters = std.num.min<u64>(n, 16)
     for i in 0..filters {
         let name = if f.k == NAME { f } else { d.at(f, i) }
         let pm = d.parms(dict, i)
         let tag = d.filter_tag(name)
         if tag < 10 {
-            return Decoded { data: cur, rest: tag, parms: pm, bad }
+            return Decoded { data: cur, rest: tag, parms: pm, bad: bad || torn, torn }
         }
         if tag == 255 { return Decoded { data: [], bad: true } }
         if tag == 15 { continue }
@@ -774,13 +777,13 @@ fn Doc.unfilter_upto(mut d: Doc, dict: Obj, move raw: Vec<u8>, most: u64) -> Dec
         if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
         let limit = std.num.min<u64>(if i + 1 == filters { most } else { d.most }, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
-        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit, mut bad) } else if tag == 12 { ascii85(cur, limit, mut bad) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
+        let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit, mut torn) } else if tag == 12 { ascii85(cur, limit, mut torn) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
         d.prof.leave()
         d.inflated += out.len()
         if out.len() >= limit { bad = true }
         cur = if tag <= 11 || tag == 16 { d.unpredict(pm, move out) } else { out }
     }
-    Decoded { data: cur, bad }
+    Decoded { data: cur, bad: bad || torn, torn }
 }
 
 /// Undoes the predictor that the parameters of a filter name, if any.
