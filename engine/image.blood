@@ -457,7 +457,12 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         if rows.flow { return true }
     }
     let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o, d.most) } else { d.decode(o) }
-    if odd && (got.rest == F_RAW || (got.rest == F_DCT && bo.int() > 16)) { return false }
+    if odd && (got.rest == F_RAW || (got.rest == F_DCT && bo.int() > 16)) {
+        // of a mask nobody else says it. No bits at all: what it covers is not drawn either
+        d.short = true
+        if bo.int() < 0 || bo.int() > 16 { pic.bits = 0 }
+        return false
+    }
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
@@ -1475,7 +1480,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
             let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], w, h, p, m, im, vis, p.smooth)
             d.prof = prof
             k
-        } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, w, h, p, m, im, vis) }
+        } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, w, h, p, m, im, vis) ?? return .None }
         // the opacity may be with the samples, and then the colour that they are mixed with too: black if it is not said
         let mixed = own_alpha && sm.k != STREAM && d.smask_in_data(o) == 2
         let mo = d.get(if mixed { o } else { sm }, "Matte")
@@ -1526,13 +1531,13 @@ fn pair(x0: f64, sx: f64, i: u64, n: u64, smooth: bool) -> u32 {
     (a << 8) | if b > a + 1 { ((1.0 - wa) * 255.0 + 0.5).to_u32() } else { 0 }
 }
 
-/// The mask of a picture of `w` by `h` on the same grid as the picture.
-fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+/// The mask of a picture of `w` by `h` on the same grid as the picture. Empty if it is left out, and none if the picture goes with it.
+fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect) -> Option<Vec<u32>> needs { std.tasks.Tasks } {
     let pic = Pic {}
     let rows = Rows {}
     // without /ImageMask it is a picture of the opacity, whatever key it hangs from
     let hard = invert && d.get(o, "ImageMask").truth()
-    if !d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return [] }
+    if !d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return if pic.bits == 0 { .None } else { .Some([]) } }
     let lut: Vec<u8> = []
     let bits = std.num.min<u64>(pic.bits, 8)
     let top = ((1u64 << bits.to_u32()) - 1).to_f64()
@@ -1549,7 +1554,7 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
     if late(d.until) { d.short = true }
     d.prof = prof
     if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) } else if !d.short { s.keep_photo(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, d.share) }
-    k
+    .Some(k)
 }
 
 fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect, smooth: bool) -> Vec<u32> needs { std.tasks.Tasks } {
@@ -1828,6 +1833,20 @@ test "a picture whose samples have a number of bits that no picture has is not d
             let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", more))
             assert px[5050] == (if seen { 0xff000000 } else { 0xffffffff }) && partial == !seen
             assert drawn("/XObject<</J 6 0 R>>", "100 0 0 100 0 0 cm /J Do", more)[5050] == 0xff000000
+        }
+    }
+}
+
+test "a soft mask with a number of bits that no picture has is left out, and the page says so" {
+    let head = "/Subtype/Image/Width 1/Height 1/Filter/ASCIIHexDecode"
+    provide { std.tasks.PoolTasks } {
+        // the mask hides all; without it the picture is seen, and with more than 16 bits neither is. Turned, it is not one of those that wait
+        for (bits, seen, lost) in [("8", false, false), ("16", false, false), ("3", true, true), ("12", true, true), ("17", false, true), ("255", false, true), ("-8", false, true)] {
+            for m in ["100 0 0 100 0 0", "90 40 -40 90 20 -10"] {
+                let more = "5 0 obj<<$head/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Length 3>>stream\n00>\nendstream endobj\n6 0 obj<<$head/ColorSpace/DeviceGray/BitsPerComponent $bits/Length 9>>stream\n00000000>\nendstream endobj\n"
+                let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "$m cm /I Do", more))
+                assert px[5050] == (if seen { 0xff000000 } else { 0xffffffff }) && partial == lost
+            }
         }
     }
 }
