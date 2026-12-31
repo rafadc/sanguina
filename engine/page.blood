@@ -826,6 +826,20 @@ test "what ends with the box of its form is cut once" {
     }
 }
 
+test "the marks of small cells blend with the page" {
+    provide { std.tasks.PoolTasks } {
+        // yellow by cyan is green, in cells under a pixel and in others that are many; and by halves, half of it
+        for (step, wide) in [(0.5f64, 0.5f64), (4.0, 4.0), (0.5, 0.25)] {
+            let cell = "/M gs 0 1 1 rg 0 0 $wide $step re f"
+            let px = drawn("/Pattern<</P 5 0 R>>", "1 1 0 rg 0 0 100 100 re f /Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 $step $step]/XStep $step/YStep $step/Resources<</ExtGState<</M<</BM/Multiply>>>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+            for c in px {
+                assert c >> 8 == 0xff00ff
+                assert if wide == step { c & 255 == 0 } else { c & 255 >= 126 && c & 255 <= 129 }
+            }
+        }
+    }
+}
+
 test "a shading whose function takes other inputs paints nothing" {
     provide { std.tasks.PoolTasks } {
         for domain in ["0 1", "0 1 0 1"] {
