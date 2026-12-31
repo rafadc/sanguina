@@ -300,7 +300,8 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
             }
             if g == 0 && named {
                 if uni[c] != 0 { g = q.face.look(q.face.uni, uni[c]) }
-                if g == 0 && uni[c] != 0 && q.face.mac != 0 { g = q.face.look(q.face.mac, mac_code(uni[c])) }
+                // in a symbolic font with only the map of the Macintosh, the code itself, unless `Differences` names it: its map often is of its own
+                if g == 0 && uni[c] != 0 && q.face.mac != 0 && (!symbolic || differ[c] || q.face.uni != 0) { g = q.face.look(q.face.mac, mac_code(uni[c])) }
                 if g == 0 && names[c] != 0 { g = q.face.names.get_cloned(names[c]) ?? 0 }
                 if g == 0 && uni[c] != 0 && q.face.sym != 0 { g = q.face.look(q.face.sym, uni[c]) }
                 if g == 0 && direct[c].to_u64() < q.face.glyphs { g = direct[c] }
@@ -542,6 +543,17 @@ test "an encoding counts in a symbolic font without a symbolic map, and a font w
             let hex = if t.0 { "$file" } else { "$bare" }
             let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 150/LastChar 151/Widths[1000 1000]${t.2}/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags 4/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${hex.len}>>stream\n$hex\nendstream endobj\n"
             assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.1}> Tj ET", more)[5050] == 0xff000000) == t.3
+        }
+    }
+}
+
+test "a symbolic font with only the map of the Macintosh goes by the code, unless it is given a name" {
+    // the map takes 150 and 209 to a square, and 151 and 208 to an empty glyph. 150 is `endash` in Windows, 208 in the Macintosh. It has no names of glyphs
+    let file = "000100000005004000020010636d617000460128000000b40000008e676c796628e334fc0000014c000000186865616431b600730000005c000000366c6f63610000000c00000144000000086d6178700005000600000094000000200001000000010000eed024d55f0f3cf5000303e800000000e75bd66d00000000e75be53e0000000003e803e8000000030002000000000000000100000003000400010000000000020000000000000000000000000000000000000001000100000000000c0006008200000096003c0002000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100020000000000000000000c00010000000003e803e8000300003111211103e803e8fc18>"
+    provide { std.tasks.PoolTasks } {
+        for t in [("96", 4u32, "/Encoding/WinAnsiEncoding", true), ("96", 4, "/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/A]>>", true), ("97", 4, "/Encoding/WinAnsiEncoding", false), ("97", 4, "/Encoding<</Differences[151/emdash]>>", true), ("97", 32, "/Encoding/WinAnsiEncoding", true)] {
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 150/LastChar 151/Widths[1000 1000]${t.2}/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/Flags ${t.1}/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
+            assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.0}> Tj ET", more)[5050] == 0xff000000) == t.3
         }
     }
 }
