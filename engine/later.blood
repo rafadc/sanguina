@@ -311,9 +311,11 @@ priv fn waits_the_same(file: [u8], page: str, least: u64) -> (Vec<u32>, bool) ne
 
 test "pictures that wait are the same under masks, layers and groups, and in the colours of the page" {
     // a table for four inks, with two points for each: the first ink alone is red, and the others leave it as it is
-    let table: Vec<u8> = Vec.filled(16, 0)
-    table.push_bytes("CMYKLab ")
-    table.append_copy(Vec.filled(107, 0u8))
+    let table: Vec<u8> = [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0]
+    table.push_bytes("prtrCMYKLab ")
+    table.append_copy(Vec.filled(12, 0u8))
+    table.push_bytes("acsp")
+    table.append_copy(Vec.filled(91, 0u8))
     table.push_bytes([1u8])
     table.push_bytes("A2B1")
     table.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])

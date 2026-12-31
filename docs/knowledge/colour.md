@@ -35,7 +35,8 @@ look like errors and are not:
   once: no paper takes so much. The inks for black come from the opposite table of the profile, `B2A0` (`press_black`).
   Without it, all the inks.
 - Values that the screen cannot show stay in the table, for the means near them to be right.
-- A profile that cannot be read gives way to the device space with as many components.
+- A profile that cannot be read gives way to the device space with as many components. So does a damaged one
+  (`sound_profile`): MuPDF, PDFium and Poppler use nothing of one whose header is wrong or that lacks a part that is used.
 - A document may repeat one profile in many streams. It is recognised by its content too, and the nodes of all have a limit
   for the page.
 

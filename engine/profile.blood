@@ -191,6 +191,28 @@ priv fn Lut.xyz(l: Lut, v: [f64; 4], lab: bool) -> [f64; 3] {
 
 /// The space of a profile of `n` components with a table, or nothing if it has none.
 /// The colours of the table are taken to the screen once; from there on a colour is a mean of its neighbours.
+/// Whether a profile is one: its header, and the parts of it that are used, whole and of the kind that they have to be. What is left of a
+/// damaged one gives any colour.
+fn sound_profile(p: [u8]) -> bool {
+    // for screens, scanners, printers or none
+    let uses: Vec<u64> = [0x6d6e7472, 0x73636e72, 0x70727472, 0x73706163]
+    if p.len() < 132 || !uses.contains(be(p, 12, 4)) || be(p, 36, 4) != 0x61637370 || (be(p, 20, 4) != 0x58595a20 && be(p, 20, 4) != 0x4c616220) { return false }
+    let end = std.num.min<u64>(p.len(), be(p, 0, 4))
+    let colours: Vec<u64> = [0x7258595a, 0x6758595a, 0x6258595a]
+    let curves: Vec<u64> = [0x72545243, 0x67545243, 0x62545243, 0x6b545243]
+    for i in 0..std.num.min<u64>(be(p, 128, 4), 100) {
+        let name = be(p, 132 + i * 12, 4)
+        let at = be(p, 136 + i * 12, 4)
+        let colour = colours.contains(name)
+        let curve = curves.contains(name)
+        if !colour && !curve && name != 0x41324230 && name != 0x41324231 { continue }
+        if at + be(p, 140 + i * 12, 4) > end { return false }
+        let kind = be(p, at, 4)
+        if (colour && kind != 0x58595a20) || (curve && kind != 0x63757276 && kind != 0x70617261) { return false }
+    }
+    true
+}
+
 fn table_profile(p: [u8], n: u64) -> Option<Space> {
     let lab = be(p, 20, 4) == 0x4c616220
     if be(p, 16, 4) != (if n == 4 { 0x434d594b } else if n == 3 { 0x52474220 } else { 0x47524159 }) || (!lab && be(p, 20, 4) != 0x58595a20) { return .None }
@@ -407,12 +429,27 @@ test "a table of version 4 gives the same as one of version 2, and one without p
 test "greys are as light as their curve says" {
     // half of the light is lighter than half of the screen
     let none = "00000000000000000000000000000000"
-    let icc = "${none}4752415958595a20$none$none$none$none$none${none}0000000000000000000000016b54524300000090000000006375727600000000000000000000000000"
+    let icc = "0000009e00000000000000006d6e74724752415958595a2000000000000000000000000061637370$none$none$none$none${none}0000000000000000000000016b54524300000090000000006375727600000000000000000000000000"
     provide { std.tasks.PoolTasks } {
         for t in [("/ICCBased 5 0 R", 188u32), ("/CalGray<</WhitePoint[.95 1 1.09]>>", 188), ("/CalGray<</WhitePoint[.95 1 1.09]/Gamma 2.2>>", 128)] {
             let px = drawn("/ColorSpace<</C[${t.0}]>>", "/C cs .5 sc 0 0 100 100 re f", "5 0 obj<</N 1/Filter/ASCIIHexDecode/Length ${icc.len}>>stream\n$icc\nendstream endobj\n")
             let v = px[5050] & 255
             assert v + 1 >= t.1 && v <= t.1 + 1 && px[5050] >> 24 == 255
+        }
+    }
+}
+
+test "a damaged profile gives way to the plain space" {
+    // of a red that is seen blue: the header, three colours and one curve for all
+    let head = "6d6e74725247422058595a200000000000000000000000006163737000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    let xyz = "58595a2000000000"
+    let tags = "000000067258595a000000cc000000146758595a000000e0000000146258595a000000f400000014725452430000010800000010675452430000010800000010625452430000010800000010"
+    let good = "000001180000000000000000$head$tags${xyz}000024a200000f830000b6cf${xyz}000062960000b787000018dc${xyz}00006fa4000038f60000038f63757276000000000000000102000000"
+    provide { std.tasks.PoolTasks } {
+        for (old, new, blue) in [("", "", true), ("00000118", "00000218", true), ("00000118", "00000100", false), ("61637370", "61637371", false), ("6d6e7472", "00000000", false), ("5247422058595a20", "5247422000000000", false), (xyz, "0000000000000000", false), ("63757276", "00000000", false)] {
+            let icc = if old.len == 0 { good } else { good.replace(old, new) }
+            let px = drawn("/ColorSpace<</C[/ICCBased 5 0 R]>>", "/C cs 1 0 0 sc 0 0 100 100 re f", "5 0 obj<</N 3/Filter/ASCIIHexDecode/Length ${icc.len}>>stream\n$icc\nendstream endobj\n")[5050]
+            assert (px & 255 < 90 && (px >> 16) & 255 > 200) == blue && (px == 0xff0000ff) == !blue
         }
     }
 }

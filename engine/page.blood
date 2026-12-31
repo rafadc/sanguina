@@ -609,9 +609,11 @@ test "a space over another that the page changes is the same in a gradient and a
 
 test "many large profiles do not take the page beyond its time" {
     // 31 points for each of the four inks, all black
-    let p: Vec<u8> = Vec.filled(16, 0)
-    p.push_bytes("CMYKLab ")
-    p.append_copy(Vec.filled(107, 0u8))
+    let p: Vec<u8> = [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0]
+    p.push_bytes("prtrCMYKLab ")
+    p.append_copy(Vec.filled(12, 0u8))
+    p.push_bytes("acsp")
+    p.append_copy(Vec.filled(91, 0u8))
     p.push_byte(1)
     p.push_bytes("A2B1")
     p.push_bytes([0u8, 0, 0, 144, 0, 0, 0, 0])
