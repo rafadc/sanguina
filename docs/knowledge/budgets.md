@@ -106,6 +106,7 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
+- **A function of type 3 may join 50,000 others** (`MAX_PIECES`): `Doc.nums` reads 100,000 numbers of a list, and /Encode has two for each piece. Each piece counts in `MAX_SAMPLES` too. The piece of a value is found by halves (`Func.piece`), so many cost no more time than few.
 - **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
   of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32
   writings, of 8 seeds, it goes from 0.82 to 1.02 GiB. Only the last filter has the longer limit, and what a content of many streams has already
