@@ -104,6 +104,9 @@ stretched whole, but made on the grid: the colours and the mask are smoothed apa
 Not so if it is turned: `Image.warp_row` reads the two together, and the mask is smoothed with its picture, by what the picture says.
 Without the key a sample keeps its square, at any size, though PDFium and Poppler smooth those enlarged less than some 3 or 4 times.
 
+**One that is not kept whole is made once for all the copies that would come out the same** (`Scene.made`, the last of each stream): those in the same place of the grid, and turned ones of the same size
+wherever they are. 300 copies as large as the page, at 1000 pixels and with a mask of another size or smooth, took 704 MB and 14.6 s with 2 threads, and take 31 MB and 5.8 s.
+
 ## Pictures that are turned
 
 A turned picture is first made about as large as it is drawn, if it had more samples, so a pixel covers at most about one of them on each side.

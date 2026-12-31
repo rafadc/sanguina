@@ -856,6 +856,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         g.s.paints.clear()
         g.s.images.clear()
         g.s.whole = Map.new()
+        g.s.made = Map.new()
         g.s.meshes.clear()
         g.s.held = 0
         g.s.stored = 0

@@ -38,6 +38,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   of strokes with a very long one take much less time.
 - Text in Arial, Times New Roman and the other families that are taken from the system is also drawn with those of the system when the file carries a copy that is
   broken, and not only when it carries none. It came out in a font of ours, of another shape.
+- A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
 
 ## 0.3.0 (2026-12-30)
 

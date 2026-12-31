@@ -80,6 +80,7 @@ fn Gen.fetch(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
             g.s.paints[l.slot.to_u64()] = p
             done[u.which[i]] = true
             if u.s.whole.get_cloned(l.o.b) is .Some(k) { g.s.whole.insert(l.o.b, Whole { image: k.image + base, res: k.res, tint: k.tint, stencil: k.stencil }) }
+            if u.s.made.get_cloned(l.o.b) is .Some(k) { g.s.made.insert(l.o.b, Laid { image: k.image + base, ..k }) }
         }
         for i in 0..u.s.images.len() { g.s.images.push(std.mem.replace(mut u.s.images[i], Image {})) }
     }

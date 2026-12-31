@@ -96,6 +96,7 @@ pub struct Scene {
     pub images: Vec<Image> = []
     /// Pictures at hand to be stretched again, by their stream.
     whole: Map<u64, Whole> = Map.new()
+    made: Map<u64, Laid> = Map.new()
     /// Meshes drawn already, for one that comes again in the same place, as in a form and in its soft mask.
     meshes: Vec<Meshed> = []
     /// Pictures too large for that, and JPEGs that may be drawn again, as their streams say them: see `Doc.unpacked`.

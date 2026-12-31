@@ -1310,6 +1310,10 @@ priv fn to_bytes(v: [f32], mut to: [u8]) { for x in 0..std.num.min<u64>(to.len()
 @derive(Copy)
 struct Whole { image: u32, res: Obj, tint: u32, stencil: bool }
 
+/// A picture in `Scene.images` made for a place and a size, the last one of its stream. Of a turned one, only its size counts.
+@derive(Copy)
+struct Laid { image: u32, res: Obj, w: u64, h: u64, want: u64, place: Place }
+
 /// Paint `p` stretches a whole picture, `w` samples wide, over cells `r`.
 priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
     held += r.dw + PAINT
@@ -1339,9 +1343,33 @@ fn Scene.store(mut s: Scene, move im: Image) -> u32 {
     (s.images.len() - 1).to_u32()
 }
 
+/// The paint of a picture that was not kept whole, if it would come out as the last time.
+priv fn Doc.made_again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
+    // the last one is made, and with that gives back what is kept of its JPEG
+    if s.last { return .None }
+    let k = s.made.get_cloned(o.b) ?? return .None
+    if k.res.k != res.k || k.res.b != res.b || k.want != wanted(m) { return .None }
+    let p = place(m, k.w, k.h, vis, d.smooth(o)) ?? return .None
+    if !p.same(k.place) { return .None }
+    let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, tint, image: k.image, smooth: p.smooth }
+    if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
+    s.paints.push(paint)
+    .Some((s.paints.len() - 1).to_u32())
+}
+
+priv fn Place.same(p: Place, q: Place) -> bool {
+    p.grid == q.grid && p.turned == q.turned && p.x == q.x && p.y == q.y && p.dw == q.dw && p.dh == q.dh && p.x0 == q.x0 && p.y0 == q.y0 && p.sx == q.sx && p.sy == q.sy && p.smooth == q.smooth
+}
+
+/// From device to unit square to cells, with row 0 on top.
+priv fn Place.cells_of(p: Place, m: Mat) -> Option<Mat> { .Some((m.inverse() ?? return .None).then(Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() })) }
+
+/// The samples that a picture under this matrix can use on a side.
+priv fn wanted(m: Mat) -> u64 { std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64() }
+
 /// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
 priv fn Doc.again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
-    let k = s.whole.get_cloned(o.b) ?? return .None
+    let k = s.whole.get_cloned(o.b) ?? return d.made_again(mut s, o, res, m, vis, tint)
     let w = s.images[k.image.to_u64()].w.to_u64()
     let h = s.images[k.image.to_u64()].h.to_u64()
     if k.res.k != res.k || k.res.b != res.b || (k.tint != tint && k.stencil) { return .None }
@@ -1375,7 +1403,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
     let rows = Rows {}
-    let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
+    let want = wanted(m)
     let kept = o.k == STREAM && own is .None && under == 0
     if kept { if d.again(mut s, o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
     if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
@@ -1457,11 +1485,8 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
     if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) } else if kept && !d.short { s.keep_photo(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, d.share) }
-    if !p.grid {
-        // device to unit square to cells, with row 0 on top
-        let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
-        paint.inv = (m.inverse() ?? return .None).then(cells)
-    }
+    if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
+    if kept && !grow && !d.short { s.made.insert(o.b, Laid { image: s.images.len().to_u32(), res, w, h, want, place: p }) }
     paint.image = s.store(im)
     s.paints.push(paint)
     .Some((s.paints.len() - 1).to_u32())
@@ -1801,6 +1826,31 @@ test "a picture that asks for it goes from one sample to the next, whatever way 
         // and one that does not ask keeps its squares
         let q = drawn(res, "80 0 0 80 10 10 cm /B Do", objects)
         assert q[5049] & 255 == 0 && q[5050] & 255 == 255
+    }
+}
+
+test "copies of a picture that would come out the same are made once" {
+    // two samples and a mask of three, so it is not kept whole
+    let more = "5 0 obj<</Subtype/Image/Width 2/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Length 5/Filter/ASCIIHexDecode>>stream\n0040>\nendstream endobj\n6 0 obj<</Subtype/Image/Width 3/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 7/Filter/ASCIIHexDecode>>stream\nff80ff>\nendstream endobj\n"
+    let flat = Mat { a: 80.0, d: 80.0, e: 5.0, f: 5.0 }
+    let leant = Mat { a: 60.0, b: 9.0, c: -9.0, d: 60.0, e: 20.0, f: 5.0 }
+    let all = Rect { x0: 0, y0: 0, x1: 100, y1: 100 }
+    provide { std.tasks.PoolTasks } {
+        // the same place, half a pixel away, another size, turned, and turned in another place, that takes the same samples
+        for (one, two, images) in [(flat, flat, 1u64), (flat, Mat { e: 5.5, ..flat }, 2), (flat, Mat { a: 81.0, ..flat }, 2), (flat, leant, 2), (leant, Mat { e: 30.0, ..leant }, 1), (leant, Mat { a: 70.0, ..leant }, 2)] {
+            let d = Doc.open(page_of("", "", more))
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(5)
+            for m in [one, two] { assert d.picture(mut g.s, o, Obj {}, m, all, 0, 0, .None) is .Some(_) }
+            assert g.s.images.len() == images
+            // its paint is the one that it would have alone
+            let q = Gen.new(100, 100, 0)
+            base_spaces(mut q.s.spaces)
+            assert d.picture(mut q.s, o, Obj {}, two, all, 0, 0, .None) is .Some(_)
+            assert g.s.paints[1].kind == q.s.paints[0].kind && g.s.paints[1].inv.e == q.s.paints[0].inv.e && g.s.paints[1].inv.a == q.s.paints[0].inv.a
+            assert g.s.images[g.s.paints[1].image.to_u64()].px.eq(q.s.images[0].px)
+        }
     }
 }
 
