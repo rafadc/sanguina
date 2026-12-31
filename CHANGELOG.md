@@ -31,6 +31,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Pages with hundreds of soft masks take some 10 to 50 times less, and those that ran out of time come out whole.
 - Text of only spaces used as a clip hides what comes after it. A picture or a gradient that filled it covered the page.
 - A pattern chosen outside of a form stays where it was when the form paints with it. It moved with the form.
+- Accents, dashes and quotes of TrueType fonts that are marked as symbolic and have an encoding are the right ones: some came out as another letter. Fonts of that
+  kind without a character map show their letters, and not boxes.
 
 ## 0.3.0 (2026-12-30)
 
