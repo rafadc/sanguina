@@ -75,6 +75,9 @@ pub struct Doc {
     pub turn: u32 = 0
     /// Layers that are seen or not whatever the document says, by the numbers of `layers`: the rest are as it says.
     pub shown: Map<u64, bool> = Map.new()
+    /// The numbers of the layers that the document lists, once they have been needed: see `find_layers`.
+    real: Map<u64, bool> = Map.new()
+    real_known: bool = false
     /// Where links go: see `links`.
     nav: Nav = Nav {}
     watch: Watch = Watch {}
@@ -151,6 +154,8 @@ struct Parts {
     brought_letters: u64 = 0
     turn: u32 = 0
     shown: Map<u64, bool> = Map.new()
+    real: Map<u64, bool> = Map.new()
+    real_known: bool = false
     nav: Nav = Nav {}
     watch: Watch = Watch {}
     reads: bool = false
@@ -201,6 +206,8 @@ fn Doc.trade(mut d: Doc, mut b: Parts) {
     std.mem.swap(mut d.brought_letters, mut b.brought_letters)
     std.mem.swap(mut d.turn, mut b.turn)
     std.mem.swap(mut d.shown, mut b.shown)
+    std.mem.swap(mut d.real, mut b.real)
+    std.mem.swap(mut d.real_known, mut b.real_known)
     std.mem.swap(mut d.nav, mut b.nav)
     std.mem.swap(mut d.watch, mut b.watch)
     std.mem.swap(mut d.reads, mut b.reads)
@@ -265,6 +272,7 @@ pub fn Doc.resolve(mut d: Doc, o: Obj) -> Obj {
 /// Drops what was parsed before the key was known.
 pub fn Doc.forget(mut d: Doc) {
     for i in 0..d.cache.len() { d.cache[i] = Obj { k: UNSET } }
+    d.real_known = false
 }
 
 fn Doc.set_xref(mut d: Doc, num: u64, x: Xref) {
@@ -565,6 +573,7 @@ pub fn Doc.repair(mut d: Doc) {
     d.prof.enter(P_REPAIR)
     d.xref.clear()
     d.cache.clear()
+    d.real_known = false
     let old = d.trailer
     d.trailer = Obj {}
     let stms: Vec<u32> = []

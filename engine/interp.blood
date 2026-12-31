@@ -2263,6 +2263,9 @@ fn Doc.find_raw(d: Doc, dict: Obj, name: [u8]) -> Obj {
 
 /// Whether a layer, or a membership dictionary, is off. It is given as the document has it, not followed: its number says who it is.
 pub fn Doc.hidden(mut d: Doc, o: Obj) -> bool {
+    d.find_layers()
+    // a document without layers hides nothing, whatever a membership says of them, but for what somebody chose
+    if d.real.len() == 0 && d.shown.len() == 0 { return false }
     let left: u32 = 10000
     d.veiled(o, 0, mut left)
 }
@@ -2324,8 +2327,7 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
         d.usage(o, e, mut state, mut said)
     }
     // one that the document does not list is no layer, and is seen
-    let all = d.get(props, "OCGs")
-    state && d.lists(all, o)
+    state && r.k == REF && d.real.contains(r.a.to_u64())
 }
 
 /// Counts what a layer says of itself, in the categories that `e` lists. `off` is what it is until now, and `said` if that is what
@@ -2426,6 +2428,14 @@ test "the colour space of a picture inside the content is looked for in the page
 
 test "a layer that is off is seen if the document does not list it" {
     provide { std.tasks.PoolTasks } {
+        // through a membership: with no layers it hides nothing, and with one it does as it says
+        for (what, hides) in [("/OCGs 5 0 R/P/AllOff", true), ("/OCGs[5 0 R]/P/AnyOff", true), ("/VE[/Not 5 0 R]", true), ("/OCGs 5 0 R/P/AllOn", false)] {
+            for (list, any) in [("", false), ("/OCGs[]", false), ("/OCGs[7 0 R]", true)] {
+                let file = page_of("/Properties<</L 8 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Name(A)>>endobj\n7 0 obj<</Type/OCG/Name(B)>>endobj\n8 0 obj<</Type/OCMD$what>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<<$list/D<</OFF[5 0 R]>>>>>>endobj\n")
+                let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
+                assert (pixels(std.bytes.of_str(text), 4000000)[5050] == 0xffffffff) == (hides && any)
+            }
+        }
         for (list, off, seen) in [("/OCGs[5 0 R]", "/OFF[5 0 R]", false), ("/OCGs[]", "/OFF[5 0 R]", true), ("", "/OFF[5 0 R]", true), ("/OCGs[5 0 R]", "/BaseState/OFF", false), ("/OCGs[]", "/BaseState/OFF", true)] {
             let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Name(A)>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<<$list/D<</Order[5 0 R]$off>>>>>>endobj\n")
             let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
