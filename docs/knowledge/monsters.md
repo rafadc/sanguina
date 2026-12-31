@@ -201,6 +201,9 @@ The page is the first one unless it says another. The last column is of the seed
 - **Marks far from the start of their cell.** One step of a pattern whose box reaches over many is made of copies of the cell. Up to `MOST_OVER` steps each way all are drawn. Past that
   only the 16 nearest were, and marks further away were lost in silence. Now the cell is run once with nothing painted (`Gen.reach`) and only the copies that leave something in the
   step are drawn. If they are more than `MOST_COPIES` it is as before, and the page is partial unless those drawn, which go on top, cover it all and nothing in the cell blends.
+- **Where a pattern is anchored.** Its matrix begins in the space of the content that has it as a resource, not of the one that paints with it (8.7.3.1). So a form keeps, for the colours that it
+  takes from outside, the space of whoever chose them (`Gs.fb` and `Gs.sb`), and copies of a group with such a colour do not share a picture unless they are in the same place of the
+  pattern. MuPDF does so too; PDFium and Poppler move the pattern with the form.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.

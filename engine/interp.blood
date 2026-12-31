@@ -15,6 +15,10 @@ struct Gs {
     /// Pattern of the fill and of the stroke; null for plain colours.
     fp: Obj = Obj {}
     sp: Obj = Obj {}
+    /// Where those two are anchored, if they were chosen outside of the form that is being run: a pattern goes with the content that has it, not with
+    /// the one that paints with it.
+    fb: Option<Mat> = .None
+    sb: Option<Mat> = .None
     /// The colour paints nothing (a /None separation).
     fz: bool = false
     sz: bool = false
@@ -297,7 +301,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
         return
     }
     if d.get(pat, "PatternType").int() == 2 {
-        q.paint = g.shade_paint(mut d, pat) ?? return
+        q.paint = g.shade_paint(mut d, pat, g.anchor(stroke)) ?? return
         let sh = d.get(pat, "Shading")
         let bo = d.get(sh, "BBox")
         let b = d.nums(bo)
@@ -329,11 +333,14 @@ fn Gen.too_much(mut g: Gen, mut d: Doc, sh: Obj) -> bool {
     true
 }
 
-fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj) -> Option<u32> needs { std.tasks.Tasks } {
-    let key = g.base.key(pat.b)
+/// The space where the matrix of the current pattern begins.
+fn Gen.anchor(g: Gen, stroke: bool) -> Mat { (if stroke { g.g.sb } else { g.g.fb }) ?? g.base }
+
+fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj, base: Mat) -> Option<u32> needs { std.tasks.Tasks } {
+    let key = base.key(pat.b)
     if g.paint_ids.get_cloned(key) is .Some(v) { return if v == 0 { .None } else { .Some(v) } }
     let mo = d.get(pat, "Matrix")
-    let m = (d.matrix(mo) ?? Mat {}).then(g.base)
+    let m = (d.matrix(mo) ?? Mat {}).then(base)
     let sh = d.get(pat, "Shading")
     let v: u32 = 0
     if !g.tick(2048) || g.too_much(mut d, sh) { return .None }
@@ -421,7 +428,7 @@ fn Gen.reach(mut g: Gen, mut d: Doc, pat: Obj, res: Obj, cell: Box4, xs: f64, ys
 fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: bool) needs { std.tasks.Tasks } {
     if g.too_deep() || g.busy.contains(pat.b) || g.stop { return }
     let mo = d.get(pat, "Matrix")
-    let m = (d.matrix(mo) ?? Mat {}).then(g.base)
+    let m = (d.matrix(mo) ?? Mat {}).then(g.anchor(stroke))
     let bo = d.get(pat, "BBox")
     let bb = d.nums(bo)
     if bb.len() < 4 { return }
@@ -1426,6 +1433,7 @@ priv fn Gen.glyph_kind(mut g: Gen, shape: bool) {
         g.g.sc = g.g.fc
         g.g.sc_rest = g.g.fc_rest
         g.g.sp = g.g.fp
+        g.g.sb = g.g.fb
         g.g.sz = g.g.fz
         g.g.sa = g.g.fa
     }
@@ -1480,9 +1488,11 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
         }
         if stroke {
             g.g.sp = p
+            g.g.sb = .None
             g.g.sz = false
         } else {
             g.g.fp = p
+            g.g.fb = .None
             g.g.fz = false
         }
         return
@@ -1666,6 +1676,8 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
     if g.too_deep() || g.busy.contains(x.b) || g.stop { return }
     let save = g.g
     let base = g.base
+    if g.g.fp.k != NULL { g.g.fb = .Some(g.anchor(false)) }
+    if g.g.sp.k != NULL { g.g.sb = .Some(g.anchor(true)) }
     let mo = d.get(x, "Matrix")
     g.g.m = (d.matrix(mo) ?? Mat {}).then(g.g.m)
     let bo = d.get(x, "BBox")
@@ -1752,6 +1764,8 @@ fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
         h = (h ^ v.to_bits()) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
+    // an inherited pattern stays where it was, so another copy has another part of it
+    if s.m.inverse() is .Some(inv) { for (p, at) in [(s.fp, s.fb), (s.sp, s.sb)] { if p.k != NULL && at is .Some(b) { h = b.then(inv).key(h) } } }
     if g.fixed { h ^= 1 }
     h | 2
 }
@@ -1823,6 +1837,8 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, group:
         sub.dashes = g.dashes.clone()
         sub.g = g.g
         sub.g.m = big
+        if sub.g.fb is .Some(b) { sub.g.fb = .Some(b.then(inv).then(big)) }
+        if sub.g.sb is .Some(b) { sub.g.sb = .Some(b.then(inv).then(big)) }
         sub.g.clip = 0
         sub.g.fa = 1.0
         sub.g.sa = 1.0
@@ -1900,7 +1916,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if r.empty() || !(b.x1 - b.x0 < 1e9 && b.y1 - b.y0 < 1e9) { return }
     let under: u32 = 0
     if stencil && g.g.fp.k != NULL {
-        if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp) ?? return } else {
+        if d.get(g.g.fp, "PatternType").int() == 2 { under = g.shade_paint(mut d, g.g.fp, g.anchor(false)) ?? return } else {
             // tiles seen through the stencil: it becomes a soft mask, on top of the one there may be already
             let save = g.g
             g.end_run()
