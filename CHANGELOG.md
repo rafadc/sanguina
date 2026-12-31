@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- Nothing is painted with a pattern space until a pattern is chosen, nor with a pattern that is not there: it was black. A colour space that is not there leaves the colour as it was.
 
 ## 0.3.0 (2026-12-30)
 

@@ -1320,8 +1320,8 @@ test "a copy of a group is not drawn with what another copy took from outside" {
     // what the group has, whether it has resources, and two ways to draw it
     let cases: [(str, bool, str, str); 5] = [
         ("BT 5 44 Td (I) Tj T* (I) Tj ET ", true, "BT /T 24 Tf 20 TL ET /F Do", "BT /T 24 Tf 40 TL ET /F Do")
-        ("0 0 40 40 re f ", true, "0 g /Pattern cs /F Do", "/N cs 1 scn /Pattern cs /F Do")
-        ("9 w 0 30 m 60 30 l S ", true, "0 G /Pattern CS /F Do", "/N CS 1 SCN /Pattern CS /F Do")
+        ("0 0 40 40 re f ", true, "0 g /Nope cs /F Do", "/N cs 1 scn /Nope cs /F Do")
+        ("9 w 0 30 m 60 30 l S ", true, "0 G /Nope CS /F Do", "/N CS 1 SCN /Nope CS /F Do")
         // names that are looked for in the resources of whoever draws it
         ("/S Do ", false, "/A Do", "/B Do")
         ("/D cs 0 sc 0 0 40 40 re f ", false, "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /A2 Do", "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /B2 Do")

@@ -1368,9 +1368,8 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     if id == NONE {
         // one that is there but makes no sense may be of inks, where 1 is not white
         if v.k == ARR { return }
-        // nobody knows what it is: grey, until the values of a colour say how many it has
-        if g.s.spaces.len() == 0 { base_spaces(mut g.s.spaces) }
-        g.begin_space(0, stroke)
+        // nobody knows what it is: the colour stays, until the values of another say how many it has
+        if stroke { g.g.scs = 0 } else { g.g.fcs = 0 }
         return
     }
     g.space_name = t.bytes(o).to_vec()
@@ -1383,7 +1382,11 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
 priv fn Gen.begin_space(mut g: Gen, id: u32, stroke: bool) {
     if stroke { g.g.scs = id } else { g.g.fcs = id }
     let sp = id.to_u64()
-    if g.s.spaces[sp].kind == CS_PATTERN { return }
+    if g.s.spaces[sp].kind == CS_PATTERN {
+        // nothing is painted until a pattern is chosen
+        if stroke { g.g.sz = true } else { g.g.fz = true }
+        return
+    }
     let c: [f64; 32] = [0.0; 32]
     for i in 0..std.num.min<u64>(32, g.s.spaces[sp].n) { c[i] = g.s.spaces[sp].initial(i) }
     g.set_rgb(id, c, stroke)
@@ -1670,7 +1673,7 @@ fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
         h ^= h >> 29
     }
     // an empty dictionary takes no room, and the next one may be in the same place: its size tells them apart
-    // a colour that paints nothing is told by its space, unless another one with no colour yet was chosen after it
+    // a colour that paints nothing is told by its space, unless one that nobody knows was chosen after it
     for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, res.a.to_u64()] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
@@ -2225,6 +2228,17 @@ test "a name that the resources of a form lack is looked for in those of the pag
     }
 }
 
+test "a pattern space paints nothing until a pattern is chosen, and an unknown space leaves the colour" {
+    let cell = "5 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9/Resources<<>>/Length 21>>stream\n0 1 0 rg 0 0 9 9 re f\nendstream endobj\n"
+    let all = "0 0 100 100 re f"
+    let line = "99 w 0 50 m 100 50 l S"
+    provide { std.tasks.PoolTasks } {
+        for (content, c) in [("1 0 0 rg /Pattern cs $all", 0xffffffu32), ("1 0 0 RG /Pattern CS $line", 0xffffff), ("/Pattern cs /P scn $all", 0x00ff00), ("/Pattern cs 0 0 1 rg $all", 0xff0000), ("1 0 0 rg /Nope cs $all", 0x0000ff), ("1 0 0 RG /Nope CS $line", 0x0000ff), ("1 0 0 rg /Nope cs 0 0 1 sc $all", 0xff0000)] {
+            assert drawn("/Pattern<</P 5 0 R>>", content, cell)[5050] & 0xffffff == c
+        }
+    }
+}
+
 test "a layer that says how it is seen is so when the document lets it" {
     provide { std.tasks.PoolTasks } {
         for t in [("/Event/View/Category[/View]/OCGs[5 0 R]", "OFF", true), ("/Event/View/Category[/View]/OCGs[5 0 R]", "ON", false), ("/Event/Print/Category[/View]/OCGs[5 0 R]", "OFF", false), ("/Event/View/Category[/View]/OCGs[]", "OFF", false)] {
@@ -2302,7 +2316,7 @@ test "a colour in a space that is not known goes by how many values it has" {
         assert drawn("", "/DeviceGray cs 1 0 0 sc 1 sc 0 0 100 100 re f", "")[5050] == 0xffffffff
         // a space of inks that makes no sense leaves the colour that there was
         assert drawn("/ColorSpace<</N[/Separation/Ink/Unknown 5 0 R]>>", "1 0 0 rg /N cs 1 scn 0 0 100 100 re f", "")[5050] == 0xff0000ff
-        for t in [("0 0 1 scn", 0xffff0000u32), ("1 0 0 sc", 0xff0000ff), ("0 scn", 0xff000000), ("1 scn", 0xffffffff), ("", 0xff000000), ("0 0 1 scn 0 1 0 scn", 0xff00ff00), ("0 0 1 scn 1 scn", 0xffffffff)] {
+        for t in [("0 0 1 scn", 0xffff0000u32), ("1 0 0 sc", 0xff0000ff), ("0 scn", 0xff000000), ("1 scn", 0xffffffff), ("", 0xff0000ff), ("0 0 1 scn 0 1 0 scn", 0xff00ff00), ("0 0 1 scn 1 scn", 0xffffffff)] {
             // null, or not there at all, and after another colour
             for name in ["/N", "/M"] {
                 let px = drawn("/ColorSpace<</N null>>", "1 0 0 rg $name cs ${t.0} 0 0 100 100 re f", "")
