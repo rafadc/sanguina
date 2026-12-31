@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Letters of a Type 1 font that lists its codes in octal or one after another, or that does not say them, are seen. They were boxes.
 - Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
 - A code that the table of a font gives twice shows what the last one says, as in other readers.
+- Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 - Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
 - Forms and groups side by side no longer show the page between them where they end with their box: that edge was cut twice.
