@@ -551,13 +551,14 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             sub.clip_box(sub.g.m.box(cell))
             sub.stream(mut d, pat, ro)
         }
+        let blends = missing && sub.s.blends()
         let px: Vec<u32> = []
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         g.take_back(mut sub)
-        // the copies left out go below the others: nothing of them is seen if these cover it all
-        if missing { for c in px { if c >> 24 != 255 {
+        // the copies left out go below the others: nothing of them is seen if these cover it all and do not blend with them
+        if missing && blends { g.lost() } else if missing { for c in px { if c >> 24 != 255 {
             g.lost()
             break
         } } }
