@@ -574,11 +574,13 @@ pub fn Doc.repair(mut d: Doc) {
         if p >= d.file.len() { break }
         let at = p
         p += 3
+        // "objects", as in ordinary text. Only null, true and false may begin with a letter
+        if p < d.file.len() && (d.file[p] | 32) >= 'a' && (d.file[p] | 32) <= 'z' && d.file[p] != 'n' && d.file[p] != 't' && d.file[p] != 'f' { continue }
         let q = at
         while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
         let e = q
         while q > 0 && is_numeric(d.file[q - 1]) && e - q < 40 { q -= 1 }
-        if q == e || q == 0 || !is_space(d.file[q - 1]) { continue }
+        if q == e || q == 0 || !is_digit(d.file[e - 1]) || !is_space(d.file[q - 1]) { continue }
         while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
         let e2 = q
         while q > 0 && is_digit(d.file[q - 1]) && e2 - q < 10 { q -= 1 }

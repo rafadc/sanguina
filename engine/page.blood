@@ -310,6 +310,11 @@ test "a reference is one with any number as its generation, and contents that ar
                 assert px[5050] == 0xff000000 && !partial
             }
         }
+        // ordinary text is no object, though the file has no table and is searched for them
+        for words in ["Part 4 - objects", "4 . object", "4 - obj", "Part 4 5 objects", "4 0 OBJ 4 0 object"] {
+            let (px, partial) = told(std.bytes.of_str(one.replace("trailer", "% $words\ntrailer")))
+            assert px[5050] == 0xff000000 && !partial
+        }
         // a word there, a list with one, an object that is not there, and none
         for (what, lost) in [("4 X R", true), ("[4 X R]", true), ("99 0 R", false), ("null", false)] {
             let (px, partial) = told(std.bytes.of_str(one.replace("/Contents 4 0 R", "/Contents $what")))
