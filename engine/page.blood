@@ -84,6 +84,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     let m = facing(b, turn, fw, fh)
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
+    g.s.view = .Some(View { b, turn, w: fw, h: fh, m })
     g.partial = d.st.crypt.locked || p.lost()
     g.exact = exact
     g.g.m = m

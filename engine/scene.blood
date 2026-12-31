@@ -80,6 +80,8 @@ pub struct Soft {
 pub struct Scene {
     pub w: i32
     pub h: i32
+    /// The page that it is a drawing of, if it is one.
+    pub view: Option<View> = .None
     pub edges: Vec<Edge> = []
     pub ops: Vec<Op> = []
     pub clips: Vec<Clip> = []
