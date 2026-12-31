@@ -173,12 +173,35 @@ pub fn Doc.bring_letters(mut d: Doc) -> bool needs { std.sys.Fs } {
     any
 }
 
-/// Draws a page as `draw` does, with the fonts of the system that it needs.
+/// Brings the families whose copy in the file could not be used. If there is any, the fonts are read again: they had another in its place.
+fn Doc.bring_broken(mut d: Doc) -> bool needs { std.sys.Fs } {
+    let any = false
+    while d.fonts.broken.try_pop() is .Some(w) { if d.bring_family(w) { any = true } }
+    if any { d.fonts = Fonts {} }
+    any
+}
+
+/// Draws a page as `draw` does, with the fonts of the system that it needs. Both drawings share the deadline: the second is not begun
+/// only for a broken copy if less time is left than the first took.
 pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
     d.bring_fonts(n)
+    let from = std.perf.now_ns()
     let p = d.draw(n, side, deadline)
-    if d.fonts.wanted.len() == 0 || std.tasks.scope_cancelled() || !d.bring_letters() { return p }
-    d.draw(n, side, deadline)
+    if (d.fonts.wanted.len() == 0 && d.fonts.broken.len() == 0) || std.tasks.scope_cancelled() { return p }
+    let letters = d.fonts.wanted.len() > 0 && d.bring_letters()
+    if !letters && !time_again(from, std.perf.now_ns(), deadline) { return p }
+    if !d.bring_broken() && !letters { return p }
+    better(move p, d.draw(n, side, deadline))
+}
+
+/// Whether what began at `from` and ended at `now` can be done again before the deadline, if there is one.
+fn time_again(from: u64, now: u64, deadline: u64) -> bool { deadline == 0 || now + (now - from) <= deadline }
+
+/// Of two drawings of a page the second, that has its fonts, unless it was cut and the first is whole.
+fn better(move first: Option<Drawn>, move second: Option<Drawn>) -> Option<Drawn> {
+    let whole = first is .Some(p) && !p.partial
+    let cut = !(second is .Some(q) && !q.partial)
+    if whole && cut { first } else { second }
 }
 
 /// Ours, in `Fonts.others`: their number there is one more than what `standard_font` calls them. Each is opened when it is needed.
@@ -241,6 +264,49 @@ test "a letter that nobody has comes from the folders of Linux, and without it t
             if got is .Some(p) { if t.2 { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == !t.3 } }
         }
     }
+}
+
+test "a font whose copy in the file is broken comes from the system, as one that is not there" {
+    let font = ascii_hex(ONE_LETTER)
+    // the same with a size of 0 in its `head`, as when the tables are not where they say
+    let bad = ONE_LETTER.replace("5f0f3cf5000003e8", "5f0f3cf500000000")
+    let desc = "/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>"
+    let simple = "<</Type/Font/Subtype/TrueType/BaseFont/ABCDEF+TimesNewRoman/FirstChar 65/LastChar 65/Widths[1000]/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/afii10024]>>$desc>>"
+    let wide = "<</Type/Font/Subtype/Type0/BaseFont/TimesNewRoman/Encoding/Identity-H/ToUnicode 6 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/TimesNewRoman/DW 1000/CIDSystemInfo<</Ordering(Identity)>>$desc>>]>>"
+    // its middle is ink only with the letter of the system. A page long enough is read in pieces, by other threads
+    let long = ""
+    for _i in 0..40000 { long.push("0 0 1 1 re n 0 0 m 1 1 l n ") }
+    for t in [(simple.clone(), "41", "", true, true), (wide, "0007", "", true, true), (simple.clone(), "41", long, true, true), (simple, "41", "", false, false)] {
+        let file = page_of("/Font<</F ${t.0}>>", "${t.2}BT /F 60 Tf 20 20 Td <${t.1}> Tj ET", "5 0 obj<</Filter/ASCIIHexDecode/Length ${bad.len}>>stream\n$bad\nendstream endobj\n6 0 obj<</Length 34>>stream\n1 beginbfchar <0007> <0416> endbfchar\nendstream endobj\n")
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            if t.3 {
+                std.sys.Fs.make_dir_all(FOLDER) ?? ()
+                std.sys.Fs.write("${FOLDER}Times New Roman.ttf", font.clone()) ?? ()
+            }
+            // also after the page was read, that keeps its fonts
+            for read in [false, true] {
+                if read {
+                    d.fonts = Fonts {}
+                    d.shelf = Map.new()
+                    let _t = d.read_page(0, std.perf.now_ns() + 10000000000)
+                }
+                let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
+                assert got is .Some(_)
+                if got is .Some(p) { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == t.4 && p.partial == !t.4 }
+            }
+        }
+    }
+}
+
+test "a page that is whole does not come out cut for want of time to draw it again with a font of the system" {
+    for t in [(false, false, 2u64), (false, true, 1), (true, false, 2), (true, true, 2)] {
+        let got = better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.0 }), .Some(Drawn { w: 2, h: 1, pw: 1.0, ph: 1.0, px: [], partial: t.1 }))
+        assert got is .Some(p) && p.w == t.2
+    }
+    assert better(.Some(Drawn { w: 1, h: 1, pw: 1.0, ph: 1.0, px: [] }), .None) is .Some(_)
+    // it took 25, and there are 25 left, 24, none, less than none, or all the time
+    for t in [(150u64, true), (149, false), (125, false), (110, false), (0, true)] { assert time_again(100, 125, t.0) == t.1 }
 }
 
 test "the files of a family go by their names" {

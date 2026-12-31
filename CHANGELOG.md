@@ -7,16 +7,51 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- The corner where a dashed outline begins and ends is drawn as in the other readers: two dashes that meet there are not joined.
+- Small pictures that ask to be smooth when they are enlarged (`/Interpolate`), as many logos and photographs do, are. They were drawn in squares.
+- Fonts, pictures, colours and opacities that a form uses and its own list of resources lacks are taken from the page. They were left out.
 - Letters of CFF fonts whose numbers are left as sums (`add`, `sub`, `neg`, `roll` and the others of Type 2) come out whole. They lost pieces.
 - What comes after a picture written inside the content is drawn too when a string or a name with accents or other binary bytes follows its `EI`, or when
   `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.
 - A code without a character in the table of a font shows the one that the table has for those (`notdef` ranges), and takes its width.
 - Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
 - On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
+- Letters whose outline is drawn the other way round no longer make a hole where they lie on the one beside them, nor in text used as a clip.
+- TrueType letters begin where the font's table of widths says, not where the numbers of their outline do. In some fonts a hyphen, an accented letter or a
+  symbol was drawn to one side.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
+- Letters of a Type 1 font that lists its codes in octal or one after another, or that does not say them, are seen. They were boxes.
+- Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
+- A code that the table of a font gives twice shows what the last one says, as in other readers.
+- Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.
+- Symbols of a TrueType font that has them from F100 or F200 on are seen. They were boxes.
+- An accent that a TrueType font makes smaller together with its place is where it belongs.
+- Code 219 of `MacRomanEncoding` is the sign of any currency (¤), as PDF says, and not the euro.
+- A TrueType font whose `head` table is missing or says no size gives way to another font, and one with only its signature or version wrong is used. The first drew
+  huge letters, and the second was left out.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
+- Forms and groups side by side no longer show the page between them where they end with their box: that edge was cut twice.
+- The marks of very small cells of a pattern blend with the page when they ask for it (`Multiply` and the others), as those of large cells did.
+- The marks of a pattern that lie many steps away from the start of their cell are drawn. They were lost in silence.
+- A drawing whose content is one stream of more than 1 GB is drawn whole, up to 1.6 GB, as when it comes in many. Its end was missing.
+- Pages with hundreds of soft masks take some 10 to 50 times less, and those that ran out of time come out whole.
+- Text of only spaces used as a clip hides what comes after it. A picture or a gradient that filled it covered the page.
+- A pattern chosen outside of a form stays where it was when the form paints with it. It moved with the form.
+- Accents, dashes and quotes of TrueType fonts that are marked as symbolic and have an encoding are the right ones: some came out as another letter. Fonts of that
+  kind without a character map show their letters, and not boxes.
+- A pattern of more than 1,000 dashes set in the page itself (`d`) is drawn whole. Only the first 1,000 lengths were used, and the page did not say so. Thousands
+  of strokes with a very long one take much less time.
+- Text in Arial, Times New Roman and the other families that are taken from the system is also drawn with those of the system when the file carries a copy that is
+  broken, and not only when it carries none. It came out in a font of ours, of another shape.
+- A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
+- A turned picture whose mask has more samples than it, such as a logo or a shadow of one flat colour, keeps its shape. It was a translucent box.
+- Nothing is painted with a pattern space until a pattern is chosen, nor with a pattern that is not there: it was black. A colour space that is not there leaves the colour as it was.
+- In a knockout group, a group with smooth edges over other things no longer has a thin line around it, of the colour that is below all of them.
+- Lines and curves with no point to begin at are not drawn, as in other readers.
+- The colour space that a picture inside the content of a form names is looked for in the page too.
 - Shadings made by a program so steep that the last bit of a number is seen are worked out from the size of the page, and not from a rounded scale.
 
 ## 0.3.0 (2026-12-30)

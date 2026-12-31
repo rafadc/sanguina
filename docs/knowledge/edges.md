@@ -20,6 +20,9 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 - **A stroke that folds back over itself still counts the fold twice**, wherever the pixel is not full, unless `piled` sends it to `Dense`. It can be corrected, and it
   takes too long: see [ideas left out](left-out.md).
 
+- **A closed outline with dashes is not closed.** Where its last dash meets the first there is no join, only the two ends, also if one dash goes all the way round: MuPDF, PDFium and Poppler do so,
+  and the standard does not say. Until 0.3.0 the two were one dash with a corner.
+
 ## Parts of a path that touch
 
 Two parts that turn against each other and share a side take away from one another in the pixels that both have, and paper is seen between them.
@@ -68,6 +71,13 @@ Mean distance per pixel of the edge, in levels of 255, from the exact areas:
 Of the 28 pages of the sample that change most and can be judged so, 25 are nearer to themselves drawn 8 times larger and 3 farther, by up to 0.002. The processor time of real pages stays the same.
 
 To judge a page without an exact answer, draw it 8 times larger and take the mean of each 8 × 8 (not for patterns: see [monsters](monsters.md)).
+
+## A rectangle and its clip
+
+A rectangle under a clip of rectangles is what both share, worked out once (`Scene.cut_more`), and not its coverage times that of the clip. A form most often ends
+with what is in it, and half a pixel by half a pixel left a quarter: forms of 1.03 points side by side let 7% of the page through where 3% is what any two edges that meet leave,
+and those of 0.1, which come out exact without a box, 13%. A side that is the same in both stays where `Band.join_sides` puts it. Other shapes are still
+multiplied by the clip. Groups side by side still fade each other in the pixel that they share, as in MuPDF: each is a layer of its own, and `Seam` knows only pictures.
 
 ## Many turns
 

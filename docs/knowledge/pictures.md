@@ -98,6 +98,15 @@ mask may say a size that it does not have, so `veil_of` scales it. Such a pictur
 stream is kept in the list (`Scene.pack`, up to `MAX_LOADED` bytes, the oldest go first): 300 strips of one took 7.6 s without it. To try this way
 with all the samples, build a copy with a `MAX_WHOLE` of 10: no page may differ.
 
+**With `/Interpolate true` they go from the centre of a sample to that of the next**, along each side that is magnified, as in MuPDF and PDFium (within 0.7 levels of both on made pages; Poppler also
+smooths, half a sample away). `span` gives those weights, so all the ways have them: stretched (`PT_GROW`), on the grid of the page, and turned (`Image.warp_row`). A picture with a mask is then never
+stretched whole, but made on the grid: the colours and the mask are smoothed apart, as those two do, and each by what its own dictionary says. The product of both was 4.7 levels away from them, and apart it is 0.5.
+Not so if it is turned: `Image.warp_row` reads the two together, and the mask is smoothed with its picture, by what the picture says.
+Without the key a sample keeps its square, at any size, though PDFium and Poppler smooth those enlarged less than some 3 or 4 times.
+
+**One that is not kept whole is made once for all the copies that would come out the same** (`Scene.made`, the last of each stream): those in the same place of the grid, and turned ones of the same size
+wherever they are. 300 copies as large as the page, at 1000 pixels and with a mask of another size or smooth, took 704 MB and 14.6 s with 2 threads, and take 31 MB and 5.8 s.
+
 ## Pictures that are turned
 
 A turned picture is first made about as large as it is drawn, if it had more samples, so a pixel covers at most about one of them on each side.
@@ -105,6 +114,9 @@ A turned picture is first made about as large as it is drawn, if it had more sam
 centre**. So each sample keeps its square, as ISO 32000 wants without `/Interpolate`, and a pixel over a border has of both what it covers. With four
 points that took the nearest sample, as before, a border had only four places to be, and it took longer. Going from centre to centre wins in the arena and
 loses to the eye ([left out](left-out.md)). Each side has its own width: a picture of two rows, very stretched, has a sharp border too.
+
+The colours and the mask share those samples, so there are as many as the one that has more, or as pixels if the others would be cut
+(`shared_side`), up to `MAX_CUT`. They were those of the colours, and a flat colour of one sample with a logo in its mask, turned a little, came out as a faint box.
 
 ## Photographs that are drawn many times
 

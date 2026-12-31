@@ -40,7 +40,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Overprint (`OP`, `op`, `OPM`) | no | It is painted as if it were off |
 | Tiling patterns, coloured or not | yes | |
 | Shadings of types 1 to 7 | yes | `/AntiAlias` is not used: edges are always soft. Between the corners of a mesh in a space of more than four components go the colours, and not the components |
-| Pictures, stencils, masks by shape and by colour, inline images | yes | `/SMask` and `/SMaskInData` rule over `/Mask` and over the soft mask of the state. `/Interpolate`, `/Alternates` and `/OPI` are not used |
+| Pictures, stencils, masks by shape and by colour, inline images | yes | `/SMask` and `/SMaskInData` rule over `/Mask` and over the soft mask of the state. `/Interpolate` counts where a picture is magnified. `/Alternates` and `/OPI` are not used |
 | Forms and groups | yes | A form that stands for a page of another file draws its own content. One inside another up to some 600 forms, or 200 groups, patterns, soft masks or Type 3 letters, and past that the page is partial |
 | Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState` and `/AS` for the screen. In the reader they are turned on and off, with `/Order`, `/Locked` and `/RBGroups`. Only the default configuration (`/D`), not the ones in `/Configs` |
 
@@ -53,7 +53,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Type 1, CFF, TrueType and OpenType fonts | yes | The programs of TrueType glyphs only run for the fonts that cannot do without them |
 | Variable fonts, multiple masters | no | They are drawn as they come, without moving their axes |
 | Colour glyphs of OpenType | no | |
-| Type 3 fonts | yes | With the graphics state of the text, but for the colours after `d1`. Those written with `3 Tr` are not seen, though the standard says that it does not count for them |
+| Type 3 fonts | yes | With the graphics state of the text, but for the colours after `d1`. Those written with `3 Tr` are not seen, as both editions of the standard say. With `7 Tr` they are, and ISO 32000-2 says that they are not |
 | Composite fonts, with the named encodings of Chinese, Japanese and Korean | yes | Vertical writing too |
 | Fonts that the file does not carry | in part | Free ones of western Europe inside the engine, and those of the system. If no font has a letter, the page is partial |
 | Taking the text out (`ToUnicode`, `ActualText`) | in part | For the reader, to search and copy. The order is that of the page as it is seen, not that of the logical structure |

@@ -104,6 +104,9 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - helipuerto took 8.1 GB before the batches of b09dbf2. gigapixel takes up to 2.5 GB, the pages of the file included.
 - Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in ovillo and
   babel: the seconds are in [results.md](../results.md).
+- **What makes a band crowded are sides that are in it.** The box of a soft mask is not one, nor are those of a rectangle that covers the whole band: counted, 600 masks over
+  a page painted it all 16 times over, and did not end in 30 s. A pixel of a soft mask costs some hundred times one of a fill, so they have a limit of their own there (`FINE_VEILS`), and each mask
+  is only made under the elements that are seen through it (`Scene.needed`, which there is only while a list is painted: while the page is read, `Gen.hold` asks for clips too).
 
 ## Where they differ from the computed answer
 
@@ -207,6 +210,15 @@ The page is the first one unless it says another. The last column is of the seed
   on average, over a coloured page). Nor once the pictures hold `JOINT_PIXELS`: 3000 patterns of 25.3 pixels took 524 MB, and 20 MB one by one. From `LARGE_CELL` on they are still painted one
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
+- **Marks that blend, in cells that come from a picture.** In the picture there is no page behind. If all that the cell paints has one blend mode (`Scene.one_blend`), the picture is laid
+  with it. That is exact for `Multiply` and `Screen`, also where marks overlap. With several modes they still blend only among themselves.
+- **Marks far from the start of their cell.** One step of a pattern whose box reaches over many is made of copies of the cell. Up to `MOST_OVER` steps each way all are drawn. Past that
+  only the 16 nearest were, and marks further away were lost in silence. Now the cell is run once with nothing painted (`Gen.reach`) and only the copies that leave something in the
+  step are drawn. If they are more than `MOST_COPIES` it is as before, and the page is partial unless those drawn, which go on top, cover it all and nothing in the cell blends.
+- **Where a pattern is anchored.** Its matrix begins in the space of the content that has it as a resource, not of the one that paints with it (8.7.3.1). So a form keeps, for the colours that it
+  takes from outside, the space of whoever chose them (`Gs.fb` and `Gs.sb`), and copies of a group that paints with it do not share a picture unless they are in the same place of the
+  pattern. Only those (`Gen.lent`): a pattern is often left chosen, and with it in the key of every group 300 copies of a dear one went from 0.4 to 3-4 s and from 20 to 280 MB. A copy may
+  be cut where it would paint with it, so the picture, which has all of the group, is the last to tell. MuPDF does so too; PDFium and Poppler move the pattern with the form.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.

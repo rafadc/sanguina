@@ -43,6 +43,8 @@ struct Shrink {
     y0: f64
     sx: f64
     sy: f64
+    /// Cells smaller than a sample go from the centre of one to that of the next (`/Interpolate`).
+    smooth: bool = false
     /// For each cell: first sample, how many, and the weights of the first one, of the last one and of each one between them.
     from: Vec<u32> = []
     upto: Vec<u32> = []
@@ -54,12 +56,12 @@ struct Shrink {
     out: Vec<f32> = []
 }
 
-priv fn Shrink.new(w: u64, h: u64, ch: u64, dw: u64, dh: u64, x0: f64, y0: f64, sx: f64, sy: f64) -> Shrink {
-    let s = Shrink { w, h, ch, dw, dh, x0, y0, sx, sy }
+priv fn Shrink.new(w: u64, h: u64, ch: u64, dw: u64, dh: u64, x0: f64, y0: f64, sx: f64, sy: f64, smooth: bool = false) -> Shrink {
+    let s = Shrink { w, h, ch, dw, dh, x0, y0, sx, sy, smooth }
     s.out = Vec.filled(dw * dh * ch, 0.0)
     s.line = Vec.filled(dw * ch, 0.0)
     for i in 0..dw {
-        let (a, b, p, q) = span(x0 + i.to_f64() * sx, sx, w)
+        let (a, b, p, q) = span(x0 + i.to_f64() * sx, sx, w, smooth)
         s.from.push(a)
         s.upto.push(b)
         s.wa.push(p)
@@ -75,8 +77,15 @@ priv fn part_of(at: f64, size: f64, n: u64) -> f32 {
     (1.0 / if some > 1e-9 && some < size * (1.0 - 1e-9) { some } else { size }).to_f32()
 }
 
-/// Samples under [at, at + size) and the weights of both ends, adding up to one.
-priv fn span(at: f64, size: f64, n: u64) -> (u32, u32, f32, f32) {
+/// Samples under [at, at + size) and the weights of both ends, adding up to one. If it is `smooth` and smaller than a sample, the two whose
+/// centres are at each side of its own.
+priv fn span(at: f64, size: f64, n: u64, smooth: bool) -> (u32, u32, f32, f32) {
+    if smooth && size < 1.0 {
+        let c = std.f64.clamp(at + size * 0.5 - 0.5, 0.0, n.to_f64() - 1.0)
+        let a = c.to_u64()
+        let k = (c - a.to_f64()).to_f32()
+        return if k > 0.0 && a + 1 < n { (a.to_u32(), a.to_u32() + 2, 1.0 - k, k) } else { (a.to_u32(), a.to_u32() + 1, 1.0, 1.0) }
+    }
     let lo = std.f64.clamp(at, 0.0, n.to_f64())
     let hi = std.f64.clamp(at + size, 0.0, n.to_f64())
     if hi - lo < 1e-9 {
@@ -104,9 +113,16 @@ priv fn Shrink.pile_own(mut s: Shrink, y: u64) {
     s.line = line
 }
 
+/// The rows of the grid that source row `y` may touch, also those out of it.
+priv fn Shrink.touched(s: Shrink, y: u64) -> (f64, f64) {
+    let more = if s.smooth && s.sy < 1.0 { 0.5 } else { 0.0 }
+    (std.f64.floor((y.to_f64() - more - s.y0) / s.sy - 1e-9), std.f64.ceil((y.to_f64() + 1.0 + more - s.y0) / s.sy + 1e-9))
+}
+
 /// Whether source row `y` is in the grid.
 priv fn Shrink.sees(s: Shrink, y: u64) -> bool {
-    std.f64.ceil((y.to_f64() + 1.0 - s.y0) / s.sy + 1e-9) > 0.0 && std.f64.floor((y.to_f64() - s.y0) / s.sy - 1e-9) < s.dh.to_f64()
+    let (a, b) = s.touched(y)
+    b > 0.0 && a < s.dh.to_f64()
 }
 
 /// A source row as wide as the grid, in `line`.
@@ -114,11 +130,10 @@ priv fn Shrink.squeeze(mut s: Shrink, src: [u8]) { if s.ch == 4 { s.squash4(src)
 
 /// Adds source row `y`, squeezed already, to the rows of the grid that it touches.
 priv fn Shrink.pile(mut s: Shrink, y: u64, line: [f32]) {
-    let a = std.f64.floor((y.to_f64() - s.y0) / s.sy - 1e-9)
-    let b = std.f64.ceil((y.to_f64() + 1.0 - s.y0) / s.sy + 1e-9)
+    let (a, b) = s.touched(y)
     if b <= 0.0 || a >= s.dh.to_f64() { return }
     for j in std.f64.max(a, 0.0).to_u64()..std.num.min<u64>(b.to_u64(), s.dh) {
-        let (p, q, wa, wb) = span(s.y0 + j.to_f64() * s.sy, s.sy, s.h)
+        let (p, q, wa, wb) = span(s.y0 + j.to_f64() * s.sy, s.sy, s.h, s.smooth)
         if y < p.to_u64() || y >= q.to_u64() { continue }
         let k: f32 = if y == p.to_u64() { wa } else if y + 1 == q.to_u64() { wb } else { part_of(s.y0 + j.to_f64() * s.sy, s.sy, s.h) }
         let n = s.dw * s.ch
@@ -275,9 +290,11 @@ struct Place {
     y0: f64 = 0.0
     sx: f64
     sy: f64
+    /// As in `Shrink`.
+    smooth: bool = false
 }
 
-priv fn place(m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
+priv fn place(m: Mat, w: u64, h: u64, vis: Rect, smooth: bool = false) -> Option<Place> {
     let e = 1e-3
     let fw = w.to_f64()
     let fh = h.to_f64()
@@ -290,7 +307,7 @@ priv fn place(m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
             // u = (X - e) / a; row 0 of the samples is at v = 1
             let sx = fw / m.a
             let sy = -fh / m.d
-            let p = Place { grid: true, x: r.x0, y: r.y0, dw: (r.x1 - r.x0).to_u64(), dh: (r.y1 - r.y0).to_u64(), sx, sy }
+            let p = Place { grid: true, x: r.x0, y: r.y0, dw: (r.x1 - r.x0).to_u64(), dh: (r.y1 - r.y0).to_u64(), sx, sy, smooth }
             p.x0 = (r.x0.to_f64() - m.e) * sx
             p.y0 = fh + (r.y0.to_f64() - m.f) * sy
             return .Some(p)
@@ -298,7 +315,7 @@ priv fn place(m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
         // X depends on v and Y on u
         let sx = fw / m.b
         let sy = -fh / m.c
-        let p = Place { grid: true, turned: true, x: r.x0, y: r.y0, dw: (r.y1 - r.y0).to_u64(), dh: (r.x1 - r.x0).to_u64(), sx, sy }
+        let p = Place { grid: true, turned: true, x: r.x0, y: r.y0, dw: (r.y1 - r.y0).to_u64(), dh: (r.x1 - r.x0).to_u64(), sx, sy, smooth }
         p.x0 = (r.y0.to_f64() - m.f) * sx
         p.y0 = fh + (r.x0.to_f64() - m.e) * sy
         return .Some(p)
@@ -308,14 +325,14 @@ priv fn place(m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
     let dw = std.num.min<u64>(lw, w)
     let dh = std.num.min<u64>(lh, h)
     if dw * dh > 100000000 { return .None }
-    .Some(Place { grid: false, dw, dh, sx: fw / dw.to_f64(), sy: fh / dh.to_f64() })
+    .Some(Place { grid: false, dw, dh, sx: fw / dw.to_f64(), sy: fh / dh.to_f64(), smooth })
 }
 
 /// Cells upside down or mirrored are read from the other end, with positive steps.
 priv fn shrinker(p: Place, w: u64, h: u64, ch: u64) -> Shrink {
     let x0 = if p.sx < 0.0 { p.x0 + p.dw.to_f64() * p.sx } else { p.x0 }
     let y0 = if p.sy < 0.0 { p.y0 + p.dh.to_f64() * p.sy } else { p.y0 }
-    Shrink.new(w, h, ch, p.dw, p.dh, x0, y0, std.f64.abs(p.sx), std.f64.abs(p.sy))
+    Shrink.new(w, h, ch, p.dw, p.dh, x0, y0, std.f64.abs(p.sx), std.f64.abs(p.sy), p.smooth)
 }
 
 /// Index in the result of the shrinker for output column x and row y.
@@ -437,7 +454,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         }
         if rows.flow { return true }
     }
-    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o) } else { d.decode(o) }
+    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o, d.most) } else { d.decode(o) }
     if got.rest == F_DCT {
         let ct = d.get(got.parms, "ColorTransform")
         d.prof.enter(P_JPEG)
@@ -1293,18 +1310,25 @@ priv fn to_bytes(v: [f32], mut to: [u8]) { for x in 0..std.num.min<u64>(to.len()
 @derive(Copy)
 struct Whole { image: u32, res: Obj, tint: u32, stencil: bool }
 
+/// A picture in `Scene.images` made for a place and a size, the last one of its stream. Of a turned one, only its size counts.
+@derive(Copy)
+struct Laid { image: u32, res: Obj, w: u64, h: u64, want: u64, place: Place }
+
 /// Paint `p` stretches a whole picture, `w` samples wide, over cells `r`.
 priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
     held += r.dw + PAINT
     p.x = r.x
     p.y = r.y
     p.inv = Mat { a: r.sx, d: r.sy, e: r.x0, f: r.y0 }
-    for i in 0..r.dw { p.lut.push(pair(r.x0, r.sx, i, w)) }
+    p.smooth = r.smooth
+    for i in 0..r.dw { p.lut.push(pair(r.x0, r.sx, i, w, r.smooth)) }
 }
 
 /// Samples of the largest picture that is kept whole to be stretched. Of a larger one there is only what is seen: a fax of a few bytes
 /// can say that it is 80,000 x 80,000.
 const MAX_WHOLE: u64 = 64000000
+/// The cells of a turned picture with a mask that has more samples than it. Over this, the mask is read with those of the picture.
+const MAX_CUT: u64 = 16000000
 /// Columns and paints of stretched pictures that a list may hold, in words: a picture that is already there costs a page
 /// almost nothing to draw again, and each time leaves another paint.
 const MAX_HELD: u64 = 64000000
@@ -1321,13 +1345,37 @@ fn Scene.store(mut s: Scene, move im: Image) -> u32 {
     (s.images.len() - 1).to_u32()
 }
 
+/// The paint of a picture that was not kept whole, if it would come out as the last time.
+priv fn Doc.made_again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
+    // the last one is made, and with that gives back what is kept of its JPEG
+    if s.last { return .None }
+    let k = s.made.get_cloned(o.b) ?? return .None
+    if k.res.k != res.k || k.res.b != res.b || k.want != wanted(m) { return .None }
+    let p = d.placed(o, m, k.w, k.h, vis) ?? return .None
+    if !p.same(k.place) { return .None }
+    let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, tint, image: k.image, smooth: p.smooth }
+    if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
+    s.paints.push(paint)
+    .Some((s.paints.len() - 1).to_u32())
+}
+
+priv fn Place.same(p: Place, q: Place) -> bool {
+    p.grid == q.grid && p.turned == q.turned && p.x == q.x && p.y == q.y && p.dw == q.dw && p.dh == q.dh && p.x0 == q.x0 && p.y0 == q.y0 && p.sx == q.sx && p.sy == q.sy && p.smooth == q.smooth
+}
+
+/// From device to unit square to cells, with row 0 on top.
+priv fn Place.cells_of(p: Place, m: Mat) -> Option<Mat> { .Some((m.inverse() ?? return .None).then(Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() })) }
+
+/// The samples that a picture under this matrix can use on a side.
+priv fn wanted(m: Mat) -> u64 { std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64() }
+
 /// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
-priv fn Scene.again(mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
-    let k = s.whole.get_cloned(o.b) ?? return .None
+priv fn Doc.again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
+    let k = s.whole.get_cloned(o.b) ?? return d.made_again(mut s, o, res, m, vis, tint)
     let w = s.images[k.image.to_u64()].w.to_u64()
     let h = s.images[k.image.to_u64()].h.to_u64()
     if k.res.k != res.k || k.res.b != res.b || (k.tint != tint && k.stencil) { return .None }
-    let p = place(m, w, h, vis) ?? return .None
+    let p = place(m, w, h, vis, d.smooth(o)) ?? return .None
     if !p.grows() { return .None }
     let paint = Paint { kind: PT_GROW, tint, image: k.image }
     paint.stretch(p, w, mut s.held)
@@ -1349,21 +1397,46 @@ priv fn seen_side(at: f64, size: f64, n: f64) -> (f64, u64) {
     (a, (b - a).to_u64())
 }
 
+/// Whether a picture asks to be smooth when it is magnified. If it says it both ways, the short name rules, as in MuPDF and PDFium.
+priv fn Doc.smooth(mut d: Doc, o: Obj) -> bool { d.get2(o, "I", "Interpolate").truth() }
+
+/// Cells for a side of `n` samples in a picture and `m` in its mask: the most of both if each has whole ones, and if not, all that will be drawn.
+priv fn shared_side(n: u64, m: i64) -> u64 {
+    let m = std.num.clamp<i64>(m, 1, 20000).to_u64()
+    let most = std.num.max<u64>(n, m)
+    if most % std.num.max<u64>(std.num.min<u64>(n, m), 1) == 0 { most } else { std.num.max<u64>(most, 20000) }
+}
+
+/// Where a picture of `w` by `h` lands. Turned, its cells have to do for its mask too: a flat colour seen through the shape of a logo has one sample of its own.
+priv fn Doc.placed(mut d: Doc, o: Obj, m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
+    let smooth = d.smooth(o)
+    let p = place(m, w, h, vis, smooth) ?? return .None
+    let veil = d.get(o, "SMask")
+    if veil.k != STREAM { veil = d.get(o, "Mask") }
+    if p.grid || veil.k != STREAM { return .Some(p) }
+    let mw = shared_side(w, d.get(veil, "Width").int())
+    let mh = shared_side(h, d.get(veil, "Height").int())
+    let q = place(m, mw, mh, vis, smooth) ?? p
+    if q.dw * q.dh <= MAX_CUT { p = Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q } }
+    .Some(p)
+}
+
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
 pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, under: u32, own: Option<Vec<u8>>) -> Option<u32> needs { std.tasks.Tasks } {
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
     let rows = Rows {}
-    let want = std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64()
+    let want = wanted(m)
     let kept = o.k == STREAM && own is .None && under == 0
-    if kept { if s.again(o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
+    if kept { if d.again(mut s, o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
     if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
-    let p = place(m, pic.w, pic.h, vis) ?? return .None
+    let p = d.placed(o, m, pic.w, pic.h, vis) ?? return .None
     let sm = d.get(o, "SMask")
     let mk = d.get(o, "Mask")
-    // A picture that grows stays as it is and is stretched while painting.
+    // A picture that grows stays as it is and is stretched while painting. Smooth with a mask it is not: what goes from one sample to the
+    // next are the colours and the mask, each apart, and not their product.
     let veil = if sm.k == STREAM { sm } else { mk }
-    let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64())
+    let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64() && !p.smooth && !d.smooth(veil))
     let grow = fits && p.grows() && !rows.flow && under == 0
     let real = p
     let whole = pic.w * pic.h <= MAX_WHOLE
@@ -1396,7 +1469,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         let a = if pic.alpha.len() > 0 && sm.k != STREAM {
             let q = Rows { data: std.mem.take(mut pic.alpha), row: pic.w }
             let prof = std.mem.replace(mut d.prof, Prof {})
-            let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], w, h, p, m, im, vis)
+            let k = d.veil_of(mut prof, s, sm, mut q, Pic { w: pic.w, h: pic.h, bits: 8 }, [], w, h, p, m, im, vis, p.smooth)
             d.prof = prof
             k
         } else { d.veil(mut s, if sm.k == STREAM { sm } else { mk }, sm.k != STREAM, w, h, p, m, im, vis) }
@@ -1422,7 +1495,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
             }
         } else if a.len() == total { for i in 0..total { im.px[i] = mul8(im.px[i], a[i]) } }
     }
-    let paint = Paint { kind: if grow { PT_GROW } else if p.grid { PT_GRID } else { PT_WARP }, tint, under }
+    let paint = Paint { kind: if grow { PT_GROW } else if p.grid { PT_GRID } else { PT_WARP }, tint, under, smooth: p.smooth }
     if grow {
         if stencil { for i in 0..total { im.px[i] = mul8(tint, im.px[i]) } }
         im.stencil = false
@@ -1435,11 +1508,8 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
     if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) } else if kept && !d.short { s.keep_photo(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, d.share) }
-    if !p.grid {
-        // device to unit square to cells, with row 0 on top
-        let cells = Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() }
-        paint.inv = (m.inverse() ?? return .None).then(cells)
-    }
+    if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
+    if kept && !grow && !d.short { s.made.insert(o.b, Laid { image: s.images.len().to_u32(), res, w, h, want, place: p }) }
     paint.image = s.store(im)
     s.paints.push(paint)
     .Some((s.paints.len() - 1).to_u32())
@@ -1447,9 +1517,9 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
 
 /// The one or two samples under cell `i` of a grid finer than them: the first one, and in the low byte how much of the
 /// next one, over 255.
-fn pair(x0: f64, sx: f64, i: u64, n: u64) -> u32 {
+fn pair(x0: f64, sx: f64, i: u64, n: u64, smooth: bool) -> u32 {
     let at = x0 + i.to_f64() * sx
-    let (a, b, wa, _w) = span(if sx < 0.0 { at + sx } else { at }, std.f64.abs(sx), n)
+    let (a, b, wa, _w) = span(if sx < 0.0 { at + sx } else { at }, std.f64.abs(sx), n, smooth)
     (a << 8) | if b > a + 1 { ((1.0 - wa) * 255.0 + 0.5).to_u32() } else { 0 }
 }
 
@@ -1471,14 +1541,15 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
         lut.push((std.f64.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u8())
     }
     let prof = std.mem.replace(mut d.prof, Prof {})
-    let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, w, h, p, m, im, vis)
+    let smooth = d.smooth(o)
+    let k = d.veil_of(mut prof, s, o, mut rows, pic, lut, w, h, p, m, im, vis, smooth)
     if late(d.until) { d.short = true }
     d.prof = prof
     if p.own && pic.w * pic.h > MAX_WHOLE && !d.short { s.pack(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, MAX_LOADED / d.share) } else if !d.short { s.keep_photo(Loaded { from: o.b, res: Obj {}, mask: hard, want: 100000, pic, rows }, d.share) }
     k
 }
 
-fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect) -> Vec<u32> needs { std.tasks.Tasks } {
+fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pic, lut: Vec<u8>, w: u64, h: u64, p: Place, m: Mat, im: Image, vis: Rect, smooth: bool) -> Vec<u32> needs { std.tasks.Tasks } {
     let q = p
     if p.own {
         // the size that it says may not be the one it has
@@ -1486,7 +1557,7 @@ fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pi
         q.sy = pic.h.to_f64() / h.to_f64()
         q.x0 *= q.sx
         q.y0 *= q.sy
-    } else if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis) ?? p } else {
+    } else if p.grid && !(p.sx == 1.0 && p.sy == 1.0 && p.dw == pic.w && p.dh == pic.h) { q = place(m, pic.w, pic.h, vis, smooth) ?? p } else {
         q.sx = pic.w.to_f64() / p.dw.to_f64()
         q.sy = pic.h.to_f64() / p.dh.to_f64()
     }
@@ -1757,6 +1828,67 @@ test "a soft mask that is not as large as it says covers the picture" {
         assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
         assert g.s.images[0].px.len() == 400
         for v in g.s.images[0].px { assert v >> 24 == 128 }
+    }
+}
+
+test "a picture that asks for it goes from one sample to the next, whatever way it is drawn" {
+    // black and white, 80 pixels each
+    let head = "/Type/XObject/Subtype/Image/Width 2/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 5"
+    let full = "/Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode"
+    let objects = "5 0 obj<<$head/Interpolate true>>stream\n00FF>\nendstream endobj\n6 0 obj<<$head>>stream\n00FF>\nendstream endobj\n7 0 obj<<$head/Interpolate true/SMask 8 0 R>>stream\n00FF>\nendstream endobj\n8 0 obj<<$full/Width 1/Height 1/Length 3>>stream\nFF>\nendstream endobj\n9 0 obj<<$head/Interpolate true/SMask 10 0 R>>stream\n00FF>\nendstream endobj\n10 0 obj<<$full/Width 2/Height 1/Length 5>>stream\nFFFF>\nendstream endobj\n"
+    let res = "/XObject<</A 5 0 R/B 6 0 R/C 7 0 R/D 9 0 R>>"
+    provide { std.tasks.PoolTasks } {
+        // whole and stretched, with masks that are read on the grid of the page, and turned a little
+        for draw in ["80 0 0 80 10 10 cm /A Do", "80 0 0 80 10 10 cm /C Do", "80 0 0 80 10 10 cm /D Do", "80 0.1 -0.1 80 10 10 cm /A Do"] {
+            let p = drawn(res, draw, objects)
+            for (x, v) in [(12u64, 0.0f64), (28, 0.0), (40, 67.0), (50, 131.0), (60, 194.0), (72, 255.0), (88, 255.0)] { assert std.f64.abs((p[5000 + x] & 255).to_f64() - v) < 4.0 }
+        }
+        // a quarter of a turn, and then upwards
+        let p = drawn(res, "0 80 -80 0 90 10 cm /A Do", objects)
+        assert std.f64.abs((p[5950] & 255).to_f64() - 67.0) < 4.0 && std.f64.abs((p[3950] & 255).to_f64() - 194.0) < 4.0
+        // and one that does not ask keeps its squares
+        let q = drawn(res, "80 0 0 80 10 10 cm /B Do", objects)
+        assert q[5049] & 255 == 0 && q[5050] & 255 == 255
+    }
+}
+
+test "copies of a picture that would come out the same are made once" {
+    // two samples and a mask of three, so it is not kept whole
+    let more = "5 0 obj<</Subtype/Image/Width 2/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Length 5/Filter/ASCIIHexDecode>>stream\n0040>\nendstream endobj\n6 0 obj<</Subtype/Image/Width 3/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 7/Filter/ASCIIHexDecode>>stream\nff80ff>\nendstream endobj\n"
+    let flat = Mat { a: 80.0, d: 80.0, e: 5.0, f: 5.0 }
+    let leant = Mat { a: 60.0, b: 9.0, c: -9.0, d: 60.0, e: 20.0, f: 5.0 }
+    let all = Rect { x0: 0, y0: 0, x1: 100, y1: 100 }
+    provide { std.tasks.PoolTasks } {
+        // the same place, half a pixel away, another size, turned, and turned in another place, that takes the same samples
+        for (one, two, images) in [(flat, flat, 1u64), (flat, Mat { e: 5.5, ..flat }, 2), (flat, Mat { a: 81.0, ..flat }, 2), (flat, leant, 2), (leant, Mat { e: 30.0, ..leant }, 1), (leant, Mat { a: 70.0, ..leant }, 2)] {
+            let d = Doc.open(page_of("", "", more))
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(5)
+            for m in [one, two] { assert d.picture(mut g.s, o, Obj {}, m, all, 0, 0, .None) is .Some(_) }
+            assert g.s.images.len() == images
+            // its paint is the one that it would have alone
+            let q = Gen.new(100, 100, 0)
+            base_spaces(mut q.s.spaces)
+            assert d.picture(mut q.s, o, Obj {}, two, all, 0, 0, .None) is .Some(_)
+            assert g.s.paints[1].kind == q.s.paints[0].kind && g.s.paints[1].inv.e == q.s.paints[0].inv.e && g.s.paints[1].inv.a == q.s.paints[0].inv.a
+            assert g.s.images[g.s.paints[1].image.to_u64()].px.eq(q.s.images[0].px)
+        }
+    }
+}
+
+test "a turned picture has all the detail of a mask with more samples than it" {
+    // one blue sample, and masks of 2 x 2 with the upper left and the lower right seen
+    let one = "/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Length 3/Filter/ASCIIHexDecode"
+    let two = "/Subtype/Image/Width 2/Height 2/Filter/ASCIIHexDecode"
+    let more = "5 0 obj<<$one/SMask 7 0 R/Length 7>>stream\n0000ff>\nendstream endobj\n6 0 obj<<$one/Mask 8 0 R/Length 7>>stream\n0000ff>\nendstream endobj\n7 0 obj<<$two/ColorSpace/DeviceGray/BitsPerComponent 8/Length 9>>stream\nff0000ff>\nendstream endobj\n8 0 obj<<$two/ImageMask true/BitsPerComponent 1/Length 5>>stream\n4080>\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for name in ["S", "H"] {
+            for m in ["80 0 0 80 10 10", "80 1 -1 80 10 10"] {
+                let px = drawn("/XObject<</S 5 0 R/H 6 0 R>>", "q $m cm /$name Do Q", more)
+                assert px[3030] & 0xffffff == 0xff0000 && px[7070] & 0xffffff == 0xff0000 && px[3070] & 0xffffff == 0xffffff && px[7030] & 0xffffff == 0xffffff
+            }
+        }
     }
 }
 

@@ -758,7 +758,7 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
         // a line equal to the one before is not painted: that one goes first, and what it leaves is taken away
         if line < from {
             g.steps(mut d, s[line..from], res, 0)
-            let _b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+            let _b = g.outline_path(clip)
             skip = g.s.edges.len() - a
             g.s.edges.truncate(a)
         }
@@ -768,7 +768,7 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
             g.path.clear()
             return c
         }
-        let (c, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+        let (c, work) = g.outline_path(clip)
         b = c
         g.worked(work)
         if skip > 0 {
@@ -856,6 +856,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
         g.s.paints.clear()
         g.s.images.clear()
         g.s.whole = Map.new()
+        g.s.made = Map.new()
         g.s.meshes.clear()
         g.s.held = 0
         g.s.stored = 0
@@ -1101,7 +1102,10 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
     std.sync.Channel.release(move todo)
     std.sync.Channel.release(move ready)
     d.prof.take_in(mut hands, d.prof.clock() - waited)
-    for h in hands { for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) } }
+    for h in hands {
+        for (u, _v) in h.g.fonts.wanted.entries() { g.fonts.wanted.insert(u, true) }
+        for w in h.g.fonts.broken { if !g.fonts.broken.contains(w) { g.fonts.broken.push(w.clone()) } }
+    }
     // as after the last operator
     while g.stack.try_pop() is .Some(x) { g.g = x }
     g.hide = 0
