@@ -401,13 +401,16 @@ test "a picture drawn many times stops at the deadline" {
                 assert g.partial && g.stop && g.s.images.len() == 0
                 continue
             }
-            // or when the thread that has them all is at the first ones
+            // or before the first one, if it is late already
+            assert g.later.len() == 300
             let hands: Vec<Reading> = [Reading { prof: Prof {} }]
+            read_some(d, g.later, [[0u64]], 1, Shelf { used: 0, most: MAX_STORED }, mut hands)
+            assert hands[0].made.len() == 0
+            // or when the thread that has them all is at the first ones: so many that no computer reads them in that time
             let all: Vec<u64> = []
-            for i in 0..g.later.len() { all.push(i) }
-            assert all.len() == 300
-            read_some(d, g.later, [all], std.perf.now_ns() + 1000000, Shelf { used: 0, most: MAX_STORED }, mut hands)
-            for u in hands[0].made { assert u.ids.len() < 300 }
+            for i in 0u64..300000 { all.push(i % 300) }
+            read_some(d, g.later, [all], std.perf.now_ns() + 10000000, Shelf { used: 0, most: 1 << 60 }, mut hands)
+            for u in hands[0].made { assert u.ids.len() < 300000 }
             g.deadline = 1
             g.fetch(mut d)
             assert g.partial && g.stop && g.s.images.len() == 0
