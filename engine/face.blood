@@ -1148,33 +1148,55 @@ fn Face.type1(mut f: Face, data: [u8]) {
     f.t1_private(priv_)
     f.enc = Vec.filled(256, 0)
     let en = std.bytes.find(clear, 0, clear.len(), b"/Encoding")
-    if en < clear.len() {
-        let after = clear[en..clear.len()]
-        let stdenc = std.bytes.find(after, 0, std.num.min<u64>(60, after.len()), b"StandardEncoding")
-        if stdenc < std.num.min<u64>(60, after.len()) {
-            let w = split_words(CFF_STRINGS)
-            for c in 0..256 { f.enc[c] = f.names.get_cloned(w[STANDARD[c].to_u64()]) ?? 0 }
-        } else {
-            let p: u64 = 0
-            while true {
-                p = std.bytes.find(after, p, after.len(), b"dup")
-                if p >= after.len() { break }
-                p += 3
-                skip_ws(after, mut p)
-                if p >= after.len() || !is_digit(after[p]) { continue }
-                let c = read_number(after, mut p).int()
-                skip_ws(after, mut p)
-                if p < after.len() && after[p] == '/' && c >= 0 && c < 256 {
-                    let e = p + 1
-                    while e < after.len() && is_regular(after[e]) { e += 1 }
-                    f.enc[c.to_u64()] = f.names.get_cloned(name_key(after[p + 1..e])) ?? 0
-                    p = e
-                }
+    let after = clear[en..clear.len()]
+    let head = std.num.min<u64>(60, after.len())
+    let p: u64 = 9
+    skip_ws(after, mut p)
+    if en == clear.len() || std.bytes.find(after, 0, head, b"StandardEncoding") < head {
+        // also what a font that does not say it has
+        let w = split_words(CFF_STRINGS)
+        for c in 0..256 { f.enc[c] = f.names.get_cloned(w[STANDARD[c].to_u64()]) ?? 0 }
+    } else if p < after.len() && after[p] == '[' {
+        // the names of all the codes, one after another
+        let c: u64 = 0
+        p += 1
+        while c < 256 {
+            skip_ws(after, mut p)
+            if p >= after.len() || after[p] != '/' { break }
+            f.enc[c] = f.named(after, mut p)
+            c += 1
+        }
+    } else {
+        while true {
+            p = std.bytes.find(after, p, after.len(), b"dup")
+            if p >= after.len() { break }
+            p += 3
+            skip_ws(after, mut p)
+            if p >= after.len() || !is_digit(after[p]) { continue }
+            // the code may be in another base: 8#101
+            let c: u64 = 0
+            let base: u64 = 10
+            while p < after.len() && is_regular(after[p]) {
+                if after[p] == '#' {
+                    base = c
+                    c = 0
+                } else { c = std.num.min<u64>(c * base + hexval(after[p]).to_u64(), 256) }
+                p += 1
             }
+            skip_ws(after, mut p)
+            if p < after.len() && after[p] == '/' && c < 256 { f.enc[c] = f.named(after, mut p) }
         }
     }
     if f.t1chars.len() > 0 { f.kind = FACE_T1 }
     f.glyphs = f.t1chars.len()
+}
+
+/// The glyph of the name written at `p`, which goes past it.
+priv fn Face.named(f: Face, s: [u8], mut p: u64) -> u32 {
+    let from = p + 1
+    p = from
+    while p < s.len() && is_regular(s[p]) { p += 1 }
+    f.names.get_cloned(name_key(s[from..p])) ?? 0
 }
 
 /// A number that may have an exponent.
@@ -1473,6 +1495,15 @@ test "the glyphs of a Type 1 font are numbered from its .notdef" {
         let f = Face {}
         f.type1(std.bytes.of_str("/lenIV -1 def /CharStrings 2 dict begin ${t.0} end"))
         assert f.t1chars.len() == t.1 && f.names.get_cloned(name_key(b"A")) == .Some(t.2)
+    }
+}
+
+test "the encoding of a Type 1 font may be a list, have its codes in octal, or be missing" {
+    // what the font says, and the glyph of code 65: A is 1 and B is 2
+    for t in [("", 1u32), ("/Encoding StandardEncoding def", 1), ("/Encoding 256 array dup 65 /B put", 2), ("/Encoding 256 array\ndup 8#101 /B put", 2), ("/Encoding 256 array dup 16#41/B put", 2), ("/Encoding 256 array dup 8#777777777777777777777777 /B put", 0), ("/Encoding [${"/A ".repeat(65)}/B] def", 2), ("/Encoding[/A", 0), ("/Encoding", 0)] {
+        let f = Face {}
+        f.type1(std.bytes.of_str("%!FontName ${t.0} /lenIV -1 def /CharStrings 3 dict begin /.notdef 1 RD a ND /A 1 RD b ND /B 1 RD c ND end"))
+        assert f.enc[65] == t.1
     }
 }
 

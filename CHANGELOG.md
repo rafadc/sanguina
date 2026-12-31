@@ -22,6 +22,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
+- Letters of a Type 1 font that lists its codes in octal or one after another, or that does not say them, are seen. They were boxes.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 - Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
 - Forms and groups side by side no longer show the page between them where they end with their box: that edge was cut twice.
