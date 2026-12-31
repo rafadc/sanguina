@@ -63,6 +63,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
+- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
 
 ## 0.3.0 (2026-12-30)
 
