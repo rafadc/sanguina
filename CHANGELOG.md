@@ -63,9 +63,9 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
-- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
+- A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there. If whole rows are lacking, the page says that it is partial.
 - LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
-- Where a patch of a mesh folds over itself, the side that the standard says is above.
+- Where a patch of a mesh folds over itself, the side that the standard says is above (ISO 32000-1, 8.7.4.5.7).
 
 ## 0.3.0 (2026-12-30)
 
