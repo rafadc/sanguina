@@ -959,6 +959,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
     let part = Line {}
     if on { part.add(l.x[0], l.y[0], l.soft[0]) }
     let segs = if l.closed && !(l.x[0] == l.x[n - 1] && l.y[0] == l.y[n - 1]) { n } else { n - 1 }
+    // points that are repeated at the end add nothing to the line
+    while segs > 1 && l.x[segs - 1] == l.x[segs % n] && l.y[segs - 1] == l.y[segs % n] { segs -= 1 }
     for k in 0..segs {
         let j = if k + 1 == n { 0 } else { k + 1 }
         let x0 = l.x[k]
@@ -1000,6 +1002,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
             } else { part.add(x, y, false) }
             on = !on
             i += 1
+            // a dash that would begin where the line ends is not there, not even as the point that its caps would make
+            if on && k + 1 == segs && len - at <= len * 1e-7 { return }
             left = dash[i % dash.len()] * f
             s.work += 1
             if s.work > MAX_EDGES { return }
@@ -1167,6 +1171,33 @@ test "dashes cover their part of the line" {
     let _b = p.stroke(Mat {}, Pen { width: 2.0, phase: 1.0 }, [2.0, 1.0], Rect { x1: 12, y1: 10 }, mut e)
     let c = cover(e, Rect { x0: 0, y0: 4, x1: 12, y1: 5 }, false)
     assert c == [255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 0, 255]
+}
+
+test "a dash that would begin where the line ends is not drawn, and one just before is" {
+    // round ends, and square ones
+    for cap in [1i64, 2] {
+        for (dash, to, ink) in [([4.0f64, 4.0], 16.0f64, false), ([4.0, 4.0], 16.01, true), ([4.0, 4.0], 15.9, false), ([0.0, 8.0], 16.0, false), ([0.0, 8.0], 16.01, true), ([0.0, 16.0], 16.0, false)] {
+            for more in 0..3 {
+                let p = Path {}
+                p.move_to(4.0, 4.0)
+                // the end may be a corner, and be there twice
+                if more == 1 { p.line_to(12.0, 4.0) }
+                p.line_to(4.0 + to, 4.0)
+                if more == 2 { p.line_to(4.0 + to, 4.0) }
+                let e: Vec<Edge> = []
+                let _b = p.stroke(Mat {}, Pen { width: 4.0, cap }, dash, Rect { x1: 24, y1: 8 }, mut e)
+                let c = cover(e, Rect { x0: 0, y0: 0, x1: 24, y1: 8 }, false)
+                assert (c[3 * 24 + 20] > 200) == ink && (c[3 * 24 + 19] > 200) == ink && c[3 * 24 + 4] > 200
+            }
+        }
+    }
+    // a line of no length is still a point
+    let p = Path {}
+    p.move_to(4.0, 4.0)
+    p.line_to(4.0, 4.0)
+    let e: Vec<Edge> = []
+    let _b = p.stroke(Mat {}, Pen { width: 4.0, cap: 1 }, [4.0, 4.0], Rect { x1: 8, y1: 8 }, mut e)
+    assert cover(e, Rect { x0: 0, y0: 0, x1: 8, y1: 8 }, false)[3 * 8 + 3] > 200
 }
 
 test "the corner where a dashed outline is closed is not a join" {
