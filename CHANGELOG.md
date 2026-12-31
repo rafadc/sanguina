@@ -22,6 +22,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 - In a knockout group, a group with smooth edges over other things no longer has a thin line around it, of the colour that is below all of them.
+- Lines and curves with no point to begin at are not drawn, as in other readers.
 
 ## 0.3.0 (2026-12-30)
 
