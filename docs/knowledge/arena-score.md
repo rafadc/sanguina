@@ -25,6 +25,12 @@ results.
 **Since 87e449d1 (30 December 2026) it is otherwise**, and what follows is of before: there is no fidelity apart, and each hard page is worth in performance 1 less a sixteenth
 of its distance. The real pages are those of pdf.js and 600 PDFs that are drawn by lot with the seed, looked at closely. The hostile files are 277.
 
+**Since that evening (112527f3) the sums are others too**, and at 61c43e93 they are still these. Text is an axis of its own, of 177 pages:
+
+    overall = mean(performance, interactivity, stability, conformance) × everyday pages × text × real PDFs
+
+So a page of text costs about 0.0055, one of the everyday ones 0.0024, and one of conformance 0.001. `round.py` does not have these sums yet.
+
 ## The notes for time
 
 - **Internet:** 1 up to 8 ms, or up to half the time of the fastest mature reader if that is longer. Zero at 20 times that,
