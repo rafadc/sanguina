@@ -106,6 +106,9 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
+- **What is between two filters is there at the same time as what comes out of the last one.** Four run lengths, one after another, made 1 GB of 4 KB, and
+  1 GB more of that. Now each filter but the last gives 64 MB at first (`BETWEEN`). If the last one gets to its limit with that, more would change nothing. If not,
+  and one was cut, all is done again with the whole limit, so a stream that needs it comes out the same and costs those 64 MB of work more.
 - **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
   of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32
   writings, of 8 seeds, it goes from 0.82 to 1.02 GiB. Only the last filter has the longer limit, and what a content of many streams has already
