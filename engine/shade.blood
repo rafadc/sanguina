@@ -336,6 +336,7 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let v = p.back
         for k in 0..n {
             let t = if k == 0 { s0 } else { s1 }
+            // a radius under zero, also one of the file, is no circle: the others are painted
             if r0 + t * dr < 0.0 { continue }
             if t < 0.0 { if !p.e0 { continue }
                 v = p.lut[0] } else if t > 1.0 { if !p.e1 { continue }
@@ -857,9 +858,6 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
         let c = d.nums(co)
         if c.len() < (if kind == 2 { 4 } else { 6 }) { return .None }
         for i in 0..std.num.min<u64>(6, c.len()) { p.c[i] = c[i] }
-        if kind == 3 {
-            if p.c[2] < 0.0 || p.c[5] < 0.0 { return .None }
-        }
         let e = d.get(sh, "Extend")
         if e.k == ARR {
             p.e0 = d.at(e, 0).truth()
@@ -1710,6 +1708,16 @@ priv fn Canvas.plain_tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
             q.px[at] = q.color(m)
             at += 1
             x += 1
+        }
+    }
+}
+
+test "a circle of a radius under zero is not painted, and the others of its shading are" {
+    provide { std.tasks.PoolTasks } {
+        let f = "/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[0 0 1]>>"
+        // what is at a place: nothing where there would only be circles under zero, blue in the last one
+        for (co, x, y, seen) in [("30 50 -10 70 50 25", 25u64, 50u64, false), ("30 50 -10 70 50 25", 90, 50, true), ("70 50 25 30 50 -10", 90, 50, true), ("70 50 25 30 50 -10", 25, 50, false), ("50 50 -10 50 50 30", 50, 75, true), ("30 50 -10 70 50 -25", 70, 50, false)] {
+            assert (drawn("/Shading<</S<</ShadingType 3/ColorSpace/DeviceRGB/Coords[$co]$f>>>>", "/S sh", "")[(99 - y) * 100 + x] & 0xffffff != 0xffffff) == seen
         }
     }
 }
