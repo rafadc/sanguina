@@ -23,6 +23,8 @@ pub struct Op {
     pub isolated: bool = true
     /// This element replaces what its group had before.
     pub replace: bool = false
+    /// A group with nothing translucent inside: what it covers of a pixel is its alpha there.
+    solid: bool = false
     /// It lets something through: by its own opacity, a soft mask, or that of its picture. `finish` says it. What a group
     /// has inside does not count: asking for it made pages of many groups take half as long again.
     sheer: bool = false
@@ -288,13 +290,22 @@ pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
     let copies = false
     let work: u64 = 0
     for i in 1..s.clips.len() { s.clips[i].sheer = s.clips[i].soft != 0 || s.clips[s.clips[i].parent.to_u64()].sheer }
+    // the groups that replace others, with how many translucent things there are before what they have
+    let open: Vec<(u32, u64)> = []
+    let sheers: u64 = 0
     for i in 0..s.ops.len() {
         let o = s.ops[i]
+        if o.kind == O_END && open.len() > 0 && open[open.len() - 1].0 == o.a {
+            let g = open.try_pop() ?? (0, 0)
+            if g.1 == sheers { s.ops[o.a.to_u64()].solid = true }
+        }
         // an empty one may be a picture that could not be read
         if !o.r.empty() && o.alpha > 0.0 && (o.alpha < 1.0 || s.clips[o.clip.to_u64()].sheer || (o.paint != 0 && s.sheer_paint(o.paint - 1))) {
             s.ops[i].sheer = true
+            sheers += 1
             if !s.piled { s.pile(o.r) }
         }
+        if o.kind == O_BEGIN && o.replace && !o.r.empty() { open.push((i.to_u32(), sheers)) }
         if s.is_group(o) { copies = true }
         if !o.r.empty() { work += around(o.r).0 * (if o.paint != 0 || o.blend != 0 { 4 } else { 1 }) }
         let c = s.ops[i].clip.to_u64()
@@ -896,12 +907,27 @@ fn Band.close(mut b: Band, s: Scene, id: u32) {
             for x in x0..x1 { if b.cov[x] != 0 { b.join(s, at + x, l.moments(at + x), o, b.cov[x]) } }
             continue
         }
-        // ponytail: a group takes the place of others only where it painted; its shape is not kept apart from its alpha
-        if o.replace { for x in x0..x1 { if l.px[at + x] == 0 { b.cov[x] = 0 } } }
+        // at its edges, a group takes the place of others only in the part of the pixel that it covers.
+        // ponytail: with translucent things inside that is not known, as its shape is not kept apart from its alpha, and it takes all of the pixel
+        if o.replace { for x in x0..x1 {
+            let a = l.px[at + x] >> 24
+            if a == 0 { b.cov[x] = 0 } else if a < 255 && o.solid {
+                b.cov[x] = mul255(b.cov[x], a.to_u8())
+                l.px[at + x] = opaque(l.px[at + x])
+            }
+        } }
         b.blend(s, y, x0, x1, l.px[at..at + b.w], o.blend, o.alpha, o.replace, o.clip)
     }
     if own { b.spare_deep.push(l.deep) }
     b.spare_px.push(l.px)
+}
+
+/// The colour of a premultiplied one, whole.
+priv fn opaque(c: u32) -> u32 {
+    let a = std.num.max<u32>(c >> 24, 1)
+    let q: u32 = 0xff000000
+    for z in 0u32..3 { q |= std.num.min<u32>((((c >> (z * 8)) & 255) * 255 + a / 2) / a, 255) << (z * 8) }
+    q
 }
 
 /// The mask of a clip chain for this band, as an index in `masks`, or .None if rectangles are enough.
