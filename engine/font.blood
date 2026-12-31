@@ -393,6 +393,15 @@ priv fn glyph_number(w: [u8]) -> u32 {
     n
 }
 
+test "a Type 3 font without a matrix has letters as large as they say" {
+    provide { std.tasks.PoolTasks } {
+        for (matrix, seen) in [("/FontMatrix[.001 0 0 .001 0 0]", false), ("", true), ("/FontMatrix/X", true)] {
+            let font = "5 0 obj<</Type/Font/Subtype/Type3$matrix/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 6 0 R>>>>endobj\n6 0 obj<</Length 20>>stream\n1 0 d0 0 0 1 1 re f \nendstream endobj\n"
+            assert (drawn("/Font<</F 5 0 R>>", "BT /F 90 Tf (a) Tj ET", font)[5050] == 0xff000000) == seen
+        }
+    }
+}
+
 test "a name may be the number of a glyph" {
     assert glyph_number("g5167") == 5167
     assert glyph_number("g") == 0 && glyph_number("germandbls") == 0 && glyph_number("g123456") == 0
@@ -455,7 +464,8 @@ fn stand_in(name: [u8], flags: i64) -> u64 {
 fn Doc.load_type3(mut d: Doc, f: Obj, enc: Obj, base: Obj, mut q: Font, mut all: Fonts) {
     q.type3 = true
     let mo = d.get(f, "FontMatrix")
-    q.m = d.matrix(mo) ?? Mat { a: 0.001, d: 0.001 }
+    // without one the letters are as large as they say, as in the other readers
+    q.m = d.matrix(mo) ?? Mat {}
     q.res = d.get(f, "Resources")
     q.procs = Vec.filled(256, Obj {})
     let names: Vec<u64> = Vec.filled(256, 0)
