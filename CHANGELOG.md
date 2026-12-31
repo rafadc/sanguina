@@ -27,6 +27,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there. If whole rows are lacking, the page says that it is partial.
 - LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
 - Where a patch of a mesh folds over itself, the side that the standard says is above (ISO 32000-1, 8.7.4.5.7).
+- An ink whose function is missing or makes no sense is taken as a colour space that is not known, as in other readers. What was painted with it was black, or was not seen. The page says that it is not whole.
 
 ## 0.3.1 (2026-12-31)
 
