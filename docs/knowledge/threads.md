@@ -52,8 +52,8 @@ description: What each thread copies, what is shared, and what is forgotten when
 - **The streams of a content share one buffer** (`Long`), that takes room once: what is out for what was read, times what is left to read of all of them. Up to
   0.3.0 each long stream guessed alone, and counted as its own what the ones before had given: from the second on it asked for much more than all the content, up to the
   limit, and moved everything again. On Linux, 4 threads on 2 processors, only unpacking a writing of helipuerto in 40 streams, 0.8 GB:
-  1.69 → 1.03 GB, and 17.4 → 11.4 s of processor, of which the system 6.6 → 2.7. The same page was once seen to take 9.1 GB on a Mac. Nobody has reproduced
-  that, so it is not known whether this was the cause.
+  1.69 → 1.03 GB, and 17.4 → 11.4 s of processor, of which the system 6.6 → 2.7. On the Mac the whole page (writing 1 of seed 512907364),
+  five runs each by turns: 494a48e has a peak of 9.1 GB and takes 2.96 s, and with this change on that same commit 2.1 GB and 1.63 s. The drawings are the same, and whole.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 

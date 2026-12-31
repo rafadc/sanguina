@@ -5,67 +5,88 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.3.1 (2026-12-31)
 
-- A shape of a million sides in a few rows of the page stops when the time is over. It went on to its end, several times longer.
-- The corner where a dashed outline begins and ends is drawn as in the other readers: two dashes that meet there are not joined.
-- Small pictures that ask to be smooth when they are enlarged (`/Interpolate`), as many logos and photographs do, are. They were drawn in squares.
-- Fonts, pictures, colours and opacities that a form uses and its own list of resources lacks are taken from the page. They were left out.
-- A stamp or another annotation with several drawings that does not say which one it shows is drawn by its value, or as off. It was not seen. Fields of forms are as they were.
-- Letters of CFF fonts whose numbers are left as sums (`add`, `sub`, `neg`, `roll` and the others of Type 2) come out whole. They lost pieces.
-- What comes after a picture written inside the content is drawn too when a string or a name with accents or other binary bytes follows its `EI`, or when
-  `Q`, a name or a comment is written next to it without a space. All the rest of the page was lost in silence.
-- A code without a character in the table of a font shows the one that the table has for those (`notdef` ranges), and takes its width.
-- Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
-- On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
-- Letters whose outline is drawn the other way round no longer make a hole where they lie on the one beside them, nor in text used as a clip.
-- TrueType letters begin where the font's table of widths says, not where the numbers of their outline do. In some fonts a hyphen, an accented letter or a
-  symbol was drawn to one side.
-- Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
-- Translucent text written over other text of the same text object takes its place and does not mix with it, as the standard says, unless the page asks for
-  the other (`/TK false`).
-- The line around a translucent letter that is filled and stroked (`2 Tr`) hides its fill, as around any other shape, also under a soft mask. The fill was seen through it.
-- `ß` and other letters of TrueType fonts with a map for Windows and one for the Macintosh are the right ones where the document does not name them. Some came out as others.
-- Text whose table of codes is made from a vertical one is only written downwards if it says so.
-- Type 1 fonts with `ISOLatin1Encoding` show their letters. They were boxes.
-- Between the stripes or dots of a pattern, what lies behind in the same knockout group is seen.
-- A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
-  copies had those of another.
-- Letters of a Type 1 font that lists its codes in octal or one after another, or that does not say them, are seen. They were boxes.
-- A page with many thousands of fonts or pictures in one list finds each at once. The time grew with the square of how many there were.
-- Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
-- A code that the table of a font gives twice shows what the last one says, as in other readers.
-- Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.
-- Symbols of a TrueType font that has them from F100 or F200 on are seen. They were boxes.
-- An accent that a TrueType font makes smaller together with its place is where it belongs.
-- Code 219 of `MacRomanEncoding` is the sign of any currency (¤), as PDF says, and not the euro.
-- A TrueType font whose `head` table is missing or says no size gives way to another font, and one with only its signature or version wrong is used. The first drew
-  huge letters, and the second was left out.
-- Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
-- Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
-- Forms and groups side by side no longer show the page between them where they end with their box: that edge was cut twice.
-- The marks of very small cells of a pattern blend with the page when they ask for it (`Multiply` and the others), as those of large cells did.
-- The marks of a pattern that lie many steps away from the start of their cell are drawn. They were lost in silence.
-- A drawing whose content is one stream of more than 1 GB is drawn whole, up to 1.6 GB, as when it comes in many. Its end was missing.
-- Pages with hundreds of soft masks take some 10 to 50 times less, and those that ran out of time come out whole.
-- Text of only spaces used as a clip hides what comes after it. A picture or a gradient that filled it covered the page.
-- A pattern chosen outside of a form stays where it was when the form paints with it. It moved with the form.
-- Accents, dashes and quotes of TrueType fonts that are marked as symbolic and have an encoding are the right ones: some came out as another letter. Fonts of that
-  kind without a character map show their letters, and not boxes.
-- A pattern of more than 1,000 dashes set in the page itself (`d`) is drawn whole. Only the first 1,000 lengths were used, and the page did not say so. Thousands
-  of strokes with a very long one take much less time.
-- Text in Arial, Times New Roman and the other families that are taken from the system is also drawn with those of the system when the file carries a copy that is
-  broken, and not only when it carries none. It came out in a font of ours, of another shape.
-- A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
-- A turned picture whose mask has more samples than it, such as a logo or a shadow of one flat colour, keeps its shape. It was a translucent box.
-- Nothing is painted with a pattern space until a pattern is chosen, nor with a pattern that is not there: it was black. A colour space that is not there leaves the colour as it was.
-- In a knockout group, a group with smooth edges over other things no longer has a thin line around it, of the colour that is below all of them.
-- Lines and curves with no point to begin at are not drawn, as in other readers.
-- The colour space that a picture inside the content of a form names is looked for in the page too.
-- Shadings made by a program so steep that the last bit of a number is seen are worked out from the size of the page, and not from a rounded scale.
-- A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
-- Patches of a mesh that share a side that bends have no white dots between them.
-- Heavy drawings whose content comes in many long streams take less time and memory.
+About fifty corrections. Letters that came out as boxes, as other letters or out of their place are right, enlarged pictures are smooth when they ask for it, forms and patterns take the
+colours and fonts that they should, and pages with hundreds of soft masks no longer run out of time.
+
+### What is drawn better
+
+Text and fonts:
+
+- **Letters that were boxes are seen**: in some old fonts (Type 1) that list their codes in a less usual way, take them from a standard list or do not say them, and in some TrueType fonts, above all of symbols.
+- **Letters with missing pieces are whole.** It happened in some fonts (CFF) that leave their numbers as sums to be done.
+- **Letters that were others are the right ones**: accents, dashes, quotes and `ß` in some TrueType fonts, codes that the font's table gives twice, and the sign of any currency (¤), that was a euro.
+- **Letters are in their place.** In some TrueType fonts a hyphen, an accented letter or a symbol was drawn to one side, or an accent apart from its letter. In some fonts made of small
+  drawings (Type 3), those of scripts written from right to left were one over another.
+- **Letters that a font lacks** show the sign that the document chose for those cases, with its width, so the rest of the line is in its place.
+- **Arial, Times New Roman and the other usual families** are drawn with the font of the system also when the copy that the file carries is broken. A broken font no longer makes huge letters, and one with only its version
+  wrong is used.
+- **Letters that lie one on another** no longer make a hole where they do, if their outlines are drawn in opposite directions. Translucent ones are darker there, when the page asks for it.
+- **Translucent letters written over others of the same piece of text** take their place and do not mix with them, as the standard says, unless the page asks for the other.
+- **Letters of Type 3 fonts filled with a pattern** show its colours. With large patterns they were black.
+- **The line around a translucent letter** hides its fill, as around any other shape. The fill was seen through it.
+- **Text is written downwards** only if its table of codes says so, and not when that table is just made from a vertical one.
+
+Pictures:
+
+- **Small pictures that ask to be smooth** when they are enlarged, as many logos and photographs do, are. They were drawn in squares.
+- **Turned pictures cut in strips or tiles**, such as a drawing scanned a little askew, show no lines between them and are not washed out. 0.3.0 did it only for upright ones.
+- **Turned logos and shadows** of one flat colour with a detailed mask keep their shape. They were translucent boxes.
+- **The rest of a page is no longer lost after a small picture** written inside its content. It could be, in silence, when text with accents or some other signs came just after the picture.
+
+Forms, patterns, colours and transparency:
+
+- **What a form uses and does not bring** (fonts, pictures, colours, opacities) is taken from the page, as other readers do. It was left out.
+- **A group that is drawn many times on a page**, such as a logo or a symbol, no longer takes the colour, the line spacing or the fonts of another of its copies.
+- **Forms side by side** no longer show the page between them.
+- **Patterns** stay where they were when a form paints with one chosen outside of it, blend with the page when they ask for it also if their cells are very small, and keep the marks that lie far from their cell. Those were lost in silence.
+- **Large turned patterns with other patterns inside** are sharper.
+- **Nothing is black for a pattern that is missing or not chosen yet.** Nothing is painted with it. A colour space that is missing leaves the colour as it was.
+- **Text of only spaces used as a clip** hides what comes after it. A picture or a gradient that filled it covered the page.
+- **Groups that replace what is below them** (knockout) no longer have a thin line around some of their parts, and show what lies between the stripes or dots of a pattern.
+- **Very steep shadings** made by a program, where the last bit of a number is seen, are worked out from the size of the page, and not from a rounded scale.
+- **Shadings between two circles** of which one has a radius below zero are drawn, with the circles that there are. They were left out.
+- **Meshes of colours** have no white dots between patches that share a side that bends.
+
+Lines and shapes:
+
+- **The corner where a dashed outline begins and ends** is as in other readers: two dashes that meet there are not joined.
+- **Patterns of more than 1,000 dashes** are drawn whole. The page did not say that some were left out.
+- **Areas filled with a great many tiny squares**, each far smaller than a pixel, hide what is below them. More than a third of it was seen through.
+- **Lines and curves with no point to begin at** are not drawn, as in other readers.
+
+Whole pages:
+
+- **Files that say the same thing twice** in one place, such as the size of a page or the widths of its letters, are read as in other readers: the last one counts. Some pages had another size, or nothing.
+- **Drawings with more than 1 GB in one piece** are drawn whole, up to 1.6 GB. Their end was missing.
+- **Stamps and other annotations with several drawings** that do not say which one they show are seen.
+
+### What gets quicker or lighter
+
+- Pages with hundreds of soft masks take some 10 to 50 times less, and those that were tried and ran out of time come out whole.
+- A smooth picture with a soft mask, drawn many times in the same place, takes the memory of one: 300 copies went from 704 MB to 31, in less than half of the time.
+- Pages with many thousands of fonts or pictures in one list find each at once. One with 64,000 fonts went from 9.7 to 3.2 s of work, and one with 4,000 takes the same.
+- Thousands of strokes with a very long pattern of dashes take much less time.
+- Large turned patterns with other patterns inside, in those that were tried, take less time and memory.
+- Heavy drawings whose content comes in many long streams take less time and memory. One of 0.8 GB in 40 streams, drawn whole on a Mac, went from 8.8 to 2.1 GB, and from 2.9 to 1.6 s.
+- A shape with a million sides in a few rows of the page stops when the time is over. It went on to its end, several times longer.
+
+### What gets slower
+
+- Pages with dozens of large turned pictures one over another take up to 73% more work, and one of 200,000 small ones takes 407 MB, and took 239.
+- Large turned patterns one inside another, many levels deep, may take twice the work, and a page with dozens of large shapes filled with the same one, between two and three times.
+- A form that is drawn many times and paints with a pattern chosen outside of it is drawn anew each time. A page of them went from 6.4 to 17.7 s and from 30 to 357 MB, and one with 3,000 is not finished, and says so.
+- Some files made to do harm take up to a third more, on a Mac: 1.11 s and not 0.84 the one that most. Another uses 4.2 GB, and used 3.5.
+- Thousands of very large translucent letters in one piece of text take 3 to 5 times longer, in line with how many they are: one page of them went from 0.55 to 2.74 s.
+
+### In the arena
+
+It gets 0.998 out of 1 (0.9977) with one seed and 0.994 (0.9939) with another, on a MacBook with an M4 and 16 GB, on 31 December 2026, with the arena at 5c64ab2d. On the same computer 0.3.0 gets
+0.962 and 0.974, with the arena before that day's tests: it then went to 353 of conformance and 288 of stability. By the arena's own measure, 0.3.0 passes 344 of those 353.
+
+With both seeds all the tests of conformance and of text, the hard pages, the 288 hostile files and the 150 damaged ones are right. With the first so is all the rest. With the second, one everyday page of 408 fails, as
+in 0.3.0, and one real page of 4,537. Conformance and text were measured with the engine of the version, the rest with three from just before it, and joined by the arena's formula. [The results](docs/results.md#v031) say which.
 
 ## 0.3.0 (2026-12-30)
 
@@ -151,8 +172,11 @@ The times are of Linux servers, unless they say otherwise, and only for comparin
 
 ### In the arena
 
-It got 0.993 out of 1, on a MacBook with an M4, with the arena at 87e449d1, on 30 December 2026, and one seed. The arena changed its rules later that day, with a new axis for text and
-another formula, and this version is not measured with them. That arena also scored in another way than before, so this does not compare with the figures of the versions below: with it and another seed, 0.2.1 got 0.966, and this version, a little before it was finished, 0.994. All the ordinary and the hard pages are drawn and accepted, and it holds out
+It gets 0.974 out of 1 (0.9738) by the rules that the arena has since the evening of 30 December 2026, on a MacBook with an M4. By those of that morning (87e449d1) it got 0.993: the
+new ones count text apart, and each group of ordinary pages multiplies the score. Neither compares with the figures of the versions below. With the arena of that morning and another
+seed, 0.2.1 got 0.966, and this version, a little before it was finished, 0.994.
+
+By the rules of now, 407 of 408 everyday pages are right, 174 of 177 of text and 237 of 239 of conformance. What follows is by those of that morning. All the ordinary and the hard pages are drawn and accepted, and it holds out
 against all of its 277 hostile files and 150 damaged ones. Two pages of 236 of conformance fail, and two real pages: one of 792 of pdf.js and one of 1254 drawn by lot. It took up to 6.9 GB in
 one of the hard pages. [The results](docs/results.md#v030) have the rest.
 

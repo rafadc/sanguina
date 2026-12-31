@@ -11,7 +11,73 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### v0.3.1
+
+Measured on 31 December 2026 with two seeds and the arena at 5c64ab2d, but for the parts of fe30a05 (below), which are with it at 872c6a20, of some hours before. In between it went to 353 tests of conformance
+and 288 hostile files.
+
+| Suite | 647351059 | 512907364 |
+|---|---|---|
+| Everyday pages | 408 / 408 | 407 / 408 |
+| Text | 177 / 177 | 177 / 177 |
+| Conformance | 353 / 353 | 353 / 353 |
+| Performance (monsters drawn and accepted) | 16 / 16 | 16 / 16 |
+| The monsters in other writings | 48 / 48 | 48 / 48 |
+| Stability, hostile files | 288 / 288 | 288 / 288 |
+| Stability, mutations | 150 / 150 | 150 / 150 |
+| Real pages, pdf.js | 796 / 796 | 796 / 796 |
+| Real pages, internet | 2429 / 2429 | 2429 / 2429 |
+| Real pages, surprise | 1404 / 1404 | 1311 / 1312 |
+| Hard pages, by how near they are | 0.9910 | 0.9875 |
+| Interactivity | 1.000 | 1.000 |
+| **Overall, as the arena computes it** | **0.9977** | **0.9939** |
+| The same for v0.3.0, on this Mac, with the arena before the tests of that day | 0.9624 | 0.9738 |
+| Interactivity, estimate for the arena's M1 Pro | 0.9999 | 0.9998 |
+| Overall, estimate for the arena's M1 Pro | 0.9977 | 0.9939 |
+| Internet: turn a page / open / zoom, ms | 1.2 / 2.7 / 4.8 | 1.2 / 2.6 / 4.7 |
+| Slowest monster, s | 6.7 gigapixel | 6.8 gigapixel |
+| Slowest in another writing, s | 8.2 gigapixel, writing 3 | 7.1 gigapixel, writing 2 |
+| All the monsters, s | 21.2 | 19.6 |
+| Most memory, monsters / hostile, MB | 3768 / 4280 | 3510 / 4326 |
+
+- **It is not one round of one engine.** Conformance and text are of d4cd888, the last one; the everyday pages and the real ones of pdf.js and the internet, of ddac831; stability, of 298d21a; the hard pages, interactivity and the surprise PDFs, of fe30a05.
+  The arena's program does not join parts of different engines, so the two totals were worked out from them with its formula. The same sum gives exactly the totals that it gave to fe30a05.
+- 298d21a finds a key sooner in dictionaries of many keys. The 64 drawings of the hard pages came out with it as with fe30a05. ddac831 is the one where the letters of one text object no longer mix.
+- **The engine of the version is d4cd888**, one change after ddac831: text with no opacity leaves what is below it, a fault that only ddac831 had. Besides conformance and text, the 386 unit tests were run with it on the Mac,
+  and the standard checks on Linux: no page of a sample of 1,181 files changed against ddac831.
+- What is left: how near the hard pages are takes away 0.0023 and 0.0031; with 512907364, also one everyday page, which v0.3.0 fails too, 0.0024, and one of the surprise PDFs, 0.0005.
+- By the arena's own measure, v0.3.0 passes 344 of the 353 tests of conformance.
+- Text was also run with a third seed, 980886247: 177 of 177.
+- helipuerto, writing 1 of 512907364, goes from 2.92 s and 8.8 GB in v0.3.0 to 1.63 s and 2.1 GB in 298d21a.
+- Slower than v0.3.0, and all accepted: the hostile files `blancos_dobles`, 0.84 → 1.11 s, `flate_dos_veces`, 0.43 → 0.57 s, and `bomba_flate`, 0.37 → 0.42 s. `flujo_repetido` uses 4.2 GB, and used 3.5.
+- Thousands of very large translucent letters in one text object take 3 to 5 times longer since ddac831, in line with their number: `letras_translucidas`, 0.55 → 2.74 s.
+- With seed 512907364 the arena's own generator fails at `jbig2_dobles`. That file was made by hand, with the largest size that it allows.
+- `results.jsonl` does not have these rounds: `round.py` lacks the text and the sums of now.
+- What was seen on Linux, with earlier engines, is [further down](#v031-on-linux).
+
 ### v0.3.0
+
+**0.9738 by the rules of now**, on the MacBook with an M4 of this section, with seed 512907364:
+
+| Part | Result | Note | Arena at |
+|---|---|---|---|
+| Hard pages, by how near they are | 16 / 16 drawn | 0.9845 | 87e449d1 |
+| Interactivity | | 0.9998 | 87e449d1 |
+| Stability | 277 / 277 and 150 / 150 | 1 | 87e449d1 |
+| Conformance | 237 / 239 | 0.9916 | 112527f3 |
+| Everyday pages | 407 / 408 | 0.9975 | 112527f3 |
+| Text | 174 / 177 | 0.9831 | 112527f3 |
+| Real PDFs: pdf.js and surprise | 795 / 796 and 1311 / 1312 | 0.9991 | 112527f3 |
+| **Overall: the mean of the first four, times each of the other three** | | **0.9738** | |
+
+- These rules are of the evening of 30 December 2026 (112527f3). On 31 December, at 61c43e93, the sums are the same. Since then the arena has corrected the width of one letter in the answer of a page of
+  text, 133, and what ends in the 5 s after its time always fails.
+- It is put together from two states of the arena, as the table says, and not from one round. `results.jsonl` has the one at 87e449d1, and not the other parts.
+- What fails: `type3_modo` and `tinta_diminuta` in conformance; pages 105, 124 and 172 of text, the same with seed 980886247; `bug1050040` of pdf.js; page 1 of 4272707 of the surprise PDFs; and page 401 of
+  the everyday ones, only in the close look, where MuPDF, PDFium, Poppler and PDFKit fail too on this Mac.
+- The real PDFs were judged without Ghostscript, which the arena does use.
+
+**The round of 87e449d1**, by the rules of before:
 
 Measured on 30 December 2026 with the arena at 87e449d1 and one seed, 512907364, with the engine of c50da4b, which is that of the version but for its number. `results.jsonl` does not
 mark the seed as new.
@@ -38,9 +104,9 @@ mark the seed as new.
 | All the monsters, s | 19.8 |
 | Most memory, monsters / hostile, MB | 3506 / 4359 |
 
-**This is not the score by the rules of now.** Later that day the arena added an axis for text and changed its formula. This version is not measured with them.
+**The 0.993 of this table does not compare with the 0.9738 above**: later that day the arena added an axis for text and changed its formula.
 
-**Nor do these compare with those below.** At 87e449d1 the arena had already changed how it scores: it has no fidelity apart, counts how near each hard page is inside performance, draws PDFs of
+**Nor does it compare with those below.** At 87e449d1 the arena had already changed how it scores: it has no fidelity apart, counts how near each hard page is inside performance, draws PDFs of
 the internet by lot in each round, and has 277 hostile files, with 45 s for each. With that arena and another seed, 638306376, v0.2.1 got 0.966, and this version, before the work
 on pictures that touch, 0.994. Those two rounds are not in `results.jsonl`.
 
@@ -236,6 +302,25 @@ What these numbers do not say:
 - Its owner was using the computer.
 
 ## Linux
+
+### v0.3.1 on Linux
+
+Seen on 31 December 2026 on a shared Linux server, against v0.3.0 on the same one, with the arena at 3fb6027f. **Neither engine tried is that of the version.** 13e4b8b and
+331a750 have its first changes, six and eight, and some forty more have come since. They are not measured here.
+
+| Check | v0.3.0 | 13e4b8b | 331a750 |
+|---|---|---|---|
+| Conformance, seed 512907364 | 237 / 239 | 238 / 239 | 238 / 239 |
+| Text, seeds 512907364 and 980886247 | 174 / 177 in both | 177 / 177 in both | not run |
+| Everyday pages, seed 512907364 | 407 / 408 | 407 / 408 | not run |
+| Hard pages, seeds 344430630 and 525608750, all their writings: 106 files | | the same pixels | fractal, infinito and babel: the same pixels, but for babel enlarged |
+| Hostile files, seed 512907364, and mutations | all end | all end: 277 and 150 | not run |
+
+- `tinta_diminuta` is right now, and so are pages 105, 124 and 172 of text. `type3_modo` still fails, and page 401 of the everyday ones, with the same pixels as before.
+- babel enlarged is nearer to its answer with seed 344430630, from 0.418 to 0.330 levels of 255, in less than half of the processor time. With the other seed it does not change.
+- **These are not a score.** The hard pages had 400 s each and not 90, because the server is slow and busy, and interactivity and the real PDFs were not measured.
+
+### Before v0.1.0
 
 Of an engine from before v0.1.0: the table is from f9521a8, 26 December 2026, which does not say the exact commit that
 was measured. Measured with the arena's own scripts on a shared Linux x86-64 server (8 threads, container capped at 12
