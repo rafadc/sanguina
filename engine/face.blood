@@ -547,8 +547,9 @@ priv fn Index.at(i: Index, d: [u8], k: u64) -> (u64, u64) {
     if k >= i.n { return (0, 0) }
     let a = i.data + i.offset(d, k)
     let b = i.data + i.offset(d, k + 1)
-    if a > b || b > d.len() { return (0, 0) }
-    (a, b)
+    // one that ends nowhere still begins where it says, and a letter knows where it ends
+    if a > b || a > d.len() { return (0, 0) }
+    (a, std.num.min<u64>(b, d.len()))
 }
 
 /// Operators of a DICT with their operands.
@@ -1668,6 +1669,16 @@ test "the ciphered part of a Type 1 font may begin with a zero or a form feed" {
         assert s[17] == t.1
         f.type1(s)
         assert f.t1chars.len() == 2 && f.names.get_cloned(name_key(b"A")) == .Some(1u32)
+    }
+}
+
+test "a CFF letter whose end is damaged is drawn, and not the one after it, that begins there" {
+    // two times the same line. The place between them is the middle byte
+    for (middle, seen) in [(8u8, true), (250, false)] {
+        let d: Vec<u8> = [1, middle, 15]
+        for _i in 0..2 { d.push_bytes([239, 239, 21, 189, 239, 5, 14]) }
+        let f = Face { m: Mat {}, kind: FACE_CFF, chars: Index { n: 2, size: 1, off: 0, data: 2 }, data: d }
+        assert f.outline(0).0.verbs.len() > 0 && (f.outline(1).0.verbs.len() > 0) == seen
     }
 }
 
