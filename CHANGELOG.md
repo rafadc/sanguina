@@ -26,6 +26,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A page whose `/Contents` is something else than contents says that it is not whole.
 - A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
 - LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
+- Where a patch of a mesh folds over itself, the side that the standard says is above.
 
 ## 0.3.1 (2026-12-31)
 
