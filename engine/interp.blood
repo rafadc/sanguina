@@ -150,6 +150,11 @@ pub struct Gen {
     finer: u64 = 0
     sharp: u64 = 0
     used_pics: Map<u64, u32> = Map.new()
+    /// Shapes filled with cells one by one that took more than `DEAR`: see `Gen.cells_again`.
+    dear: Map<u64, bool> = Map.new()
+    /// Cells painted one by one, and the work of those in `dear`, that will not be done again.
+    cells: u64 = 0
+    saved: i64 = 0
     /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
     /// the specks and lines that were added up as they were read.
     laid: u64 = 0
@@ -616,6 +621,10 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             below = q.paint
         }
     }
+    // what is painted over a picture of its own is not repeated so often
+    let again = if below == 0 && !g.knock && !g.s.fine { g.cells_key(m, pat, o, if plain { .Some(color) } else { .None }) } else { 0 }
+    if again != 0 && g.cells_again(mut d, pat, o, m, again, color, stroke) { return }
+    let before = g.cells_work()
     // the shape becomes a clip and the cells are painted inside, all of them one object
     let save = g.g
     let base = g.base
@@ -667,6 +676,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             // what its sides cut is left to the picture below
             if below != 0 { g.s.clips[g.g.clip.to_u64()].inner = true }
             g.stream(mut d, pat, ro)
+            g.cells += 1
             i += 1.0
         }
         j += 1.0
@@ -681,6 +691,71 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
     g.apart = apart
     g.in_large = in_large
     if group { g.end(open) }
+    let cost = g.cells_work() - before
+    if again != 0 && cost >= DEAR.to_i64() && !g.stop && !g.pic_ids.contains(again) {
+        g.dear.insert(again, true)
+        // whoever paints with it is dear only by what is left
+        g.saved += cost
+    }
+}
+
+/// Pixels of a picture of cells that count as one cell.
+const LAID: u64 = 256
+/// The most pixels of one: each list inside another that lays it has a copy.
+const MOST_AGAIN: u64 = 4500000
+
+/// What painting cells one by one has taken in this list. Only the difference of two says something: a batch makes the list shorter.
+priv fn Gen.cells_work(g: Gen) -> i64 { (g.s.edges.len() + g.s.ops.len() + g.laid + g.cells).to_i64() - g.saved }
+
+/// A number for the cells of a pattern under the box of a shape, wherever the box is.
+priv fn Gen.cells_key(g: Gen, m: Mat, pat: Obj, o: Op, color: Option<u32>) -> u64 {
+    let at = m.then(Mat { e: -o.r.x0.to_f64(), f: -o.r.y0.to_f64() })
+    let size = Mat { a: (o.r.x1 - o.r.x0).to_f64(), d: (o.r.y1 - o.r.y0).to_f64(), e: if color is .Some(c) { c.to_f64() + 1.0 } else { 0.0 } }
+    size.key(at.key(pat.b)) | 1
+}
+
+/// Fills a shape with cells that were painted one by one under the same box and were dear, from a picture of what they paint there, pixel by
+/// pixel. If not, patterns that each paint twice with the next one are as many cells as two to the number of patterns. False if it is not one
+/// of those, or blends with what is behind.
+priv fn Gen.cells_again(mut g: Gen, mut d: Doc, pat: Obj, o: Op, m: Mat, key: u64, color: u32, stroke: bool) -> bool needs { std.tasks.Tasks } {
+    let made: u32 = NONE
+    if g.pic_ids.get_cloned(key) is .Some(k) { made = k } else {
+        if !g.dear.contains(key) { return false }
+        let held: u64 = 0
+        for i in 0..g.pics.len() { held += g.pics[i].px.len() }
+        if around(o.r).0 > MOST_AGAIN || held >= CELLS_ROOM || g.s.crowded() || !g.tick(2048) { return false }
+        let w = o.r.x1 - o.r.x0
+        let h = o.r.y1 - o.r.y0
+        // there it is painted as the first time
+        let _d = g.dear.remove(key)
+        let sub = g.child(w, h)
+        sub.base = g.anchor(stroke).then(Mat { e: -o.r.x0.to_f64(), f: -o.r.y0.to_f64() })
+        sub.g.fc = color
+        sub.tiling(mut d, pat, Op { kind: O_RECT, r: Rect { x0: 0, y0: 0, x1: w, y1: h }, box: [0.0, 0.0, w.to_f32(), h.to_f32()] }, false, true)
+        // each list has some seconds to be painted after the time is over, and here there may be one inside another for each pattern
+        if sub.stop {
+            g.take_back(mut sub)
+            return true
+        }
+        made = APART
+        if !sub.s.blends() {
+            let px: Vec<u32> = []
+            if w.to_i64() * h.to_i64() < 1000000 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+            g.take_back(mut sub)
+            made = g.pics.len().to_u32()
+            g.pics.push(Image { w, h, px })
+        } else { g.take_back(mut sub) }
+        g.pic_ids.insert(key, made)
+    }
+    if made == APART { return false }
+    let image = g.pic(made)
+    // cells of cells lay it many times too
+    g.cells += around(o.r).0 / LAID
+    g.s.paints.push(Paint { kind: PT_TILE, inv: Mat { e: -o.r.x0.to_f64(), f: -o.r.y0.to_f64() }, image })
+    let q = o
+    q.paint = g.s.paints.len().to_u32()
+    g.push(q)
+    true
 }
 
 /// A picture `w` wide made of `iw` by `ih` pixels, which are its size or 1: the mean of all that is under each.
@@ -781,6 +856,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
     c.lent = std.mem.replace(mut g.lent, Map.new())
+    c.dear = std.mem.replace(mut g.dear, Map.new())
     c.busy = g.busy.clone()
     c.in_cell = g.in_cell
     c.in_large = g.in_large
@@ -811,6 +887,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
     g.lent = std.mem.replace(mut c.lent, Map.new())
+    g.dear = std.mem.replace(mut c.dear, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
     g.grouped = c.grouped

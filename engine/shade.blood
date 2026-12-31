@@ -136,6 +136,10 @@ priv fn Image.warp_row(im: Image, m: Mat, p: Paint, y: i32, x0: u64, x1: u64, mu
     }
 }
 
+/// Place `i` in a picture of `n` that repeats.
+@inline(always)
+priv fn turned_in(i: i64, n: i64) -> i64 { (i % n + n) % n }
+
 /// `k` parts of 256 of `b`, and the rest of `a`, in the four channels.
 @inline(always)
 @overflow(wrap)
@@ -202,6 +206,21 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
         let taps = side * side
         let n = if fine { taps.to_u32() * 256 } else { 4 }
         let tile = p.kind == PT_TILE
+        // each pixel on one of the picture's: the points would all fall there
+        if tile && !im.stencil && m.a == 1.0 && m.d == 1.0 && m.b == 0.0 && m.c == 0.0 && std.f64.abs(m.e) < 1e9 && std.f64.abs(m.f) < 1e9 && std.f64.floor(m.e) == m.e && std.f64.floor(m.f) == m.f {
+            let wide = im.w.to_i64()
+            let line = turned_in(y.to_i64() + m.f.to_i64(), im.h.to_i64()) * wide
+            let x = x0
+            while x < x1 {
+                let u = turned_in(x.to_i64() + m.e.to_i64(), wide)
+                let n = std.num.min<u64>(x1 - x, (wide - u).to_u64())
+                let from = im.px[(line + u).to_u64()..(line + u).to_u64() + n]
+                let to = row.slice_mut(x, x + n)
+                for i in 0..n { to[i] = from[i] }
+                x += n
+            }
+            return
+        }
         if !tile && !fine {
             im.warp_row(m, p, y, x0, x1, mut row)
             return

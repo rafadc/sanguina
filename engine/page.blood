@@ -928,6 +928,29 @@ test "the marks of small cells blend with the page" {
     }
 }
 
+/// A page of one colour and then a pattern whose cell, as large as the page, paints twice with the next one, and so on to the last of `n`.
+fn doubles(n: u64, under: str, last: str) -> Vec<u8> {
+    let more = ""
+    for i in 0..n {
+        let end = i + 1 == n
+        let cell = if end { last } else { "/Pattern cs /P scn 0 0 100 100 re f /P scn 10 10 60.5 60.5 re f" }
+        more.push("${5 + i} 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 100 100]/XStep 100/YStep 100/Resources<</ExtGState<</M<</BM/Multiply>>>>${if end { "" } else { "/Pattern<</P ${6 + i} 0 R>>" }}>>/Length ${cell.len()}>>stream\n$cell\nendstream endobj\n")
+    }
+    page_of("/Pattern<</P 5 0 R>>", "$under rg 0 0 100 100 re f /Pattern cs /P scn 0 0 100 100 re f", more)
+}
+
+test "patterns that each paint twice with the next one are painted whole, and those that blend do it with the page" {
+    provide { std.tasks.PoolTasks } {
+        // 2^40 cells, from pictures, and four, one by one. The first shape of each cell shows all of the next one, up to what ends inside a pixel
+        let (px, partial) = told(doubles(40, "1 1 1", "0 0 1 rg 20 20 30 30 re f"))
+        assert !partial
+        assert px == told(doubles(3, "1 1 1", "0 0 1 rg 20 20 30 30 re f")).0
+        assert px[60 * 100 + 30] == 0xffff0000 && px[10 * 100 + 90] == 0xffffffff
+        // cyan over yellow is green, and in a picture there would be no yellow
+        assert told(doubles(18, "1 1 0", "/M gs 0 1 1 rg 20 20 30 30 re f")).0[60 * 100 + 30] == 0xff00ff00
+    }
+}
+
 test "a mark many steps away from the start of its cell is painted" {
     provide { std.tasks.PoolTasks } {
         // the left half of each cell of 10, painted by a copy that begins far away: across, and both ways

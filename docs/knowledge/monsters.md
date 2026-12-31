@@ -212,6 +212,12 @@ The page is the first one unless it says another. The last column is of the seed
   on average, over a coloured page). Nor once the pictures hold `JOINT_PIXELS`: 3000 patterns of 25.3 pixels took 524 MB, and 20 MB one by one. From `LARGE_CELL` on they are still painted one
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
+- **Cells painted one by one that are the same again** (`Gen.cells_again`). Patterns whose cell is as large as the page, and that each paint twice with the next one, are 2 to the number of patterns: 40 of
+  them ended partial at the clock. Once the cells under a shape have cost `DEAR`, the next shape with the same box over the same place of the pattern takes them from a picture of the box, made pixel by pixel by
+  `Gen.tiling` itself in a list of its own. It goes by work and never by the clock. What a cell cost is taken away from those around it (`Gen.saved`), or each level would have a picture. Laying one counts too
+  (`LAID`): without it the page went to laying 65,536 pictures. With 64 pixels for a cell a page of 1008 pixels takes half the time, but at 2000 the pictures fill `CELLS_ROOM` in eight levels and it does not end.
+  Not in a knockout group, nor if something in the cells blends, nor over `MOST_AGAIN` pixels: at 4000 pixels, with a copy for each list inside another, it took 3.4 GB. Those end at the clock, as before.
+  A list that the clock stopped is not painted: each has its own `GRACE_NS`, and it went 17 s past its time.
 - **Marks that blend, in cells that come from a picture.** In the picture there is no page behind. If all that the cell paints has one blend mode (`Scene.one_blend`), the picture is laid
   with it. That is exact for `Multiply` and `Screen`, also where marks overlap. With several modes they still blend only among themselves.
 - **Marks far from the start of their cell.** One step of a pattern whose box reaches over many is made of copies of the cell. Up to `MOST_OVER` steps each way all are drawn. Past that
