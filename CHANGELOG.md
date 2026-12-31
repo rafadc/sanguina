@@ -11,6 +11,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
 - **Thin strips of several colours side by side**, narrower than a pixel, leave the mean of their colours. Some widths left only one of the colours.
 - **A dash that would begin just where a line ends** is not drawn. With round or square ends it left a dot there.
+- **Gradients made of many pieces**: a function may join up to 50,000 others. With over 4,096 the gradient was missing.
 
 ## 0.3.2 (2027-01-01)
 
