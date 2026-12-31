@@ -64,7 +64,7 @@ pub fn Doc.draw(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> n
 
 /// And whether it has to be drawn again, `exact`.
 priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool) -> Option<(Drawn, bool)> needs { std.tasks.Tasks } {
-    let p = d.far_page(n) ?? return .None
+    let p = d.far_page(n, deadline) ?? return .None
     d.inflated = 0
     d.until = deadline
     d.samples = 0

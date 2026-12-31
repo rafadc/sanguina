@@ -61,6 +61,8 @@ description: What each thread copies, what is shared, and what is forgotten when
   Finding page 982,335 and drawing it at 16 pixels, five turns on a busy server, 2 threads: 8.0 → 6.3 s in the middle and 4.2 → 3.1 at best, 0.77 → 0.32 GB;
   the next pages 0.92 → 0.26 s, nearly all of it drawing. With two threads it takes more processor in all (4.2 → 4.9 s at best): the gain is in sharing it.
   `Doc.page_size` and the links have no threads and skim alone.
+  The header of a stream may name one object millions of times: no more are kept than the table has in that stream. The threads stop at the deadline of the
+  page, and then the old way finds it.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 
