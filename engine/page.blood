@@ -1259,28 +1259,31 @@ test "a copy of a group is not drawn with what another copy took from outside" {
     let none = "/N[/Separation/None/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]/C[/Separation/X/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]"
     let square = "/Subtype/Form/BBox[0 0 64 64]/Length 16>>stream\n"
     let more = "6 0 obj<</Subtype/Form/BBox[0 0 64 64]/Resources<</XObject<</F 5 0 R/S 8 0 R>>>>/Length 5>>stream\n/F Do\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 64 64]/Resources<</XObject<</F 5 0 R/S 9 0 R>>>>/Length 5>>stream\n/F Do\nendstream endobj\n8 0 obj<<${square}0 0 30 30 re f  \nendstream endobj\n9 0 obj<<${square}30 30 30 30 re f\nendstream endobj\n10 0 obj<</Length 12>>stream\n9 0 d0 /F Do\nendstream endobj\n"
-    let res = "/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>/G<</Type/Font/Subtype/Type3/FontBBox[0 0 64 64]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 10 0 R>>>>>>/ColorSpace<<$none>>/XObject<</F 5 0 R/A 6 0 R/B 7 0 R/S 8 0 R>>"
+    // resources with nothing, and others in the same place, for a letter that looks for its names there
+    for (n, list) in [(12u32, 30u32), (13, 31)] { more.push("$n 0 obj<</Subtype/Form/BBox[0 0 64 64]/Resources $list 0 R/Length 12>>stream\nBT (a) Tj ET\nendstream endobj\n") }
+    more.push("14 0 obj<</Type/ObjStm/N 2/First 10/Length 37>>stream\n30 0 31 5 <<>> <</ColorSpace 15 0 R>>\nendstream endobj\n15 0 obj<</D[/Separation/X/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]>>endobj\n")
+    let res = "/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>/G<</Type/Font/Subtype/Type3/FontBBox[0 0 64 64]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 10 0 R>>>>>>/ColorSpace<<$none>>/XObject<</F 5 0 R/A 6 0 R/B 7 0 R/S 8 0 R/A2 12 0 R/B2 13 0 R>>"
     // what the group has, whether it has resources, and two ways to draw it
-    let cases: [(str, bool, str, str); 5] = [
+    let cases: [(str, bool, str, str); 6] = [
         ("BT 5 44 Td (I) Tj T* (I) Tj ET ", true, "BT /T 24 Tf 20 TL ET /F Do", "BT /T 24 Tf 40 TL ET /F Do")
         ("0 0 40 40 re f ", true, "0 g /Pattern cs /F Do", "/N cs 1 scn /Pattern cs /F Do")
         ("9 w 0 30 m 60 30 l S ", true, "0 G /Pattern CS /F Do", "/N CS 1 SCN /Pattern CS /F Do")
         // names that are looked for in the resources of whoever draws it, and in those of the page
         ("/S Do ", false, "/A Do", "/B Do")
         ("/C cs 0 sc 0 0 40 40 re f ", true, "BT /G 1 Tf ET /F Do", "BT /G 1 Tf (a) Tj ET")
+        ("/D cs 0 sc 0 0 40 40 re f ", false, "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /A2 Do", "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /B2 Do")
     ]
     provide { std.tasks.PoolTasks } {
         for (content, own, one, other) in cases {
             let group = dear(content.clone())
             if !own { group = group.replace("/Resources<<", "/Nothing<<") }
             group.push(more)
-            for turned in [false, true] {
-                let first = if turned { other.clone() } else { one.clone() }
-                let last = if turned { one.clone() } else { other.clone() }
-                // one that is drawn and one from a picture are not the same at the edges
-                let got = last_copy(res, first, last, group)
-                assert farthest(got, last_copy(res, last, last, group)) < 64 && farthest(got, last_copy(res, first, first, group)) > 200
-            }
+            let all_one = last_copy(res, one, one, group)
+            let all_other = last_copy(res, other, other, group)
+            // one that is drawn and one from a picture are not the same at the edges
+            assert farthest(all_one, all_other) > 200
+            assert farthest(last_copy(res, one, other, group), all_other) < 64
+            assert farthest(last_copy(res, other, one, group), all_one) < 64
         }
     }
 }

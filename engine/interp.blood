@@ -1631,8 +1631,9 @@ fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
+    // an empty dictionary takes no room, and the next one may be in the same place: its size tells them apart
     // a colour that paints nothing is told by its space, unless another one with no colour yet was chosen after it
-    for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, if g.spare.k == DICT { g.spare.b + 1 } else { 0 }] {
+    for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, res.a.to_u64(), if g.spare.k == DICT { g.spare.b + 1 } else { 0 }] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
