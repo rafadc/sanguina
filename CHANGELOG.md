@@ -20,6 +20,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - The line around a translucent letter that is filled and stroked (`2 Tr`) hides its fill, as around any other shape, also under a soft mask. The fill was seen through it.
 - `ß` and other letters of TrueType fonts with a map for Windows and one for the Macintosh are the right ones where the document does not name them. Some came out as others.
+- Text whose table of codes is made from a vertical one is only written downwards if it says so.
 - Between the stripes or dots of a pattern, what lies behind in the same knockout group is seen.
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
