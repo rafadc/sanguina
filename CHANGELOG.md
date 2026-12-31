@@ -10,6 +10,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Text whose Type 1 or CFF font is damaged or cut short is drawn with another font. Its letters were missing.
 - Text whose table of codes (CMap) is damaged or cut short uses what there is of it. It lost up to a hundred codes at a time, in silence.
 - A damaged CFF font whose subroutines end after it gives way to a stand-in, as in other readers. Most of its letters were lost.
+- A damaged Type 1 font whose matrix lacks numbers gives way to a stand-in, as in other readers. Its text was not seen.
 
 ## 0.3.1 (2026-12-31)
 
