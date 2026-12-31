@@ -10,6 +10,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Stencils painted with a gradient** (`/ImageMask`) keep inside the box of the gradient, its `/BBox`.
 - **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
 - **Thin strips of several colours side by side**, narrower than a pixel, leave the mean of their colours. Some widths left only one of the colours.
+- **A dash that would begin just where a line ends** is not drawn. With round or square ends it left a dot there.
 
 ## 0.3.2 (2027-01-01)
 
