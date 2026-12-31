@@ -2316,15 +2316,16 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     if d.lists(on, o) { state = false }
     // what the layer says of itself, if the document wants it to count when it is seen
     let auto = d.get(conf, "AS")
-    if auto.k != ARR { return state }
     let said = false
-    for i in 0..std.num.min<u64>(auto.a.to_u64(), 20) {
+    for i in 0..(if auto.k == ARR { std.num.min<u64>(auto.a.to_u64(), 20) } else { 0 }) {
         let e = d.at(auto, i)
         let who = d.get(e, "OCGs")
         if !d.has(e, "Event", "View") || !d.lists(who, o) { continue }
         d.usage(o, e, mut state, mut said)
     }
-    state
+    // one that the document does not list is no layer, and is seen
+    let all = d.get(props, "OCGs")
+    state && d.lists(all, o)
 }
 
 /// Counts what a layer says of itself, in the categories that `e` lists. `off` is what it is until now, and `said` if that is what
@@ -2419,6 +2420,19 @@ test "the colour space of a picture inside the content is looked for in the page
         for (own, c) in [("/Font<<>>", 0xff00ff00u32), ("/ColorSpace<</J/DeviceGray>>", 0xff00ff00), ("/ColorSpace<</I[/Indexed/DeviceRGB 1<0000000000ff>]>>", 0xffff0000)] {
             let form = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Resources<<$own>>/Length ${paint.len}>>stream\n$paint\nendstream endobj\n"
             assert drawn("/ColorSpace<</I[/Indexed/DeviceRGB 1<00000000ff00>]>>/XObject<</F 5 0 R>>", "/F Do", form)[5050] == c
+        }
+    }
+}
+
+test "a layer that is off is seen if the document does not list it" {
+    provide { std.tasks.PoolTasks } {
+        for (list, off, seen) in [("/OCGs[5 0 R]", "/OFF[5 0 R]", false), ("/OCGs[]", "/OFF[5 0 R]", true), ("", "/OFF[5 0 R]", true), ("/OCGs[5 0 R]", "/BaseState/OFF", false), ("/OCGs[]", "/BaseState/OFF", true)] {
+            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Name(A)>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<<$list/D<</Order[5 0 R]$off>>>>>>endobj\n")
+            let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
+            assert (pixels(std.bytes.of_str(text), 4000000)[5050] == 0xff000000) == seen
+            // and the list of layers says the same
+            let d = Doc.open(std.bytes.of_str(text))
+            assert d.layers(0).all[0].on == seen
         }
     }
 }
