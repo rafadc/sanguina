@@ -1697,6 +1697,17 @@ test "what has no opacity takes the place of others in a knockout group" {
     }
 }
 
+test "a line with no opacity takes nothing from its fill" {
+    let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</Z<</CA 0>>>>"
+    provide { std.tasks.PoolTasks } {
+        for (fill, both) in [("20 20 60 60 re f", "20 20 60 60 re B"), ("20 20 60 60 re f*", "20 20 60 60 re B*"), ("20 20 m 80 20 l 80 80 l h f", "20 20 m 80 20 l 80 80 l b"), ("BT /F 90 Tf 20 20 Td (B) Tj ET", "BT 2 Tr /F 90 Tf 20 20 Td (B) Tj ET")] {
+            let want = drawn(res, "0 0 1 rg $fill", "")
+            assert want.contains(0xffff0000)
+            assert drawn(res, "/Z gs 0 0 1 rg 1 0 0 RG 20 w $both", "") == want
+        }
+    }
+}
+
 test "a copy inside a knockout group takes the place of the others only where it paints" {
     let w = "q 1 0 0 rg 0 0 100 100 re f Q 1 0 0 1 10 20 cm /F Do"
     let more = "${dear("0 g 0 0 32 64 re ")}6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</F 5 0 R>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"

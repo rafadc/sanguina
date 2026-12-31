@@ -1355,9 +1355,10 @@ fn Gen.outline_path(mut g: Gen, view: Rect) -> (Bounds, u64) {
 }
 
 /// Fill and stroke with transparency are one object, a path or a letter: in a group of their own, where the stroke takes the place of the fill.
-/// Nothing if they need none.
+/// Nothing if they need none, nor if one of them has no opacity: in the group it would leave a hole in the other, and no reader does that.
 fn Gen.begin_both(mut g: Gen) -> Option<u64> {
     if g.g.fa >= 1.0 && g.g.sa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 || g.knock || g.hide > 0 { return .None }
+    if g.g.fa <= 0.0 || g.g.sa <= 0.0 { return .None }
     let c = g.clip_now()
     let open = g.begin(1.0, g.g.blend, false, c, g.s.clips[c.to_u64()].r)
     g.g.blend = 0
