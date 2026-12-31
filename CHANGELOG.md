@@ -33,6 +33,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A pattern chosen outside of a form stays where it was when the form paints with it. It moved with the form.
 - Accents, dashes and quotes of TrueType fonts that are marked as symbolic and have an encoding are the right ones: some came out as another letter. Fonts of that
   kind without a character map show their letters, and not boxes.
+- A pattern of more than 1,000 dashes set in the page itself (`d`) is drawn whole. Only the first 1,000 lengths were used, and the page did not say so. Thousands
+  of strokes with a very long one take much less time.
 
 ## 0.3.0 (2026-12-30)
 

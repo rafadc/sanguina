@@ -758,7 +758,7 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
         // a line equal to the one before is not painted: that one goes first, and what it leaves is taken away
         if line < from {
             g.steps(mut d, s[line..from], res, 0)
-            let _b = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+            let _b = g.outline_path(clip)
             skip = g.s.edges.len() - a
             g.s.edges.truncate(a)
         }
@@ -768,7 +768,7 @@ priv fn Gen.stretch(mut g: Gen, mut d: Doc, s: [u8], res: Obj, line: u64, from: 
             g.path.clear()
             return c
         }
-        let (c, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], clip, mut g.s.edges)
+        let (c, work) = g.outline_path(clip)
         b = c
         g.worked(work)
         if skip > 0 {

@@ -54,8 +54,8 @@ const MAX_EDGES: u64 = 134000000
 const MAX_OPS: u64 = 30000000
 /// Lengths of all the dash patterns of a page: each one that is set is kept, but for those that are there already.
 const MAX_DASHES: u64 = 16000000
-/// Lengths that `d` takes of a pattern: each stroke goes through all of them.
-const MAX_DASH: u64 = 1000
+/// A pattern with more lengths than this is not gone over for each stroke: see `Gen.cadences`.
+const LONG_DASH: u64 = 64
 /// Bytes of inline images that may be gone over without finding where their data ends. A damaged one is gone over to the end of the content, and
 /// then again for the next: past them only the letters EI count.
 const ASTRAY: u64 = 256000000
@@ -70,6 +70,8 @@ pub struct Gen {
     dashes: Vec<f64> = []
     /// Where in it are the patterns of the graphics states, by the place of their list in the document.
     dash_ids: Map<u64, (u32, u32)> = Map.new()
+    /// How the long ones go, by where they are.
+    cadences: Map<u32, Cadence> = Map.new()
     /// Bytes gone over in inline images that did not end where their filter says. See `ASTRAY`.
     astray: u64 = 0
     /// Clip waiting for the next painting operator: 0 no, 1 non-zero, 2 even-odd.
@@ -1153,7 +1155,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 if n >= 2 && a[n - 2].k == ARR {
                     let o = a[n - 2]
                     let list: Vec<f64> = []
-                    for i in 0..std.num.min<u64>(o.a.to_u64(), MAX_DASH) { list.push(t.items[o.b + i].num()) }
+                    for i in 0..o.a.to_u64() { list.push(t.items[o.b + i].num()) }
                     g.dash(list, g.n(a, 1))
                 }
             }
@@ -1292,6 +1294,8 @@ fn Gen.dash(mut g: Gen, list: [f64], phase: f64) {
         if g.dashes.len() + list.len() > MAX_DASHES { g.give_up()
             return }
         g.g.dash0 = g.dashes.len().to_u32()
+        // another one was there, if the list has been cut since
+        let _had = g.cadences.remove(g.g.dash0)
         for v in list { g.dashes.push(if v > 0.0 { v } else { 0.0 }) }
         g.g.dash1 = g.dashes.len().to_u32()
     }
@@ -1299,6 +1303,36 @@ fn Gen.dash(mut g: Gen, list: [f64], phase: f64) {
 }
 
 fn Gen.dash_from(mut g: Gen, phase: f64) { g.g.pen.phase = if std.f64.is_finite(phase) { phase } else { 0.0 }
+}
+
+/// How the pattern that is set goes.
+fn Gen.cadence(mut g: Gen) -> Cadence {
+    let n = (g.g.dash1 - g.g.dash0).to_u64()
+    if n > LONG_DASH && g.cadences.get_cloned(g.g.dash0) is .Some(c) { return c }
+    let c = cadence(g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()])
+    if n > LONG_DASH {
+        g.cadences.insert(g.g.dash0, c)
+        let _t = g.tick(n / 256)
+    }
+    c
+}
+
+/// Adds the outline of a stroke of `p`: what it covers, and how much work it was.
+fn Gen.outline(mut g: Gen, p: Path, view: Rect) -> (Bounds, u64) {
+    let c = g.cadence()
+    let had = c.phase
+    let new = c.begun is .None
+    let r = p.stroke_as(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], mut c, view, mut g.s.edges)
+    if (g.g.dash1 - g.g.dash0).to_u64() > LONG_DASH && (new || c.phase != had) { g.cadences.insert(g.g.dash0, c) }
+    r
+}
+
+/// The same of the path that is being made.
+fn Gen.outline_path(mut g: Gen, view: Rect) -> (Bounds, u64) {
+    let p = std.mem.take(mut g.path)
+    let r = g.outline(p, view)
+    g.path = p
+    r
 }
 
 /// `f` and `S` in all their forms. `rule` is 0 for no fill, 1 for non-zero and 2 for even-odd.
@@ -1324,7 +1358,7 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
         let a = g.s.edges.len()
         let dashed = g.g
         g.blur_dashes()
-        let (b, work) = g.path.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
         g.worked(work)
         if g.s.edges.len() > MAX_EDGES { g.give_up() }
         g.fill_edges(mut d, a, b, false, true)
@@ -1346,22 +1380,13 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
 /// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter. Their ends must add nothing,
 /// and what is below must not have to go.
 fn Gen.blur_dashes(mut g: Gen) {
-    let on: f64 = 0.0
-    let all: f64 = 0.0
-    let n = (g.g.dash1 - g.g.dash0).to_u64()
     let m = g.g.m
     let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
-    if n == 0 || g.g.pen.cap != 0 || g.knock { return }
-    // an odd pattern swaps its dashes and gaps every time: half and half
-    for i in 0..n {
-        let v = g.dashes[g.g.dash0.to_u64() + i]
-        all += v
-        if !(all * most < 0.25) { return }
-        if n & 1 == 1 { on += v * 0.5 } else if i & 1 == 0 { on += v }
-    }
-    if !(all > 0.0) { return }
+    if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return }
+    let c = g.cadence()
+    if !(c.total * most < 0.25) || !(c.total > 0.0) { return }
     g.g.dash1 = g.g.dash0
-    g.g.sa *= (on / all).to_f32()
+    g.g.sa *= (c.on / c.total).to_f32()
 }
 
 /// The current pen. A width of 0 asks for the thinnest line of the device; the others get the ink they have.
