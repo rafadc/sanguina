@@ -190,6 +190,8 @@ struct Band {
     /// Work since the last look at the clock, and whether it was too late.
     work: u64 = 0
     over: bool = false
+    /// Work on the finer grid of the soft masks of this band.
+    veiled: u64 = 0
     layers: Vec<Layer> = []
     masks: Vec<Mask> = []
     spare: Vec<Vec<u8>> = []
@@ -584,6 +586,7 @@ fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, 
     b.layers.push(Layer { px: if px.len() > 0 { finer(px, w, n) } else if s.below.len() > 0 { finer(s.below[i], w, n) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(k), op: NONE })
     b.meet_corners(s, list)
     b.work = LOOK
+    b.veiled = 0
     if specks { b.specks.begin(b.w * BAND) }
     let ok = b.run(s, list)
     b.settle_all()
@@ -1158,7 +1161,21 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         if o.level == q.level && !o.r.times(b.k).meet(r).empty() { list.push(i) }
     }
     sub.prof = std.mem.replace(mut b.prof, Prof {})
-    let _ok = sub.run(s, list)
+    if b.k == 1 && !s.fine {
+        let band = Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }
+        let (k, n) = s.detail(list, r)
+        let work: u64 = around(band).0
+        for id in list { work += around(s.ops[id.to_u64()].r.meet(band)).0 }
+        if k > 1 && b.veiled + work * 16 <= FINE_VEILS * 4 {
+            b.veiled += work * 16
+            // as in `Scene.paint`: the specks and what goes before them, and then the rest. Below there is nothing, and not the page
+            let none: Vec<u32> = Vec.filled(around(band).0, 0)
+            let first = if n > 0 { sub.part(s, none, list[0..n], 1, band, 0, true, true) } else { [] }
+            let px = if first.len() == 0 { sub.part(s, none, list, k, band, 0, true, false) } else if n < list.len() { sub.part(s, first, list[n..list.len()], k, band, 0, true, false) } else { first }
+            if px.len() == 0 { b.over = true }
+            sub.layers.push(Layer { px: if px.len() > 0 { coarser(px, sub.w, sub.k.to_u64()) } else { none }, r, op: NONE })
+        } else { let _ok = sub.run(s, list) }
+    } else { let _ok = sub.run(s, list) }
     sub.flatten(0)
     b.prof = std.mem.replace(mut sub.prof, Prof {})
     b.prof.turn(T_CLIP)
@@ -2349,6 +2366,30 @@ test "a group that is open when the time is over is blended, but not long after"
         for i in 0..640 { b.layers[1].px[i] = 0xff0000ff }
         b.close(s, 1)
         assert b.layers.len() == 1 && b.layers[0].px[100] == color
+    }
+}
+
+test "the shapes of a soft mask that lie side by side cover what they cover on the page" {
+    // boxes of 0.45 all over the page, one by one and in one path, and triangles
+    for kind in 0..3 {
+        let mask = ""
+        for i in 0..49729 {
+            let x = (i % 223).to_f64() * 0.45
+            let y = (i / 223).to_f64() * 0.45
+            if kind == 2 { mask.push("$x $y m ${x + 0.45} $y l ${x + 0.45} ${y + 0.45} l f $x $y m $x ${y + 0.45} l ${x + 0.45} ${y + 0.45} l f ") } else { mask.push("$x $y .45 .45 re ${if kind == 0 { "f " } else { "" }}") }
+        }
+        if kind == 1 { mask.push("f") }
+        let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Length ${mask.len + 4}>>stream\n1 g $mask\nendstream endobj\n"
+        provide { std.tasks.PoolTasks } {
+            let px = drawn("/ExtGState<</M<</SMask<</S/Luminosity/G 5 0 R>>>>>>", "1 1 0 rg 0 0 100 100 re f /M gs 0 0 1 rg 0 0 100 100 re f", more)
+            let page = drawn("", "1 1 0 rg 0 0 100 100 re f 0 0 1 rg $mask", "")
+            for y in 0u64..100 { for x in 0u64..100 {
+                let blue = (px[y * 100 + x] >> 16 & 255).to_i32()
+                assert std.f64.abs((blue - (page[y * 100 + x] >> 16 & 255).to_i32()).to_f64()) <= 8.0
+                // the triangles are too thin to share the points out among them
+                if kind < 2 { assert blue >= 248 }
+            } }
+        }
     }
 }
 
