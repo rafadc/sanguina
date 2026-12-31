@@ -599,8 +599,8 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
         let (a, n) = around(o.r.meet(band))
         work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
         if o.kind == O_DOTS { n = s.dots[o.a.to_u64()].sides[band.y0.to_u64() / BAND].to_u64() }
-        // one that covers all the band has its sides elsewhere
-        if o.kind == O_RECT && o.box[0] <= band.x0.to_f32() && o.box[1] <= band.y0.to_f32() && o.box[2] >= band.x1.to_f32() && o.box[3] >= band.y1.to_f32() { n = 0 }
+        // one under a soft mask that covers all the band has its sides elsewhere
+        if o.kind == O_RECT && s.clips[s.clips[o.clip.to_u64()].mask.to_u64()].soft != 0 && o.box[0] <= band.x0.to_f32() && o.box[1] <= band.y0.to_f32() && o.box[2] >= band.x1.to_f32() && o.box[3] >= band.y1.to_f32() { n = 0 }
         if o.kind == O_FILL || o.kind == O_RECT || o.kind >= O_DOTS { sides += n }
         if o.kind == O_DOTS || s.speck(o) { row += n } else { row = 0 }
         if row > long {
