@@ -1066,31 +1066,32 @@ priv fn Canvas.patch(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4]) {
 /// A patch as `n` rows of `w` cells, of two triangles each.
 priv fn Canvas.cells(mut q: Canvas, p: [Vert; 16], c: [[f32; 4]; 4], n: u64, w: u64) {
     let prev: Vec<Vert> = []
-    for i in 0..n + 1 {
-        let u = i.to_f64() / n.to_f64()
-        let bu = bern(u)
-        let col: [Vert; 4] = [Vert {}; 4]
-        for j in 0..4 { for k in 0..4 {
-            col[j].x += bu[k] * p[k * 4 + j].x
-            col[j].y += bu[k] * p[k * 4 + j].y
+    // where a patch folds over itself the larger v is above, and of the same v the larger u
+    for j in 0..w + 1 {
+        let v = j.to_f64() / w.to_f64()
+        let bv = bern(v)
+        let row: [Vert; 4] = [Vert {}; 4]
+        for i in 0..4 { for k in 0..4 {
+            row[i].x += bv[k] * p[i * 4 + k].x
+            row[i].y += bv[k] * p[i * 4 + k].y
         } }
         let line: Vec<Vert> = []
-        let ca = mixv(c[0], c[3], u.to_f32())
-        let cb = mixv(c[1], c[2], u.to_f32())
-        for j in 0..w + 1 {
-            let v = j.to_f64() / w.to_f64()
-            let bv = bern(v)
-            let z = Vert { c: mixv(ca, cb, v.to_f32()) }
+        let ca = mixv(c[0], c[1], v.to_f32())
+        let cb = mixv(c[3], c[2], v.to_f32())
+        for i in 0..n + 1 {
+            let u = i.to_f64() / n.to_f64()
+            let bu = bern(u)
+            let z = Vert { c: mixv(ca, cb, u.to_f32()) }
             for k in 0..4 {
-                z.x += bv[k] * col[k].x
-                z.y += bv[k] * col[k].y
+                z.x += bu[k] * row[k].x
+                z.y += bu[k] * row[k].y
             }
             line.push(z)
         }
-        if i > 0 {
-            for j in 0..w {
-                q.tri(prev[j], prev[j + 1], line[j])
-                q.tri(prev[j + 1], line[j + 1], line[j])
+        if j > 0 {
+            for i in 0..n {
+                q.tri(prev[i], line[i], prev[i + 1])
+                q.tri(line[i], line[i + 1], prev[i + 1])
             }
         }
         prev = line
@@ -1746,6 +1747,25 @@ priv fn Canvas.plain_tri(mut q: Canvas, a: Vert, b: Vert, c: Vert) {
             x += 1
         }
     }
+}
+
+test "where a patch folds over itself the larger v is above" {
+    // u + v goes to the right and (u - v)^2 down: (u, v) and (v, u) are at the same place. Red is v, and blue u
+    let line: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+    let square: [f64; 4] = [0.0, 0.0, 1.0 / 3.0, 1.0]
+    let p: [Vert; 16] = [Vert {}; 16]
+    for i in 0..4 { for j in 0..4 {
+        p[i * 4 + j] = Vert { x: 10.0 + 40.0 * (line[i] + line[j]), y: 10.0 + 80.0 * (square[i] - 2.0 * line[i] * line[j] + square[j]) }
+    } }
+    let q = Canvas { r: Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, px: Vec.filled(10000, 0), lut: [] }
+    q.patch(p, [[0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0]])
+    let n: u64 = 0
+    // not where the two sides meet
+    for i in 1500..10000u64 { if q.px[i] != 0 {
+        n += 1
+        assert (q.px[i] & 255) > ((q.px[i] >> 16) & 255)
+    } }
+    assert n > 1000
 }
 
 test "patches of any size that share a curved side leave no hole between them" {
