@@ -358,6 +358,11 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
                 t.d = i16at(d, q + 6).to_f64() * k
                 q += 8
             }
+            // the offset is in the units of the part, not of the whole
+            if flags & 0x1800 == 0x800 {
+                t.e *= std.f64.hypot(t.a, t.c)
+                t.f *= std.f64.hypot(t.b, t.d)
+            }
             let from = o.x.len()
             f.tt_glyph(g, mut o, depth + 1, mut fuel)
             // unless the whole takes the metrics of this piece
@@ -1465,6 +1470,15 @@ test "a TrueType glyph begins where the table of widths says" {
         for i in 0..p.pts.len() / 2 { least = std.f64.min(least, p.pts[i * 2]) }
         assert least == x
     }
+}
+
+test "the place of a part of a TrueType glyph may be in the units of the part" {
+    // glyph 2 is a square of 400 at half its size and put at 800, which is 400 for the whole
+    let file = "000100000005004000020010636d6170000d0075000000b40000002c676c79662b3b61bb000000e80000002c686561643023fd400000005c000000366c6f6361000c0016000000e0000000086d6178700007000b00000094000000200001000000010000ed99d41b5f0f3cf5000103e800000000e75bdd0400000000e75bdd040000000002580258000000030002000000000000000100000003000400010004000100020000000000000000000000000001000100000001000300010000000c00040020000000040004000100000042ffff00000042ffffffc000010000000000000000000c001600010000000001900190000300003111211101900190fe70ffff0190019002580258080f0001032003202000"
+    let f = Face.open(ascii_hex(file))
+    let (p, _w) = f.outline(2)
+    assert p.verbs.len() > 0
+    for i in 0..p.pts.len() { assert p.pts[i] > 0.399 && p.pts[i] < 0.601 }
 }
 
 test "what comes after the last table of a huge font is let go" {
