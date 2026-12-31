@@ -1650,9 +1650,7 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let glyph = g.glyph
     g.glyph = true
     g.busy.push(p.b)
-    let spare = g.spare
     let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
-    g.spare = if q.res.k == DICT { Obj {} } else { g.page_res }
     let apart = g.apart
     g.apart = true
     // the current font may be used inside: put it back for a moment
@@ -1662,7 +1660,6 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.glyph = glyph
     g.pend = 0
     g.apart = apart
-    g.spare = spare
     let _p = g.busy.try_pop()
     g.path = path
     g.fixed = fixed
