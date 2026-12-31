@@ -268,8 +268,8 @@ test "a letter that nobody has comes from the folders of Linux, and without it t
 
 test "a font whose copy in the file is broken comes from the system, as one that is not there" {
     let font = ascii_hex(ONE_LETTER)
-    // the same with a wrong signature in its `head`, as when the tables are not where they say
-    let bad = ONE_LETTER.replace("5f0f3cf5", "0f3cf500")
+    // the same with a size of 0 in its `head`, as when the tables are not where they say
+    let bad = ONE_LETTER.replace("5f0f3cf5000003e8", "5f0f3cf500000000")
     let desc = "/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>"
     let simple = "<</Type/Font/Subtype/TrueType/BaseFont/ABCDEF+TimesNewRoman/FirstChar 65/LastChar 65/Widths[1000]/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/afii10024]>>$desc>>"
     let wide = "<</Type/Font/Subtype/Type0/BaseFont/TimesNewRoman/Encoding/Identity-H/ToUnicode 6 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/TimesNewRoman/DW 1000/CIDSystemInfo<</Ordering(Identity)>>$desc>>]>>"
