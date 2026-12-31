@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
 
 ## 0.3.0 (2026-12-30)
 
