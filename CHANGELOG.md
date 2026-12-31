@@ -7,6 +7,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- A shape of a million sides in a few rows of the page stops when the time is over. It went on to its end, several times longer.
 - The corner where a dashed outline begins and ends is drawn as in the other readers: two dashes that meet there are not joined.
 - Small pictures that ask to be smooth when they are enlarged (`/Interpolate`), as many logos and photographs do, are. They were drawn in squares.
 - Fonts, pictures, colours and opacities that a form uses and its own list of resources lacks are taken from the page. They were left out.

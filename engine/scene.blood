@@ -1347,6 +1347,11 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     let kind = if o.replace && o.paint != 0 { s.paints[(o.paint - 1).to_u64()].kind } else { PT_WARP }
     let hollow = kind != PT_WARP && kind != PT_GRID && kind != PT_GROW
     for y in r.y0..r.y1 {
+        // a row that a million sides cross takes as long as thousands of elements
+        if deep && s.tired() {
+            b.over = true
+            break
+        }
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
         if deep { b.dense.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) } else if o.kind == O_FILL {
@@ -2121,6 +2126,27 @@ fn clip_chain(mut s: Scene, n: u32) {
     }
 }
 
+test "the clock is looked at between the rows of a crowded shape" {
+    for (until, color) in [(0u64, 0xff000000u32), (1, 0xffffffff)] {
+        let s = Scene.new(40, 32)
+        // each a little apart, so that they are not joined
+        for i in 0..2000 {
+            let x = 3.0 + i.to_f32() * 0.0001
+            s.edges.push(Edge { x0: x, y0: 0.0, x1: x, y1: 32.0 })
+            s.edges.push(Edge { x0: 30.0, y0: 32.0, x1: 30.0, y1: 0.0 })
+        }
+        let r = Rect { x1: 40, y1: 32 }
+        assert piled(s.edges, r, 1.0)
+        s.ops.push(Op { kind: O_FILL, a: 0, b: s.edges.len().to_u32(), r, color: 0xff000000 })
+        s.until = until
+        let b = Band { y0: 0, y1: 32, w: 40, prof: Prof {} }
+        b.cov = Vec.filled(104, 0)
+        b.layers.push(Layer { px: Vec.filled(1280, 0xffffffff), r, op: NONE })
+        b.paint(s, 0, r)
+        assert b.over == (until != 0)
+        for y in 0u64..32 { assert b.layers[0].px[y * 40 + 10] == color && b.layers[0].px[y * 40 + 35] == 0xffffffff }
+    }
+}
 test "the clock is looked at inside a chain of clips, and nothing shows through the one that is cut" {
     let s = Scene.new(200, 200)
     clip_chain(mut s, 20000)
