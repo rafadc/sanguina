@@ -5,6 +5,10 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- **A picture with a very large mask**, turned a little, has the detail of the mask. With over 16 million samples in the mask it came out as an even veil.
+
 ## 0.3.2 (2026-12-31)
 
 Damaged files come out as in other readers: with another font where theirs is broken, with no stains over the page, and with a word when something is missing. Some heavy drawings and documents
