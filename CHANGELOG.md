@@ -18,6 +18,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
 - Letters whose outline is drawn the other way round no longer make a hole where they lie on the one beside them, nor in text used as a clip.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
+- The line around a translucent letter that is filled and stroked (`2 Tr`) hides its fill, as around any other shape, also under a soft mask. The fill was seen through it.
+- Between the stripes or dots of a pattern, what lies behind in the same knockout group is seen.
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
