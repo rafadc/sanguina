@@ -35,6 +35,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
   kind without a character map show their letters, and not boxes.
 - A pattern of more than 1,000 dashes set in the page itself (`d`) is drawn whole. Only the first 1,000 lengths were used, and the page did not say so. Thousands
   of strokes with a very long one take much less time.
+- Text in Arial, Times New Roman and the other families that are taken from the system is also drawn with those of the system when the file carries a copy that is
+  broken, and not only when it carries none. It came out in a font of ours, of another shape.
 
 ## 0.3.0 (2026-12-30)
 

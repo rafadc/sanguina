@@ -173,11 +173,21 @@ pub fn Doc.bring_letters(mut d: Doc) -> bool needs { std.sys.Fs } {
     any
 }
 
+/// Brings the families whose copy in the file could not be used. If there is any, the fonts are read again: they had another in its place.
+fn Doc.bring_broken(mut d: Doc) -> bool needs { std.sys.Fs } {
+    let any = false
+    while d.fonts.broken.try_pop() is .Some(w) { if d.bring_family(w) { any = true } }
+    if any { d.fonts = Fonts {} }
+    any
+}
+
 /// Draws a page as `draw` does, with the fonts of the system that it needs.
 pub fn Doc.draw_whole(mut d: Doc, n: u64, side: u64, deadline: u64) -> Option<Drawn> needs { std.tasks.Tasks, std.sys.Fs } {
     d.bring_fonts(n)
     let p = d.draw(n, side, deadline)
-    if d.fonts.wanted.len() == 0 || std.tasks.scope_cancelled() || !d.bring_letters() { return p }
+    if (d.fonts.wanted.len() == 0 && d.fonts.broken.len() == 0) || std.tasks.scope_cancelled() { return p }
+    let letters = d.fonts.wanted.len() > 0 && d.bring_letters()
+    if !d.bring_broken() && !letters { return p }
     d.draw(n, side, deadline)
 }
 
@@ -239,6 +249,39 @@ test "a letter that nobody has comes from the folders of Linux, and without it t
             let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
             assert got is .Some(p) && p.partial == t.3
             if got is .Some(p) { if t.2 { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == !t.3 } }
+        }
+    }
+}
+
+test "a font whose copy in the file is broken comes from the system, as one that is not there" {
+    let font = ascii_hex(ONE_LETTER)
+    // the same with a wrong signature in its `head`, as when the tables are not where they say
+    let bad = ONE_LETTER.replace("5f0f3cf5", "0f3cf500")
+    let desc = "/FontDescriptor<</Type/FontDescriptor/Flags 32/FontFile2 5 0 R>>"
+    let simple = "<</Type/Font/Subtype/TrueType/BaseFont/ABCDEF+TimesNewRoman/FirstChar 65/LastChar 65/Widths[1000]/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/afii10024]>>$desc>>"
+    let wide = "<</Type/Font/Subtype/Type0/BaseFont/TimesNewRoman/Encoding/Identity-H/ToUnicode 6 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/TimesNewRoman/DW 1000/CIDSystemInfo<</Ordering(Identity)>>$desc>>]>>"
+    // its middle is ink only with the letter of the system. A page long enough is read in pieces, by other threads
+    let long = ""
+    for _i in 0..40000 { long.push("0 0 1 1 re n 0 0 m 1 1 l n ") }
+    for t in [(simple.clone(), "41", "", true, true), (wide, "0007", "", true, true), (simple.clone(), "41", long, true, true), (simple, "41", "", false, false)] {
+        let file = page_of("/Font<</F ${t.0}>>", "${t.2}BT /F 60 Tf 20 20 Td <${t.1}> Tj ET", "5 0 obj<</Filter/ASCIIHexDecode/Length ${bad.len}>>stream\n$bad\nendstream endobj\n6 0 obj<</Length 34>>stream\n1 beginbfchar <0007> <0416> endbfchar\nendstream endobj\n")
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            if t.3 {
+                std.sys.Fs.make_dir_all(FOLDER) ?? ()
+                std.sys.Fs.write("${FOLDER}Times New Roman.ttf", font.clone()) ?? ()
+            }
+            // also after the page was read, that keeps its fonts
+            for read in [false, true] {
+                if read {
+                    d.fonts = Fonts {}
+                    d.shelf = Map.new()
+                    let _t = d.read_page(0, std.perf.now_ns() + 10000000000)
+                }
+                let got = d.draw_whole(0, 100, std.perf.now_ns() + 10000000000)
+                assert got is .Some(_)
+                if got is .Some(p) { assert (p.px[50 / BAND][50 % BAND * 100 + 50] == 0xff000000) == t.4 && p.partial == !t.4 }
+            }
         }
     }
 }

@@ -123,6 +123,8 @@ pub struct Fonts {
     /// Fonts of the system for the letters that ours lack, shared by all that need them, and the letters that none has.
     others: Vec<Font> = []
     wanted: Map<u64, bool> = Map.new()
+    /// Families of the system that nobody had looked for when a font needed them: the copy in the file is there, but cannot be used.
+    broken: Vec<str> = []
 }
 
 /// Whether that font is there, and not away while one of its letters is drawn.
@@ -251,7 +253,7 @@ fn Doc.load_font(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { std.ta
     let flags = d.get(desc, "Flags").int()
     let bf = d.get(f, "BaseFont")
     let family: u64 = 0
-    if q.face.kind == FACE_NONE && d.brought(bf, mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
+    if q.face.kind == FACE_NONE && d.brought(bf, mut q.face, mut all) { q.stand_in = true } else if q.face.kind == FACE_NONE {
         family = stand_in(d.st.bytes(bf), flags)
         let raw: [u8] = standard_font(family)
         q.face = Face.open(std.enc.base64_decode_vec(raw, .Standard) ?? [])
@@ -614,13 +616,17 @@ pub fn Doc.bring_fonts(mut d: Doc, n: u64) needs { std.sys.Fs } {
             }
         }
     }
-    while names.try_pop() is .Some(w) {
-        // one that is not there is not looked for again
-        let got = try std.sys.Fs.read("$FOLDER$w.ttf")
-        let b: Vec<u8> = got.ok() ?? []
-        if b.len() == 0 { b = d.family_file(w) }
-        d.shelf.insert(name_key(w), b)
-    }
+    while names.try_pop() is .Some(w) { let _there = d.bring_family(w) }
+}
+
+/// Reads a font of the system, by what `file_of` gives. One that is not there is not looked for again.
+fn Doc.bring_family(mut d: Doc, w: str) -> bool needs { std.sys.Fs } {
+    let got = try std.sys.Fs.read("$FOLDER$w.ttf")
+    let b: Vec<u8> = got.ok() ?? []
+    if b.len() == 0 { b = d.family_file(w) }
+    let there = b.len() > 0
+    d.shelf.insert(name_key(w), b)
+    there
 }
 
 /// Whether it is the first time that this dictionary or stream comes.
@@ -653,9 +659,10 @@ fn Doc.absent_fonts(mut d: Doc, res: Obj, mut names: Vec<str>, mut seen: Map<u64
     }
 }
 
-/// Opens the font of that name if `bring_fonts` found it.
-fn Doc.brought(mut d: Doc, name: Obj, mut face: Face) -> bool {
-    if d.shelf.get_cloned(name_key(file_of(d.st.bytes(name)))) is .Some(b) { face = Face.open(b) }
+/// Opens the font of that name if `bring_fonts` found it. One that it did not look for is noted, for `Doc.draw_whole`.
+fn Doc.brought(mut d: Doc, name: Obj, mut face: Face, mut all: Fonts) -> bool {
+    let w = file_of(d.st.bytes(name))
+    if d.shelf.get_cloned(name_key(w)) is .Some(b) { face = Face.open(b) } else if w.len() > 0 && !all.broken.contains(w) { all.broken.push(w) }
     face.kind != FACE_NONE
 }
 
@@ -713,10 +720,10 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
     if q.face.kind == FACE_NONE && q.said.k != NULL && d.get(df, "CIDToGIDMap").k != STREAM && d.cmap(q.said, 0).mute() { q.said = Obj {} }
     // without anything that says the characters, the codes are glyphs of the very font that is missing
     let mute = of == COLLECTIONS && q.cmap.form == 0 && q.said.k == NULL
-    if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face) { q.stand_in = true } else if q.face.kind == FACE_NONE {
+    if q.face.kind == FACE_NONE && mute && d.brought(d.get(df, "BaseFont"), mut q.face, mut all) { q.stand_in = true } else if q.face.kind == FACE_NONE {
         q.spare = true
         // what the characters are is known: the font of that name has them first
-        let _there = d.brought(d.get(df, "BaseFont"), mut q.face)
+        let _there = d.brought(d.get(df, "BaseFont"), mut q.face, mut all)
         let flags = d.get(desc, "Flags").int()
         let near = stand_in(d.st.bytes(d.get(df, "BaseFont")), flags)
         q.family = if near < 12 { near } else { 0 }
