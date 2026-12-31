@@ -64,6 +64,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
 - Text whose Type 1 font is damaged or cut short is drawn with another font. Its letters were missing.
+- Text whose table of codes (CMap) is damaged or cut short uses what there is of it. It lost up to a hundred codes at a time, in silence.
 
 ## 0.3.0 (2026-12-30)
 
