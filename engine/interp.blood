@@ -150,9 +150,8 @@ pub struct Gen {
     /// Inside a large cell that is painted one by one over its picture. One in another would be read several times at each level.
     in_large: bool = false
     page_res: Obj = Obj {}
-    /// The resources of what is being run, and those of the page if they are to be tried after them: see `Gen.named`.
+    /// The resources of what is being run.
     near: Obj = Obj {}
-    spare: Obj = Obj {}
     /// The spaces that stand for the three device ones, and one more than the resources that say so.
     device_ids: [u32; 3] = [0, 1, 2]
     device_res: u64 = 0
@@ -696,7 +695,6 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.apart = true
     c.page_res = g.page_res
     c.near = g.near
-    c.spare = g.spare
     c.grouped = g.grouped
     c.enlarged = g.enlarged
     c.finer = g.finer
@@ -856,14 +854,14 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
 
 fn Gen.choose_font(mut g: Gen, mut d: Doc, name: [u8], res: Obj) needs { std.tasks.Tasks } {
     let had = g.fonts.list.len()
-    if res.k == DICT && g.spare.k != DICT && g.last_res == res.b + 1 && g.last_id.to_u64() <= had && g.last_font.view_of().eq(name) { g.g.font = g.last_id
+    if res.k == DICT && g.last_res == res.b + 1 && g.last_id.to_u64() <= had && g.last_font.view_of().eq(name) { g.g.font = g.last_id
         return }
     let f = g.named(mut d, res, "Font", name)
     g.g.font = d.font(f, mut g.fonts) + 1
     // reading one can take long: then the clock is looked at
     if g.fonts.list.len() > had { let _t = g.tick(2048) }
     g.last_font = name.to_vec()
-    g.last_res = if res.k == DICT && g.spare.k != DICT { res.b + 1 } else { 0 }
+    g.last_res = if res.k == DICT { res.b + 1 } else { 0 }
     g.last_id = g.g.font
 }
 
@@ -892,7 +890,7 @@ priv fn Gen.tint(mut g: Gen, c: u8, c1: u8, v: [f64; 8], n: u64, res: Obj) -> bo
 
 /// Chooses the colour space of this name if it is the last one that was looked for: false, and nothing done, if not.
 priv fn Gen.same_space(mut g: Gen, name: [u8], res: Obj, stroke: bool) -> bool {
-    if g.fixed || res.k != DICT || g.spare.k == DICT || g.space_res != res.b + 1 || !g.space_name.view_of().eq(name) { return false }
+    if g.fixed || res.k != DICT || g.space_res != res.b + 1 || !g.space_name.view_of().eq(name) { return false }
     g.begin_space(g.space_id, stroke)
     true
 }
@@ -1376,7 +1374,7 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
         return
     }
     g.space_name = t.bytes(o).to_vec()
-    g.space_res = if res.k == DICT && g.spare.k != DICT { res.b + 1 } else { 0 }
+    g.space_res = if res.k == DICT { res.b + 1 } else { 0 }
     g.space_id = id
     g.begin_space(id, stroke)
 }
@@ -1604,6 +1602,8 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
     if b.len() >= 4 { g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }) }
     if !g.s.clips[g.g.clip.to_u64()].r.empty() {
         let own = d.get(x, "Resources")
+        // empty ones are as none
+        if own.k != DICT || own.a == 0 { own = res }
         let grp = d.get(x, "Group")
         let knock = g.knock
         let group = !bare && !g.reads && grp.k == DICT && d.has(grp, "S", "Transparency")
@@ -1613,7 +1613,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         if group {
             let c = g.clip_now()
             if d.get(grp, "I").truth() && b.len() >= 4 {
-                key = g.group_key(x, if own.k == DICT { own } else { res })
+                key = g.group_key(x, own)
                 let knocks = d.get(grp, "K").truth()
                 let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
                 d.prof.enter(P_GROUP)
@@ -1622,7 +1622,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 g.g.clip = save.clip
                 let outer = g.clip_now()
                 g.g.clip = inner
-                let kept = g.group_picture(mut d, x, if own.k == DICT { own } else { res }, area, key, outer, knocks)
+                let kept = g.group_picture(mut d, x, own, area, key, outer, knocks)
                 d.prof.leave()
                 if kept {
                     g.path = path
@@ -1642,7 +1642,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         } else if bare { g.knock = grp.k == DICT && d.get(grp, "K").truth() }
         g.base = g.g.m
         g.busy.push(x.b)
-        g.stream(mut d, x, if own.k == DICT { own } else { res })
+        g.stream(mut d, x, own)
         let _p = g.busy.try_pop()
         g.knock = knock
         if group { g.end(open) }
@@ -1671,7 +1671,7 @@ fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
     }
     // an empty dictionary takes no room, and the next one may be in the same place: its size tells them apart
     // a colour that paints nothing is told by its space, unless another one with no colour yet was chosen after it
-    for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, res.a.to_u64(), if g.spare.k == DICT { g.spare.b + 1 } else { 0 }] {
+    for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, res.a.to_u64()] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
@@ -2065,15 +2065,15 @@ fn Gen.inline_image(mut g: Gen, mut d: Doc, data: [u8], mut p: u64, res: Obj) ne
     g.image(mut d, dict, res, .Some(data[from..std.num.max<u64>(from, end)].to_vec()))
 }
 
-/// What a name stands for. The letters of a Type 3 font without resources take those of the form where they are written,
-/// and then those of the page.
+/// What a name stands for. One that the resources of a form, a pattern or a letter lack is looked for in those of the page: they are
+/// often left out there, and other readers find them.
 fn Gen.named(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj { d.resolve(g.named_raw(mut d, res, kind, name)) }
 
 fn Gen.named_raw(g: Gen, mut d: Doc, res: Obj, kind: str, name: [u8]) -> Obj {
     let list = d.get(res, kind)
     let v = d.find_raw(list, name)
-    if g.spare.k != DICT || d.resolve(v).k != NULL { return v }
-    let more = d.get(g.spare, kind)
+    if d.resolve(v).k != NULL { return v }
+    let more = d.get(g.page_res, kind)
     d.find_raw(more, name)
 }
 
@@ -2207,6 +2207,21 @@ fn Doc.visible(mut d: Doc, e: Obj, depth: u32, nest: u32, mut left: u32) -> bool
         if d.visible(x, depth, nest + 1, mut left) != all { return !all }
     }
     all
+}
+
+test "a name that the resources of a form lack is looked for in those of the page" {
+    let paint = "/G gs 1 0 0 rg 0 0 100 100 re f"
+    let form = "/Type/XObject/Subtype/Form/BBox[0 0 100 100]"
+    provide { std.tasks.PoolTasks } {
+        // none, empty, others of the same kind, and a form inside another that has them
+        for (own, g) in [("", 128u32), ("/Resources<<>>", 128), ("/Resources<</ExtGState<</H<</ca .2>>>>>>", 128), ("/Resources<</ExtGState<</G<</ca .2>>>>>>", 204)] {
+            let more = "5 0 obj<<$form$own/Length ${paint.len}>>stream\n$paint\nendstream endobj\n6 0 obj<<$form/Resources<</XObject<</F 5 0 R>>>>/Length 6>>stream\n/F Do \nendstream endobj\n"
+            for name in ["F", "E"] {
+                let c = drawn("/ExtGState<</G<</ca .5>>>>/XObject<</F 5 0 R/E 6 0 R>>", "/$name Do", more)[5050]
+                assert c & 255 == 255 && (c >> 8 & 255) + 1 >= g && (c >> 8 & 255) <= g + 1
+            }
+        }
+    }
 }
 
 test "a layer that says how it is seen is so when the document lets it" {
