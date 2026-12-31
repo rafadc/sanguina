@@ -25,6 +25,7 @@ Who looks, and at a cancelled drawing too:
 | `Gen.text_in`, `font.blood` | each 8 letters that a font had not been asked for: the program of one may have two million steps |
 | `Gen.forget`, `Gen.run`, `interp.blood` | after each batch, and a unit for each 4 KB of a content that is run: a form of 160 MB of blanks, drawn many times, has no operators |
 | `Band.run`, `scene.blood` | every `LOOK` units: pixels and sides. Groups that are open then are still blended for `CLOSING_NS`, so that a page all in one group shows what was painted, and then dropped: 590 of them in Multiply took 20 s more |
+| `Band.paint`, `scene.blood` | before each row of a shape that `Dense` counts. The rest of the shape is left out |
 | `late`, `later.blood` | long Flate pictures, JPEG (`Jpeg.over`), Brotli, pictures read together, the rows of CCITT, the packets and blocks of JPEG 2000, the pictures that keep only what is seen, meshes and functions asked for each pixel |
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `Band.apply_clip`, `scene.blood` | every 64 clips of a chain, and every `LOOK` sides of one. The mask of a chain that is cut hides all, and is not kept |
