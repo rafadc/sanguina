@@ -193,6 +193,8 @@ The page is the first one unless it says another. The last column is of the seed
   on average, over a coloured page). Nor once the pictures hold `JOINT_PIXELS`: 3000 patterns of 25.3 pixels took 524 MB, and 20 MB one by one. From `LARGE_CELL` on they are still painted one
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
+- **Marks that blend, in cells that come from a picture.** In the picture there is no page behind. If all that the cell paints has one blend mode (`Scene.one_blend`), the picture is laid
+  with it. That is exact for `Multiply` and `Screen`, also where marks overlap. With several modes they still blend only among themselves.
 - `Image.straight_row` and `upright_row` read a picture that is not turned: what is the same for the whole row is worked out once. The pixels are those of the long way, bit by bit.
 - Hatches drawn 8 times larger by this engine are not an exact answer: there large cells are painted one by one, and their seams are up to 4 levels off on average. Take the
   exact areas of the lines.

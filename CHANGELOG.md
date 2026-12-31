@@ -18,6 +18,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- The marks of very small cells of a pattern blend with the page when they ask for it (`Multiply` and the others), as those of large cells did.
 
 ## 0.3.0 (2026-12-30)
 

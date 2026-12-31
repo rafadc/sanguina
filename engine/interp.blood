@@ -513,6 +513,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
+        let blend = sub.s.one_blend()
         g.take_back(mut sub)
         if under { for c in px { if c >> 24 != 255 {
             made = APART
@@ -524,13 +525,15 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             let ih = if small || flat_y { 1u64 } else { h.to_u64() }
             if iw * ih < px.len() { px = flatten(px, w.to_u64(), iw, ih) }
             made = g.pics.len().to_u32()
-            g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px })
+            g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px, blend })
         }
         g.pic_ids.insert(key, made)
         }
         if under && made == APART { return g.tiling(mut d, pat, o, stroke, false) }
         if made != APART {
             let q = o
+            // the marks blend with what is behind the shape, which was not there when the picture was made
+            if q.blend == 0 { q.blend = g.pics[made.to_u64()].blend }
             let image = g.pic(made)
             if flat_x { cm.a = rw / xs
                 cm.e = 0.0 }
@@ -651,6 +654,26 @@ priv fn Scene.beside(s: Scene, across: bool, near: f64) -> bool {
 priv fn Scene.blends(s: Scene) -> bool {
     for o in s.ops { if o.blend != 0 { return true } }
     false
+}
+
+/// The blend mode of all that is painted, if it is the same, or 0. Those inside a group blend with the group.
+priv fn Scene.one_blend(s: Scene) -> u8 {
+    let mode: u8 = 0
+    let deep: u64 = 0
+    let first = true
+    for o in s.ops {
+        if o.kind == O_END {
+            if deep > 0 { deep -= 1 }
+            continue
+        }
+        if deep == 0 {
+            if !first && o.blend != mode { return 0 }
+            mode = o.blend
+            first = false
+        }
+        if o.kind == O_BEGIN { deep += 1 }
+    }
+    mode
 }
 
 /// Clips to a rectangle of user space, turned or not.

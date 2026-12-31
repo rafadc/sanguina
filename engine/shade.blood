@@ -58,6 +58,8 @@ pub struct Image {
     pub stencil: bool = false
     /// A picture with a soft mask.
     sheer: bool = false
+    /// How a cell of a pattern goes over the page: see `Scene.one_blend`.
+    blend: u8 = 0
 }
 
 const LUT: u64 = 1024
