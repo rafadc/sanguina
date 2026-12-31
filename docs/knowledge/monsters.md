@@ -294,6 +294,13 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - It is for the first elements of a crowded band, while they are opaque, of one colour and without soft masks. The rest is painted over it as
   always. A clip thinner than a point is not for it, nor a shape thinner than a pixel: a straight one falls on one more or one less of the 8 rows,
   so a rule of 0.05 of a pixel was gone, or 2.5 times too dark.
+- **Up to 64 other elements may go before them**, a group whole: they are painted as always and this goes over them. Before, one faint shape at the
+  bottom of a band sent all its clips the slow way. In cebolla of seed 344430630 four bands
+  of 32 took half of the processor time, and were painted worse: where they change, 1.41 levels from the exact page and now 0.39 (64 of their 128 rows, 8 by 8 points).
+- Of each clip a band only looks at the sides near it (`Heights`: how high each 16 sides go), and works out where they cross the rows of points only in the
+  slices of 4 pixels where some side goes through what is left of the clip in use (`Nest.cuts`). Judging a side by its whole box, and not by its part in the slice, spared so
+  little that it took 9 to 40% longer than without any of this.
+- That page at 1008 pixels, two turns, 2 threads of a busy server: 61.7 → 31.0 s, and 112.8 → 49.5 s of processor.
 
 ## Translucent layers in 16 bits
 
