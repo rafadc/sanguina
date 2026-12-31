@@ -125,6 +125,23 @@ pieces, crowds of shapes smaller than a pixel, JPEG with arithmetic coding or wi
 
 `odd.py`, `compare.py`, `mix.py`, `extremes.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
 
+## Several people on one computer
+
+On our servers everything heavy goes through a queue, `heavy NAME -m MEMORY -t THREADS -- COMMAND`. It is not in this repository. It gives each job a cap of
+memory and lets it in when it fits beside the others; `heavy --help` says the rest. It is the same program on all of them, and the limits of each computer are
+in `~/.config/heavy.json`:
+
+    {"memory": "8G", "threads": 13, "quick_memory": "3G", "quick_threads": 4,
+     "processors": 8, "leave_limit": "3G", "leave_computer": "4G"}
+
+- `memory` and `threads` are for all the jobs together, and of them the `quick_` ones are kept for those with `-q`. Jobs use about 6 of each 10 threads
+  that they ask for: 13 for 8 processors.
+- `processors`, `leave_limit` and `leave_computer` can be left out. The first is never passed, whatever the jobs ask for. The other two are what has to stay free, with
+  every job at its cap, under the limit of memory that the system gives to the user, and in the whole computer. Files that the system keeps in memory count as free.
+- To change them, write the file and then run `heavy --check`. Jobs that were already waiting go on with the limits of before.
+
+"PASSED ITS OWN CAP", from `heavy`, means that `-m` was too little for that job, not that the computer had no memory left.
+
 ## When a test passes its time
 
 A test has 30 seconds if nothing else is said, and `--timeout 90` gives it more, because on a busy computer correct ones have passed
