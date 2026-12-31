@@ -490,6 +490,7 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
             let y0 = ((i * run + j) * BAND).to_i32()
             let r = Rect { x0: 0, y0, x1: s.w, y1: std.num.min<i32>(y0 + BAND.to_i32(), s.h) }
             let list = lists[i * run + j].view_of()
+            b.veiled = 0
             let (k, n) = s.detail(list, r)
             if k > 1 && nests && s.nested(list) is .Some(lead) {
                 let paper: Vec<u32> = if lead > 0 {
@@ -586,7 +587,6 @@ fn Band.part(mut b: Band, s: Scene, px: Vec<u32>, list: [u32], k: i32, r: Rect, 
     b.layers.push(Layer { px: if px.len() > 0 { finer(px, w, n) } else if s.below.len() > 0 { finer(s.below[i], w, n) } else { Vec.filled(b.w * (b.y1 - b.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }, r: r.times(k), op: NONE })
     b.meet_corners(s, list)
     b.work = LOOK
-    b.veiled = 0
     if specks { b.specks.begin(b.w * BAND) }
     let ok = b.run(s, list)
     b.settle_all()
@@ -1150,7 +1150,8 @@ priv fn Soft.lets(q: Soft, c: u32, back: u32) -> u8 {
 /// Paints the ops of a soft mask apart and turns them into coverage.
 fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
     let q = s.softs[id.to_u64()]
-    let sub = Band { y0: b.y0, y1: b.y1, w: b.w, k: b.k }
+    // a mask inside this one goes on with what is left
+    let sub = Band { y0: b.y0, y1: b.y1, w: b.w, k: b.k, veiled: b.veiled }
     sub.cov = Vec.filled(b.w + 64, 0)
     sub.row = Vec.filled(b.w + 64, 0)
     sub.wide = Vec.filled(b.w + 64, 0)
@@ -1165,9 +1166,14 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         let band = Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }
         let (k, n) = s.detail(list, r)
         let work: u64 = around(band).0
-        for id in list { work += around(s.ops[id.to_u64()].r.meet(band)).0 }
+        // paints and blends cost as in `Scene.detail`
+        for id in list {
+            let o = s.ops[id.to_u64()]
+            let a = around(o.r.meet(band)).0
+            work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
+        }
         if k > 1 && b.veiled + work * 16 <= FINE_VEILS * 4 {
-            b.veiled += work * 16
+            sub.veiled += work * 16
             // as in `Scene.paint`: the specks and what goes before them, and then the rest. Below there is nothing, and not the page
             let none: Vec<u32> = Vec.filled(around(band).0, 0)
             let first = if n > 0 { sub.part(s, none, list[0..n], 1, band, 0, true, true) } else { [] }
@@ -1176,6 +1182,7 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
             sub.layers.push(Layer { px: if px.len() > 0 { coarser(px, sub.w, sub.k.to_u64()) } else { none }, r, op: NONE })
         } else { let _ok = sub.run(s, list) }
     } else { let _ok = sub.run(s, list) }
+    b.veiled = sub.veiled
     sub.flatten(0)
     b.prof = std.mem.replace(mut sub.prof, Prof {})
     b.prof.turn(T_CLIP)
@@ -2390,6 +2397,45 @@ test "the shapes of a soft mask that lie side by side cover what they cover on t
                 if kind < 2 { assert blue >= 248 }
             } }
         }
+    }
+}
+
+/// How much is seen, in the first band of a page, through each of twelve masks of boxes side by side with some blends below them; `nested`, through a mask that is seen through that one.
+/// On the finer grid it is all, and on the coarse one not.
+fn seen_through(blends: u64, nested: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+    let boxes = "0 g /D gs ${"0 0 100 100 re f ".repeat(blends)}/N gs 1 g "
+    for i in 0i32..223 * 71 { boxes.push("${(i % 223).to_f64() * 0.45} ${68.0 + (i / 223).to_f64() * 0.45} .45 .45 re f ") }
+    let group = "/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>"
+    let more = "5 0 obj<<$group/Resources<</ExtGState<</D<</BM/Multiply>>/N<</BM/Normal>>>>>>/Length ${boxes.len}>>stream\n$boxes\nendstream endobj\n"
+    let states = ""
+    let page = "1 1 0 rg 0 0 100 100 re f 0 0 1 rg "
+    for i in 0u64..12 {
+        // a space more in each, for them not to be the same
+        let use = if nested { "/M gs 1 g 0 0 100 100 re f" } else { "/F Do" }
+        let text = "$use${" ".repeat(i)}"
+        more.push("${6 + i} 0 obj<<$group/Resources<</XObject<</F 5 0 R>>/ExtGState<</M<</SMask<</S/Luminosity/G 5 0 R>>>>>>>>/Length ${text.len}>>stream\n$text\nendstream endobj\n")
+        states.push("/M$i<</SMask<</S/Luminosity/G ${6 + i} 0 R>>>>")
+        page.push("/M$i gs ${i * 8} 0 8 100 re f ")
+    }
+    let px = drawn("/ExtGState<<$states>>", page, more)
+    let out: Vec<u32> = []
+    for i in 0u64..12 { out.push(px[1600 + i * 8 + 4] >> 16 & 255) }
+    out
+}
+
+test "paints and blends count in the limit of what soft masks may take on the finer grid" {
+    provide { std.tasks.PoolTasks } {
+        for v in seen_through(0, false) { assert v >= 248 }
+        let some = seen_through(10, false)
+        assert some[0] >= 248 && some[11] < 230
+    }
+}
+
+test "a soft mask inside others goes on with what they have left of that limit" {
+    provide { std.tasks.PoolTasks } {
+        for v in seen_through(0, true) { assert v >= 248 }
+        let some = seen_through(10, true)
+        assert some[0] >= 248 && some[11] < 230
     }
 }
 
