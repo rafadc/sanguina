@@ -7,7 +7,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
-- Text whose Type 1 font is damaged or cut short is drawn with another font. Its letters were missing.
+- Text whose Type 1 or CFF font is damaged or cut short is drawn with another font. Its letters were missing.
 - Text whose table of codes (CMap) is damaged or cut short uses what there is of it. It lost up to a hundred codes at a time, in silence.
 
 ## 0.3.1 (2026-12-31)
