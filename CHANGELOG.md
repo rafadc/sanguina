@@ -14,6 +14,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
 - On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
+- A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
+  copies had those of another.
 
 ## 0.3.0 (2026-12-30)
 

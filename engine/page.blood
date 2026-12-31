@@ -1240,6 +1240,51 @@ test "copies of a group that takes long are blended point by point, and their ed
     }
 }
 
+/// The corner of the page with the last copy of a dear group, drawn in one way after several in another.
+priv fn last_copy(res: str, before: str, after: str, group: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let px = drawn(res, "q .1 0 0 .1 0 0 cm $before $before $before Q q .7 0 0 .7 0 50 cm $before Q q .7 0 0 .7 50 50 cm $after Q", group)
+    let out: Vec<u32> = []
+    for y in 0u64..50 { for v in px[y * 100 + 50..y * 100 + 100] { out.push(v) } }
+    out
+}
+
+/// The most that a pixel changes, in blue.
+priv fn farthest(a: [u32], b: [u32]) -> u32 {
+    let most: u32 = 0
+    for i in 0..a.len() { most = std.num.max<u32>(most, std.num.max<u32>(a[i] & 255, b[i] & 255) - std.num.min<u32>(a[i] & 255, b[i] & 255)) }
+    most
+}
+
+test "a copy of a group is not drawn with what another copy took from outside" {
+    let none = "/N[/Separation/None/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]/C[/Separation/X/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]"
+    let square = "/Subtype/Form/BBox[0 0 64 64]/Length 16>>stream\n"
+    let more = "6 0 obj<</Subtype/Form/BBox[0 0 64 64]/Resources<</XObject<</F 5 0 R/S 8 0 R>>>>/Length 5>>stream\n/F Do\nendstream endobj\n7 0 obj<</Subtype/Form/BBox[0 0 64 64]/Resources<</XObject<</F 5 0 R/S 9 0 R>>>>/Length 5>>stream\n/F Do\nendstream endobj\n8 0 obj<<${square}0 0 30 30 re f  \nendstream endobj\n9 0 obj<<${square}30 30 30 30 re f\nendstream endobj\n10 0 obj<</Length 12>>stream\n9 0 d0 /F Do\nendstream endobj\n"
+    let res = "/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>/G<</Type/Font/Subtype/Type3/FontBBox[0 0 64 64]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 10 0 R>>>>>>/ColorSpace<<$none>>/XObject<</F 5 0 R/A 6 0 R/B 7 0 R/S 8 0 R>>"
+    // what the group has, whether it has resources, and two ways to draw it
+    let cases: [(str, bool, str, str); 5] = [
+        ("BT 5 44 Td (I) Tj T* (I) Tj ET ", true, "BT /T 24 Tf 20 TL ET /F Do", "BT /T 24 Tf 40 TL ET /F Do")
+        ("0 0 40 40 re f ", true, "0 g /Pattern cs /F Do", "/N cs 1 scn /Pattern cs /F Do")
+        ("9 w 0 30 m 60 30 l S ", true, "0 G /Pattern CS /F Do", "/N CS 1 SCN /Pattern CS /F Do")
+        // names that are looked for in the resources of whoever draws it, and in those of the page
+        ("/S Do ", false, "/A Do", "/B Do")
+        ("/C cs 0 sc 0 0 40 40 re f ", true, "BT /G 1 Tf ET /F Do", "BT /G 1 Tf (a) Tj ET")
+    ]
+    provide { std.tasks.PoolTasks } {
+        for (content, own, one, other) in cases {
+            let group = dear(content.clone())
+            if !own { group = group.replace("/Resources<<", "/Nothing<<") }
+            group.push(more)
+            for turned in [false, true] {
+                let first = if turned { other.clone() } else { one.clone() }
+                let last = if turned { one.clone() } else { other.clone() }
+                // one that is drawn and one from a picture are not the same at the edges
+                let got = last_copy(res, first, last, group)
+                assert farthest(got, last_copy(res, last, last, group)) < 64 && farthest(got, last_copy(res, first, first, group)) > 200
+            }
+        }
+    }
+}
+
 test "a copy inside a copy, inside others, is as sharp as the first" {
     // stripes of a pixel, and each group around them is half a point of its picture to one side or to the other
     let c = "0 g "

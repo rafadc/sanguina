@@ -1575,7 +1575,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         if group {
             let c = g.clip_now()
             if d.get(grp, "I").truth() && b.len() >= 4 {
-                key = g.group_key(x)
+                key = g.group_key(x, if own.k == DICT { own } else { res })
                 let knocks = d.get(grp, "K").truth()
                 let area = Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) }
                 d.prof.enter(P_GROUP)
@@ -1620,12 +1620,19 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
     g.base = base
 }
 
-/// A number for a group and for what it takes from outside: colours, pen, font and whether its letters knock out.
+/// A number for a group and for what it takes from outside: colours, pen, font, whether its letters knock out, and the
+/// resources where its names are looked for.
+/// All of `Gs` has to be here but for what `Gen.group_picture` puts itself: the matrix, the clip, the alphas, the blend mode and the soft mask.
 @overflow(wrap)
-fn Gen.group_key(g: Gen, x: Obj) -> u64 {
+fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
     for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64(), if s.tk { 1u64 } else { 0 }] {
+        h = (h ^ v) * 0x9e3779b97f4a7c15
+        h ^= h >> 29
+    }
+    // a colour that paints nothing is told by its space, unless another one with no colour yet was chosen after it
+    for v in [s.tl.to_bits(), if s.fz { 1u64 } else { 0 }, if s.sz { 1u64 } else { 0 }, res.b, if g.spare.k == DICT { g.spare.b + 1 } else { 0 }] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }

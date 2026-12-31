@@ -76,6 +76,8 @@ What each thread has:
 - **What a group has cost is only known by the main thread** (`Gen.spent`), and that decides whether its next copy comes from a picture. A piece
   with a `Do` is always run by it, and so is one where a letter draws a group. The key of a group (`group_key`) must be the same when a piece is
   run again: the dashes go in it by what they are, not by their place, which changes.
+- **`group_key` has all that a group takes from outside**, or a copy is drawn with what another one had: all of `Gs` but what `group_picture` puts itself, and the
+  resources where its names are looked for (its own or those of whoever draws it, and `Gen.spare`). A new field of `Gs` goes there too.
 - `Gen.laid` has what a run of specks hides from the list. Without it a huge group read in pieces seemed cheap, and was read again at each copy.
 - Shared: the bytes of the file.
 - Smaller budgets: `samples` and `nodes` begin high, so that all the threads together do not keep many times the limit.
