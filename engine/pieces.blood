@@ -1012,7 +1012,7 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
     g.arm(mut hands, d, clips, sides)
     // they make the pieces while this one joins those that are ready, and joining changes the document and the list: they look at
     // neither. Each piece that is joined lets them take one more
-    let light = Doc { file, installed, share: hands.len(), batch: 1 << 40, piece: 1 << 40, repaired: d.repaired, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, words: d.words.clone(), shown: d.shown.clone() }
+    let light = Doc { file, installed, share: hands.len(), batch: 1 << 40, piece: 1 << 40, repaired: d.repaired, retried: d.retried, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, words: d.words.clone(), shown: d.shown.clone() }
     let asked = g.fonts.asked.clone()
     let todo: std.sync.Channel<u64> = std.sync.Channel.new(0)
     let ready: std.sync.Channel<Made> = std.sync.Channel.new(0)
@@ -1152,7 +1152,7 @@ priv fn Gen.arm(g: Gen, mut hands: Vec<Hand>, d: Doc, clips: Vec<Clip>, sides: V
 
 /// The document for the threads, without what `Hand` keeps.
 priv fn Doc.light(d: Doc, share: u64) -> Doc {
-    Doc { file: d.file, installed: d.installed, share, batch: 1 << 40, piece: 1 << 40, repaired: d.repaired, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, words: d.words.clone(), shown: d.shown.clone() }
+    Doc { file: d.file, installed: d.installed, share, batch: 1 << 40, piece: 1 << 40, repaired: d.repaired, retried: d.retried, inflated: d.inflated, laid: d.laid, scanned: d.scanned, until: d.until, words: d.words.clone(), shown: d.shown.clone() }
 }
 
 /// What the threads did while the main one waited for them since `clock`.

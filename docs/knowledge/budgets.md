@@ -109,8 +109,9 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - **What is between two filters is there at the same time as what comes out of the last one.** Four run lengths, one after another, made 1 GB of 4 KB, and
   1 GB more of that. Now each filter but the last gives 64 MB at first (`BETWEEN`). If the last one gets to its limit with that, more would change nothing. If not,
   and one was cut, all is done again with the whole limit, so a stream that needs it comes out the same. That costs the 64 MB again, and also what the last one gave
-  the first time, which may be nearly 1 GB. So a run length, or text in ASCII, is not begun if it cannot get to its limit (`may_give`: the lengths are added up);
-  of what is compressed that is not known. A stream with 70 MB between two filters takes from a tenth to a third longer. **What the first try gave is taken back
+  the first time, which may be nearly 1 GB: a stream with 70 MB between two filters takes from a tenth to a half longer. **Only one stream pays for it**
+  (`Doc.retried`, one for each `Doc` that the threads have): after it none is tried so. 18 pictures of two Flate, each with 68 MB between them, took more than the 30 s
+  that a page has. To add up first what a run length would give, and not begin it in vain, saves some tenths of a second once: left out. **What the first try gave is taken back
   from `Doc.inflated`**: with it counted, a page of four such pictures got to `MAX_INFLATED` and was cut.
 - **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
   of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32

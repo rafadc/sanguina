@@ -163,7 +163,7 @@ priv fn read_some(d: Doc, all: Vec<Later>, groups: [Vec<u64>], deadline: u64, sh
     let used: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(shelf.used)
     let share = hands.len()
     std.tasks.par_for_chunks_mut(mut hands, 1) { _i, mut out =>
-        let mine = Doc { file: d.file, installed: d.installed, share, repaired: d.repaired, scanned: d.scanned, until: d.until, laid: d.laid, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
+        let mine = Doc { file: d.file, installed: d.installed, share, repaired: d.repaired, retried: d.retried, scanned: d.scanned, until: d.until, laid: d.laid, st: d.st.clone(), xref: d.xref.clone(), cache: d.cache.clone(), trailer: d.trailer, words: d.words.clone() }
         // each one keeps its own copies of functions and profiles, so it may keep less
         mine.samples = std.num.max<u64>(d.samples, MAX_SAMPLES / 16 * 15)
         mine.nodes = std.num.max<u64>(d.nodes, MAX_NODES / 2 * 5)
