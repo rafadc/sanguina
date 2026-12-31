@@ -1272,6 +1272,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         if deep && b.acc.faint() { deep = false }
     }
     if deep { b.dense.begin(edges, r, k) }
+    // the picture of a group is drawn once and laid many times: only there does it pay to look where a stroke lies over itself
+    let folds = s.fine && o.stroke && !deep && o.kind == O_FILL && b.dense.begin_folds(edges, r, k)
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
     // what a speck covers may be less than a byte can say: up or down by turns, a crowd of them adds up to what it is
@@ -1283,7 +1285,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         let x0 = r.x0.to_u64()
         let x1 = r.x1.to_u64()
         if deep { b.dense.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1)) } else if o.kind == O_FILL {
-            let (lo, hi) = b.acc.row((y - r.y0).to_u64(), o.eo, mut b.cov.slice_mut(x0, x1))
+            let line = (y - r.y0).to_u64()
+            let (lo, hi) = if folds { b.dense.thin_out(mut b.acc, line, mut b.cov.slice_mut(x0, x1)) } else { b.acc.row(line, o.eo, mut b.cov.slice_mut(x0, x1)) }
             if hi <= lo { continue }
             x1 = x0 + hi
             x0 += lo
@@ -1931,6 +1934,26 @@ test "a clip of very many sides stops with the time, and nothing shows through i
         let m: Vec<u8> = Vec.filled(40 * 32, 255)
         b.apply_clip(s, 1, mut m)
         assert b.over == t.1 && m[45] == (if t.1 { 0 } else { 255 }) && m[41] == 0
+    }
+}
+
+test "the picture of a group counts once what a stroke covers twice" {
+    provide { std.tasks.PoolTasks } {
+        // two bars 0.3 wide, the second one half over the first
+        for (stroke, least, most) in [(true, 0.42f64, 0.48f64), (false, 0.59, 0.61)] {
+            let s = Scene.new(3, 32)
+            s.fine = true
+            for x in [1.2f32, 1.35] {
+                s.edges.push(Edge { x0: x, y0: 0.0, x1: x, y1: 32.0 })
+                s.edges.push(Edge { x0: x + 0.3, y0: 32.0, x1: x + 0.3, y1: 0.0 })
+            }
+            s.ops.push(Op { kind: O_FILL, stroke, a: 0, b: 4, r: Rect { x0: 0, y0: 0, x1: 3, y1: 32 }, color: 0xff000000 })
+            let prof = Prof {}
+            let _px = s.paint(false, mut prof)
+            // eight numbers for each pixel, and the fourth is how much is covered
+            let v = s.fine_rows[0][4 * 8 + 3].to_f64() / 65280.0
+            assert v > least && v < most
+        }
     }
 }
 

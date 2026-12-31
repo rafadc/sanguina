@@ -365,6 +365,8 @@ const COLUMN: u64 = 2048
 /// A side in a row of pixels: `x + k * row` is where it crosses, in the rows of points `a..b` of that row.
 @derive(Copy)
 struct Crossing { x: f32 = 0.0, k: f32 = 0.0, a: u8 = 0, b: u8 = 0, dir: i16 = 0 }
+/// The same for the folds of a stroke, and in any grid: a load of sixteen.
+const FOLDS: u64 = 16
 
 /// Coverage of outlines that pile up many times over each pixel, where adding areas would count twice what is painted
 /// twice: it follows the turns along lines finer than a pixel.
@@ -392,13 +394,25 @@ pub struct Dense {
     w: u64 = 0
     across: u64 = ACROSS
     down: u64 = DOWN
+    /// For `thin_out`: the pixels of the row that a side goes through, and the turns so far in each row of points.
+    touched: Vec<u8> = []
+    so_far: Vec<i16> = []
 }
 
-/// Whether the edges cross each row of the rectangle more times than it has pixels, but not so many that `Dense`,
-/// which notes every side in every row and works on several bands at once, takes gigabytes.
+/// Whether the edges cross each row of the rectangle more times than it has pixels, but not too many for `Dense`.
 pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
-    if edges.len() < 2048 || edges.len() > 8000000 { return false }
-    let step = edges.len() / 1024
+    if edges.len() < 2048 { return false }
+    let all = crossings(edges, r, zoom)
+    all < MOST_CROSSINGS && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+}
+
+/// `Dense` notes every side in every row and works on several bands at once: more than these would take gigabytes.
+pub const MOST_CROSSINGS: f32 = 50000000.0
+
+/// About how many rows all the edges cross in the rectangle, from a thousand of them.
+pub fn crossings(edges: [Edge], r: Rect, zoom: f32) -> f32 {
+    if edges.len() > 8000000 { return MOST_CROSSINGS }
+    let step = std.num.max<u64>(edges.len() / 1024, 1)
     let i: u64 = 0
     let sum: f32 = 0.0
     let n: f32 = 0.0
@@ -411,14 +425,26 @@ pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
         n += 1.0
         i += step
     }
-    let all = sum / n * edges.len().to_f32() * zoom
-    all < 50000000.0 && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+    if n > 0.0 { sum / n * edges.len().to_f32() * zoom } else { 0.0 }
 }
 
-pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
+pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) { q.start(edges, r, zoom, ACROSS / zoom.to_u64(), if zoom > 1.0 { DOWN / 2 } else { DOWN }) }
+
+/// The same with the points that `thin_out` needs: with the areas exact, a few say how much of them is counted again.
+/// Whether it can: not with too many sides.
+pub fn Dense.begin_folds(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) -> bool {
+    if crossings(edges, r, zoom) >= MOST_CROSSINGS { return false }
+    q.start(edges, r, zoom, FOLDS, if zoom > 1.0 { 2 } else { 4 })
+    if q.many { return false }
+    if q.touched.len() < q.w + 1 { q.touched = Vec.filled(q.w + 1, 0) }
+    if q.so_far.len() < q.down { q.so_far = Vec.filled(q.down, 0) }
+    true
+}
+
+priv fn Dense.start(mut q: Dense, edges: [Edge], r: Rect, zoom: f32, across: u64, down: u64) {
     q.w = (r.x1 - r.x0).to_u64()
-    q.across = ACROSS / zoom.to_u64()
-    q.down = if zoom > 1.0 { DOWN / 2 } else { DOWN }
+    q.across = across
+    q.down = down
     q.x.clear()
     q.k.clear()
     q.a.clear()
@@ -669,6 +695,97 @@ priv fn Dense.count_wide(mut q: Dense, base: u64, eo: bool) {
     q.wide[base + q.w * q.across] = 0
 }
 
+/// Row `y` of a stroke that lies over itself: the areas of `a` add what is under a fold as many times as it is there, and here
+/// each pixel keeps the part of them that its points say, covered for each time counted. That is all where nothing is
+/// covered twice, whatever the points are, and so a thin line is as smooth as its areas. Clears the row of both, and
+/// returns the range that may be other than zero.
+@overflow(wrap)
+pub fn Dense.thin_out(mut q: Dense, mut a: Acc, y: u64, mut out: [u8]) -> (u64, u64) {
+    let n = q.w * q.across
+    let top = n.to_f32()
+    let start = (y * q.down).to_u32()
+    let end = start + q.down.to_u32()
+    // the pixels that a side goes through
+    let lo = q.w
+    let hi: u64 = 0
+    for l in q.from[y].to_u64()..q.from[y + 1].to_u64() {
+        let i = q.sides[l].to_u64()
+        let (x0, k, dir) = (q.x[i], q.k[i], q.dir[i])
+        let from = std.num.max<u32>(q.a[i], start)
+        let at = (from - start).to_u64() * q.apart
+        for row in from..std.num.min<u32>(q.b[i], end) {
+            let x = std.f32.clamp(x0 + k * row.to_f32(), 0.0, top).to_u64()
+            q.turns[at + x] += dir
+            let p = x / q.across
+            q.touched[p] = 1
+            lo = std.num.min<u64>(lo, p)
+            hi = std.num.max<u64>(hi, p + 1)
+            at += q.apart
+        }
+    }
+    let base = y * a.stride.to_u64()
+    if a.hi[y] >= 0 {
+        lo = std.num.min<u64>(lo, a.lo[y].to_u64())
+        hi = std.num.max<u64>(hi, a.hi[y].to_u64() + 1)
+    }
+    hi = std.num.min<u64>(hi, q.w)
+    let sum: f32 = 0.0
+    let i = lo
+    while i < hi {
+        // most of a row is runs without a side
+        if i + 16 <= hi && (std.simd.u8x16.load_slice(q.touched, i) == std.simd.u8x16.splat(0)).all() && (std.simd.f32x8.load_slice(a.cells, base + i) == std.simd.f32x8.splat(0.0)).bitmask() == 255 && (std.simd.f32x8.load_slice(a.cells, base + i + 8) == std.simd.f32x8.splat(0.0)).bitmask() == 255 {
+            std.simd.u8x16.store(std.simd.u8x16.splat(shade_of(sum, false)), mut out, i)
+            i += 16
+            continue
+        }
+        sum += a.cells[base + i]
+        a.cells[base + i] = 0.0
+        let v = std.f32.abs(sum)
+        if q.touched[i] != 0 {
+            q.touched[i] = 0
+            v *= q.once(i)
+        }
+        out[i] = shade_of(v, false)
+        i += 1
+    }
+    for x in hi..a.stride.to_u64() { a.cells[base + x] = 0.0 }
+    q.touched[q.w] = 0
+    for s in 0..q.down {
+        q.turns[s * q.apart + n] = 0
+        q.so_far[s] = 0
+    }
+    if lo < hi { (lo, hi) } else { (0, 0) }
+}
+
+/// The points of a pixel that are covered, for each time that they are. `so_far` has the turns of each row of points where it begins.
+@overflow(wrap)
+priv fn Dense.once(mut q: Dense, pixel: u64) -> f32 {
+    let some: u32 = 0
+    let all: u32 = 0
+    for s in 0..q.down {
+        let t = q.so_far[s]
+        let j = s * q.apart + pixel * FOLDS
+        let sided = (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).bitmask() ^ 0xffff
+        let x: u32 = 0
+        while sided != 0 {
+            let next = sided.trailing_zeros()
+            sided = sided & (sided - 1)
+            if t != 0 { some += next - x }
+            all += turns_of(t) * (next - x)
+            x = next
+            t += q.turns[j + next.to_u64()]
+            q.turns[j + next.to_u64()] = 0
+        }
+        if t != 0 { some += 16 - x }
+        all += turns_of(t) * (16 - x)
+        q.so_far[s] = t
+    }
+    if all > some { some.to_f32() / all.to_f32() } else { 1.0 }
+}
+
+@inline(always)
+priv fn turns_of(t: i16) -> u32 { (if t < 0 { 0 - t.to_i32() } else { t.to_i32() }).to_u32() }
+
 /// Coverage of a whole small shape, for glyph and cell masks and tests.
 pub fn cover(edges: [Edge], r: Rect, eo: bool) -> Vec<u8> {
     let a = Acc {}
@@ -712,6 +829,26 @@ test "a shape written 65536 times is not one that was never written" {
         q.row(0, true, mut out)
         assert out[1] == 0 && out[2] == 0
     }
+}
+
+test "a stroke that comes back over itself covers what it does once" {
+    // two bars 0.3 wide, the second one half over the first, and another one alone and thin
+    let e: Vec<Edge> = []
+    for (x, w) in [(1.2f32, 0.3f32), (1.35, 0.3), (3.4, 0.05)] {
+        e.push(Edge { x0: x, y0: 0.0, x1: x, y1: 1.0 })
+        e.push(Edge { x0: x + w, y0: 1.0, x1: x + w, y1: 0.0 })
+    }
+    let r = Rect { x1: 5, y1: 1 }
+    let a = Acc {}
+    a.begin(r)
+    a.add(e, 1.0)
+    let q = Dense {}
+    assert q.begin_folds(e, r, 1.0)
+    let out: [u8; 5] = [0; 5]
+    let _r = q.thin_out(mut a, 0, mut out)
+    assert out[0] == 0 && out[1] >= 109 && out[1] <= 120 && out[2] == 0 && out[3] == 13 && out[4] == 0
+    for c in a.cells { assert c == 0.0 }
+    for t in q.turns { assert t == 0 }
 }
 
 test "a shape written many times covers the same as once" {

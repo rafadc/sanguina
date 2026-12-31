@@ -258,7 +258,9 @@ Levels of 255 from the new answers of the arena, at 1008 pixels: with a mean for
 
 The answers of 525608750 were made with 12 by 12 points in each pixel, and not with the 29 to 35 of the arena.
 
-What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A part is the folds of strokes thinner than a pixel, counted twice ([left out](left-out.md)).
+What was left of fractal was a little too dark, all of it alike (0.28 and 0.23). Near half was the folds of strokes thinner than a pixel, counted twice. Counted once in the
+pictures of groups ([edges](edges.md)), fractal goes from 0.485 to 0.440 with 344430630, and infinito, page 1, from 0.316 to 0.284. It is still 0.16 too dark. With 840069937 the
+darkness goes from 0.31 to 0.18, seen with an answer of only 8 by 8 points.
 
 ## Clips one inside another
 

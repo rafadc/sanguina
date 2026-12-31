@@ -17,8 +17,10 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
 - **The inner sides of a bend meet where they cross** (`Stroker.join`), and not at the vertex. Through the vertex, what the two bars share counts
   twice: in a ring that is π h² too much, h being half the width. If a segment is too short for its width (`reach`), they go through the
   vertex as before.
-- **A stroke that folds back over itself still counts the fold twice**, wherever the pixel is not full, unless `piled` sends it to `Dense`. It can be corrected, and it
-  takes too long: see [ideas left out](left-out.md).
+- **A stroke that folds back over itself counts the fold twice on the page**, wherever the pixel is not full, unless `piled` sends it to `Dense`. Correcting it
+  everywhere takes too long: see [ideas left out](left-out.md). **In the picture of a group it counts once** (`Dense.thin_out`): it is drawn one time and laid
+  many. The exact areas stay, and in the pixels that a side goes through they are multiplied by the points covered for each turn counted there, with 16 × 4
+  points. With 16 × 16 fractal goes from 0.440 to 0.439: not worth it.
 
 ## Parts of a path that touch
 
