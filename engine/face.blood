@@ -91,7 +91,7 @@ pub fn Face.open(move data: Vec<u8>) -> Face {
     let n = data.len()
     if n < 4 { return f }
     let tag = u32at(data, 0)
-    if tag == 0x4f54544f || tag == 0x00010000 || tag == 0x74727565 || tag == 0x74746366 {
+    if tag == 0x4f54544f || tag == 0x00010000 || tag == 0x00020000 || tag == 0x74727565 || tag == 0x74746366 {
         f.data = if n > HUGE_FONT && tag != 0x74746366 { tables_of(data) } else { data }
         let base: u64 = if tag == 0x74746366 { u32at(f.data, 12) } else { 0 }
         f.sfnt(base)
@@ -154,11 +154,10 @@ fn Face.sfnt(mut f: Face, base: u64) {
         f.cff(cff)
         return
     }
-    // a wrong signature in `head` means that the tables are not where they say
-    if f.loca == 0 || f.glyf == 0 || (head != 0 && u32at(f.data, head + 12) != 0x5f0f3cf5) { return }
-    let em = u16at(f.data, head + 18)
-    if head == 0 || em == 0 { em = 1000 }
-    f.long = head != 0 && i16at(f.data, head + 50) != 0
+    // without a size that makes sense there is no telling how large the letters are, or the tables are not where they say
+    let em = if head == 0 { 0 } else { u16at(f.data, head + 18) }
+    if f.loca == 0 || f.glyf == 0 || em < 16 || em > 16384 { return }
+    f.long = i16at(f.data, head + 50) != 0
     f.m = Mat { a: 1.0 / em.to_f64(), d: 1.0 / em.to_f64() }
     f.kind = FACE_TT
     if f.glyphs == 0 { f.glyphs = 65535 }
@@ -1589,6 +1588,21 @@ test "the letters of a CFF font may have their numbers as sums" {
         let p = Path {}
         Face {}.type2(t, 0, t.len(), Index {}, mut q, mut p, 0, 0)
     } } }
+}
+
+test "a TrueType font is used if its head says a size that makes sense, whatever its signature and its version" {
+    // the version of the file, whether `head` is there, the units of an em, and whether the font is used
+    for t in [(1u8, true, 1000u64, true), (2, true, 1000, true), (1, true, 0, false), (1, true, 15, false), (1, true, 16385, false), (1, false, 1000, false)] {
+        let d: Vec<u8> = [0, t.0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0]
+        for (tag, at) in [(if t.1 { "head" } else { "xxxx" }, 60u8), ("loca", 120), ("glyf", 124)] {
+            d.push_bytes(tag)
+            d.push_bytes([0, 0, 0, 0, 0, 0, 0, at, 0, 0, 0, 4])
+        }
+        while d.len() < 130 { d.push(0) }
+        d[78] = (t.2 >> 8).to_u8()
+        d[79] = (t.2 & 255).to_u8()
+        assert (Face.open(d).kind == FACE_TT) == t.3
+    }
 }
 
 test "a CFF font that ends before its private part is not used" {
