@@ -326,19 +326,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     if (if stroke { g.g.sb } else { g.g.fb }) is .Some(_) { g.borrows = true }
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat, g.anchor(stroke)) ?? return
-        let sh = d.get(pat, "Shading")
-        let bo = d.get(sh, "BBox")
-        let b = d.nums(bo)
-        if b.len() >= 4 {
-            let save = g.g
-            let mo = d.get(pat, "Matrix")
-            g.g.m = (d.matrix(mo) ?? Mat {}).then(g.anchor(stroke))
-            g.g.clip = q.clip
-            g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) })
-            q.clip = g.g.clip
-            q.r = q.r.meet(g.s.clips[q.clip.to_u64()].r)
-            g.g = save
-        }
+        g.shade_box(mut d, pat, stroke, mut q)
         g.push(q)
         return
     }
@@ -347,6 +335,22 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
         g.tiling(mut d, pat, q, stroke, true)
         d.prof.leave()
     }
+}
+
+/// Cuts what is painted with a shading pattern by the box of the shading.
+fn Gen.shade_box(mut g: Gen, mut d: Doc, pat: Obj, stroke: bool, mut q: Op) {
+    let sh = d.get(pat, "Shading")
+    let bo = d.get(sh, "BBox")
+    let b = d.nums(bo)
+    if b.len() < 4 { return }
+    let save = g.g
+    let mo = d.get(pat, "Matrix")
+    g.g.m = (d.matrix(mo) ?? Mat {}).then(g.anchor(stroke))
+    g.g.clip = q.clip
+    g.clip_box_of(Box4 { x0: std.f64.min(b[0], b[2]), y0: std.f64.min(b[1], b[3]), x1: std.f64.max(b[0], b[2]), y1: std.f64.max(b[1], b[3]) })
+    q.clip = g.g.clip
+    q.r = q.r.meet(g.s.clips[q.clip.to_u64()].r)
+    g.g = save
 }
 
 /// Whether a shading is of those that are kept as a picture, and no more of them fit.
@@ -2139,7 +2143,23 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         let _b = q.fill(m, mut g.s.edges)
         o.b = g.s.edges.len().to_u32()
     }
+    if under != 0 {
+        let pat = g.g.fp
+        g.shade_box(mut d, pat, false, mut o)
+    }
     g.push(o)
+}
+
+test "a stencil painted with a shading pattern is cut by the box of the shading" {
+    let more = "5 0 obj<</Subtype/Image/ImageMask true/Width 1/Height 1/BitsPerComponent 1/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n"
+    let red = "/Pattern<</P<</PatternType 2/Matrix[2 0 0 2 0 0]/Shading<</ShadingType 2/ColorSpace/DeviceRGB/BBox[10 10 40 40]/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[1 0 0]>>>>>>>>/XObject<</I 5 0 R>>"
+    provide { std.tasks.PoolTasks } {
+        // straight, and turned
+        for m in ["100 0 0 100 0 0", "140 140 -140 140 50 -90"] {
+            let px = drawn(red, "/Pattern cs /P scn q $m cm /I Do Q", more)
+            assert px[5050] == 0xff0000ff && px[2222] == 0xff0000ff && px[1010] == 0xffffffff && px[5010] == 0xffffffff && px[9050] == 0xffffffff
+        }
+    }
 }
 
 /// Whether an inline image begins at `at`. The data of another may have these two letters too, but hardly with a key after them. ASCII85 is written
