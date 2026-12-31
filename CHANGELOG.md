@@ -64,6 +64,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
 - A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
+- A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits.
 
 ## 0.3.0 (2026-12-30)
 
