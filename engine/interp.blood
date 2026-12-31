@@ -358,6 +358,11 @@ const FINE_PIXELS: u64 = 400000
 /// Shared pictures, and pixels in them, from which straight cells that are few get no more: they are painted one by one, which holds nothing.
 const JOINT_CELLS: u64 = 1024
 const JOINT_PIXELS: u64 = 8000000
+/// Steps that a cell may reach over, each way, before looking at where its marks are, and copies of it that a picture of one step is made of.
+const MOST_OVER: f64 = 16.0
+const MOST_COPIES: u64 = 256
+/// Pixels a side of the drawing that is only looked at to know where the marks of a cell are.
+const REACH: f64 = 4096.0
 /// In the place of a shared picture: this cell has nothing in the pixels of its joints, or blends with what is behind, and they are painted one by one.
 const APART: u32 = NONE - 1
 
@@ -374,6 +379,41 @@ fn Gen.joint_room(g: Gen) -> bool {
     let held: u64 = 0
     for i in 0..g.pics.len() { held += g.pics[i].px.len() }
     held < JOINT_PIXELS
+}
+
+/// The copies of a cell far larger than its step that leave something in one step of it, in the order in which they are painted, or .None if they are too many.
+/// The cell is run once at a small size and nothing of it is painted: only where its marks are is looked at.
+fn Gen.reach(mut g: Gen, mut d: Doc, pat: Obj, res: Obj, cell: Box4, xs: f64, ys: f64) -> Option<Vec<[f64; 2]>> needs { std.tasks.Tasks } {
+    let w = cell.x1 - cell.x0
+    let h = cell.y1 - cell.y0
+    let sub = g.child(REACH.to_i32(), REACH.to_i32())
+    sub.depth = g.depth
+    sub.base = Mat { a: REACH / w, d: REACH / h, e: -cell.x0 * REACH / w, f: -cell.y0 * REACH / h }
+    sub.g.m = sub.base
+    sub.stream(mut d, pat, res)
+    let seen: Set<(i64, i64)> = Set.new()
+    let ok = true
+    for o in sub.s.ops {
+        if o.kind == O_BEGIN || o.kind == O_END || o.r.empty() { continue }
+        // from the start of the cell, in steps
+        let i0 = std.f64.floor(o.r.x0.to_f64() * w / REACH / xs)
+        let i1 = std.f64.ceil(o.r.x1.to_f64() * w / REACH / xs) - 1.0
+        let j0 = std.f64.floor(o.r.y0.to_f64() * h / REACH / ys)
+        let j1 = std.f64.ceil(o.r.y1.to_f64() * h / REACH / ys) - 1.0
+        if !((i1 - i0 + 1.0) * (j1 - j0 + 1.0) <= MOST_COPIES.to_f64() && i1 < 1e15 && j1 < 1e15) { ok = false
+            break }
+        for j in j0.to_i64()..j1.to_i64() + 1 { for i in i0.to_i64()..i1.to_i64() + 1 { seen.insert((-j, -i)) } }
+        if seen.len() > MOST_COPIES || !g.tick(1) { ok = false
+            break }
+    }
+    g.take_back(mut sub)
+    if !ok { return .None }
+    let all: Vec<(i64, i64)> = []
+    for q in seen.items_view() { all.push(q) }
+    all.sort()
+    let at: Vec<[f64; 2]> = []
+    for q in all { at.push([q.1.to_f64(), q.0.to_f64()]) }
+    .Some(at)
 }
 
 /// Fills an op with the cells of a pattern: repeating its elements if they are few, from a small picture otherwise.
@@ -493,20 +533,22 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             sub.fixed = true
         }
         // what sticks out of the step falls on the neighbours
-        nx = std.f64.clamp(nx, 1.0, 16.0)
-        ny = std.f64.clamp(ny, 1.0, 16.0)
+        let at: Vec<[f64; 2]> = []
+        let missing = false
+        if nx > MOST_OVER || ny > MOST_OVER { if sub.reach(mut d, pat, ro, cell, xs, ys) is .Some(v) { at = v } else {
+            missing = true
+            nx = std.f64.min(nx, MOST_OVER)
+            ny = std.f64.min(ny, MOST_OVER)
+        } }
+        if nx <= MOST_OVER && ny <= MOST_OVER {
+            for j in 0..std.f64.max(ny, 1.0).to_u64() { for i in 0..std.f64.max(nx, 1.0).to_u64() { at.push([i.to_f64() + 1.0 - std.f64.max(nx, 1.0), j.to_f64() + 1.0 - std.f64.max(ny, 1.0)]) } }
+        }
         let start = sub.g
-        let j = -(ny - 1.0)
-        while j <= 0.0 {
-            let i = -(nx - 1.0)
-            while i <= 0.0 {
-                sub.g = start
-                sub.g.m = Mat { e: i * xs, f: j * ys }.then(cm)
-                sub.clip_box(sub.g.m.box(cell))
-                sub.stream(mut d, pat, ro)
-                i += 1.0
-            }
-            j += 1.0
+        for q in at {
+            sub.g = start
+            sub.g.m = Mat { e: q[0] * xs, f: q[1] * ys }.then(cm)
+            sub.clip_box(sub.g.m.box(cell))
+            sub.stream(mut d, pat, ro)
         }
         let px: Vec<u32> = []
         // the threads are worth it for a large one
@@ -514,6 +556,11 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         let blend = sub.s.one_blend()
         g.take_back(mut sub)
+        // the copies left out go below the others: nothing of them is seen if these cover it all
+        if missing { for c in px { if c >> 24 != 255 {
+            g.lost()
+            break
+        } } }
         if under { for c in px { if c >> 24 != 255 {
             made = APART
             break

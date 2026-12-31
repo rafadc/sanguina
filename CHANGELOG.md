@@ -24,6 +24,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Letters of a Type 3 font filled with a pattern show its colours. With large cells they came out black.
 - Forms and groups side by side no longer show the page between them where they end with their box: that edge was cut twice.
 - The marks of very small cells of a pattern blend with the page when they ask for it (`Multiply` and the others), as those of large cells did.
+- The marks of a pattern that lie many steps away from the start of their cell are drawn. They were lost in silence.
 
 ## 0.3.0 (2026-12-30)
 

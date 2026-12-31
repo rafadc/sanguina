@@ -840,6 +840,23 @@ test "the marks of small cells blend with the page" {
     }
 }
 
+test "a mark many steps away from the start of its cell is painted" {
+    provide { std.tasks.PoolTasks } {
+        // the left half of each cell of 10, painted by a copy that begins far away: across, and both ways
+        for (box, mark) in [("0 0 20000 10", "19990 0 5 10"), ("0 0 1000 1000", "990 990 5 10"), ("-1000 -1000 10 10", "-990 -990 5 10")] {
+            let cell = "1 0 0 rg $mark re f"
+            let (px, partial) = told(page_of("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[$box]/XStep 10/YStep 10/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"))
+            assert !partial
+            for y in 0u64..100 { for x in 0u64..100 { assert px[y * 100 + x] == (if x % 10 < 5 { 0xff0000ff } else { 0xffffffff }) } }
+        }
+        // of marks in more copies than are drawn some are missing, and the page says so unless nothing of them would be seen
+        for (mark, whole) in [("0 0 1000 10000", true), ("0 0 5 10000", false)] {
+            let cell = "1 0 0 rg $mark re f"
+            assert told(page_of("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 1000 10000]/XStep 10/YStep 10/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")).1 != whole
+        }
+    }
+}
+
 test "a shading whose function takes other inputs paints nothing" {
     provide { std.tasks.PoolTasks } {
         for domain in ["0 1", "0 1 0 1"] {
