@@ -1156,8 +1156,25 @@ fn Face.type1(mut f: Face, data: [u8]) {
             }
         }
     }
+    // the other encoding that PostScript knows by its name
+    let says = clear[en..std.num.min<u64>(en + 60, clear.len())]
+    if std.bytes.find(says, 0, says.len(), b"ISOLatin1Encoding") < says.len() {
+        let low = split_words(CFF_STRINGS)
+        for c in 32..127 { f.enc[c] = f.names.get_cloned(low[c - 31]) ?? 0 }
+        let high = split_words(ISO_LATIN)
+        for i in 0..high.len() { f.enc[i + 144] = f.names.get_cloned(high[i]) ?? 0 }
+    }
     if f.t1chars.len() > 0 { f.kind = FACE_T1 }
     f.glyphs = f.t1chars.len()
+}
+
+/// The names of `ISOLatin1Encoding` from code 144 on. Those before 127 are the ones of `StandardEncoding`.
+const ISO_LATIN: str = "dotlessi grave acute circumflex tilde macron breve dotaccent dieresis .notdef ring cedilla .notdef hungarumlaut ogonek caron space exclamdown cent sterling currency yen brokenbar section dieresis copyright ordfeminine guillemotleft logicalnot hyphen registered macron degree plusminus twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior ordmasculine guillemotright onequarter onehalf threequarters questiondown Agrave Aacute Acircumflex Atilde Adieresis Aring AE Ccedilla Egrave Eacute Ecircumflex Edieresis Igrave Iacute Icircumflex Idieresis Eth Ntilde Ograve Oacute Ocircumflex Otilde Odieresis multiply Oslash Ugrave Uacute Ucircumflex Udieresis Yacute Thorn germandbls agrave aacute acircumflex atilde adieresis aring ae ccedilla egrave eacute ecircumflex edieresis igrave iacute icircumflex idieresis eth ntilde ograve oacute ocircumflex otilde odieresis divide oslash ugrave uacute ucircumflex udieresis yacute thorn ydieresis"
+
+test "a Type 1 font may say that its encoding is ISOLatin1Encoding" {
+    let f = Face {}
+    f.type1(std.bytes.of_str("%!FontName /Encoding ISOLatin1Encoding def /lenIV -1 def /CharStrings 5 dict begin /.notdef 1 RD a ND /A 1 RD b ND /eacute 1 RD c ND /ydieresis 1 RD d ND /quoteright 1 RD e ND end"))
+    for t in [(65u64, 1u32), (233, 2), (255, 3), (39, 4), (66, 0), (161, 0)] { assert f.enc[t.0] == t.1 }
 }
 
 /// A number that may have an exponent.
