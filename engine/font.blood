@@ -1808,15 +1808,14 @@ fn Gen.begin_text(mut g: Gen) {
     g.sheer = false
 }
 
-/// The ops from `from` on are a string or a letter of the text object, if they are only one element. Those of a pattern painted cell by cell are not,
-/// and then the text object does not add up in `knock_text`.
+/// What was painted from `from` on is a string or a letter of the text object, if it is one op. What takes more, as a letter with its fill and its line, or
+/// a pattern painted cell by cell, is not counted, and then `knock_text` does nothing: a group takes the place of others in whole pixels, also at its edges,
+/// and there was a light line where a letter ended on the one before.
 fn Gen.spoken(mut g: Gen, from: u64) {
     let n = g.s.ops.len()
-    if g.words == GONE || n <= from { return }
-    let o = g.s.ops[from]
-    if if o.kind == O_BEGIN { o.r.empty() || o.b.to_u64() + 1 != n } else { n != from + 1 } { return }
+    if g.words == GONE || n != from + 1 { return }
     if g.said > 0 && (g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0 || g.g.soft != 0) { g.sheer = true }
-    g.said += n - from
+    g.said += 1
 }
 
 /// Comparisons between the boxes of the elements of a text object. Past them two of them lie on each other for all that is known.
@@ -1827,8 +1826,7 @@ fn Gen.words_meet(g: Gen, from: u64) -> bool {
     let all = Rect {}
     let seen: Vec<Rect> = []
     let looks: u64 = 0
-    let i = from
-    while i < g.s.ops.len() {
+    for i in from..g.s.ops.len() {
         let o = g.s.ops[i]
         if !o.r.meet(all).empty() {
             looks += seen.len()
@@ -1837,7 +1835,6 @@ fn Gen.words_meet(g: Gen, from: u64) -> bool {
         }
         all = if seen.len() == 0 { o.r } else { all.join(o.r) }
         seen.push(o.r)
-        i = if o.kind == O_BEGIN { o.b.to_u64() + 1 } else { i + 1 }
     }
     false
 }
@@ -1851,19 +1848,9 @@ fn Gen.knock_text(mut g: Gen) {
     let own = g.s.ops[from..].to_vec()
     g.s.ops.truncate(from)
     let open = g.begin(1.0, 0, false, 0, g.s.clips[0].r)
-    let inside: u64 = 0
     for o in own {
         let q = o
-        // the ends of a group are one place further
-        if q.kind == O_END {
-            q.a += 1
-            inside -= 1
-        }
-        if q.kind != O_END && inside == 0 { q.replace = true }
-        if q.kind == O_BEGIN {
-            q.b += 1
-            inside += 1
-        }
+        q.replace = true
         g.s.ops.push(q)
     }
     g.end(open)
@@ -2002,8 +1989,8 @@ test "the strings of a text object do not mix where they lie on each other, and 
             ("1 0 0 rg $two /A gs 0 0 1 rg $two", 0xff808080u32), ("1 0 0 rg $two ET BT /A gs 0 0 1 rg $two", 0xff800080)
             ("/A gs 0 0 1 rg $two $two $two", 0xff808080), ("/A gs 0 0 1 rg $two -1 0 0 1 95.6 -20 Tm (I) Tj", 0xff808080)
             ("ET /N gs BT /A gs 0 0 1 rg $two $two", 0xffbf4040)
-            // its fill and its line are one more group
-            ("/A gs 1 0 0 rg 1 0 0 RG 2 Tr $two 0 0 1 rg 0 0 1 RG $two", 0xff808080)
+            // each letter with a line is a group: they are as in two objects
+            ("/A gs 0 0 1 rg 0 0 1 RG 2 Tr $two $two", 0xffbf4040)
             ("/M gs 1 0 0 rg $two 0 1 1 rg $two", 0xff00ff00), ("1 0 0 rg $two 0 0 1 rg $two", 0xffff0000)
             // something else among them: they are as in two objects
             ("/A gs 0 0 1 rg $two 0 0 1 1 re f $two", 0xffbf4040)
@@ -2015,6 +2002,16 @@ test "the strings of a text object do not mix where they lie on each other, and 
                 assert a <= b + 2 && b <= a + 2
             }
         }
+        // letters with a line that touch: what is black when they are opaque is at least half black, with no light line where one ends on another
+        let show = "2 Tr 2 w /F 24 Tf 4 40 Td [(ra) 60 (yW) 60 (AV)] TJ ET"
+        let whole = drawn(res, "BT $show", "")
+        let half = drawn(res, "/A gs BT $show", "")
+        let black: u64 = 0
+        for i in 0..whole.len() { if whole[i] == 0xff000000 {
+            black += 1
+            assert half[i] & 255 <= 135
+        } }
+        assert black > 500
     }
 }
 
