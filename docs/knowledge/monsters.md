@@ -145,8 +145,8 @@ The page is the first one unless it says another. The last column is of the seed
 - The last corrections of curves and strokes are in [their card](edges.md): cebolla gains most (0.139 → 0.116, 0.111 → 0.094), and fractal loses a little with one seed (0.190 → 0.194).
 - **ovillo**: its needles are 0.004 pixels wide and what is left is the noise of counting (`Dense`). The points of a row were 0.008 apart, and are
   0.002, in half as many rows: 0.416 → 0.339, in a quarter less time. With 32 rows 0.273, and half as long again. Those 32 are now for
-  bands where the sides cross each pixel more than 64 times (`VERY_CROWDED`), counted 16 at a time so that they take the same memory: 0.335 → 0.269 with 344430630, in
-  1.7 to 2 times its processor time. A strip of tiny marks one row
+  bands where the sides cross each pixel more than 64 times (`VERY_CROWDED`), counted 16 at a time so that they take the same memory: 0.335 → 0.269 with 344430630 and
+  0.349 → 0.275 with 840069937, in 1.7 to 2 times its processor time. A strip of tiny marks one row
   high can be up to 12 levels off, for its height is seen worse.
   The arena's answer, with 16 lines in each pixel, is itself 0.20 from one with 40.
   Its time went in waiting for memory: a side writes in the 16 rows of points of a pixel, each a megabyte long. The sides are put in order by
