@@ -18,6 +18,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Of a TrueType glyph whose data are damaged nothing is seen, as in other readers. What came after it was read as its points, and could cover the page.
 - A letter of a CFF font whose end is damaged is drawn, as in other readers.
 - The letters of a Type 3 font without `/FontMatrix` are as large as they say, as in other readers. They were a thousand times smaller.
+- Documents protected with AES-256 open almost five times sooner.
 
 ## 0.3.1 (2026-12-31)
 
