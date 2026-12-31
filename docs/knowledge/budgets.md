@@ -99,6 +99,14 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
+- **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
+  of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32
+  writings, of 8 seeds, it goes from 0.82 to 1.02 GiB. Only the last filter has the longer limit, and what a content of many streams has already
+  counts, so less can be in memory at once than when each of them had 1 GiB for itself. A form run by the thread of a piece keeps 1 GiB, for there are many at once.
+  With fewer than 3 threads one of them inflates, and its buffer only doubled: 0.7 GiB and then 1.4, both there while it was moved. From 64 MB on it grows to what
+  the whole will take if the rest swells as what is out (`Inflate.more`).
+  To read a content little by little would take less memory, but it is not a small change: the pieces are cut, and run again, from anywhere in it, and a `q` may be
+  closed 1 GB later.
 - What is drawn from a picture is not its size. A picture of 80,000 by 80,000 that is magnified was kept whole, one byte for each
   sample: from `MAX_WHOLE` samples on, only what falls in the page is kept (`Place.own`, `image.blood`).
 - A thing that a file names many times is there once: the symbols of JBIG2 are numbers of `Jb2.pool`. Each dictionary that brought
@@ -119,11 +127,13 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   calculator (`MAX_STEPS`) went from 4 million to 1 in 0.2.0, and enigma, with 1.1 million, came out blank. It is the clock that holds a
   long calculator, not that limit.
 - **What is set again must not be kept again.** Each `gs` with a `/D` of 50,000 lengths took 0.4 MB: 0.8 GB for 2,000 of them. Now the pattern of a list is
-  read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`). `MAX_DASHES` is the limit of the page, for both:
+  read and kept once (`Gen.dash_ids`), and the one that is set already is not kept again, by `d` either (`Gen.dash`),
+  nor a long one that was set before (`Gen.dash_sums`): 400 copies of a form with one of 50,000 passed the limit. `MAX_DASHES` is the limit of the page, for both:
   more than 16 million lengths of different patterns stop it, and it is partial. 400 patterns of 50,000 do so; when `gs` had no limit they were drawn, with 556 MB.
-  `d` takes the first 1,000 lengths of a pattern (`MAX_DASH`) and does not say so; `gs` takes them all, for valid pages have longer ones. A long one is gone
-  through once for each stroke, and not for each of its lines: a path of 300,000 lines with one of 50,000 lengths took 77 s, and takes 2. As many strokes apart
-  use up the time of the page with `gs`, before and now. With `d` whole they did too, where the cut takes 4 s: that is why it stays.
+  Both take all the lengths of a pattern: valid pages have long ones. What each stroke has to know of it (`Cadence`: its sum, its longest gap and where the phase falls) is worked
+  out once for each pattern of more than 64 lengths and kept (`Gen.cadences`), and once for all the lines of a path. A path of 300,000 lines with one of 50,000
+  lengths took 77 s, and takes 2. Up to 0.3.0 as many strokes apart went through all of it each, so `d` took only the first 1,000 lengths and did not say so. Now
+  300,000 strokes with 50,000 lengths take what they take with two (23 s of processor in one thread, 21 of them to paint), and with `gs`, which did not end in 30 s, 20.
 - A stream whose length lies ends at the next `endstream` or `endobj`. Each word is looked for by a `Next` (`doc.blood`), that remembers its last search: a file of
   80,000 streams that never end was gone through once for each. Forwards, backwards or mixed, a word that is nowhere is looked for once. It remembers
   one stretch only: streams read by turns from two long stretches, each closed far away, are still looked for each time. `endobj` is looked for

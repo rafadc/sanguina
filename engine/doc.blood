@@ -21,6 +21,8 @@ pub struct Doc {
     typing: Obj = Obj {}
     /// A page paints and forgets what it has when it gathers this many elements, or eight times as many edges.
     pub batch: u64 = 4000000
+    /// The most bytes that a stream may give when it is unpacked. The content of a page or a form has MAX_CONTENT.
+    most: u64 = MAX_STREAM
     /// Bytes of the pieces in which a huge content is cut: from four of them on it is huge.
     piece: u64 = 1000000
     /// Bytes of content that there have to be for each pixel of the page and thread to draw runs of specks as they are read: what
@@ -117,6 +119,7 @@ struct Parts {
     hides: u64 = 0
     typing: Obj = Obj {}
     batch: u64 = 4000000
+    most: u64 = MAX_STREAM
     piece: u64 = 1000000
     dotted: u64 = 16
     cut: bool = false
@@ -166,6 +169,7 @@ fn Doc.trade(mut d: Doc, mut b: Parts) {
     std.mem.swap(mut d.hides, mut b.hides)
     std.mem.swap(mut d.typing, mut b.typing)
     std.mem.swap(mut d.batch, mut b.batch)
+    std.mem.swap(mut d.most, mut b.most)
     std.mem.swap(mut d.piece, mut b.piece)
     std.mem.swap(mut d.dotted, mut b.dotted)
     std.mem.swap(mut d.cut, mut b.cut)
@@ -699,7 +703,10 @@ fn Doc.filter_tag(d: Doc, f: Obj) -> u8 {
     255
 }
 
-pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
+pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded { d.decode_upto(s, d.most) }
+
+/// The same with another limit for what comes out at the end.
+fn Doc.decode_upto(mut d: Doc, s: Obj, most: u64) -> Decoded {
     if s.k != STREAM { return Decoded { data: [] } }
     let e = d.st.streams[s.b]
     let c = if d.st.crypt.on { d.stream_method(e.dict) } else { 0 }
@@ -707,7 +714,7 @@ pub fn Doc.decode(mut d: Doc, s: Obj) -> Decoded {
     if !plain { d.prof.enter(P_CRYPT) }
     let raw = if plain { d.raw_stream(s).to_vec() } else { d.st.crypt.apply(c, d.raw_stream(s), e.num, e.gen) }
     if !plain { d.prof.leave() }
-    d.unfilter(e.dict, move raw)
+    d.unfilter_upto(e.dict, move raw, most)
 }
 
 /// How a stream is ciphered: as all of them, unless it names a crypt filter of its own (none is Identity).
@@ -742,12 +749,16 @@ pub fn Doc.parms(mut d: Doc, dict: Obj, i: u64) -> Obj {
 }
 
 /// Undoes the filters that `dict` lists over `raw`. Also serves inline images.
-pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
+pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded { d.unfilter_upto(dict, move raw, d.most) }
+
+/// `most` is for the last filter: what is between two of them is there at the same time.
+fn Doc.unfilter_upto(mut d: Doc, dict: Obj, move raw: Vec<u8>, most: u64) -> Decoded {
     let f = d.get2(dict, "Filter", "F")
     let n: u64 = if f.k == NAME { 1 } else if f.k == ARR { f.a.to_u64() } else { 0 }
     let cur = raw
     let bad = false
-    for i in 0..std.num.min<u64>(n, 16) {
+    let filters = std.num.min<u64>(n, 16)
+    for i in 0..filters {
         let name = if f.k == NAME { f } else { d.at(f, i) }
         let pm = d.parms(dict, i)
         let tag = d.filter_tag(name)
@@ -758,7 +769,7 @@ pub fn Doc.unfilter(mut d: Doc, dict: Obj, move raw: Vec<u8>) -> Decoded {
         if tag == 15 { continue }
         // ponytail: no dictionaries of the file's own (/D), which no known writer uses yet
         if tag == 16 && d.get(pm, "D").k == STREAM { return Decoded { data: [], bad: true } }
-        let limit = std.num.min<u64>(MAX_STREAM, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
+        let limit = std.num.min<u64>(if i + 1 == filters { most } else { d.most }, if d.inflated < MAX_INFLATED { MAX_INFLATED - d.inflated } else { 0 })
         d.prof.enter(if tag == 10 { P_FLATE } else { P_FILTER })
         let out: Vec<u8> = if tag == 10 { inflate_told(cur, limit, mut bad) } else if tag == 11 { lzw(cur, d.get(pm, "EarlyChange"), limit) } else if tag == 12 { ascii85(cur, limit) } else if tag == 13 { ascii_hex(cur) } else if tag == 16 { brotli(cur, limit, d.until, mut d.words, mut bad) } else { run_length(cur, limit) }
         d.prof.leave()
@@ -781,14 +792,14 @@ priv fn Doc.unpredict(mut d: Doc, pm: Obj, move out: Vec<u8>) -> Vec<u8> {
 }
 
 /// As `decode`, but a stream of a middle length that is only compressed is inflated by many threads.
-fn Doc.decode_together(mut d: Doc, s: Obj) -> Decoded needs { std.tasks.Tasks } {
-    if s.k != STREAM || d.raw_stream(s).len() < MIDDLE || d.inflated >= MAX_INFLATED || !d.plain_flate(s) { return d.decode(s) }
+fn Doc.decode_together(mut d: Doc, s: Obj, most: u64) -> Decoded needs { std.tasks.Tasks } {
+    if s.k != STREAM || most == 0 || d.raw_stream(s).len() < MIDDLE || d.inflated >= MAX_INFLATED || !d.plain_flate(s) { return d.decode_upto(s, most) }
     let out: Vec<u8> = []
-    let limit = std.num.min<u64>(MAX_STREAM, MAX_INFLATED - d.inflated)
+    let limit = std.num.min<u64>(most, MAX_INFLATED - d.inflated)
     d.prof.enter(P_FLATE)
     let ok = inflate_middle(d.raw_stream(s), limit - 1, mut out)
     d.prof.leave()
-    if !ok { return d.decode(s) }
+    if !ok { return d.decode_upto(s, most) }
     d.inflated += out.len()
     let pm = d.parms(s, 0)
     Decoded { data: d.unpredict(pm, move out) }

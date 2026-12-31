@@ -300,7 +300,7 @@ pub fn Inflate.fill(mut z: Inflate, want: u64) {
             continue
         }
         if z.buf.len() < z.n + 65536 + SLACK {
-            z.buf.resize_u8(std.num.max<u64>(z.n + 65536 + SLACK, std.num.min<u64>(z.buf.len() * 2, want + 65536 + SLACK)), 0)
+            z.buf.resize_u8(std.num.max<u64>(z.n + 65536 + SLACK, std.num.min<u64>(z.more(), want + 65536 + SLACK)), 0)
         }
         if z.mode == 1 {
             while z.stored > 0 && z.nbits >= 8 {
@@ -329,6 +329,19 @@ pub fn Inflate.fill(mut z: Inflate, want: u64) {
         if r.state == 3 { z.fail() }
     }
 }
+
+/// How long the buffer is to be when it is full: twice as much, but a long one what the whole takes if the rest swells like what is out
+/// already. The old one and the new one are both in memory while it is moved.
+priv fn Inflate.more(z: Inflate) -> u64 {
+    let twice = z.buf.len() * 2
+    if twice <= ROOMY * 2 { return twice }
+    let all = z.n.to_f64() / std.num.max<u64>(z.at, 1).to_f64() * z.src.len().to_f64() * 1.05
+    // never so little that it would be moved again and again, nor too much for one that only begins with blanks
+    std.num.clamp<u64>(std.f64.min(all, 1e15).to_u64() + 65536 + SLACK, z.buf.len() / 4 * 5, twice * 2)
+}
+
+/// Bytes of a buffer from which it does not grow blindly.
+const ROOMY: u64 = 67108864
 
 /// For a distance under 8, the shortest one from there on with the same bytes.
 const FARTHER: [u8; 8] = [0, 8, 8, 9, 8, 10, 12, 14]
@@ -540,13 +553,27 @@ pub fn inflate_all(src: [u8], limit: u64) -> Vec<u8> {
 /// The same, and `bad` is set if it is damaged.
 fn inflate_told(src: [u8], limit: u64, mut bad: bool) -> Vec<u8> {
     let z = Inflate.zlib(src)
-    z.buf.resize_u8(std.num.min<u64>(src.len() * 4, limit) + 65536 + SLACK, 0)
+    z.buf.resize_u8(std.num.min<u64>(std.num.min<u64>(src.len() * 4, ROOMY), limit) + 65536 + SLACK, 0)
     z.fill(limit)
     if z.bad && !z.open { bad = true }
     let n = std.num.min<u64>(z.n, limit)
     let out = z.buf
     out.truncate(n)
     out
+}
+
+test "a long buffer grows to what the stream will take" {
+    let src: [u8; 1000] = [0; 1000]
+    let long = ROOMY + 65536 + SLACK
+    let z = Inflate { src, at: 400, n: ROOMY, buf: Vec.zeroed_u8(long) }
+    // two and a half times what there is, and a twentieth more
+    assert z.more() > ROOMY / 2 * 5 && z.more() < ROOMY / 10 * 27
+    z.at = 1
+    assert z.more() == long * 4
+    z.at = 1000
+    assert z.more() == long / 4 * 5
+    z.buf.truncate(1000)
+    assert z.more() == 2000
 }
 
 test "a stream handed over piece by piece is the same" {

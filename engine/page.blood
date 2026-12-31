@@ -107,34 +107,37 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
 
 /// Fonts kept from other pages before starting afresh.
 const MAX_FONTS: u64 = 200
+/// Bytes of a content, of one stream or of many: it is all in memory while it is run.
 const MAX_CONTENT: u64 = 1600000000
 
 fn Doc.contents(mut d: Doc, c: Obj, mut g: Gen) -> Vec<u8> needs { std.tasks.Tasks } {
     let out: Vec<u8> = []
     if c.k != ARR {
-        if d.add_huge(c, mut out) { return out }
-        let one = d.decode_together(c)
+        if d.add_huge(c, MAX_CONTENT, mut out) { return out }
+        let one = d.decode_together(c, MAX_CONTENT)
         if one.bad { g.partial = true }
         return one.data
     }
     for i in 0..c.a.to_u64() {
         let s = d.at(c, i)
         if s.k != STREAM { continue }
-        if d.add_huge(s, mut out) { out.push_byte(10)
-            continue }
-        let one = d.decode_together(s)
-        if one.bad { g.partial = true }
-        if out.len() + one.data.len() > MAX_CONTENT { g.partial = true
+        if out.len() >= MAX_CONTENT { g.partial = true
             break }
-        out.push_bytes(one.data)
+        let left = MAX_CONTENT - out.len()
+        if d.add_huge(s, left, mut out) { out.push_byte(10)
+            continue }
+        let one = d.decode_together(s, left)
+        if one.bad { g.partial = true }
+        // a long one is not there twice
+        if out.len() == 0 { out = one.data } else { out.push_bytes(one.data) }
         out.push_byte(10)
     }
     out
 }
 
 /// Adds a long content that is only compressed, with many threads. False if it is not so, or it cannot be done.
-fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
-    if !d.plain_flate(s) || out.len() >= MAX_CONTENT || d.inflated >= MAX_INFLATED { return false }
+fn Doc.add_huge(mut d: Doc, s: Obj, most: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    if !d.plain_flate(s) || d.inflated >= MAX_INFLATED { return false }
     let pm = d.parms(s, 0)
     if !pm.is_null() { return false }
     let e = d.st.streams[s.b]
@@ -142,7 +145,7 @@ fn Doc.add_huge(mut d: Doc, s: Obj, mut out: Vec<u8>) -> bool needs { std.tasks.
     let had = out.len()
     let end = std.num.min<u64>(d.file.len(), e.off + e.len)
     d.prof.enter(P_FLATE)
-    let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(MAX_STREAM, std.num.min<u64>(MAX_CONTENT - had, MAX_INFLATED - d.inflated)), mut out)
+    let done = inflate_wide(d.file[e.off..end], std.num.min<u64>(most, MAX_INFLATED - d.inflated), mut out)
     d.prof.leave()
     d.inflated += out.len() - had
     done
@@ -806,6 +809,106 @@ test "a cell wider than its step reaches all the cells it falls on" {
     }
 }
 
+/// A form with one shape in it, as object 5.
+priv fn form_of(group: str, box: str, body: str) -> str { "5 0 obj<</Type/XObject/Subtype/Form/BBox[$box]$group/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n" }
+
+test "what ends with the box of its form is cut once" {
+    provide { std.tasks.PoolTasks } {
+        for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>"] {
+            // half of a pixel is half of it, and what the box does cut still is
+            let px = drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.5 100", "0 g 0 0 50.5 100 re f"))
+            assert px[5049] == 0xff000000 && px[5051] == 0xffffffff
+            assert px[5050] & 255 >= 127 && px[5050] & 255 <= 128
+            assert drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.5 100", "0 g 0 0 50.9 100 re f"))[5050] == px[5050]
+            assert drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.9 100", "0 g 0 0 50.5 100 re f"))[5050] == px[5050]
+            // thin ones side by side let nothing through
+            let page = ""
+            for i in 0i32..1000 { page.push("q 1 0 0 1 ${i.to_f64() / 10.0} 0 cm /X Do Q ") }
+            for c in drawn("/XObject<</X 5 0 R>>", page, form_of(group, "0 0 .1 100", "0 g 0 0 .1 100 re f")) { assert c & 255 <= 2 }
+        }
+    }
+}
+
+test "the marks of small cells blend with the page" {
+    provide { std.tasks.PoolTasks } {
+        // yellow by cyan is green, in cells under a pixel and in others that are many; and by halves, half of it
+        for (step, wide) in [(0.5f64, 0.5f64), (4.0, 4.0), (0.5, 0.25)] {
+            let cell = "/M gs 0 1 1 rg 0 0 $wide $step re f"
+            let px = drawn("/Pattern<</P 5 0 R>>", "1 1 0 rg 0 0 100 100 re f /Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 $step $step]/XStep $step/YStep $step/Resources<</ExtGState<</M<</BM/Multiply>>>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")
+            for c in px {
+                assert c >> 8 == 0xff00ff
+                assert if wide == step { c & 255 == 0 } else { c & 255 >= 126 && c & 255 <= 129 }
+            }
+        }
+    }
+}
+
+test "a mark many steps away from the start of its cell is painted" {
+    provide { std.tasks.PoolTasks } {
+        // the left half of each cell of 10, painted by a copy that begins far away: across, and both ways
+        for (box, mark) in [("0 0 20000 10", "19990 0 5 10"), ("0 0 1000 1000", "990 990 5 10"), ("-1000 -1000 10 10", "-990 -990 5 10")] {
+            let cell = "1 0 0 rg $mark re f"
+            let (px, partial) = told(page_of("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[$box]/XStep 10/YStep 10/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"))
+            assert !partial
+            for y in 0u64..100 { for x in 0u64..100 { assert px[y * 100 + x] == (if x % 10 < 5 { 0xff0000ff } else { 0xffffffff }) } }
+        }
+        // of marks in more copies than are drawn some are missing, and the page says so unless nothing of them would be seen
+        // Those that blend let them be seen, though they are opaque: here cyan under yellow, which is green
+        for (cell, whole) in [("1 0 0 rg 0 0 1000 10000 re f", true), ("1 0 0 rg 0 0 5 10000 re f", false), ("/M gs 1 1 0 rg 0 0 10 10 re f 0 1 1 rg 500 500 500 9500 re f", false)] {
+            assert told(page_of("/Pattern<</P 5 0 R>>", "/Pattern cs /P scn 0 0 100 100 re f", "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 1000 10000]/XStep 10/YStep 10/Resources<</ExtGState<</M<</BM/Multiply>>>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n")).1 != whole
+        }
+    }
+}
+
+test "a pattern stays with the content that chose it when a form paints with it" {
+    provide { std.tasks.PoolTasks } {
+        // red in the left half of each 40, whatever moves the form
+        let band = "1 0 0 rg 0 0 20 100 re f"
+        let tile = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 40 100]/XStep 40/YStep 100/Resources<<>>/Length ${band.len}>>stream\n$band\nendstream endobj\n"
+        let ramp = "5 0 obj<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 100 0]/Function<</FunctionType 3/Domain[0 1]/Bounds[.2 .4 .6]/Encode[0 1 0 1 0 1 0 1]/Functions[6 0 R 7 0 R 6 0 R 7 0 R]>>>>>>endobj\n6 0 obj<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[1 0 0]/N 1>>endobj\n7 0 obj<</FunctionType 2/Domain[0 1]/C0[1 1 1]/C1[1 1 1]/N 1>>endobj\n"
+        for (pattern, end) in [(tile.clone(), 100u64), (ramp.clone(), 80), (ramp.replace("/ShadingType 2", "/BBox[0 0 50 100]/ShadingType 2"), 50)] {
+            for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>"] {
+                let body = "-50 0 300 200 re f"
+                let form = "8 0 obj<</Type/XObject/Subtype/Form/BBox[-50 0 300 200]$group/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n"
+                for cm in ["1 0 0 1 20 0", ".5 0 0 .5 7 0"] {
+                    let px = drawn("/Pattern<</P 5 0 R>>/XObject<</X 8 0 R>>", "/Pattern cs /P scn $cm cm /X Do", "$pattern$form")
+                    for x in 0u64..end { if x % 20 > 0 && x % 20 < 19 { assert px[5000 + x] == (if x % 40 < 20 { 0xff0000ff } else { 0xffffffff }) } }
+                    // and so does the box of its shading, where there is one
+                    if end == 50 { for x in 51u64..100 { assert px[5000 + x] == 0xffffffff } }
+                }
+            }
+        }
+        // copies of a group that is dear enough to be drawn once
+        let body = "0 0 10 10 re f "
+        for i in 0i32..12000 { body.push("${i % 100 - 300} ${i / 100} .2 .2 re f ") }
+        let form = "8 0 obj<</Type/XObject/Subtype/Form/BBox[-400 0 10 200]/Group<</S/Transparency/I true>>/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n"
+        let page = "/Pattern cs /P scn "
+        for i in 0i32..100 { page.push("q 1 0 0 1 ${i % 10 * 10} ${i / 10 * 10} cm /X Do Q ") }
+        let px = drawn("/Pattern<</P 5 0 R>>/XObject<</X 8 0 R>>", page, "$tile$form")
+        for y in 0u64..100 { for x in 0u64..100 { if y % 10 > 0 && y % 10 < 9 && x % 10 > 0 && x % 10 < 9 { assert px[y * 100 + x] == (if x % 40 < 20 { 0xff0000ff } else { 0xffffffff }) } } }
+    }
+}
+
+test "copies of a group share a picture although a pattern is chosen, unless they paint with it" {
+    let band = "1 0 0 rg 0 0 20 100 re f"
+    let tile = "6 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 40 100]/XStep 40/YStep 100/Resources<<>>/Length ${band.len}>>stream\n$band\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let page = "/Pattern cs /P scn "
+        for i in 0i32..12 { page.push("q .2 0 0 .2 ${i * 7} ${i * 5} cm /F Do Q ") }
+        let d = Doc.open(page_of("/Pattern<</P 6 0 R>>/XObject<</F 5 0 R>>", page, "${dear("0 g 0 0 40 40 re f ")}$tile"))
+        let p = d.page(0) ?? return
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        g.run(mut d, std.bytes.of_str(page), p.res)
+        assert !g.partial && g.s.groups.len() == 1
+        // the first copies are cut where the group paints with the pattern, so only its picture tells
+        let px = drawn("/Pattern<</P 6 0 R>>/XObject<</F 5 0 R>>", "/Pattern cs /P scn q 0 0 5 5 re W n /F Do /F Do /F Do Q q 1 0 0 1 10 0 cm /F Do Q q 1 0 0 1 17 36 cm /F Do Q", "${dear("32 0 32 64 re f 1 g ")}$tile")
+        for (row, from) in [(89u64, 42u64), (9, 49)] {
+            for x in from + 1..from + 31 { if x % 20 > 0 && x % 20 < 19 { assert px[row * 100 + x] == (if x % 40 < 20 { 0xff0000ff } else { 0xffffffff }) } }
+        }
+    }
+}
+
 test "a shading whose function takes other inputs paints nothing" {
     provide { std.tasks.PoolTasks } {
         for domain in ["0 1", "0 1 0 1"] {
@@ -1015,6 +1118,22 @@ test "many clips do not make the page be painted at each operator" {
     }
 }
 
+test "a content in one stream may be as long as one in many, and what is not a content may not" {
+    provide { std.tasks.PoolTasks } {
+        // 6400 blanks and a square, in RunLength and hexadecimal
+        let packed = "${"8120".repeat(50)}0d302030203530203530207265206680>"
+        let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${packed.len}>>stream\n$packed\nendstream endobj\n"
+        let file = page_of("/XObject<</X 5 0 R>>", "/X Do", more)
+        let d = Doc.open(file)
+        d.most = 3000
+        if d.draw(0, 100, 0) is .Some(p) { assert !p.partial && p.px[p.px.len() - 1][0] & 0xffffff == 0 } else { assert false }
+        let form = d.load(5)
+        let all = d.decode_upto(form, MAX_CONTENT)
+        assert all.data.len() == 6414 && !all.bad && d.decode(form).bad
+        assert d.decode_upto(form, 6000).bad
+    }
+}
+
 test "dash patterns without end do not fill the memory" {
     let g = Gen.new(9, 9, 0)
     let d = Doc.open(page_of("", "", ""))
@@ -1047,9 +1166,9 @@ test "the dashes of a graphics state draw as those of the operator, are whole ho
         let tail = told(page_of(res, "[1 9] 0 d $turns S", more))
         let set = told(page_of(res, "/L gs /A gs /M gs $turns S", more))
         assert !set.1 && set.0 == tail.0
-        // the operator takes the first thousand
-        let cut = told(page_of(res, "[$long] 4800 d $turns S", more))
-        assert !cut.1 && cut.0 != tail.0 && cut.0 == told(page_of(res, "[5 3] 0 d $turns S", more)).0
+        // the operator takes them all too
+        let whole = told(page_of(res, "[$long] 4800 d $turns S", more))
+        assert !whole.1 && whole.0 == tail.0
         let d = Doc.open(page_of(res, "", more))
         let p = d.page(0) ?? Page {}
         let g = Gen.new(9, 9, 0)
@@ -1076,6 +1195,45 @@ test "a long pattern is work once for a path, and for each line only what it goe
     // each line begins at the end of the pattern, that is looked for once
     let (_c, far) = p.stroke(Mat {}, Pen { width: 1.0, phase: 15999.5 }, long, Rect { x1: 100, y1: 10 }, mut e)
     assert far >= 2000 && far < 4000
+}
+
+test "a form that sets a long pattern keeps it once however many times it is drawn" {
+    let inside = "[${"1 ".repeat(1500)}] 0 d 0 5 m 99 5 l S [${"2 ".repeat(1500)}] 0 d 0 9 m 99 9 l S"
+    let file = page_of("/XObject<</X 5 0 R>>", "", "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Length ${inside.len}>>stream\n$inside\nendstream endobj\n")
+    let d = Doc.open(file)
+    let p = d.page(0) ?? Page {}
+    let g = Gen.new(100, 100, 0)
+    provide { std.tasks.PoolTasks } { g.run(mut d, std.bytes.of_str("/X Do ".repeat(20)), p.res) }
+    assert g.dashes.len() == 3000 && !g.partial
+}
+
+test "a long pattern is gone over once for all the strokes with it" {
+    let d = Doc.open(page_of("", "", ""))
+    let g = Gen.new(100, 100, 0)
+    let long = "1 ".repeat(16000)
+    provide { std.tasks.PoolTasks } {
+        g.run(mut d, std.bytes.of_str("[$long] 15999.5 d 0 5 m 9 5 l S"), Obj {})
+        // the state goes away with the content, but the pattern is there
+        g.g.dash1 = 16000
+        g.g.pen.phase = 15999.5
+        g.path.move_to(0.0, 7.0)
+        g.path.line_to(9.0, 7.0)
+        let view = Rect { x1: 100, y1: 100 }
+        let (_a, again) = g.outline_path(view)
+        assert again > 0 && again < 100 && g.cadences.len() == 1
+        // from another place it is looked for, once
+        g.g.pen.phase = 8000.5
+        let (_b, moved) = g.outline_path(view)
+        let (_c, same) = g.outline_path(view)
+        assert moved >= 500 && same < 100
+        // and one that comes where another was is not taken for it
+        let kept = g.cadence()
+        g.dashes.clear()
+        g.g.dash1 = 0
+        let other: Vec<f64> = Vec.filled(100, 2.0)
+        g.dash(other, 0.0)
+        assert kept.total == 16000.0 && g.g.dash0 == 0 && g.cadence().total == 200.0
+    }
 }
 
 test "a form of blanks drawn many times ends with the time of the page" {
@@ -1256,6 +1414,20 @@ test "a group that takes the place of others blends with what is below them, and
     }
 }
 
+test "the edge of a group that takes the place of others shows them and not what is below all" {
+    // on yellow, blue that a group with red up to the middle of the pixel 50 replaces
+    let inner = "1 0 0 rg 0 0 50.5 100 re f"
+    let outer = "0 0 1 rg 0 0 100 100 re f /H gs /X Do"
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</X 6 0 R>>/ExtGState<</H<</ca CA>>>>>>/Length ${outer.len}>>stream\n$outer\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // opaque, and then with half of what is below all seen through it
+        for (ca, r, g, b) in [("1", 128u32, 0u32, 128u32), (".5", 128, 64, 128)] {
+            let c = drawn("/XObject<</X 5 0 R>>", "1 1 0 rg 0 0 100 100 re f /X Do", more.replace("CA", ca))[5050]
+            for (at, v) in [(0u32, r), (8, g), (16, b)] { assert (c >> at & 255) + 2 >= v && (c >> at & 255) <= v + 2 }
+        }
+    }
+}
+
 test "a pile of translucent layers has their colour finer than a byte" {
     provide { std.tasks.PoolTasks } {
         // 104.4 of 255: over white 113.8, and with 104 it would be 113.4
@@ -1318,13 +1490,12 @@ test "a copy of a group is not drawn with what another copy took from outside" {
     more.push("14 0 obj<</Type/ObjStm/N 2/First 10/Length 37>>stream\n30 0 31 5 <<>> <</ColorSpace 15 0 R>>\nendstream endobj\n15 0 obj<</D[/Separation/X/DeviceGray<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>]>>endobj\n")
     let res = "/Font<</T<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>/G<</Type/Font/Subtype/Type3/FontBBox[0 0 64 64]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 10 0 R>>>>>>/ColorSpace<<$none>>/XObject<</F 5 0 R/A 6 0 R/B 7 0 R/S 8 0 R/A2 12 0 R/B2 13 0 R>>"
     // what the group has, whether it has resources, and two ways to draw it
-    let cases: [(str, bool, str, str); 6] = [
+    let cases: [(str, bool, str, str); 5] = [
         ("BT 5 44 Td (I) Tj T* (I) Tj ET ", true, "BT /T 24 Tf 20 TL ET /F Do", "BT /T 24 Tf 40 TL ET /F Do")
-        ("0 0 40 40 re f ", true, "0 g /Pattern cs /F Do", "/N cs 1 scn /Pattern cs /F Do")
-        ("9 w 0 30 m 60 30 l S ", true, "0 G /Pattern CS /F Do", "/N CS 1 SCN /Pattern CS /F Do")
-        // names that are looked for in the resources of whoever draws it, and in those of the page
+        ("0 0 40 40 re f ", true, "0 g /Nope cs /F Do", "/N cs 1 scn /Nope cs /F Do")
+        ("9 w 0 30 m 60 30 l S ", true, "0 G /Nope CS /F Do", "/N CS 1 SCN /Nope CS /F Do")
+        // names that are looked for in the resources of whoever draws it
         ("/S Do ", false, "/A Do", "/B Do")
-        ("/C cs 0 sc 0 0 40 40 re f ", true, "BT /G 1 Tf ET /F Do", "BT /G 1 Tf (a) Tj ET")
         ("/D cs 0 sc 0 0 40 40 re f ", false, "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /A2 Do", "BT /G 1 Tf ET q 0 0 0 0 re W n /A2 Do /B2 Do Q /B2 Do")
     ]
     provide { std.tasks.PoolTasks } {
@@ -1365,7 +1536,7 @@ test "a copy inside a copy, inside others, is as sharp as the first" {
         // with no pictures larger than they need, so that only the reading counts
         g.enlarged = EXTRA * 2
         g.finer = FINER
-        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
         g.run(mut d, content, p.res)
         let prof = Prof {}
         let px: Vec<u32> = []
@@ -1485,7 +1656,7 @@ test "what the shapes of a group paint counts for the size of its picture" {
         let p = d.page(0) ?? return
         let g = Gen.new(100, 100, 0)
         base_spaces(mut g.s.spaces)
-        let content = d.decode_together(d.get(p.dict, "Contents")).data
+        let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
         g.run(mut d, content, p.res)
         assert g.s.groups.len() > 0 && g.finer > g.enlarged * 4
     }
@@ -1505,7 +1676,7 @@ test "copies from smaller pictures, once the larger ones are too many, are nearl
             g.enlarged = spent
             // the first is with the largest too
             if spent > 0 { g.finer = FINER }
-            let content = d.decode_together(d.get(p.dict, "Contents")).data
+            let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
             g.run(mut d, content, p.res)
             assert g.s.groups.len() > 0 && g.enlarged > spent
             let prof = Prof {}
