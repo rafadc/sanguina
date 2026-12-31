@@ -311,7 +311,7 @@ priv fn generic(mut room: Room, mut m: Mq, mut gb: Vec<u8>, w: u64, h: u64, t: u
     let same = false
     let masked = skip.w == w && skip.h == h
     for y in 0..h {
-        if m.over > 100000 || !room.spend(w * JB_GENERIC) { break }
+        if !room.spend(w * JB_GENERIC) { break }
         let row = y * w
         if tpgd {
             if m.bit(mut gb[typical]) == 1 { same = !same }
@@ -351,7 +351,7 @@ priv fn refine(mut room: Room, mut m: Mq, mut gr: Vec<u8>, w: u64, h: u64, t: u6
     if out.w == 0 || out.h == 0 { return out }
     let same = false
     for yy in 0..h {
-        if m.over > 100000 || !room.spend(w * JB_REFINE) { break }
+        if !room.spend(w * JB_REFINE) { break }
         if tpgr { if m.bit(mut gr[if t == 0 { 0x100u64 } else { 0x080u64 }]) == 1 { same = !same } }
         let y = yy.to_i64()
         let v = y - dy
@@ -1177,4 +1177,26 @@ test "a text of JBIG2 without symbols, whose first number says that there is non
     let short = false
     let rows = jbig2([], file, 64, 64, 1, 0, mut short)
     assert rows.len() == 512 && rows[0] == 255
+}
+
+test "a region goes on to its last row when its data ends before" {
+    // noise: a few bytes for four million pixels, after the page and the head of the region
+    let side: [u8] = [0, 0, 8, 0, 0, 0, 8, 0]
+    let page = side.to_vec()
+    page.push_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    let noise = side.to_vec()
+    noise.push_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 255, 253, 255, 2, 254, 254, 254])
+    let v: u32 = 7
+    for _i in 0..60 {
+        v = (v * 109 + 89) % 251
+        noise.push_byte(v.to_u8())
+    }
+    let data = piece(0, 48, 0, page)
+    data.append_copy(piece(1, 38, 0, noise))
+    let short = false
+    let out = jbig2([], data, 2048, 2048, 1, 0, mut short)
+    let last: u64 = 0
+    for i in 0..out.len() { if out[i] != 255 { last = i / 256 } }
+    assert !short
+    assert last == 2047
 }
