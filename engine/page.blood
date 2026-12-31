@@ -806,6 +806,26 @@ test "a cell wider than its step reaches all the cells it falls on" {
     }
 }
 
+/// A form with one shape in it, as object 5.
+priv fn form_of(group: str, box: str, body: str) -> str { "5 0 obj<</Type/XObject/Subtype/Form/BBox[$box]$group/Resources<<>>/Length ${body.len}>>stream\n$body\nendstream endobj\n" }
+
+test "what ends with the box of its form is cut once" {
+    provide { std.tasks.PoolTasks } {
+        for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/I true>>"] {
+            // half of a pixel is half of it, and what the box does cut still is
+            let px = drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.5 100", "0 g 0 0 50.5 100 re f"))
+            assert px[5049] == 0xff000000 && px[5051] == 0xffffffff
+            assert px[5050] & 255 >= 127 && px[5050] & 255 <= 128
+            assert drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.5 100", "0 g 0 0 50.9 100 re f"))[5050] == px[5050]
+            assert drawn("/XObject<</X 5 0 R>>", "/X Do", form_of(group, "0 0 50.9 100", "0 g 0 0 50.5 100 re f"))[5050] == px[5050]
+            // thin ones side by side let nothing through
+            let page = ""
+            for i in 0i32..1000 { page.push("q 1 0 0 1 ${i.to_f64() / 10.0} 0 cm /X Do Q ") }
+            for c in drawn("/XObject<</X 5 0 R>>", page, form_of(group, "0 0 .1 100", "0 g 0 0 .1 100 re f")) { assert c & 255 <= 2 }
+        }
+    }
+}
+
 test "a shading whose function takes other inputs paints nothing" {
     provide { std.tasks.PoolTasks } {
         for domain in ["0 1", "0 1 0 1"] {

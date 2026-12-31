@@ -72,6 +72,13 @@ Of the 28 pages of the sample that change most and can be judged so, 25 are near
 
 To judge a page without an exact answer, draw it 8 times larger and take the mean of each 8 × 8 (not for patterns: see [monsters](monsters.md)).
 
+## A rectangle and its clip
+
+A rectangle under a clip of rectangles is what both share, worked out once (`Scene.cut_more`), and not its coverage times that of the clip. A form most often ends
+with what is in it, and half a pixel by half a pixel left a quarter: forms of 1.03 points side by side let 7% of the page through where 3% is what any two edges that meet leave,
+and those of 0.1, which come out exact without a box, 13%. A side that is the same in both stays where `Band.join_sides` puts it. Other shapes are still
+multiplied by the clip. Groups side by side still fade each other in the pixel that they share, as in MuPDF: each is a layer of its own, and `Seam` knows only pictures.
+
 ## Many turns
 
 - `Dense` counts the turns in 16 bits, and 65,536 shapes in one place came out as none. Where a band has more than `MOST_TURNS` sides one way, those that are the same are joined into one with
