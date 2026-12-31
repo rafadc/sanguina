@@ -1161,7 +1161,7 @@ fn Face.type1(mut f: Face, data: [u8]) {
         let body = if hex { ascii_hex(s[p..n]) } else { s[p..n].to_vec() }
         priv_ = decipher(body, 55665, 4)
     } else { priv_ = s.clone() }
-    f.t1_private(priv_)
+    let whole = f.t1_private(priv_)
     f.enc = Vec.filled(256, 0)
     let en = std.bytes.find(clear, 0, clear.len(), b"/Encoding")
     let after = clear[en..clear.len()]
@@ -1211,7 +1211,8 @@ fn Face.type1(mut f: Face, data: [u8]) {
         let high = split_words(ISO_LATIN)
         for i in 0..high.len() { f.enc[i + 144] = f.names.get_cloned(high[i]) ?? 0 }
     }
-    if f.t1chars.len() > 0 { f.kind = FACE_T1 }
+    // one that breaks off lacks letters, and those that it has may be wrong: another font is better, as for one that does not open
+    if whole { f.kind = FACE_T1 }
     f.glyphs = f.t1chars.len()
 }
 
@@ -1245,7 +1246,8 @@ priv fn parse_real(s: [u8]) -> f64 {
     v
 }
 
-fn Face.t1_private(mut f: Face, s: [u8]) {
+/// Reads the letters and their pieces. Whether there are any, and the list has its end.
+fn Face.t1_private(mut f: Face, s: [u8]) -> bool {
     let n = s.len()
     let skip: u64 = 4
     let i = std.bytes.find(s, 0, n, b"/lenIV")
@@ -1282,6 +1284,7 @@ fn Face.t1_private(mut f: Face, s: [u8]) {
     }
     // glyph 0 is the missing one
     f.t1chars.push([])
+    let whole = false
     let p = cs
     while p < n {
         p = std.bytes.find_byte(s, p, n, '/')
@@ -1303,7 +1306,11 @@ fn Face.t1_private(mut f: Face, s: [u8]) {
             f.t1chars.push(code)
         }
         p = a + len
+        // not only after the last: what follows the font may look like one more letter
+        let next = std.bytes.find_byte(s, p, std.num.min<u64>(p + 40, n), '/')
+        if std.bytes.find(s, p, next, b"end") < next { whole = true }
     }
+    whole
 }
 
 /// Past `RD` or `-|` and the single space behind it.
@@ -1537,6 +1544,14 @@ test "the glyphs of a Type 1 font are numbered from its .notdef" {
         let f = Face {}
         f.type1(std.bytes.of_str("/lenIV -1 def /CharStrings 2 dict begin ${t.0} end"))
         assert f.t1chars.len() == t.1 && f.names.get_cloned(name_key(b"A")) == .Some(t.2)
+    }
+}
+
+test "a Type 1 font that breaks off among its letters does not open" {
+    for t in [("/.notdef 1 RD a ND /A 1 RD b ND end", true), ("/A 1 RD b ND\nend\nend\nreadonly put", true), ("/A 1 RD b ND end mark /x9 1 @ zz", true), ("/A 1 RD b ND /B 1 R", false), ("/A 1 RD b ND ;x9 /B @@", false), ("end", false), ("", false)] {
+        let f = Face {}
+        f.type1(std.bytes.of_str("%!FontName /lenIV -1 def /CharStrings 2 dict begin ${t.0}"))
+        assert (f.kind == FACE_T1) == t.1
     }
 }
 
