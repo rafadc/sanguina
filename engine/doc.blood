@@ -447,7 +447,7 @@ fn Doc.object_at(mut d: Doc, at: u64, want: u32) -> Obj {
     if p >= d.file.len() || !is_digit(d.file[p]) { return Obj { k: UNSET } }
     let num = read_number(d.file, mut p).int().to_u32()
     skip_ws(d.file, mut p)
-    if p >= d.file.len() || !is_digit(d.file[p]) { return Obj { k: UNSET } }
+    if p >= d.file.len() || !is_numeric(d.file[p]) { return Obj { k: UNSET } }
     let gen = read_number(d.file, mut p).int().to_u32()
     skip_ws(d.file, mut p)
     if !has_at(d.file, p, b"obj") || (want != 0xffffffff && num != want) { return Obj { k: UNSET } }
@@ -578,7 +578,7 @@ pub fn Doc.repair(mut d: Doc) {
         let q = at
         while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
         let e = q
-        while q > 0 && is_digit(d.file[q - 1]) && e - q < 6 { q -= 1 }
+        while q > 0 && is_numeric(d.file[q - 1]) && e - q < 40 { q -= 1 }
         if q == e || q == 0 || !is_space(d.file[q - 1]) { continue }
         while q > 0 && is_space(d.file[q - 1]) { q -= 1 }
         let e2 = q

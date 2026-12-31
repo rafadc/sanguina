@@ -22,6 +22,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - In a knockout group, what a picture hides with a mask, a soft mask or a colour, and what has no opacity, no longer erases what is below it.
 - A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
 - A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits. A soft mask with such a number is left out, with its picture if it has more than 16 bits, and the page says so too.
+- A reference or an object with any number as its generation is read, in every place, as the most tolerant of the other readers does. With one of more than six digits, or with a sign or a dot, the page was blank.
 
 ## 0.3.1 (2026-12-31)
 
