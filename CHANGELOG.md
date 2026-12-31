@@ -64,6 +64,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A shading between two circles of which one has a radius under zero paints the circles that there are. The shading was left out.
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
+- Drawings with thousands of clips one inside another take half the time when there is something faint under them, and are nearer to what they should be.
 
 ## 0.3.0 (2026-12-30)
 
