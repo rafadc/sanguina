@@ -1244,7 +1244,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     if o.kind == O_RECT && b.k > 1 { b.join_sides(s, id, mut o.box) }
     // a picture is cut by its clip here as it is in `Band.tile`: which of them paints it goes by what else there is in the band
     let tile = s.tile(o)
-    if tile { s.cut(o.clip, k, mut o.box) }
+    let boxed = o.kind == O_RECT && !s.is_group(o)
+    if tile { s.cut(o.clip, k, mut o.box) } else if boxed { s.cut_more(o.clip, k, s.ops[id.to_u64()].box, mut o.box) }
     // its first and last columns are the only ones not whole, and `all` is of pixels of the page
     if o.kind == O_RECT && b.k > 1 {
         r.x0 = std.num.clamp<i32>(o.box[0].floor().to_i32(), r.x0, r.x1)
@@ -1301,7 +1302,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             }
         }
         if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
-        if !tile { b.clip_row(s, o.clip, m, y, x0, x1) } else if m is .Some(i) {
+        if !boxed { b.clip_row(s, o.clip, m, y, x0, x1) } else if m is .Some(i) {
             let at = (y - b.y0).to_u64() * b.w
             mul_row(mut b.cov.slice_mut(x0, x1), b.masks[i].m[at + x0..at + x1])
         }
