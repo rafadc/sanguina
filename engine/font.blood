@@ -576,6 +576,16 @@ test "a code that nobody names goes by the map of Windows, and not by that of th
     }
 }
 
+test "a CMap that uses a vertical one is not vertical if it does not say so" {
+    for t in [("", "", false), ("/WMode 1", "", true), ("", "/WMode 1 def ", true), ("/WMode 0", "", false)] {
+        let map = "/Identity-V usecmap ${t.1}1 begincidchar <0061> 5 endcidchar"
+        let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap/UseCMap/Identity-V${t.0}/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
+        let o = d.load(5)
+        let c = d.cmap(o, 0)
+        assert c.vertical == t.2 && c.next([0u8, 0x61], 0).2 == 5
+    }
+}
+
 test "glyphs of outlines with CIDs of their own are found by them, but in an OpenType file of TrueType kind" {
     // three glyphs, of which only the last has something, a square, and its CID is 7. The same in an OpenType file
     let bare = "0100040100010101025800010101281c01871c01881d000000000c1e1d0000004b0f1d00000054111d0000006f0c241d000000500c2500020101060e41646f62654964656e746974790000000005000700000000000301010203150e0e1c00001c0000151c03e81c03e81cfc18060e000101010c1d000000001d0000006f12"
@@ -860,7 +870,11 @@ fn Doc.cmap(mut d: Doc, o: Obj, depth: u32) -> CMap {
         return c
     }
     let use = d.get(o, "UseCMap")
-    if use.k != NULL { c = d.cmap(use, depth + 1) }
+    if use.k != NULL {
+        c = d.cmap(use, depth + 1)
+        // the way of writing is not taken from the other one
+        c.vertical = false
+    }
     let wm = d.get(o, "WMode")
     if wm.is_num() { c.vertical = wm.int() == 1 }
     let data = d.decode(o).data
