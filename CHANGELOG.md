@@ -23,6 +23,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Of a key that a dictionary has twice the last value counts, as in other readers, and not the first: pages came out with another size, other widths or nothing.
 - A code that the table of a font gives twice shows what the last one says, as in other readers.
 - Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.
+- Symbols of a TrueType font that has them from F100 or F200 on are seen. They were boxes.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 
 ## 0.3.0 (2026-12-30)
