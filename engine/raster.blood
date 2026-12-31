@@ -354,6 +354,11 @@ pub fn Acc.faint(mut a: Acc) -> bool {
 
 /// Points per pixel, down and across, where `Dense` counts turns. Those across cost less: a side is noted once a row.
 const DOWN: u64 = 16
+/// Twice as many where the sides cross each pixel more times than this: then every pixel is half covered by thin things, and all of it has the noise of
+/// the counting. They take almost twice the time, so other pages do not have them.
+const VERY_CROWDED: f32 = 64.0
+/// Rows of points counted at a time, for what `turns` takes: a megabyte each in a page of 1000 pixels.
+const HELD_ROWS: u64 = 16
 /// A multiple of 32, as a finer grid takes a quarter of them and they are read by sixteens.
 const ACROSS: u64 = 512
 /// Sides that are put in order across the row before they are counted, and the points of a column of that order.
@@ -394,11 +399,20 @@ pub struct Dense {
     down: u64 = DOWN
 }
 
-/// Whether the edges cross each row of the rectangle more times than it has pixels, but not so many that `Dense`,
-/// which notes every side in every row and works on several bands at once, takes gigabytes.
+/// Whether the edges cross each row of the rectangle more times than it has pixels, but not too many for `Dense`.
 pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
-    if edges.len() < 2048 || edges.len() > 8000000 { return false }
-    let step = edges.len() / 1024
+    if edges.len() < 2048 { return false }
+    let all = crossings(edges, r, zoom)
+    all < MOST_CROSSINGS && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+}
+
+/// `Dense` notes every side in every row and works on several bands at once: more than these would take gigabytes.
+pub const MOST_CROSSINGS: f32 = 50000000.0
+
+/// About how many rows all the edges cross in the rectangle, from a thousand of them.
+pub fn crossings(edges: [Edge], r: Rect, zoom: f32) -> f32 {
+    if edges.len() > 8000000 { return MOST_CROSSINGS }
+    let step = std.num.max<u64>(edges.len() / 1024, 1)
     let i: u64 = 0
     let sum: f32 = 0.0
     let n: f32 = 0.0
@@ -411,14 +425,14 @@ pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
         n += 1.0
         i += step
     }
-    let all = sum / n * edges.len().to_f32() * zoom
-    all < 50000000.0 && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+    if n > 0.0 { sum / n * edges.len().to_f32() * zoom } else { 0.0 }
 }
 
 pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
     q.w = (r.x1 - r.x0).to_u64()
     q.across = ACROSS / zoom.to_u64()
     q.down = if zoom > 1.0 { DOWN / 2 } else { DOWN }
+    if crossings(edges, r, zoom) > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32() * VERY_CROWDED { q.down *= 2 }
     q.x.clear()
     q.k.clear()
     q.a.clear()
@@ -445,12 +459,13 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
     if most > MOST_TURNS && q.join_same() { most = q.by_rows(h) }
     // Each row leaves them at zero. Rows a whole number of memory pages apart would push one another out of the cache.
     q.apart = q.w * q.across + 273
+    let room = q.apart * std.num.min<u64>(q.down, HELD_ROWS)
     let up: i64 = 0
     let down: i64 = 0
     for d in q.dir { if d > 0 { up += d.to_i64() } else { down -= d.to_i64() } }
     q.many = std.num.max<i64>(up, down) > MOST_TURNS.to_i64()
-    if q.many && q.wide.len() < q.apart * q.down { q.wide = Vec.filled(q.apart * q.down, 0) }
-    if q.turns.len() < q.apart * q.down { q.turns = Vec.filled(q.apart * q.down, 0) }
+    if q.many && q.wide.len() < room { q.wide = Vec.filled(room, 0) }
+    if q.turns.len() < room { q.turns = Vec.filled(room, 0) }
     let noted = std.num.min<u64>(most, NOTED)
     if q.near.len() < noted { q.near = Vec.filled(noted, Crossing {}) }
     q.columns = Vec.filled(q.w * q.across / COLUMN + 3, 0)
@@ -532,15 +547,26 @@ priv fn Dense.join_same(mut q: Dense) -> bool {
     true
 }
 
-@overflow(wrap)
 pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
+    for i in 0..q.w { q.hits[i] = 0 }
+    let at = 0u64
+    while at < q.down {
+        q.some_rows(y, at, std.num.min<u64>(HELD_ROWS, q.down - at), eo)
+        at += HELD_ROWS
+    }
+    let all = (q.down * q.across).to_u32()
+    for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
+}
+
+/// Adds to `hits` the points of `rows` rows of the pixels in row `y`, from the one `skip` on.
+@overflow(wrap)
+priv fn Dense.some_rows(mut q: Dense, y: u64, skip: u64, rows: u64, eo: bool) {
     let n = q.w * q.across
     let top = n.to_f32()
-    for i in 0..q.w { q.hits[i] = 0 }
     let first = q.from[y].to_u64()
     let last = q.from[y + 1].to_u64()
-    let start = (y * q.down).to_u32()
-    let end = start + q.down.to_u32()
+    let start = (y * q.down + skip).to_u32()
+    let end = start + rows.to_u32()
     let done = first
     // A row of points is a megabyte: sides taken as they come would find none of it in the cache. So many of them are put in
     // order, by where they enter the row, and then those that follow one another write near one another.
@@ -549,11 +575,14 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
         for c in 0..q.columns.len() { q.columns[c] = 0 }
         for l in done..to {
             let i = q.sides[l].to_u64()
+            if q.b[i] <= start || q.a[i] >= end { continue }
             q.columns[column(q.x[i], q.k[i], start, top) + 2] += 1
         }
         for c in 2..q.columns.len() { q.columns[c] += q.columns[c - 1] }
+        let here = q.columns[q.columns.len() - 1].to_u64()
         for l in done..to {
             let i = q.sides[l].to_u64()
+            if q.b[i] <= start || q.a[i] >= end { continue }
             let (x, k) = (q.x[i], q.k[i])
             let c = column(x, k, start, top) + 1
             // in the rows of points that it crosses, and in no other
@@ -563,7 +592,7 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
             q.columns[c] += 1
         }
         if q.many {
-            for c in q.near.view_of()[0..to - done] {
+            for c in q.near.view_of()[0..here] {
                 let at = c.a.to_u64() * q.apart
                 for row in start + c.a.to_u32()..start + c.b.to_u32() {
                     q.wide[at + min32(max32(c.x + c.k * row.to_f32(), 0.0), top).to_u32().to_u64()] += c.dir.to_i32()
@@ -573,8 +602,8 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
             done = to
             continue
         }
-        let turns = q.turns.slice_mut(0, q.apart * q.down)
-        for c in q.near.view_of()[0..to - done] {
+        let turns = q.turns.slice_mut(0, q.apart * rows)
+        for c in q.near.view_of()[0..here] {
             let at = c.a.to_u64() * q.apart
             if top < 8388608.0 {
                 let from = c.a.to_u64()
@@ -602,9 +631,7 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
         }
         done = to
     }
-    for s in 0..q.down { if q.many { q.count_wide(s * q.apart, eo) } else { q.count(s * q.apart, eo) } }
-    let all = (q.down * q.across).to_u32()
-    for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
+    for s in 0..rows { if q.many { q.count_wide(s * q.apart, eo) } else { q.count(s * q.apart, eo) } }
 }
 
 /// Where a side crosses eight rows of points, as whole numbers in the low 23 bits: a number plus 2^23 has no room for a fraction.
@@ -711,6 +738,28 @@ test "a shape written 65536 times is not one that was never written" {
         assert out[0] > 110 && out[0] <= 128 && out[1] == 255 && out[2] == 0
         q.row(0, true, mut out)
         assert out[1] == 0 && out[2] == 0
+    }
+}
+
+test "a crowd of flat strips is counted in more rows of points" {
+    for (times, most) in [(1100u64, 16.5f32), (4400, 8.5)] {
+        let worst: f32 = 0.0
+        for k in 0..40 {
+            let top = 0.2 + k.to_f32() * 0.003
+            let e: Vec<Edge> = []
+            for i in 0..times {
+                // apart by less than can be seen, so that none is joined
+                let x = 0.25 + i.to_f32() * 0.0000001
+                e.push(Edge { x0: x, y0: top, x1: x, y1: top + 0.3 })
+                e.push(Edge { x0: 1.5, y0: top + 0.3, x1: 1.5, y1: top })
+            }
+            let q = Dense {}
+            q.begin(e, Rect { x1: 32, y1: 1 }, 1.0)
+            let out: [u8; 32] = [0; 32]
+            q.row(0, false, mut out)
+            worst = max32(worst, std.f32.abs(out[0].to_f32() - 0.75 * 0.3 * 255.0) / 0.75)
+        }
+        assert worst < most && worst > most * 0.2
     }
 }
 

@@ -44,7 +44,7 @@ Before trying one of these again, see whether its reason is still true.
 | Reading between sixteen points on the page too, and not only inside pictures | Hairs and small text go up to 6% farther | the same |
 | A page with copies on a grid 2 times finer, and not 4, now that each point knows what it has | The same in fractal, in two thirds of the time, but copies with crisp edges go from 0.52 to 0.72 levels | the same |
 | Asking a shading at 16 points of each pixel in the pictures of groups | 0.02 levels in fractal and 0.01 in infinito | the same |
-| Twice as many rows of points for piled hairs, as before, with the closer points | ovillo 0.273 and not 0.339, in 1.5 times the time | the same |
+| Twice as many rows of points for all that is piled, and not only where the sides cross each pixel more than 64 times | The counting takes almost twice the time, and real crowded pages would pay it. ovillo gains the same, 0.335 → 0.269 | [monsters](monsters.md) |
 | Curves with four times less straying everywhere, and not only in clips inside others | 0.002 levels in fractal, 0.007 in infinito. It doubles the sides of all the curves | the same |
 | Taking the row of a page as the arena's script writes it, 1000 − (j + ½) · 1000 / N, to have the same last bits in oraculo | Equal coordinates would go from 58% to 80% with one seed and from 70% to 99% with another, worth 0.0002 to 0.0004 of the overall. It is one rounding more, so a drawing a little less exact: it only agrees with the judge | the same |
 | Points of a turned cell nearer to the middle of the pixel, to undo the blur of reading between pixels | babel 0.643 → 0.640 and 0.629 → 0.632: nothing | the same |
