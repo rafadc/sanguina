@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Documents protected with AES-256 open almost five times sooner.
 - In a knockout group, what a picture hides with a mask, a soft mask or a colour, and what has no opacity, no longer erases what is below it.
 - A damaged JBIG2 picture goes on to its last row, as in other readers. It ended where its data did, in silence, sometimes at two thirds.
+- A picture with a number of bits that no picture has (`/BitsPerComponent 255`) is not drawn, as in other readers, and the page says that it is not whole. Its samples were read as if they had 16 bits.
 
 ## 0.3.1 (2026-12-31)
 
