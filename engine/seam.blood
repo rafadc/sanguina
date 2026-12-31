@@ -60,14 +60,16 @@ fn Scene.cut(s: Scene, clip: u32, k: f32, mut box: [f32; 4]) {
     }
 }
 
-/// The same for a rectangle that may have moved to where its neighbours end: the sides where it ended with its clip, `was` on the page, stay
-/// where they are now. Its corners were cut once already, and the clip of a form is most often the same rectangle as what is in it.
-fn Scene.cut_more(s: Scene, clip: u32, k: f32, was: [f32; 4], mut box: [f32; 4]) {
+/// Where the rectangles of a clip cut one that is `was` on the page, on the same grid, and far away at the sides where both end: there the rectangle may
+/// have moved to where its neighbours end, and stays so. The clip of a form is most often the same rectangle as what is in it.
+fn Scene.cuts(s: Scene, clip: u32, k: f32, was: [f32; 4]) -> [f32; 4] {
     let c = s.clips[clip.to_u64()].box
+    let out: [f32; 4] = [-1e9, -1e9, 1e9, 1e9]
     for i in 0u64..2 {
-        if c[i] > was[i] + SAME_SIDE { box[i] = max32(box[i], c[i] * k) }
-        if c[i + 2] < was[i + 2] - SAME_SIDE { box[i + 2] = min32(box[i + 2], c[i + 2] * k) }
+        if c[i] > was[i] + SAME_SIDE { out[i] = c[i] * k }
+        if c[i + 2] < was[i + 2] - SAME_SIDE { out[i + 2] = c[i + 2] * k }
     }
+    out
 }
 
 /// Pixels between two sides that are the same but for the rounding.

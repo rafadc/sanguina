@@ -1286,6 +1286,16 @@ priv fn thick(edges: [Edge], zoom: f32) -> bool {
     std.f32.abs(area) * zoom >= len
 }
 
+/// What a rectangle leaves of a row of coverages that begins at `x0`. Its sides are nowhere but in the first and the last.
+priv fn cut_row(mut c: [u8], box: [f32; 4], x0: u64, y: i32) {
+    if c.len() == 0 { return }
+    let ky = overlap(box[1], box[3], y.to_f32())
+    if ky < 1.0 { scale_row(mut c, ky) }
+    let last = c.len() - 1
+    c[0] = mul255(c[0], (overlap(box[0], box[2], x0.to_f32()) * 255.0 + 0.5).to_u32().to_u8())
+    if last > 0 { c[last] = mul255(c[last], (overlap(box[0], box[2], (x0 + last).to_f32()) * 255.0 + 0.5).to_u32().to_u8()) }
+}
+
 priv fn scale_row(mut c: [u8], k: f32) {
     let q = (std.f32.clamp(k, 0.0, 1.0) * 255.0 + 0.5).to_u32().to_u8()
     for i in 0..c.len() { c[i] = mul255(c[i], q) }
@@ -1307,7 +1317,14 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     // a picture is cut by its clip here as it is in `Band.tile`: which of them paints it goes by what else there is in the band
     let tile = s.tile(o)
     let boxed = o.kind == O_RECT && !s.is_group(o)
-    if tile { s.cut(o.clip, k, mut o.box) } else if boxed { s.cut_more(o.clip, k, s.ops[id.to_u64()].box, mut o.box) }
+    if tile { s.cut(o.clip, k, mut o.box) }
+    // `whole` is the rectangle as it was, and `ends` where the clip cuts it
+    let whole = o.box
+    let ends: [f32; 4] = if boxed && !tile { s.cuts(o.clip, k, s.ops[id.to_u64()].box) } else { [-1e9, -1e9, 1e9, 1e9] }
+    for i in 0u64..2 {
+        o.box[i] = max32(o.box[i], ends[i])
+        o.box[i + 2] = min32(o.box[i + 2], ends[i + 2])
+    }
     // its first and last columns are the only ones not whole, and `all` is of pixels of the page
     if o.kind == O_RECT && b.k > 1 {
         r.x0 = std.num.clamp<i32>(o.box[0].floor().to_i32(), r.x0, r.x1)
@@ -1336,7 +1353,9 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     }
     if deep { b.dense.begin(edges, r, k) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
-    let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { o.box[2] - o.box[0] >= 1.0 && o.box[3] - o.box[1] >= 1.0 })
+    let snap = b.k > 1 && !deep && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { whole[2] - whole[0] >= 1.0 && whole[3] - whole[1] >= 1.0 })
+    // its own sides go to a line of the grid, and those of the clip stay where they are
+    if snap && boxed { o.box = whole }
     // what a speck covers may be less than a byte can say: up or down by turns, a crowd of them adds up to what it is
     let speck = o.kind == O_RECT && b.k > 1 && o.box[2] - o.box[0] < 1.0 && o.box[3] - o.box[1] < 1.0
     let turn = ((id.to_u64() * 2654435769 & 0xffffffff) >> 8).to_f32() / 16777216.0
@@ -1363,7 +1382,10 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
                 if x1 > x0 + 1 { scale_row(mut b.cov.slice_mut(x1 - 1, x1), overlap(o.box[0], o.box[2], (x1 - 1).to_f32())) }
             }
         }
-        if snap { snap_row(mut b.cov.slice_mut(x0, x1)) }
+        if snap {
+            snap_row(mut b.cov.slice_mut(x0, x1))
+            if boxed { cut_row(mut b.cov.slice_mut(x0, x1), ends, x0, y) }
+        }
         if !boxed { b.clip_row(s, o.clip, m, y, x0, x1) } else if m is .Some(i) {
             let at = (y - b.y0).to_u64() * b.w
             mul_row(mut b.cov.slice_mut(x0, x1), b.masks[i].m[at + x0..at + x1])
