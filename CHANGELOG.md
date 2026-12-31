@@ -41,6 +41,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A picture with a soft mask of another size, or smooth, that is drawn many times in the same place, or turned, takes the memory of one.
 - A turned picture whose mask has more samples than it, such as a logo or a shadow of one flat colour, keeps its shape. It was a translucent box.
 - Nothing is painted with a pattern space until a pattern is chosen, nor with a pattern that is not there: it was black. A colour space that is not there leaves the colour as it was.
+- In a knockout group, a group with smooth edges over other things no longer has a thin line around it, of the colour that is below all of them.
 
 ## 0.3.0 (2026-12-30)
 

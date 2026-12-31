@@ -1414,6 +1414,20 @@ test "a group that takes the place of others blends with what is below them, and
     }
 }
 
+test "the edge of a group that takes the place of others shows them and not what is below all" {
+    // on yellow, blue that a group with red up to the middle of the pixel 50 replaces
+    let inner = "1 0 0 rg 0 0 50.5 100 re f"
+    let outer = "0 0 1 rg 0 0 100 100 re f /H gs /X Do"
+    let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</X 6 0 R>>/ExtGState<</H<</ca CA>>>>>>/Length ${outer.len}>>stream\n$outer\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // opaque, and then with half of what is below all seen through it
+        for (ca, r, g, b) in [("1", 128u32, 0u32, 128u32), (".5", 128, 64, 128)] {
+            let c = drawn("/XObject<</X 5 0 R>>", "1 1 0 rg 0 0 100 100 re f /X Do", more.replace("CA", ca))[5050]
+            for (at, v) in [(0u32, r), (8, g), (16, b)] { assert (c >> at & 255) + 2 >= v && (c >> at & 255) <= v + 2 }
+        }
+    }
+}
+
 test "a pile of translucent layers has their colour finer than a byte" {
     provide { std.tasks.PoolTasks } {
         // 104.4 of 255: over white 113.8, and with 104 it would be 113.4
