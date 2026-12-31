@@ -1368,7 +1368,7 @@ priv fn Paint.stretch(mut p: Paint, r: Place, w: u64, mut held: u64) {
 /// Samples of the largest picture that is kept whole to be stretched. Of a larger one there is only what is seen: a fax of a few bytes
 /// can say that it is 80,000 x 80,000.
 const MAX_WHOLE: u64 = 64000000
-/// The cells of a turned picture with a mask that has more samples than it. Over this, the mask is read with those of the picture.
+/// The most cells for a turned picture with a mask that has more samples than it. A larger mask is read with fewer, but no fewer than those of the picture.
 const MAX_CUT: u64 = 16000000
 /// Columns and paints of stretched pictures that a list may hold, in words: a picture that is already there costs a page
 /// almost nothing to draw again, and each time leaves another paint.
@@ -1458,8 +1458,12 @@ priv fn Doc.placed(mut d: Doc, o: Obj, m: Mat, w: u64, h: u64, vis: Rect) -> Opt
     let mw = shared_side(w, d.get(veil, "Width").int())
     let mh = shared_side(h, d.get(veil, "Height").int())
     let q = place(m, mw, mh, vis, smooth) ?? p
-    if q.dw * q.dh <= MAX_CUT { p = Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q } }
-    .Some(p)
+    if q.dw * q.dh > MAX_CUT {
+        let less = std.f64.sqrt(MAX_CUT.to_f64() / (q.dw * q.dh).to_f64())
+        let dw = std.num.max<u64>(p.dw, (q.dw.to_f64() * less).to_u64())
+        q = place(m, dw, std.num.max<u64>(p.dh, std.num.min<u64>(q.dh, MAX_CUT / dw)), vis, smooth) ?? return .Some(p)
+    }
+    .Some(Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q })
 }
 
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
@@ -1995,6 +1999,32 @@ test "copies of a picture that would come out the same are made once" {
             assert d.picture(mut q.s, o, Obj {}, two, all, 0, 0, .None) is .Some(_)
             assert g.s.paints[1].kind == q.s.paints[0].kind && g.s.paints[1].inv.e == q.s.paints[0].inv.e && g.s.paints[1].inv.a == q.s.paints[0].inv.a
             assert g.s.images[g.s.paints[1].image.to_u64()].px.eq(q.s.images[0].px)
+        }
+    }
+}
+
+test "a turned picture has the detail of its mask, however many samples it has" {
+    provide { std.tasks.PoolTasks } {
+        // one blue sample, and a mask of 17 million that lets the left half be seen, or of 25. The middle of it is that of the page
+        for side in [4208u64, 5008] {
+            let row = ""
+            for byte in ["00", "ff"] {
+                let left = side / 16
+                while left > 0 {
+                    let n = std.num.min<u64>(left, 128)
+                    let hex = "0123456789abcdef"
+                    let code = (257 - n) & 255
+                    row.push(hex[code / 16..code / 16 + 1])
+                    row.push(hex[code % 16..code % 16 + 1])
+                    row.push(byte)
+                    left -= n
+                }
+            }
+            let rows = ""
+            for _y in 0..side { rows.push(row) }
+            let more = "5 0 obj<</Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Mask 6 0 R/Length 7/Filter/ASCIIHexDecode>>stream\n0000ff>\nendstream endobj\n6 0 obj<</Subtype/Image/Width $side/Height $side/ImageMask true/BitsPerComponent 1/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${rows.len}>>stream\n$rows\nendstream endobj\n"
+            let px = drawn("/XObject<</S 5 0 R>>", "q 6000 60 -60 6000 -2920 -2980 cm /S Do Q", more)
+            assert px[5040] & 0xffffff == 0xff0000 && px[5060] & 0xffffff == 0xffffff
         }
     }
 }
