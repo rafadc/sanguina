@@ -402,7 +402,7 @@ fn pixels(file: [u8], batch: u64) -> Vec<u32> needs { std.tasks.Tasks } {
     let d = Doc.open(file)
     d.batch = batch
     let out: Vec<u32> = []
-    if d.draw(0, 100, std.perf.now_ns() + 10000000000) is .Some(p) {
+    if d.draw(0, 100, std.perf.now_ns() + 60000000000) is .Some(p) { // the thread sanitizer takes over 10 s in some
         assert p.w == 100 && p.h == 100 && !p.partial
         for strip in p.px { for c in strip { out.push(c) } }
     }
