@@ -36,7 +36,7 @@ What a user sees is in [reader.md](../reader.md#fonts). This is what it means fo
 - The programs of TrueType glyphs only run in fonts that cannot do without them. They are known by what they do, and the
   header of `hint.blood` has the numbers.
 - A TrueType glyph is moved so that the box in its header begins at the bearing of `hmtx`, whatever bit 1 of `head` says: MuPDF, PDFium and Poppler do.
-  A piece that says it has the metrics of the whole (0x200) decides for it. Where `hmtx` is cut short the glyph stays as it is written.
+  A piece that says it has the metrics of the whole (0x200) decides for it. A bearing that `hmtx` is too short to have is 0 for them, and here.
 - Fonts are kept between pages (6aeab24) up to `MAX_FONTS`.
 
 **Change this card when** the order changes, a family is added, or fonts are looked for in another place.

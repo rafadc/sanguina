@@ -281,7 +281,8 @@ fn Face.bearing(f: Face, gid: u64) -> Option<f64> {
     if f.hmtx == 0 || f.nhm == 0 { return .None }
     // past the last width there are only bearings
     let at = if gid < f.nhm { gid * 4 + 2 } else { f.nhm * 4 + (gid - f.nhm) * 2 }
-    if at + 2 > f.hmtx_len { .None } else { .Some(i16at(f.data, f.hmtx + at).to_f64()) }
+    // one that a table cut short leaves out is 0, as the other readers take it
+    .Some(if at + 2 > f.hmtx_len { 0.0 } else { i16at(f.data, f.hmtx + at).to_f64() })
 }
 
 /// Where the data of a glyph are in `glyf`, or nothing for a glyph without an outline.
@@ -1421,13 +1422,13 @@ pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
 }
 
 test "a TrueType glyph begins where the table of widths says" {
-    // where the glyphs are, the table (one width of 500; bearings of 30 and 40, and none for the last two), and the glyphs:
+    // where the glyphs are, the table (one width of 500; bearings of 30 and 40, and cut before the last two), and the glyphs:
     // a triangle from 0 on, and three that are that one moved by 50, of which the third takes its metrics
     let d: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 46, 0, 0, 0, 62, 0, 0, 0, 78, 1, 244, 0, 30, 0, 40]
     d.push_bytes([0, 1, 0, 0, 0, 0, 0, 100, 0, 100, 0, 2, 0, 0, 1, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
     for flags in [0u8, 2, 0] { d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, flags, 2, 0, 0, 50, 0]) }
     let f = Face { m: Mat {}, kind: FACE_TT, glyphs: 4, long: true, loca: 0, hmtx: 20, hmtx_len: 6, nhm: 1, glyf: 26, glyf_len: 78, data: d }
-    for (gid, x) in [(0u32, 30.0f64), (1, 40.0), (2, 80.0), (3, 50.0)] {
+    for (gid, x) in [(0u32, 30.0f64), (1, 40.0), (2, 80.0), (3, 0.0)] {
         let least: f64 = 1e9
         let (p, _) = f.outline(gid)
         for i in 0..p.pts.len() / 2 { least = std.f64.min(least, p.pts[i * 2]) }
