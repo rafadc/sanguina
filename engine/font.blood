@@ -1455,7 +1455,11 @@ fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
 fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.Tasks } {
     // type 3 glyphs have painted themselves
     if g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].type3 { return }
-    if g.s.edges.len() > a && g.g.tr & 3 == 0 && !g.g.one_by_one() { g.fill_edges(mut d, a, b, false, false) }
+    if g.s.edges.len() > a && g.g.tr & 3 == 0 && !g.g.one_by_one() {
+        let from = g.s.ops.len()
+        g.fill_edges(mut d, a, b, false, false)
+        g.spoken(from)
+    }
 }
 
 fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Tasks } {
@@ -1739,6 +1743,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         g.tbox.add(c.x1, c.y1)
     }
     let save = g.g
+    let from = g.s.ops.len()
     let both: Option<u64> = if mode & 3 == 2 { g.begin_both() } else { .None }
     if mode & 3 == 0 || mode & 3 == 2 {
         let a = g.s.edges.len()
@@ -1766,6 +1771,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         g.g = dashed
     }
     if both is .Some(open) { g.end_both(open, save) }
+    g.spoken(from)
 }
 
 fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.tasks.Tasks } {
@@ -1794,7 +1800,77 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.g = save
 }
 
+fn Gen.begin_text(mut g: Gen) {
+    g.tm = Mat {}
+    g.tlm = Mat {}
+    g.words = if g.g.tk && !g.knock { g.s.ops.len() } else { GONE }
+    g.said = 0
+    g.sheer = false
+}
+
+/// The ops from `from` on are a string or a letter of the text object, if they are only one element. Those of a pattern painted cell by cell are not,
+/// and then the text object does not add up in `knock_text`.
+fn Gen.spoken(mut g: Gen, from: u64) {
+    let n = g.s.ops.len()
+    if g.words == GONE || n <= from { return }
+    let o = g.s.ops[from]
+    if if o.kind == O_BEGIN { o.r.empty() || o.b.to_u64() + 1 != n } else { n != from + 1 } { return }
+    if g.said > 0 && (g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0 || g.g.soft != 0) { g.sheer = true }
+    g.said += n - from
+}
+
+/// Comparisons between the boxes of the elements of a text object. Past them two of them lie on each other for all that is known.
+const MAX_MEETS: u64 = 100000
+
+/// Whether the boxes of two elements meet, in the ops from `from` on. Lines and words seldom reach what all those before take together.
+fn Gen.words_meet(g: Gen, from: u64) -> bool {
+    let all = Rect {}
+    let seen: Vec<Rect> = []
+    let looks: u64 = 0
+    let i = from
+    while i < g.s.ops.len() {
+        let o = g.s.ops[i]
+        if !o.r.meet(all).empty() {
+            looks += seen.len()
+            if looks > MAX_MEETS { return true }
+            for r in seen { if !o.r.meet(r).empty() { return true } }
+        }
+        all = if seen.len() == 0 { o.r } else { all.join(o.r) }
+        seen.push(o.r)
+        i = if o.kind == O_BEGIN { o.b.to_u64() + 1 } else { i + 1 }
+    }
+    false
+}
+
+/// The letters of a text object do not mix with each other, whatever string they are in: where a translucent one lies on others it takes their place.
+/// It is only known at its end, and then what it painted goes in a knockout group.
+fn Gen.knock_text(mut g: Gen) {
+    let from = g.words
+    g.words = GONE
+    if from == GONE || !g.sheer || from + g.said != g.s.ops.len() || !g.words_meet(from) { return }
+    let own = g.s.ops[from..].to_vec()
+    g.s.ops.truncate(from)
+    let open = g.begin(1.0, 0, false, 0, g.s.clips[0].r)
+    let inside: u64 = 0
+    for o in own {
+        let q = o
+        // the ends of a group are one place further
+        if q.kind == O_END {
+            q.a += 1
+            inside -= 1
+        }
+        if q.kind != O_END && inside == 0 { q.replace = true }
+        if q.kind == O_BEGIN {
+            q.b += 1
+            inside += 1
+        }
+        g.s.ops.push(q)
+    }
+    g.end(open)
+}
+
 fn Gen.end_text(mut g: Gen) {
+    g.knock_text()
     if g.tclip.len() == 0 { return }
     let a = g.s.edges.len()
     let e = std.mem.take(mut g.tclip)
@@ -1913,6 +1989,32 @@ test "without text knockout a translucent letter is over the one before, and wit
         assert c == drawn("$font/Pattern<</P 5 0 R>>", show, hatch)
         let green = (c[5034] >> 8) & 255
         assert green >= 150 && green <= 156
+    }
+}
+
+test "the strings of a text object do not mix where they lie on each other, and those of two objects do" {
+    provide { std.tasks.PoolTasks } {
+        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5/CA .5>>/M<</BM/Multiply>>/N<</TK false>>>>"
+        // a bar round the point 67.8, on yellow, that is written again in the same place or turned round
+        let two = "1 0 0 1 40 -20 Tm (I) Tj"
+        for t in [
+            // red, and half of blue over yellow and not over red
+            ("1 0 0 rg $two /A gs 0 0 1 rg $two", 0xff808080u32), ("1 0 0 rg $two ET BT /A gs 0 0 1 rg $two", 0xff800080)
+            ("/A gs 0 0 1 rg $two $two $two", 0xff808080), ("/A gs 0 0 1 rg $two -1 0 0 1 95.6 -20 Tm (I) Tj", 0xff808080)
+            ("ET /N gs BT /A gs 0 0 1 rg $two $two", 0xffbf4040)
+            // its fill and its line are one more group
+            ("/A gs 1 0 0 rg 1 0 0 RG 2 Tr $two 0 0 1 rg 0 0 1 RG $two", 0xff808080)
+            ("/M gs 1 0 0 rg $two 0 1 1 rg $two", 0xff00ff00), ("1 0 0 rg $two 0 0 1 rg $two", 0xffff0000)
+            // something else among them: they are as in two objects
+            ("/A gs 0 0 1 rg $two 0 0 1 1 re f $two", 0xffbf4040)
+        ] {
+            let px = drawn(res, "1 1 0 rg 0 0 100 100 re f BT /F 200 Tf ${t.0} ET", "")
+            for i in 0u32..3 {
+                let a = (px[5067] >> (i * 8)) & 255
+                let b = (t.1 >> (i * 8)) & 255
+                assert a <= b + 2 && b <= a + 2
+            }
+        }
     }
 }
 

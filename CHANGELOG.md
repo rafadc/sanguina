@@ -22,6 +22,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - TrueType letters begin where the font's table of widths says, not where the numbers of their outline do. In some fonts a hyphen, an accented letter or a
   symbol was drawn to one side.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
+- Translucent text written over other text of the same text object takes its place and does not mix with it, as the standard says, unless the page asks for
+  the other (`/TK false`).
 - The line around a translucent letter that is filled and stroked (`2 Tr`) hides its fill, as around any other shape, also under a soft mask. The fill was seen through it.
 - `ß` and other letters of TrueType fonts with a map for Windows and one for the Macintosh are the right ones where the document does not name them. Some came out as others.
 - Text whose table of codes is made from a vertical one is only written downwards if it says so.

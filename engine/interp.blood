@@ -80,6 +80,11 @@ pub struct Gen {
     pend: u8 = 0
     tm: Mat = Mat {}
     tlm: Mat = Mat {}
+    /// Where the ops of the text object begin, or `GONE` if its letters are not to replace each other, how many of them are of its letters, and
+    /// whether any but the first element lets something through.
+    words: u64 = GONE
+    said: u64 = 0
+    sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}
     depth: u32 = 0
@@ -840,6 +845,7 @@ fn Gen.may_forget(g: Gen) -> bool {
 /// Paints the list and forgets it, if `may_forget`.
 fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
     g.fetch(mut d)
+    g.words = GONE
     // what comes next in these groups goes straight on the page
     for i in 0..g.opens.len() {
         if g.opens[i] == GONE { continue }
@@ -1054,8 +1060,7 @@ priv fn Gen.quick(mut g: Gen, mut d: Doc, s: [u8], mut p: u64, res: Obj) -> u64 
             } else if kind == 1 && n == 0 && (c == 'c' && c1 == 's' || c == 'C' && c1 == 'S') {
                 if !g.same_space(s[from..to], res, c == 'C') { break }
             } else if kind != 0 { break } else if c == 'r' && c1 == 'e' && n == 4 { g.path.rect(v[0], v[1], v[2], v[3]) } else if c == 'B' && c1 == 'T' && n == 0 {
-                g.tm = Mat {}
-                g.tlm = Mat {}
+                g.begin_text()
             } else if c == 'E' && c1 == 'T' && n == 0 { g.end_text() } else if !g.tint(c, c1, v, n, res) { break }
             i += 2
         } else if i + 3 < end && !is_regular(s[i + 3]) && kind == 0 && (c == 's' && c1 == 'c' && s[i + 2] == 'n' || c == 'S' && c1 == 'C' && s[i + 2] == 'N') && g.tint(c, c1, v, n, res) { i += 3 } else { break }
@@ -1254,8 +1259,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
                 g.state(mut d, e, res)
             }
         } else if c0 == 'B' && c1 == 'T' {
-            g.tm = Mat {}
-            g.tlm = Mat {}
+            g.begin_text()
         } else if c0 == 'E' && c1 == 'T' { g.end_text() } else if c0 == 'd' && (c1 == '0' || c1 == '1') { g.glyph_kind(c1 == '1') }
         return
     }
