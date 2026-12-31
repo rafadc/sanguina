@@ -282,16 +282,17 @@ pub fn Store.put(mut st: Store, k: u8, s: [u8]) -> Obj {
 }
 
 /// The raw value for a key: references are not followed.
-pub fn Store.raw(st: Store, d: Obj, key: str) -> Obj {
+pub fn Store.raw(st: Store, d: Obj, key: str) -> Obj { st.under(d, key) }
+
+/// The same for a name in bytes. Of a key written twice the last one counts, as other readers have it.
+pub fn Store.under(st: Store, d: Obj, key: [u8]) -> Obj {
     let o = if d.k == STREAM { st.streams[d.b].dict } else { d }
     if o.k != DICT { return Obj {} }
-    let kb: [u8] = key
-    let i = o.b
-    let end = o.b + o.a.to_u64() * 2
-    while i < end {
+    let i = o.b + o.a.to_u64() * 2
+    while i > o.b {
+        i -= 2
         let n = st.items[i]
-        if n.a.to_u64() == kb.len() && st.pool[n.b..n.b + n.a.to_u64()].eq(kb) { return st.items[i + 1] }
-        i += 2
+        if n.a.to_u64() == key.len() && st.pool[n.b..n.b + n.a.to_u64()].eq(key) { return st.items[i + 1] }
     }
     Obj {}
 }
@@ -300,18 +301,7 @@ pub fn Store.raw(st: Store, d: Obj, key: str) -> Obj {
 pub fn Store.raw_at(st: Store, a: Obj, i: u64) -> Obj { if a.k == ARR && i < a.a.to_u64() { st.items[a.b + i] } else { Obj {} } }
 
 /// Same with a key taken from the pool (a resource name).
-pub fn Store.raw_name(st: Store, d: Obj, name: Obj) -> Obj {
-    let o = if d.k == STREAM { st.streams[d.b].dict } else { d }
-    if o.k != DICT { return Obj {} }
-    let i = o.b
-    let end = o.b + o.a.to_u64() * 2
-    while i < end {
-        let n = st.items[i]
-        if n.a == name.a && st.bytes(n).eq(st.bytes(name)) { return st.items[i + 1] }
-        i += 2
-    }
-    Obj {}
-}
+pub fn Store.raw_name(st: Store, d: Obj, name: Obj) -> Obj { st.under(d, st.bytes(name)) }
 
 priv fn read_name(mut st: Store, s: [u8], mut p: u64) -> Obj {
     p += 1
@@ -613,6 +603,14 @@ test "a list too long is lost, and what comes after it is not" {
         st.skips = 5
         assert st.parse(more, mut p, false, 0, 0).lost() == !few && (few || p == more.len())
     }
+}
+
+test "of a key that a dictionary has twice the last one counts" {
+    let st = Store {}
+    let p: u64 = 0
+    let d = st.parse(b"<</A 1/B 2/A 3/C 4>>", mut p, false, 0, 0)
+    assert st.raw(d, "A").int() == 3 && st.raw(d, "B").int() == 2 && st.raw(d, "D").k == NULL
+    assert st.raw_name(d, st.items[d.b]).int() == 3
 }
 
 test "dictionaries inside dictionaries without end" {
