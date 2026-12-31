@@ -39,6 +39,8 @@ pub struct Paint {
     pub y: i32 = 0
     /// For `PT_COPY`: whether it is read between sixteen points.
     sharp: bool = false
+    /// A picture that goes from the centre of a sample to that of the next (`/Interpolate`).
+    smooth: bool = false
     /// For a stencil, what shows through it: a colour, or paint `under - 1`.
     pub tint: u32 = 0
     pub under: u32 = 0
@@ -76,7 +78,7 @@ priv impl std.Default for Row { fn default() -> Row { Row {} } }
 @overflow(wrap)
 fn Stretch.row(mut q: Stretch, p: Paint, id: u32, im: Image, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
     if q.paint != id { q = Stretch { paint: id } }
-    let v = pair(p.inv.f, p.inv.d, (y - p.y).to_u64(), im.h.to_u64())
+    let v = pair(p.inv.f, p.inv.d, (y - p.y).to_u64(), im.h.to_u64(), p.smooth)
     if q.a.y != v >> 8 && q.b.y == v >> 8 { std.mem.swap(mut q.a, mut q.b) }
     q.a.fill(p, im, v >> 8)
     let from = (x0.to_i64() - p.x.to_i64()).to_u64()
@@ -109,11 +111,11 @@ priv fn Row.fill(mut r: Row, p: Paint, im: Image, y: u32) {
 }
 
 /// A row of a turned picture that has no more than about one sample for each pixel. Each sample keeps its square, and a pixel over the
-/// border of two has of each what it covers: between them it goes in the width of a pixel, not from centre to centre.
+/// border of two has of each what it covers: between them it goes in the width of a pixel, not from centre to centre, unless it asks for that.
 @overflow(wrap)
 priv fn Image.warp_row(im: Image, m: Mat, p: Paint, y: i32, x0: u64, x1: u64, mut row: Vec<u32>) {
-    let ru = 1.0 / std.f64.clamp(std.f64.hypot(m.a, m.c), 1e-6, 1.0)
-    let rv = 1.0 / std.f64.clamp(std.f64.hypot(m.b, m.d), 1e-6, 1.0)
+    let ru = if p.smooth { 1.0 } else { 1.0 / std.f64.clamp(std.f64.hypot(m.a, m.c), 1e-6, 1.0) }
+    let rv = if p.smooth { 1.0 } else { 1.0 / std.f64.clamp(std.f64.hypot(m.b, m.d), 1e-6, 1.0) }
     let wide = im.w.to_u64()
     for x in x0..x1 {
         let u = m.x(x.to_f64() + 0.5, y.to_f64() + 0.5)
