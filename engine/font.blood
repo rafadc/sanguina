@@ -214,7 +214,7 @@ fn Doc.program(mut d: Doc, desc: Obj) -> Face needs { std.tasks.Tasks } {
         if out.kind != FACE_NONE { break }
         let s = d.get(desc, if i == 0 { "FontFile2" } else if i == 1 { "FontFile3" } else { "FontFile" })
         if s.k == STREAM {
-            let got = d.decode_together(s)
+            let got = d.decode_together(s, d.most)
             out = Face.open(move got.data)
             out.assemble()
         }
