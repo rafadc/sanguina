@@ -558,6 +558,46 @@ fn Wide.put(w: Wide, mut out: [u8]) needs { std.tasks.Tasks } {
     }
 }
 
+/// What comes out of one stream after another. The buffer is longer than what is in it, which is `n`.
+struct Long {
+    buf: Vec<u8> = []
+    n: u64 = 0
+    /// Compressed bytes of the streams that are in it already, and of those that will come after the one that is being read.
+    read: u64 = 0
+    ahead: u64 = 0
+}
+
+/// Room for `to` bytes. If there is not, it takes at once about what all the streams will need, if the rest swells as what is out: `gone` bytes of `len` gave
+/// all that comes from the last one. Never more than `most`, and what is not used the system does not give.
+priv fn Long.room(mut l: Long, to: u64, gone: u64, len: u64, most: u64) {
+    if l.buf.len() >= to { return }
+    let swell = to.to_f64() / std.num.max<u64>(l.read + gone, 1).to_f64()
+    let all = std.f64.min((l.read + len).to_f64() + l.ahead.to_f64(), 1e15)
+    let bigger = Vec.zeroed_u8(std.num.max<u64>(to, std.f64.min(swell * all * 1.05, most.to_f64()).to_u64()))
+    bigger.copy_from_slice(0, l.buf, 0, l.n)
+    l.buf = bigger
+}
+
+/// Adds what is already out of a stream of `len` compressed bytes, and a new line.
+fn Long.add(mut l: Long, move data: Vec<u8>, len: u64, most: u64) {
+    let more = data.len() + 1
+    if l.n == l.buf.len() {
+        // a long one is not there twice
+        if l.n == 0 { l.buf = data } else { l.buf.push_bytes(data) }
+        l.buf.push_byte(10)
+    } else {
+        l.room(l.n + data.len() + 1, len, len, most)
+        l.buf.copy_from_slice(l.n, data, 0, data.len())
+        l.buf[l.n + data.len()] = 10
+    }
+    l.n += more
+}
+
+fn Long.done(mut l: Long) -> Vec<u8> {
+    l.buf.truncate(l.n)
+    std.mem.take(mut l.buf)
+}
+
 /// Adds to `out` a whole zlib stream, up to `limit` bytes. False, and `out` as it was, if it has to be done by one thread.
 fn inflate_wide(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } { src.len() >= WIDE && inflate_by(STRANDS, STRAND, src, limit, mut out) }
 
@@ -571,43 +611,42 @@ fn inflate_middle(src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.t
 
 /// The same with batches of so many strands, that begin with `each` bytes.
 priv fn inflate_by(strands: u64, each: u64, src: [u8], limit: u64, mut out: Vec<u8>) -> bool needs { std.tasks.Tasks } {
+    let n = out.len()
+    let l = Long { buf: std.mem.take(mut out), n }
+    let ok = l.inflate(strands, each, src, limit)
+    out = l.done()
+    ok
+}
+
+/// The same after the streams that are there already.
+fn Long.wide(mut l: Long, src: [u8], limit: u64) -> bool needs { std.tasks.Tasks } { src.len() >= WIDE && l.inflate(STRANDS, STRAND, src, limit) }
+
+priv fn Long.inflate(mut l: Long, strands: u64, each: u64, src: [u8], limit: u64) -> bool needs { std.tasks.Tasks } {
     let w = Wide.open(src, strands, each, MAX_STRAND) ?? return false
-    let start = out.len()
-    // `out` is longer than what is in it, which is `n`
-    let n = start
+    let start = l.n
     let ok = w.batch(src, limit) && w.sum <= limit
     // a batch is written while the next one is inflated
     let next = Wide.open(src, strands, each, MAX_STRAND) ?? return false
     while ok {
         let sum = w.sum
-        if out.len() < n + sum {
-            // about what the rest will take, if it is like this
-            let gone = std.num.max<u64>(w.at / 8, 1)
-            let guess = std.num.max<u64>(n + sum, std.f64.min((n + sum).to_f64() / gone.to_f64() * src.len().to_f64() * 1.05, (start + limit).to_f64()).to_u64())
-            let bigger = Vec.zeroed_u8(guess)
-            bigger.copy_from_slice(0, out, 0, n)
-            out = bigger
-        }
+        let n = l.n
+        l.room(n + sum, w.at / 8, src.len(), start + limit)
         let more = !w.done
         next.after(w)
         let need = limit - (n - start) - sum
         let other = std.sync.Mutex.new(next)
         scope {
             let task = fork { other.with() { mut x => !more || x.batch(src, need) && x.sum <= need } }
-            w.put(mut out.slice_mut(n, n + sum))
+            w.put(mut l.buf.slice_mut(n, n + sum))
             ok = std.tasks.Task.join_ok(move task)
         }
-        n += sum
+        l.n += sum
         next = std.sync.Mutex.into_inner(move other)
         if !more { break }
         std.mem.swap(mut w, mut next)
     }
-    if !ok {
-        out.truncate(start)
-        return false
-    }
-    out.truncate(n)
-    true
+    if !ok { l.n = start }
+    ok
 }
 
 @inline(never)
@@ -656,6 +695,35 @@ test "a stream inflated by many threads is the same" {
         out = [1]
         assert !inflate_wide(src[0..src.len() / 2], 1000000000, mut out) && !inflate_wide(src, 4000000, mut out) && out.len() == 1
     }
+}
+
+test "streams one after another take room once for them all" {
+    // the first swells to 20 times what it is, and each of the others like it
+    let one: Vec<u8> = Vec.zeroed_u8(20000)
+    let l = Long { ahead: 9000 }
+    l.room(20000, 500, 1000, 1 << 40)
+    // 10,000 bytes in all
+    assert l.buf.len() > 390000 && l.buf.len() < 430000
+    let room = l.buf.len()
+    for k in 0..10 {
+        l.add(one.clone(), 1000, 1 << 40)
+        l.read += 1000
+        l.ahead -= std.num.min<u64>(l.ahead, 1000)
+        assert l.n == (k + 1) * 20001 && l.buf.len() == room
+    }
+    assert l.done().len() == 200010
+    // short ones are only added, and a limit is a limit
+    let few = Long { ahead: 100 }
+    few.add(b"ab".to_vec(), 10, 100)
+    few.add(b"c".to_vec(), 10, 100)
+    few.room(6, 1, 1000000, 50)
+    assert few.buf.len() == 50 && few.done().view_of().eq(b"ab\nc\n")
+    // the last of many asks for no more than the first ones
+    let late = Long { ahead: 0, read: 9000 }
+    let most: Vec<u8> = Vec.zeroed_u8(180000)
+    late.add(most, 1000, 1 << 40)
+    late.room(200000, 1000, 1000, 1 << 40)
+    assert late.buf.len() < 220000
 }
 
 test "a stream of a middle length inflated by many threads is the same" {
