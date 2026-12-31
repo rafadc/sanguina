@@ -64,6 +64,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Patches of a mesh that share a side that bends have no white dots between them.
 - Heavy drawings whose content comes in many long streams take less time and memory.
 - A picture whose data ends early has its last rows as samples of zero, as in other readers. What was below could be seen there.
+- LZW and ASCII85 data that is damaged ends where it stops making sense, and the page says that it is partial. The rest was noise.
 
 ## 0.3.0 (2026-12-30)
 
