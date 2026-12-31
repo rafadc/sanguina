@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Letters of a Type 3 font with a width below 0 go backwards, as those of some scripts written from right to left. They were drawn over one another.
 - Symbols of a TrueType font that has them from F100 or F200 on are seen. They were boxes.
 - An accent that a TrueType font makes smaller together with its place is where it belongs.
+- Code 219 of `MacRomanEncoding` is the sign of any currency (¤), as PDF says, and not the euro.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
 
 ## 0.3.0 (2026-12-30)

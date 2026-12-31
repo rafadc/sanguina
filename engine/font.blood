@@ -179,7 +179,8 @@ priv fn hex_of(s: [u8]) -> u32 {
 
 /// Unicode of a code in WinAnsi or MacRoman.
 priv fn latin(c: u64, mac: bool) -> u32 {
-    if mac { return if c < 128 { c.to_u32() } else { MAC_UNICODE[c - 128].to_u32() } }
+    // the Macintosh gave 219 to the euro later, and PDF did not follow
+    if mac { return if c < 128 { c.to_u32() } else if c == 219 { 0xa4 } else { MAC_UNICODE[c - 128].to_u32() } }
     if c >= 128 && c < 160 { WIN_UNICODE[c - 128].to_u32() } else if c == 127 { 0x2022 } else if c == 160 { 32 } else if c == 173 { 45 } else { c.to_u32() }
 }
 
@@ -392,6 +393,7 @@ test "a name may be the number of a glyph" {
 
 priv fn mac_code(u: u32) -> u32 {
     if u < 128 { return u }
+    if u == 0xa4 { return 219 }
     for i in 0..128 { if MAC_UNICODE[i].to_u32() == u { return i.to_u32() + 128 } }
     0
 }
@@ -551,6 +553,17 @@ test "the map of a symbolic font may have its codes from F100 or F200 on" {
     provide { std.tasks.PoolTasks } {
         for t in [("41", 4u32, true), ("42", 4, true), ("41", 32, true)] {
             let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 0/LastChar 0/Widths[0]/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/MissingWidth 1000/Flags ${t.1}/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
+            assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.0}> Tj ET", more)[5050] == 0xff000000) == t.2
+        }
+    }
+}
+
+test "code 219 of MacRomanEncoding is the sign of any currency, and 128 of WinAnsiEncoding the euro" {
+    // a square for the sign of any currency, and an empty glyph for the euro
+    let file = "000100000005004000020010636d617040c6e0d8000000b400000034676c796628e334fc000000f0000000186865616431b5fed00000005c000000366c6f63610000000c000000e8000000086d61787000050006000000940000002000010000000100006dce69cd5f0f3cf5000303e800000000e75bdd0400000000e75bdd040000000003e803e8000000030002000000000000000100000003000400010000000000020000000000000000000000000000000000000001000300010000000c000400280000000600040001000200a420acffff000000a420acffffff5edf550001000000000000000000000000000c00010000000003e803e8000300003111211103e803e8fc18"
+    provide { std.tasks.PoolTasks } {
+        for t in [("db", "MacRoman", true), ("a4", "WinAnsi", true), ("80", "WinAnsi", false)] {
+            let more = "5 0 obj<</Type/Font/Subtype/TrueType/BaseFont/X/FirstChar 0/LastChar 0/Widths[0]/Encoding/${t.1}Encoding/FontDescriptor 6 0 R>>endobj\n6 0 obj<</Type/FontDescriptor/FontName/X/MissingWidth 1000/Flags 32/FontFile2 7 0 R>>endobj\n7 0 obj<</Filter/ASCIIHexDecode/Length ${file.len}>>stream\n$file\nendstream endobj\n"
             assert (drawn("/Font<</F 5 0 R>>", "BT /F 50 Tf 20 20 Td <${t.0}> Tj ET", more)[5050] == 0xff000000) == t.2
         }
     }
