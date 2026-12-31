@@ -1638,7 +1638,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         let a = g.s.edges.len()
         let dashed = g.g
         g.blur_dashes()
-        let (c, work) = p.stroke(g.g.m, g.pen(), g.dashes[g.g.dash0.to_u64()..g.g.dash1.to_u64()], g.s.clips[g.g.clip.to_u64()].r, mut g.s.edges)
+        let (c, work) = g.outline(p, g.s.clips[g.g.clip.to_u64()].r)
         g.worked(work)
         g.fill_letter(mut d, mut q, home, a, c, true)
         g.g = dashed

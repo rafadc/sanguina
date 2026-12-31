@@ -18,6 +18,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
 - Large turned cells of a pattern that have other patterns inside are sharper, and take less time and memory.
+- A pattern of more than 1,000 dashes set in the page itself (`d`) is drawn whole. Only the first 1,000 lengths were used, and the page did not say so. Thousands
+  of strokes with a very long one take much less time.
 
 ## 0.3.0 (2026-12-30)
 

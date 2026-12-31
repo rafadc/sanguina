@@ -1047,9 +1047,9 @@ test "the dashes of a graphics state draw as those of the operator, are whole ho
         let tail = told(page_of(res, "[1 9] 0 d $turns S", more))
         let set = told(page_of(res, "/L gs /A gs /M gs $turns S", more))
         assert !set.1 && set.0 == tail.0
-        // the operator takes the first thousand
-        let cut = told(page_of(res, "[$long] 4800 d $turns S", more))
-        assert !cut.1 && cut.0 != tail.0 && cut.0 == told(page_of(res, "[5 3] 0 d $turns S", more)).0
+        // the operator takes them all too
+        let whole = told(page_of(res, "[$long] 4800 d $turns S", more))
+        assert !whole.1 && whole.0 == tail.0
         let d = Doc.open(page_of(res, "", more))
         let p = d.page(0) ?? Page {}
         let g = Gen.new(9, 9, 0)
@@ -1076,6 +1076,35 @@ test "a long pattern is work once for a path, and for each line only what it goe
     // each line begins at the end of the pattern, that is looked for once
     let (_c, far) = p.stroke(Mat {}, Pen { width: 1.0, phase: 15999.5 }, long, Rect { x1: 100, y1: 10 }, mut e)
     assert far >= 2000 && far < 4000
+}
+
+test "a long pattern is gone over once for all the strokes with it" {
+    let d = Doc.open(page_of("", "", ""))
+    let g = Gen.new(100, 100, 0)
+    let long = "1 ".repeat(16000)
+    provide { std.tasks.PoolTasks } {
+        g.run(mut d, std.bytes.of_str("[$long] 15999.5 d 0 5 m 9 5 l S"), Obj {})
+        // the state goes away with the content, but the pattern is there
+        g.g.dash1 = 16000
+        g.g.pen.phase = 15999.5
+        g.path.move_to(0.0, 7.0)
+        g.path.line_to(9.0, 7.0)
+        let view = Rect { x1: 100, y1: 100 }
+        let (_a, again) = g.outline_path(view)
+        assert again > 0 && again < 100 && g.cadences.len() == 1
+        // from another place it is looked for, once
+        g.g.pen.phase = 8000.5
+        let (_b, moved) = g.outline_path(view)
+        let (_c, same) = g.outline_path(view)
+        assert moved >= 500 && same < 100
+        // and one that comes where another was is not taken for it
+        let kept = g.cadence()
+        g.dashes.clear()
+        g.g.dash1 = 0
+        let other: Vec<f64> = Vec.filled(100, 2.0)
+        g.dash(other, 0.0)
+        assert kept.total == 16000.0 && g.g.dash0 == 0 && g.cadence().total == 200.0
+    }
 }
 
 test "a form of blanks drawn many times ends with the time of the page" {

@@ -1029,9 +1029,41 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
 
 priv impl std.Default for Line { fn default() -> Line { Line {} } }
 
+/// What is the same for all the strokes with a pattern of dashes: a very long one is gone over only once.
+@derive(Copy)
+struct Cadence {
+    /// The sum of its lengths, that of its dashes in a whole number of turns, for one turn, and the longest that may be a gap.
+    total: f64 = 0.0
+    on: f64 = 0.0
+    gap: f64 = 0.0
+    /// `Stroker.begun`, for a line that begins at `phase`.
+    phase: f64 = 0.0
+    begun: Option<(u64, f64)> = .None
+}
+
+fn cadence(dash: [f64]) -> Cadence {
+    let c = Cadence {}
+    // an odd pattern swaps its dashes and gaps every time: half and half
+    let odd = dash.len() & 1 == 1
+    for i in 0..dash.len() {
+        let v = dash[i]
+        c.total += v
+        if odd { c.on += v * 0.5 } else if i & 1 == 0 { c.on += v }
+        if i & 1 == 1 || odd { c.gap = std.f64.max(c.gap, v) }
+    }
+    c
+}
+
 /// The outline of a stroke. `dash` is empty for a solid line.
 /// Dashes out of `view`, in pixels, are left out. Also says how much work it was; past MAX_EDGES, it is not whole.
 pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: Vec<Edge>) -> (Bounds, u64) {
+    let c = cadence(dash)
+    let (b, work) = p.stroke_as(m, pen, dash, mut c, view, mut out)
+    (b, work + dash.len() / 16)
+}
+
+/// The same when it is known already how the pattern goes.
+fn Path.stroke_as(p: Path, m: Mat, pen: Pen, dash: [f64], mut c: Cadence, view: Rect, mut out: Vec<Edge>) -> (Bounds, u64) {
     let k = m.scale()
     let h = pen.width * 0.5
     // chord error of about 0.08 pixels at the rim
@@ -1041,14 +1073,8 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
     let l = Line {}
     let i: u64 = 0
     let use_dash = false
-    let sum: f64 = 0.0
-    let gap: f64 = 0.0
-    for i in 0..dash.len() {
-        sum += dash[i]
-        if i & 1 == 1 || dash.len() & 1 == 1 { gap = std.f64.max(gap, dash[i]) }
-    }
-    s.work += dash.len() / 16
-    if sum * k > 0.0 { use_dash = true }
+    if c.total * k > 0.0 { use_dash = true }
+    if c.phase == pen.phase { s.begun = c.begun }
     let last = Line {}
     let n = p.verbs.len()
     let vi: u64 = 0
@@ -1062,7 +1088,7 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
             if l.x.len() > 1 || (l.x.len() == 1 && (ends || l.closed)) {
                 // the same line over itself adds nothing
                 if !(l.x == last.x && l.y == last.y && l.soft == last.soft && l.closed == last.closed) {
-                    if use_dash { s.dashes(l, dash, sum, gap, view, mut out) } else { s.line(l, mut out) }
+                    if use_dash { s.dashes(l, dash, c.total, c.gap, view, mut out) } else { s.line(l, mut out) }
                     last.x.clear()
                     last.y.clear()
                     last.soft.clear()
@@ -1106,6 +1132,10 @@ pub fn Path.stroke(p: Path, m: Mat, pen: Pen, dash: [f64], view: Rect, mut out: 
             let c = curve_point(j, q, 0.5)
             if j == q { l.add(x3, y3, false) } else { l.add(c[0] * x0 + c[1] * x1 + c[2] * x2 + c[3] * x3, c[0] * y0 + c[1] * y1 + c[2] * y2 + c[3] * y3, true) }
         }
+    }
+    if s.begun is .Some(_) {
+        c.phase = s.pen.phase
+        c.begun = s.begun
     }
     (s.b, s.work)
 }
