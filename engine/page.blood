@@ -175,7 +175,11 @@ fn Doc.appearance(mut d: Doc, a: Obj) -> Obj {
     let n = d.get(d.get(a, "AP"), "N")
     if n.k != DICT { return n }
     let st = d.get(a, "AS")
-    d.resolve(d.st.raw_name(n, st))
+    if st.k == NAME { return d.resolve(d.st.raw_name(n, st)) }
+    // one that does not say its state is in that of its value, or off
+    st = d.look_up(a, "V")
+    let v = if st.k == NAME { d.resolve(d.st.raw_name(n, st)) } else { Obj {} }
+    if v.k == STREAM { v } else { d.get(n, "Off") }
 }
 
 fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
@@ -305,6 +309,17 @@ test "an annotation whose drawing is in a layer that is off is not seen" {
             let more = "5 0 obj<</Type/Annot/Subtype/Stamp/Rect[0 0 100 100]/AP<</N 6 0 R>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/OC 7 0 R/Length ${look.len}>>stream\n$look\nendstream endobj\n7 0 obj<</Type/OCG/Name(L)>>endobj\n8 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[7 0 R]/D<<${t.0}>>>>>>endobj\n"
             let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 8 0 R>>")
             assert pixels(std.bytes.of_str(text), 4000000)[5050] == t.1
+        }
+    }
+}
+
+test "an annotation that does not say its state is in that of its value, or off" {
+    let form = "/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length 26>>stream\n"
+    let objects = "6 0 obj<<$form 1 0 0 rg 0 0 100 100 re f\nendstream endobj\n7 0 obj<<$form 0 0 1 rg 0 0 100 100 re f\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for (says, c) in [("/AS/On/V/Off", 0xff0000ffu32), ("/V/On", 0xff0000ff), ("/V/Off", 0xffff0000), ("", 0xffff0000), ("/V/Other", 0xffff0000), ("/AS/Other", 0xffffffff)] {
+            let annot = "5 0 obj<</Subtype/Stamp/Rect[0 0 100 100]$says/AP<</N<</On 6 0 R/Off 7 0 R>>>>>>endobj\n"
+            assert drawn(">>/Annots[5 0 R]/X<<", "", "$annot$objects")[5050] == c
         }
     }
 }
