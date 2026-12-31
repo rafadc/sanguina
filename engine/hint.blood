@@ -122,7 +122,7 @@ fn Face.hint(f: Face, a: u64, b: u64, width: f64, mut o: Points, base: u64) {
     for e in o.ends { if e >= base { v.ends.push(e - base) } }
     let n = o.x.len() - base
     for i in 0..n + 4 {
-        let x = if i < n { o.x[base + i] } else if i == n + 1 { width } else { 0.0 }
+        let x = if i < n { o.x[base + i] } else if i == n { o.left } else if i == n + 1 { o.left + width } else { 0.0 }
         let y = if i < n { o.y[base + i] } else { 0.0 }
         v.z.ox.push(x * 64.0)
         v.z.oy.push(y * 64.0)

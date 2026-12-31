@@ -22,6 +22,7 @@ pub struct Face {
     long: bool = false
     hmtx: u64 = 0
     nhm: u64 = 0
+    hmtx_len: u64 = 0
     /// Where the programs are: `cvt `, `fpgm` and `prep` with their lengths, and `maxp`, which says how much they use.
     code: [u64; 8] = [0; 8]
     hints: Hints = Hints {}
@@ -136,7 +137,10 @@ fn Face.sfnt(mut f: Face, base: u64) {
                 f.glyf_len = std.num.min<u64>(len, f.data.len() - off)
             }
             0x68686561 => { f.nhm = u16at(f.data, off + 34) }
-            0x686d7478 => { f.hmtx = off }
+            0x686d7478 => {
+                f.hmtx = off
+                f.hmtx_len = std.num.min<u64>(len, f.data.len() - off)
+            }
             0x636d6170 => { cmap = off }
             0x706f7374 => {
                 post = off
@@ -269,7 +273,16 @@ pub fn Face.advance(f: Face, gid: u32) -> f64 {
 }
 
 /// The points of a TrueType glyph, in units of the font. `ends`: the last point of each contour.
-struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [] }
+/// `left`: where the origin is among them.
+struct Points { x: Vec<f64> = [], y: Vec<f64> = [], flag: Vec<u8> = [], ends: Vec<u64> = [], left: f64 = 0.0 }
+
+/// How far to the right of the origin a TrueType glyph begins, in units of the font, if `hmtx` says it.
+fn Face.bearing(f: Face, gid: u64) -> Option<f64> {
+    if f.hmtx == 0 || f.nhm == 0 { return .None }
+    // past the last width there are only bearings
+    let at = if gid < f.nhm { gid * 4 + 2 } else { f.nhm * 4 + (gid - f.nhm) * 2 }
+    if at + 2 > f.hmtx_len { .None } else { .Some(i16at(f.data, f.hmtx + at).to_f64()) }
+}
 
 /// Where the data of a glyph are in `glyf`, or nothing for a glyph without an outline.
 fn Face.tt_place(f: Face, gid: u64) -> Option<(u64, u64)> {
@@ -291,6 +304,9 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
     let q = f.glyf + a
     let end = f.glyf + std.num.min<u64>(b, f.glyf_len)
     let nc = i16at(d, q)
+    // the box in the header begins where `hmtx` says, whatever the numbers of the points are
+    let left = if f.bearing(gid) is .Some(k) { i16at(d, f.glyf + a + 2).to_f64() - k } else { 0.0 }
+    o.left = left
     q += 10
     if nc < 0 {
         let flags: u64 = 0
@@ -334,6 +350,8 @@ fn Face.tt_glyph(f: Face, gid: u64, mut o: Points, depth: u32, mut fuel: u64) {
             }
             let from = o.x.len()
             f.tt_glyph(g, mut o, depth + 1, mut fuel)
+            // unless the whole takes the metrics of this piece
+            if flags & 0x200 == 0 { o.left = left } else { left = o.left }
             for i in from..o.x.len() {
                 let x = o.x[i]
                 let y = o.y[i]
@@ -403,6 +421,7 @@ fn Face.tt_outline(f: Face, gid: u64, mut p: Path, mut fuel: u64) {
     f.tt_glyph(gid, mut o, 0, mut fuel)
     let from: u64 = 0
     for e in o.ends {
+        for i in from..e + 1 { o.x[i] -= o.left }
         contour(f.m, o.x[from..e + 1], o.y[from..e + 1], o.flag[from..e + 1], e + 1 - from, mut p)
         from = e + 1
     }
@@ -1399,6 +1418,21 @@ pub fn Face.outline(f: Face, gid: u32) -> (Path, f64) {
     let w: f64 = 0.0
     if f.kind == FACE_TT { f.tt_outline(gid.to_u64(), mut p, mut fuel) } else if f.kind == FACE_CFF { w = f.cff_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) } else if f.kind == FACE_T1 { w = f.t1_glyph(gid.to_u64(), mut p, 0.0, 0.0, 0) }
     (p, w)
+}
+
+test "a TrueType glyph begins where the table of widths says" {
+    // where the glyphs are, the table (one width of 500; bearings of 30 and 40, and none for the last two), and the glyphs:
+    // a triangle from 0 on, and three that are that one moved by 50, of which the third takes its metrics
+    let d: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 46, 0, 0, 0, 62, 0, 0, 0, 78, 1, 244, 0, 30, 0, 40]
+    d.push_bytes([0, 1, 0, 0, 0, 0, 0, 100, 0, 100, 0, 2, 0, 0, 1, 1, 1, 0, 0, 0, 100, 0, 100, 0, 0, 0, 100, 0, 0, 0])
+    for flags in [0u8, 2, 0] { d.push_bytes([255, 255, 0, 50, 0, 0, 0, 150, 0, 100, flags, 2, 0, 0, 50, 0]) }
+    let f = Face { m: Mat {}, kind: FACE_TT, glyphs: 4, long: true, loca: 0, hmtx: 20, hmtx_len: 6, nhm: 1, glyf: 26, glyf_len: 78, data: d }
+    for (gid, x) in [(0u32, 30.0f64), (1, 40.0), (2, 80.0), (3, 50.0)] {
+        let least: f64 = 1e9
+        let (p, _) = f.outline(gid)
+        for i in 0..p.pts.len() / 2 { least = std.f64.min(least, p.pts[i * 2]) }
+        assert least == x
+    }
 }
 
 test "what comes after the last table of a huge font is let go" {

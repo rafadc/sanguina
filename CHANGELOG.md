@@ -14,6 +14,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - Nothing is seen between the strips or tiles that a picture is cut in when they are turned by any angle too, and they keep all their ink.
 - On a crowded page, shapes under an eighth of a pixel written side by side, one after another, hide what was there: more than a third of it was seen through them.
 - Letters whose outline is drawn the other way round no longer make a hole where they lie on the one beside them, nor in text used as a clip.
+- TrueType letters begin where the font's table of widths says, not where the numbers of their outline do. In some fonts a hyphen, an accented letter or a
+  symbol was drawn to one side.
 - Translucent letters that overlap are darker where they do, if the page asks for it (`/TK false`).
 - A group that takes the leading, a colour that paints nothing or the resources from outside is drawn with those of each copy. When it was drawn many times, some
   copies had those of another.
