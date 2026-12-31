@@ -1467,7 +1467,7 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
     if g.s.edges.len() > a && g.g.tr & 3 == 0 && !g.g.one_by_one() {
         let from = g.s.ops.len()
         g.fill_edges(mut d, a, b, false, false)
-        g.spoken(from)
+        g.spoken(from, false)
     }
 }
 
@@ -1781,7 +1781,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         g.g = dashed
     }
     if both is .Some(open) { g.end_both(open, save) }
-    g.spoken(from)
+    g.spoken(from, false)
 }
 
 fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.tasks.Tasks } {
@@ -1797,6 +1797,9 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     let res = if q.res.k == DICT { q.res } else if g.near.k == DICT { g.near } else { g.page_res }
     let apart = g.apart
     g.apart = true
+    let from = g.s.ops.len()
+    // a letter may have text of its own
+    let words = (g.words, g.said, g.sheer)
     // the current font may be used inside: put it back for a moment
     g.depth += HEAVIER
     g.stream(mut d, p, res)
@@ -1806,8 +1809,13 @@ fn Gen.type3(mut g: Gen, mut d: Doc, q: Font, code: u32, pos: Mat) needs { std.t
     g.apart = apart
     let _p = g.busy.try_pop()
     g.path = path
+    let one = g.fixed
     g.fixed = fixed
     g.g = save
+    g.words = words.0
+    g.said = words.1
+    g.sheer = words.2
+    g.spoken(from, one)
 }
 
 fn Gen.begin_text(mut g: Gen) {
@@ -1818,14 +1826,39 @@ fn Gen.begin_text(mut g: Gen) {
     g.sheer = false
 }
 
-/// What was painted from `from` on is a string or a letter of the text object, if it is one op. What takes more, as a letter with its fill and its line, or
-/// a pattern painted cell by cell, is not counted, and then `knock_text` does nothing: a group takes the place of others in whole pixels, also at its edges,
-/// and there was a light line where a letter ended on the one before.
-fn Gen.spoken(mut g: Gen, from: u64) {
+/// Elements that a letter of a Type 3 font may have and still be looked at one by one.
+const MAX_STROKES: u64 = 32
+
+/// What was painted from `from` on is a string or a letter of the text object, and `knock_text` may take it apart: one element, the fill and the line of
+/// a letter in their own group (`begin_both`), or several: if they do not mix with each other, or if they are `one` shape, as the letters of a Type 3 font
+/// that take their colour from outside, which are only a mask for MuPDF and PDFium. Anything else, as a pattern painted cell by cell, is not
+/// counted, and then `knock_text` does nothing: a group takes the place of others in whole pixels if what it has inside is translucent, also at its
+/// edges, and there was a light line where a letter ended on the one before.
+fn Gen.spoken(mut g: Gen, from: u64, one: bool) {
     let n = g.s.ops.len()
-    if g.words == GONE || n != from + 1 { return }
-    if g.said > 0 && (g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0 || g.g.soft != 0) { g.sheer = true }
-    g.said += 1
+    // a run of specks may take from the list more than was put in it
+    if g.words == GONE || n <= from { return }
+    let gone = true
+    for i in from..n { if !g.s.ops[i].r.empty() { gone = false } }
+    if gone {
+        g.said += n - from
+        return
+    }
+    let (a, b) = if g.s.ops[from].kind == O_BEGIN && g.s.ops[n - 1].kind == O_END { (from + 1, n - 1) } else { (from, n) }
+    if b - a > MAX_STROKES { return }
+    let sheer = g.g.fa < 1.0 || g.g.sa < 1.0 || g.g.blend != 0 || g.g.soft != 0
+    let plain = true
+    for i in a..b {
+        let o = g.s.ops[i]
+        if o.kind == O_BEGIN || o.kind == O_END || (a > from && !o.replace) { return }
+        // only the soft mask is on the group, and a gradient may have a clip of its own
+        if a > from && g.s.ops[from].clip != 0 && o.clip != g.s.clips[g.s.ops[from].clip.to_u64()].parent { return }
+        if o.alpha < 1.0 || o.blend != 0 { sheer = true }
+        if o.paint != 0 { plain = false }
+    }
+    if a == from && n - from > 1 && !one && (sheer || !plain) && g.words_meet(from) { return }
+    if g.said > 0 && sheer { g.sheer = true }
+    g.said += n - from
 }
 
 /// Comparisons between the boxes of the elements of a text object. Past them two of them lie on each other for all that is known.
@@ -1836,8 +1869,14 @@ fn Gen.words_meet(g: Gen, from: u64) -> bool {
     let all = Rect {}
     let seen: Vec<Rect> = []
     let looks: u64 = 0
+    let inside = false
     for i in from..g.s.ops.len() {
         let o = g.s.ops[i]
+        // a letter with its line is one element: its group
+        let part = inside
+        if o.kind == O_BEGIN || o.kind == O_END { inside = o.kind == O_BEGIN }
+        // what is not seen at all lies on nothing
+        if part || o.r.empty() || (o.kind == O_FILL && o.alpha <= 0.0) { continue }
         if !o.r.meet(all).empty() {
             looks += seen.len()
             if looks > MAX_MEETS { return true }
@@ -1858,8 +1897,14 @@ fn Gen.knock_text(mut g: Gen) {
     let own = g.s.ops[from..].to_vec()
     g.s.ops.truncate(from)
     let open = g.begin(1.0, 0, false, 0, g.s.clips[0].r)
+    let both = Op {}
     for o in own {
+        if o.kind == O_BEGIN || o.kind == O_END { both = if o.kind == O_BEGIN { o } else { Op {} } }
+        if o.kind == O_BEGIN || o.kind == O_END || o.r.empty() { continue }
         let q = o
+        // the fill and the line of a letter, out of their group
+        if both.blend != 0 { q.blend = both.blend }
+        if both.clip != 0 { q.clip = both.clip }
         // in other readers, what is not seen at all does not take the place of others
         q.replace = q.alpha > 0.0
         g.s.ops.push(q)
@@ -1992,7 +2037,7 @@ test "without text knockout a translucent letter is over the one before, and wit
 
 test "the strings of a text object do not mix where they lie on each other, and those of two objects do" {
     provide { std.tasks.PoolTasks } {
-        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5/CA .5>>/Z<</ca 0>>/M<</BM/Multiply>>/N<</TK false>>>>"
+        let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>/ExtGState<</A<</ca .5/CA .5>>/L<</ca .5/CA 0>>/Z<</ca 0>>/M<</BM/Multiply>>/N<</TK false>>>>"
         // a bar round the point 67.8, on yellow, that is written again in the same place or turned round
         let two = "1 0 0 1 40 -20 Tm (I) Tj"
         for t in [
@@ -2002,8 +2047,10 @@ test "the strings of a text object do not mix where they lie on each other, and 
             ("ET /N gs BT /A gs 0 0 1 rg $two $two", 0xffbf4040)
             // what has no opacity leaves the others as they are
             ("1 0 0 rg $two /Z gs 0 0 1 rg $two", 0xff0000ff), ("/Z gs 0 0 1 rg $two /A gs $two /Z gs $two", 0xff808080)
-            // each letter with a line is a group: they are as in two objects
-            ("/A gs 0 0 1 rg 0 0 1 RG 2 Tr $two $two", 0xffbf4040)
+            // a letter with a line counts as one, whatever those before are and also if its line has no opacity
+            ("/A gs 0 0 1 rg 0 0 1 RG 2 Tr $two $two", 0xff808080), ("1 0 0 rg 1 0 0 RG 2 Tr $two /A gs 0 0 1 rg 0 0 1 RG $two", 0xff808080)
+            ("2 Tr 0 0 1 rg 0 0 1 RG /A gs 900 900 Td (I) Tj $two 0 Tr $two", 0xff808080), ("2 Tr 0 0 1 rg /L gs $two $two", 0xff808080)
+            ("/M gs 2 Tr 1 0 0 rg 1 0 0 RG $two 0 1 1 rg 0 1 1 RG $two", 0xff00ff00)
             ("/M gs 1 0 0 rg $two 0 1 1 rg $two", 0xff00ff00), ("1 0 0 rg $two 0 0 1 rg $two", 0xffff0000)
             // something else among them: they are as in two objects
             ("/A gs 0 0 1 rg $two 0 0 1 1 re f $two", 0xffbf4040)
@@ -2025,6 +2072,27 @@ test "the strings of a text object do not mix where they lie on each other, and 
             assert half[i] & 255 <= 135
         } }
         assert black > 500
+    }
+}
+
+test "letters of a Type 3 font take the place of others in their text object too" {
+    provide { std.tasks.PoolTasks } {
+        let at = "1 0 0 1 0 0 Tm (a) Tj"
+        for t in [
+            // a square; one in two halves; one with its own colour; and one with text inside. On yellow, red and then half of blue
+            ("1 0 0 0 1 1 d1 0 0 1 1 re f", "1 0 0 rg $at /A gs 0 0 1 rg $at", 0xff808080u32), ("1 0 0 0 1 1 d1 0 0 .7 1 re f .3 0 .7 1 re f", "1 0 0 rg $at /A gs 0 0 1 rg $at", 0xff808080)
+            ("1 0 d0 0 0 1 rg 0 0 1 1 re f", "/A gs $at $at", 0xff808080), ("1 0 0 0 1 1 d1 BT ET 0 0 1 1 re f", "/A gs 0 0 1 rg $at $at", 0xff808080)
+            // in two objects they mix
+            ("1 0 0 0 1 1 d1 0 0 1 1 re f", "/A gs 0 0 1 rg $at ET BT /F 100 Tf $at", 0xffbf4040)
+        ] {
+            let font = "5 0 obj<</Type/Font/Subtype/Type3/FontMatrix[1 0 0 1 0 0]/FontBBox[0 0 1 1]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<</a 6 0 R>>/Resources<<>>>>endobj\n6 0 obj<</Length ${t.0.len}>>stream\n${t.0}\nendstream endobj\n"
+            let px = drawn("/Font<</F 5 0 R>>/ExtGState<</A<</ca .5>>>>", "1 1 0 rg 0 0 100 100 re f BT /F 100 Tf ${t.1} ET", font)
+            for i in 0u32..3 {
+                let a = (px[5050] >> (i * 8)) & 255
+                let b = (t.2 >> (i * 8)) & 255
+                assert a <= b + 2 && b <= a + 2
+            }
+        }
     }
 }
 

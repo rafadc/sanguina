@@ -5,6 +5,10 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- **Translucent letters of Type 3 fonts, and those with a fill and a line,** take the place of the others of their text object where they overlap, as those of other fonts did. They were mixed.
+
 ## 0.3.2 (2026-12-31)
 
 Damaged files come out as in other readers: with another font where theirs is broken, with no stains over the page, and with a word when something is missing. Some heavy drawings and documents

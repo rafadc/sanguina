@@ -1041,6 +1041,25 @@ test "specks that are added up as they are read count as work as if they were in
     }
 }
 
+test "a run of specks may take the strings of a text object from the list" {
+    provide { std.tasks.PoolTasks } {
+        // more than a run needs, all in one colour
+        let ink = "BT /F .3 Tf "
+        for i in 0..RUN * 2 { ink.push("1 0 0 1 ${i % 90}.2 ${i / 90}.2 Tm (i) Tj ") }
+        ink.push("ET")
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let d = Doc.open(page_of("", "", "5 0 obj<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>endobj\n"))
+        // as in a piece
+        g.may = true
+        g.old_clips = g.s.clips.len()
+        let res = d.load(5)
+        g.run(mut d, std.bytes.of_str(ink), res)
+        g.end_run()
+        assert g.s.dots.len() > 0
+    }
+}
+
 test "runs of specks with soft masks, clips and groups between them" {
     let group = "/H gs\n${scattered(700)}"
     let whole = "/H gs\n${scattered(3600)}"
