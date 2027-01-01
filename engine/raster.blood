@@ -384,6 +384,10 @@ const NOTED: u64 = 131072
 /// Sides up to which their turns fit in 16 bits, whichever way they go.
 const MOST_TURNS: u64 = 32767
 const COLUMN: u64 = 2048
+/// Sides of a stroke from which it is worth looking for folds.
+pub const FOLDED: u64 = 256
+/// Points across a pixel for those of the picture of a group, which has several pixels for each one of the page.
+const FOLDS: u64 = 64
 
 /// A side in a row of pixels: `x + k * row` is where it crosses, in the rows of points `a..b` of that row.
 @derive(Copy)
@@ -418,10 +422,10 @@ pub struct Dense {
 }
 
 /// Whether the edges cross each row of the rectangle more times than it has pixels, but not so many that `Dense`,
-/// which notes every side in every row and works on several bands at once, takes gigabytes.
-pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
-    if edges.len() < 2048 || edges.len() > 8000000 { return false }
-    let step = edges.len() / 1024
+/// which notes every side in every row and works on several bands at once, takes gigabytes. With `few`, only if they are not so many.
+pub fn piled(edges: [Edge], r: Rect, zoom: f32, few: bool = false) -> bool {
+    if edges.len() < (if few { FOLDED } else { 2048 }) || edges.len() > 8000000 { return false }
+    let step = std.num.max<u64>(edges.len() / 1024, 1)
     let i: u64 = 0
     let sum: f32 = 0.0
     let n: f32 = 0.0
@@ -435,12 +439,12 @@ pub fn piled(edges: [Edge], r: Rect, zoom: f32) -> bool {
         i += step
     }
     let all = sum / n * edges.len().to_f32() * zoom
-    all < 50000000.0 && all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32()
+    all < 50000000.0 && (few || all > ((r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64()).to_f32())
 }
 
-pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32) {
+pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32, few: bool = false) {
     q.w = (r.x1 - r.x0).to_u64()
-    q.across = ACROSS / zoom.to_u64()
+    q.across = if few { FOLDS } else { ACROSS / zoom.to_u64() }
     q.down = if zoom > 1.0 { DOWN / 2 } else { DOWN }
     q.x.clear()
     q.k.clear()

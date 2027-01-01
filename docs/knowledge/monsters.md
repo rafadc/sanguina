@@ -245,8 +245,8 @@ The page is the first one unless it says another. The last column is of the seed
 
 ## Copies of a group
 
-- `Gen.group_picture`: once the copies of an isolated group have cost `DEAR`, the next come from a picture of it. It has four points or more
-  across each pixel of the page, in 16 bits, and the copies are blended point by point (`Band.lay_copy`), on a grid that is chosen for the whole
+- `Gen.group_picture`: once the copies of an isolated group have cost `DEAR`, the next come from a picture of it. It has eight points or more
+  across each pixel of the page, or four if the copy is longer than `EIGHT` pixels, in 16 bits, and the copies are blended point by point (`Band.lay_copy`), on a grid that is chosen for the whole
   page by what there is to paint (`COPY_WORK`).
 - **What was wrong was not the detail.** Drawn 2 and 4 times larger the old fractal was as far away as before (0.911, 0.866, 0.873). Three things were:
   the copies were cut by the box of the group, and so was their picture, so their edge was faint twice, and that adds up in each level (0.40 → 0.19); a
@@ -275,9 +275,19 @@ The page is the first one unless it says another. The last column is of the seed
   [budgets](budgets.md)). Never from one more than 256 times larger: the sum of 512 by 512 points of 16 bits does not fit in 32, and a group
   one point wide stopped the engine. In a crowded band the grid of the picture is four times finer already, and all its points count (`Layer.gather`).
 - The functions `min` and `max` of `std.simd.f32x4` stay as calls in Blood 0.0.23, and were a third of the time of a blend: `min4` and `max4`.
+- **Eight points, and not four, because each level reads the one inside it.** With four, what was left of infinito and fractal was half of it the blur of those readings. With seeds 512907364, 647351059 and 792533160
+  the first page of infinito goes from 0.253, 0.223 and 0.637 levels to 0.189, 0.170 and 0.380, one in the middle from 0.247 to 0.149, and fractal from 0.535, 0.507 and 0.489 to 0.398, 0.381 and 0.369, in 10 to 35% more processor time
+  and no more memory. With sixteen for the smallest copies, or a grid of the page twice as fine, nothing more is gained.
+- **A stroke is counted by points in these pictures** (`folds` in `Band.paint`): the outline of a star of fractal has a tenth less ink than the sum of its areas, for it folds over itself at each tip, and that made the whole page too dark (0.25 levels of
+  the 0.64 above). On the page it would take too long ([left out](left-out.md)), and a picture is drawn once for all its copies.
+  That is dear, so there is room for 4 million pixels under such strokes in all of the page (`FOLD_ROOM`), and then the areas are added as before.
+- **What is sharper here has a limit in all of the page, looked at before painting**: 64 million pixels painted in pictures of eight points (`EIGHT_ROOM`), and 4 million of work in copies drawn again
+  (`AGAIN_WORK`). Without them a page of ours with 1,500 copies of a group of 400 strokes of 100 sides, that took 20 s, came out partial at 30: one picture of it alone takes seconds. fractal and infinito are the
+  same to the last figure with half of each.
 - Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512, and past 1 GB there are no more (`GROUP_MOST`): the copies are drawn one by one.
 - They are in `Scene.groups`, once, and go from a list to the one inside it as the functions do. They were also copied to each list that used them.
-- **A large copy comes from a picture only if drawing the group again costs more** (`SMALL`, `Gen.spent`): a point of a picture is
+- **A large copy comes from a picture only if drawing the group again costs much more** (`SMALL`, `AGAIN_TIMES`, `Gen.spent`). A group of nothing but copies costs little more than its own pixels, and a picture of it would fill `GROUP_ROOM` and leave the small copies, which
+  need their eight points, with pictures of 512: infinito 0.380 and 1.071. It is so until `AGAIN_WORK` has been drawn again; then it has to cost less than the copy: a point of a picture is
   a quarter of a pixel or a half, so drawing is more exact, and in pages of 3000 to 8000 pixels it takes a half or a third of the time. What a copy
   costs is its sides and elements, and the pixels of the copies inside it that came from pictures (`Gen.laid`). Without those the fractal, which
   is nearly all copies, seemed cheap and lost what it had gained (0.164 → 0.307).
