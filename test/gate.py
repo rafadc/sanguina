@@ -252,6 +252,11 @@ def measure(exe, t, folder, cap):
         hold = had + 200
 
 
+if os.path.exists('/proc/self/cmdline'):
+    with open('/proc/self/cmdline') as f:
+        ME = f.read()
+
+
 def measure_once(exe, t, folder, cap, crowded=lambda mb: False):
     """Draws it, and says what it took: {cpu, wall, mb, end, partial, blank, far}. It is stopped past `cap` MB, or late."""
     pages, threads = t.get('pages', [t['page']]), t['threads']
@@ -264,9 +269,10 @@ def measure_once(exe, t, folder, cap, crowded=lambda mb: False):
         why, mb, own, file = '', 0, 0, 0
         while not (got := os.wait4(p.pid, os.WNOHANG))[0]:
             try:
-                # the last one that is read: what the system says at the end also counts what this program had when it started the engine
-                with open(f'/proc/{p.pid}/status') as f:
-                    said = f.read()
+                with open(f'/proc/{p.pid}/cmdline') as f, open(f'/proc/{p.pid}/status') as g:
+                    # at first it is a copy of this program, with its memory, and not the engine yet: a page of 7 MB was of 177. What the system says at
+                    # the end counts that too
+                    said = f.read() != ME and g.read() or ''
                 top, now, mapped = (int(re.search(k + r':\s+(\d+)', said)[1]) >> 10 for k in ('VmHWM', 'RssAnon', 'RssFile'))
                 # without the pages of the PDF, which is mapped: near the cap of the job the system takes them back, and gigapixel, with 40 MB of its own, was
                 # of 1773 MB or of 2689. What is between two looks is in the most that there was
