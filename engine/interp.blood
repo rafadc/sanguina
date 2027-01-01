@@ -1669,6 +1669,8 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
     let last = a[a.len() - 1]
     let c: [f64; 32] = [0.0; 32]
     if last.k == NAME {
+        // also where nothing of it is seen: a copy of a group that the page cuts goes as the others
+        g.press = NONE
         let p = g.named(mut d, res, "Pattern", t.bytes(last))
         let kind = d.get(p, "PatternType")
         // one that is no pattern leaves the colour as it was

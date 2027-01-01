@@ -7,7 +7,7 @@
 ///
 /// A group is told by its own content, never by what is around it nor by what was drawn before: all its copies go the same way. What sends it to the
 /// colours of the screen takes `Gen.press` away, until it ends: a colour that is not of known inks, a soft mask, a
-/// picture, a shading, an isolated group inside.
+/// picture, a shading, a pattern, an isolated group inside.
 namespace sg
 
 /// The blend mode of the group of the black: the two are put together in the one below.
@@ -269,9 +269,9 @@ test "a copy of a group that the page cuts has the colours of the others" {
     let all = "0 0 100 100 re f"
     provide { std.tasks.PoolTasks } {
         // what is not of inks is at the right, out of the page in the second copy
-        for other in ["q 9 0 0 9 90 0 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q", "q 90 0 9 9 re W n /Sh sh Q", "q .09 0 0 .09 90 0 cm /F Do Q", "0 0 1 rg 90 0 9 9 re f"] {
+        for other in ["q 9 0 0 9 90 0 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q", "q 90 0 9 9 re W n /Sh sh Q", "q .09 0 0 .09 90 0 cm /F Do Q", "0 0 1 rg 90 0 9 9 re f", "/Pattern cs /P scn 90 0 9 9 re f", "/Pattern CS /P SCN 95 0 m 95 9 l S"] {
             let content = "0 0 0 1 k $all /S gs 1 0 0 0 k $all /N gs $other"
-            let inside = "/ExtGState<</S<</BM/Screen>>/N<</BM/Normal>>>>/Shading<</Sh<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>/XObject<</F 6 0 R>>"
+            let inside = "/ExtGState<</S<</BM/Screen>>/N<</BM/Normal>>>>/Shading<</Sh<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>/XObject<</F 6 0 R>>/Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>>>>>"
             let form = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<<$inside>>/Group<</S/Transparency/I true/CS/DeviceCMYK>>/Length ${content.len}>>stream\n$content\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/I true>>/Length ${all.len}>>stream\n$all\nendstream endobj\n"
             let px = drawn("/XObject<</A 5 0 R>>", "q .5 0 0 .5 0 0 cm /A Do Q q .5 0 0 .5 60 50 cm /A Do Q", form)
             assert !close(px[7520], 0xffffffff, 90) && px[7520] == px[2580]

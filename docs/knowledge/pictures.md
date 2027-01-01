@@ -104,6 +104,7 @@ Plain ones with no picture let the page through in MuPDF. Sharing is nearer to t
 - **Known:** a picture with a clip of its own size and a frame painted on that same side shows a little more under the frame than until 0.2.1: 191 where it was 223 and white is right. Without the clip it was always 191. In
   `perf_patterns_tiling_images`, all of such cells, those pixels went from 2.3 to 4.6 levels from the page drawn 4 times larger.
 - Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
+- **Known:** a pile of thin strips over another is exact only if both are laid in the same direction. In the opposite one the first strip takes the place of the last of the pile below, and up to 64 levels of the colour below are seen; with turned strips drawn twice, up to 69.
 
 What it costs, in processor time over that of before: 200,000 small pictures 31 to 55% more (and 381 MB of memory where it took 229, with 3 threads), 3,000 thin columns 45 to 55% (205 MB where it took 72),
 300 layers of large pictures 6 to 23%, and 20 layers 5 to 13%. In the real pages with thousands of small pictures that were tried it was 7 to 15%, and in the others nothing that could be measured. Summing each pixel with plain loops, and asking of each pixel covered whole whether
