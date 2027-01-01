@@ -373,8 +373,11 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - In one shape, two that turn in opposite ways take away from each other. The outlines of glyphs always turn the same way, and so do the bars of `Gen.smear`.
 - Not in a run of specks: `Gen.hold` counts them in the list one by one, and in the pixels they are shared out anyway. The labels of abismo that are wider than a speck are joined: against the page
   drawn 4 times larger by 0.3.2, what changes went from 1.99 to 0.80 levels in two of its writings and from 2.47 to 1.01 in the other two, in the same time.
-- A string has many more sides than its box shows, so `Scene.detail` looks at how many it has (`dense`): none goes with the specks that are painted on the pixels of the page. Before that, two writings
+- A string has many more sides than its box shows, so `Scene.detail` looks at how many it has (`dense`): none is painted with the specks on the pixels of the page. Before that, two writings
   of abismo had their labels on the finer grid and two did not, and joining the strings changed which: two came nearer to the large page and two went from 1.0 to 1.9 levels off.
+- **The specks over such a string go with it to the grid 4 times finer if they lie at random**, as those of abismo: left on the pixels of the page, two of its writings go from 1.2 to 1.8 levels off. If each begins where
+  the one before ends, as the cells of a heat map, or if the grid is only twice as fine, the strings are painted first and apart (`Band.under`), and the specks on the pixels of the page: on the finer
+  grid cells of 0.1 to 0.3 pixels went from 0.3 to between 12 and 36 levels off, and cells of 0.4 with gaps on a page of 1600 x 1600 from 3.2 to 7.0. Cells side by side but written in no order count as if they were at random.
 - A bar of `Gen.smear` is as long as its string and has its ink, so it is lower than the letters. Rows of letters that touch but leave most of their advance empty are still seen as grey.
 
 ## Known limits
