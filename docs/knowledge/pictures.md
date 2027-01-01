@@ -79,10 +79,11 @@ third of its ink was lost. Until 0.2.1 it was so with any picture in strips. MuP
 each of its sixteenths is covered, and the colours by their part. A colour hides what there was where it lies on it, and is added where it lies beside. In a sixteenth that two cover in part they
 are taken to lie side by side, as far as they fit, so strips may be of any height. Whatever else comes, a group or a letter, closes the seams first (`Band.run`).
 
-**A plain rectangle next to a picture in the list shares the pixels too** (`Band.flat`), and goes on doing so while there are seams: many programs cut a page in two halves, each with its clip, a picture and a black rectangle over it, and
+**A plain rectangle next to a picture, or to another plain one, in the list shares the pixels too** (`Band.flat`), and goes on doing so while there are seams: many programs cut a page in two halves, each with its clip, a picture and a black rectangle over it, and
 the line between them was seen, or write a logo as strips that are a black rectangle with a white stencil over it, and there were grey lines between them. A pixel remembers colours by their sum and not where each one lies, so
-a picture over a rectangle of its own size hid only a part of it: one that covers the one just before it takes its place, and leaves of it what it lets through (`Seam.hide`). Only on the grid of the page: on a finer one `Band.join_sides` sees to it.
-Two rectangles with no picture beside them still let the page through where they meet, as in MuPDF.
+a picture over a rectangle of its own size hid only a part of it: one that covers the one just before it takes its place, and leaves of it what it lets through (`Seam.hide`); in a pile of them, each takes the place of all. Only on the grid of the page: on a finer one `Band.join_sides` sees to it.
+When only those beside a picture shared, a code of squares with a logo had lines between some of its squares and not between others.
+Plain ones with no picture let the page through in MuPDF. Sharing is nearer to the drawing made large, and costs nothing but with many thousands of large ones, one over another (an eighth more time).
 
 - A corner that is looked for, as `Band.join_sides` does for plain rectangles on a finer grid, was not enough: the strips of a logo have each its own width, and share no corner.
 - The rectangle of the clip cuts the picture and does not fade it. A strip often has a clip of its own size, and with both its sides were faded twice.
