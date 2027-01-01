@@ -1359,6 +1359,10 @@ priv fn misses(a: i32, b: i32, c: i32) -> bool { a == b && b == c && a & 1 == 1 
 /// The fewest patches of a mesh that a thread draws at a time. With fewer than two such parts one thread draws them all.
 const PATCHES: u64 = 512
 
+/// How many of `count` patches each of `threads` draws at a time. A part has a canvas as large as its patches reach, and they may be anywhere: no
+/// more parts than it takes to share them out. But it has all its patches in memory too, and a small file may have millions.
+priv fn patches_each(count: u64, threads: u64) -> u64 { std.num.clamp<u64>(count / (threads * 2) + 1, PATCHES, PATCHES * 16) }
+
 /// Some rows of a lattice, or some patches, on a canvas as large as they are.
 struct Slab { q: Canvas }
 
@@ -1662,9 +1666,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
         if bf == 8 && count >= PATCHES * 2 && data.len() % size == 0 && room >= 2 && std.tasks.Tasks.width() > 1 {
             let whole = true
             for i in 0..count { if data[i * size] & 3 != 0 { whole = false } }
-            // each part has a canvas as large as its patches reach, and they may be anywhere: no more parts than it takes to share them out
-            let part = std.num.max<u64>(PATCHES, count / (std.tasks.Tasks.width() * 2) + 1)
-            if whole { b.at = size * q.lattice(f, s, data, 1, total, size, part, std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof) }
+            if whole { b.at = size * q.lattice(f, s, data, 1, total, size, patches_each(count, std.tasks.Tasks.width()), std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof) }
         }
         while b.at < data.len() {
             let flag = b.get(bf.to_u64()) & 3
@@ -1925,6 +1927,10 @@ test "a lattice by many threads is the same as one triangle after another" {
             }
         }
     }
+}
+
+test "a thread takes its share of the patches, and no more than it may have in memory" {
+    for (count, threads, each) in [(1024u64, 8u64, 512u64), (13068, 8, 817), (131000, 8, 8188), (2000000, 8, 8192), (2000000, 2, 8192)] { assert patches_each(count, threads) == each }
 }
 
 test "patches by many threads, and lattices in inks, are the same as one after another" {

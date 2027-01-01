@@ -49,7 +49,7 @@ description: What each thread copies, what is shared, and what is forgotten when
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
   their order (`Canvas.lattice`).
-- Patches (ShadingType 6 and 7) go the same way, `PATCHES` or more at a time, if none takes a side from the one before: then each has the same bytes and a thread may begin anywhere.
+- Patches (ShadingType 6 and 7) go the same way, `PATCHES` or more at a time and up to 16 times as many (`patches_each`: a part has them all in memory, and a PDF of 31 KB took 1.2 GB with no limit), if none takes a side from the one before: then each has the same bytes and a thread may begin anywhere.
   Their limit of cells is for all of them in order, so when those of a round may pass it, nothing of that round is kept and one thread goes on from there.
   A real page with 13,068 patches: 39 → 17 ms with 8 threads, 39 → 20 to 23 with 4, with the same pixels and 3% more processor time in its document. The stream of a mesh is inflated by many threads too.
 - **With inks or other amounts that are colours only at the end, the marks of what was painted have to go on with the pixels** (`Canvas.on`). They did not, and a lattice of over
