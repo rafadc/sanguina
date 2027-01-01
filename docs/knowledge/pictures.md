@@ -170,6 +170,9 @@ It would need the picture kept already reduced, by halves as a JPEG is, and then
   it is found (`Tier.light`), up to eight words, and not asked again for each sample.
 - **A pass works on a copy of the state of `Mq`** (`twin`, `place`, `go`) and gives it back at the end. Behind a reference the compiler writes
   it to memory at each bit. `Mq` is shared with JBIG2.
+- **JBIG2 reads paper in one step.** Where the two rows before are of one colour the context is the same pixel after pixel, and while the probable bit comes only the interval
+  changes: `Mq.run` says by a division how many come before anything else has to. It is asked every eighth pixel, as a grey made of points is full of such contexts with no run after them,
+  and asking at each one took 70% more instructions there. A page of 2480 × 3506, scanned, 0.11 → 0.06 s; the grey logo of another, as before.
 - The table of `Mq` has 128 entries, and not the 94 that are used, so that an index cut to 7 bits needs no check.
 - **The wavelet goes by rows of memory**: a row has its low and high halves apart while it is lifted, and the columns are done in strips of 64, many at
   once. One column at a time misses the cache at each step.

@@ -403,8 +403,8 @@ pub struct Dense {
     b: Vec<u32> = []
     dir: Vec<i16> = []
     turns: Vec<i16> = []
-    /// The same, for a band where more sides turn one way than `turns` can count. So many shapes one over another are
-    /// rare, and wider numbers everywhere would take twice the memory.
+    /// The same, for a row of pixels where more sides turn one way than `turns` can count. So many shapes one over another are
+    /// rare, and wider numbers everywhere would take twice the memory. `many` is whether the band has as many, and then each row is asked.
     many: bool = false
     wide: Vec<i32> = []
     /// From one row of points to the next in `turns`.
@@ -413,6 +413,8 @@ pub struct Dense {
     near: Vec<Crossing> = []
     columns: Vec<u32> = []
     hits: Vec<u32> = []
+    /// How many sides of the row of pixels pass through each of them.
+    busy: Vec<i32> = []
     // the sides that reach each row of pixels: `sides[from[y]..from[y + 1]]`
     from: Vec<u32> = []
     sides: Vec<u32> = []
@@ -477,7 +479,6 @@ pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32, few: bool = 
     let down: i64 = 0
     for d in q.dir { if d > 0 { up += d.to_i64() } else { down -= d.to_i64() } }
     q.many = std.num.max<i64>(up, down) > MOST_TURNS.to_i64()
-    if q.many && q.wide.len() < q.apart * q.down { q.wide = Vec.filled(q.apart * q.down, 0) }
     if q.turns.len() < q.apart * q.down { q.turns = Vec.filled(q.apart * q.down, 0) }
     let noted = std.num.min<u64>(most, NOTED)
     if q.near.len() < noted { q.near = Vec.filled(noted, Crossing {}) }
@@ -560,13 +561,28 @@ priv fn Dense.join_same(mut q: Dense) -> bool {
     true
 }
 
+/// Whether the turns of some of the sides do not fit in 16 bits. What is added up begins at zero in each row of pixels, so those of the others do not count.
+priv fn Dense.too_many(q: Dense, sides: [u32]) -> bool {
+    let up: i64 = 0
+    let down: i64 = 0
+    for i in sides {
+        let d = q.dir[i.to_u64()].to_i64()
+        if d > 0 { up += d } else { down -= d }
+    }
+    std.num.max<i64>(up, down) > MOST_TURNS.to_i64()
+}
+
 @overflow(wrap)
 pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
     let n = q.w * q.across
     let top = n.to_f32()
     for i in 0..q.w { q.hits[i] = 0 }
+    q.busy.clear()
+    for _i in 0..q.w + 2 { q.busy.push(0) }
     let first = q.from[y].to_u64()
     let last = q.from[y + 1].to_u64()
+    let many = q.many && q.too_many(q.sides[first..last])
+    if many && q.wide.len() < q.apart * q.down { q.wide = Vec.filled(q.apart * q.down, 0) }
     let start = (y * q.down).to_u32()
     let end = start + q.down.to_u32()
     let done = first
@@ -589,8 +605,13 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
             let upto = std.num.min<u32>(q.b[i], end) - start
             q.near[q.columns[c].to_u64()] = Crossing { x: x, k: k, a: from.to_u8(), b: upto.to_u8(), dir: q.dir[i] }
             q.columns[c] += 1
+            // it goes one way, so in the other rows it is between these two
+            let one = point_at(x, k, start + from, top) / q.across
+            let other = point_at(x, k, start + upto - 1, top) / q.across
+            q.busy[std.num.min<u64>(one, other)] += 1
+            q.busy[std.num.max<u64>(one, other) + 1] -= 1
         }
-        if q.many {
+        if many {
             for c in q.near.view_of()[0..to - done] {
                 let at = c.a.to_u64() * q.apart
                 for row in start + c.a.to_u32()..start + c.b.to_u32() {
@@ -630,7 +651,8 @@ pub fn Dense.row(mut q: Dense, y: u64, eo: bool, mut out: [u8]) {
         }
         done = to
     }
-    for s in 0..q.down { if q.many { q.count_wide(s * q.apart, eo) } else { q.count(s * q.apart, eo) } }
+    for i in 1..q.w { q.busy[i] += q.busy[i - 1] }
+    for s in 0..q.down { if many { q.count_wide(s * q.apart, eo) } else { q.count(s * q.apart, eo) } }
     let all = (q.down * q.across).to_u32()
     for i in 0..q.w { out[i] = ((q.hits[i] * 255 + all / 2) / all).to_u8() }
 }
@@ -651,30 +673,37 @@ priv fn eight_places(x: f32, k: f32, row: f32, top: f32) -> [f32; 8] {
 }
 
 @inline(always)
-priv fn column(x: f32, k: f32, row: u32, top: f32) -> u64 { min32(max32(x + k * row.to_f32(), 0.0), top).to_u32().to_u64() / COLUMN }
+priv fn point_at(x: f32, k: f32, row: u32, top: f32) -> u64 { min32(max32(x + k * row.to_f32(), 0.0), top).to_u32().to_u64() }
+
+@inline(always)
+priv fn column(x: f32, k: f32, row: u32, top: f32) -> u64 { point_at(x, k, row, top) / COLUMN }
 
 /// Adds to each pixel the points of a row that are inside, and leaves the row at zero.
 @overflow(wrap)
 priv fn Dense.count(mut q: Dense, base: u64, eo: bool) {
     let t: i16 = 0
     for i in 0..q.w {
+        if q.busy[i] == 0 {
+            if (if eo { t & 1 } else { t }) != 0 { q.hits[i] += q.across.to_u32() }
+            continue
+        }
         let c: u32 = 0
         let j = base + i * q.across
         let end = j + q.across
         while j < end {
-            // most of the points have no side
-            if (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).all() {
-                if (if eo { t & 1 } else { t }) != 0 { c += 16 }
-                j += 16
-                continue
+            // most of the points have no side: from one that has to the next all are as the first
+            let some = (std.simd.i16x16.load_slice(q.turns, j) == std.simd.i16x16.splat(0)).bitmask() ^ 0xffff
+            let at: u32 = 0
+            while some != 0 {
+                let p = some.trailing_zeros()
+                if (if eo { t & 1 } else { t }) != 0 { c += p - at }
+                t += q.turns[j + p.to_u64()]
+                q.turns[j + p.to_u64()] = 0
+                at = p
+                some &= some - 1
             }
-            let to = j + 16
-            while j < to {
-                t += q.turns[j]
-                q.turns[j] = 0
-                if (if eo { t & 1 } else { t }) != 0 { c += 1 }
-                j += 1
-            }
+            if (if eo { t & 1 } else { t }) != 0 { c += 16 - at }
+            j += 16
         }
         q.hits[i] += c
     }
@@ -686,6 +715,10 @@ priv fn Dense.count(mut q: Dense, base: u64, eo: bool) {
 priv fn Dense.count_wide(mut q: Dense, base: u64, eo: bool) {
     let t: i32 = 0
     for i in 0..q.w {
+        if q.busy[i] == 0 {
+            if (if eo { t & 1 } else { t }) != 0 { q.hits[i] += q.across.to_u32() }
+            continue
+        }
         let c: u32 = 0
         for j in base + i * q.across..base + (i + 1) * q.across {
             t += q.wide[j]
@@ -739,6 +772,56 @@ test "a shape written 65536 times is not one that was never written" {
         assert out[0] > 110 && out[0] <= 128 && out[1] == 255 && out[2] == 0
         q.row(0, true, mut out)
         assert out[1] == 0 && out[2] == 0
+    }
+}
+
+test "pixels without sides and rows with few take the points that are inside, one by one" {
+    // sides of all slopes, some almost flat or out of the row, and in the next one more than 16 bits can count
+    let e: Vec<Edge> = []
+    let s: u32 = 7
+    for _i in 0..60 {
+        let p: [f32; 4] = [0.0; 4]
+        for k in 0..4 {
+            s = (s * 1103 + 12345) % 65536
+            p[k] = s.to_f32() / 65536.0
+        }
+        e.push(Edge { x0: p[0] * 14.0 - 2.0, y0: p[1], x1: p[2] * 14.0 - 2.0, y1: if p[3] < 0.3 { p[1] + 0.1 } else { p[3] } })
+        e.push(Edge { x0: 3.0 + p[0], y0: p[1], x1: 3.0 + p[0], y1: p[2] })
+    }
+    let few = e.len()
+    for i in 0..MOST_TURNS + 9 { e.push(Edge { x0: 4.0 + i.to_f32() * 0.000002, y0: 1.0, x1: 5.0, y1: 2.0 }) }
+    for zoom in [1.0f32, 4.0] {
+        let z = zoom.to_i32()
+        let q = Dense {}
+        q.begin(e, Rect { x1: 10 * z, y1: 2 * z }, zoom)
+        assert q.many
+        let w = q.w
+        for y in 0..z.to_u64() {
+            for eo in [false, true] {
+                let out: Vec<u8> = Vec.filled(w, 0)
+                q.row(y, eo, mut out)
+                let hits: Vec<u32> = Vec.filled(w, 0)
+                for row in y * q.down..(y + 1) * q.down {
+                    let turns: Vec<i32> = Vec.filled(w * q.across + 1, 0)
+                    for i in 0..few {
+                        if i >= q.x.len() || row < q.a[i].to_u64() || row >= q.b[i].to_u64() { continue }
+                        turns[point_at(q.x[i], q.k[i], row.to_u32(), (w * q.across).to_f32())] += q.dir[i].to_i32()
+                    }
+                    let t: i32 = 0
+                    for j in 0..w * q.across {
+                        t += turns[j]
+                        if (if eo { t & 1 } else { t }) != 0 { hits[j / q.across] += 1 }
+                    }
+                }
+                let all = (q.down * q.across).to_u32()
+                for i in 0..w { assert out[i].to_u32() == (hits[i] * 255 + all / 2) / all }
+            }
+        }
+        // only the row that needs them has the wide numbers
+        assert q.wide.is_empty()
+        let out: Vec<u8> = Vec.filled(w, 0)
+        q.row(z.to_u64(), false, mut out)
+        assert !q.wide.is_empty()
     }
 }
 
