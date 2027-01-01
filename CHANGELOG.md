@@ -38,22 +38,22 @@ Drawings, pictures and colours:
 
 ### What gets quicker or lighter
 
-The times are of processor, of one page of each kind, on a busy Linux server.
+The times are of one page of each kind, on a MacBook with an M4 where it is said, and else of processor on a busy Linux server.
 
-- JPEG 2000 pictures, as those of many scanned books and maps, are read in about half to three quarters of the time: six real pages went from between 1.2 and 6.0 s to between 0.7 and 2.7. Four of them take 40 to 60% less memory, one the same and one a little more.
-- Many large translucent letters in one text object are painted over four times sooner. One page went from 194 to 34 s.
-- Pages that ask thousands of times for the same layers open at once: what a layer is, is worked out once in a page. One went from 29 s to a moment.
+- JPEG 2000 pictures, as those of many scanned books and maps, are drawn sooner: five real pages take 8 to 32% less time on the Mac, and six take 28 to 55% less on Linux with one thread. Some take about half of the memory, and one a little more.
+- Many large translucent letters in one text object are painted over four times sooner. On the Mac one page went from 2.8 to 0.6 s.
+- Pages that ask thousands of times for the same layers open at once: what a layer is, is worked out once in a page. On the Mac one went from about 3 s to a moment.
 
 ### What gets slower
 
-- Some pages that repeat a group many times, now that the copies are sharper: up to some 80% more in the worst that we have, 2.2 and 4.0 s.
+- Some pages that repeat a group many times, now that the copies are sharper. On the Mac the worst that we have went from 0.11 to 0.19 s, and the others take 5 to 19% more.
 - A soft mask of a million small shapes, now that it covers all that it should: 2.2 s and not 0.8.
 - Pictures with masks of over 16 million samples, turned a little: eleven of them with three photographs took 0.6 s and take 1.4.
 - 200,000 translucent letters of a Type 3 font in one text object: 0.85 s and not 0.54.
 
 ### In the arena
 
-The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. [The results](docs/results.md#v033) say what was measured of 0.3.3.
+The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.3, on a MacBook with an M4 and with the same two seeds, is as in 0.3.1: the 353 tests of conformance, the 177 pages of text, the 288 hostile files and the 150 damaged ones are right with both, and so are the everyday pages, but for one of 408 with the second. [The results](docs/results.md#v033) have the rest.
 
 ## 0.3.2 (2027-01-01)
 

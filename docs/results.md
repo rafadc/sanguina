@@ -13,30 +13,43 @@ Poppler 26.12.0 and PDFKit.
 
 ### v0.3.3
 
-**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). The figures of the Mac are not here yet.
+**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 92be842, which is that of the version but for its number.
+The arena was at 5c64ab2d, with the files of its tests that changed up to 9ac6c22c.
 
-On a busy Linux server, with the engine of each change against the one just before it, in time of processor:
-
-| Page | Before | Now |
+| Suite | 647351059 | 512907364 |
 |---|---|---|
-| `ocmd_miles`, 3 threads | 28.7 s, 12 MB | 0.02 s, 20 MB |
-| `letras_translucidas`, 3 threads | 193.8 s, 13 MB | 33.9 s, 20 MB |
-| fractal, one thread, three seeds | 5.2, 5.2, 6.1 s | 5.9, 5.5, 5.2 s |
-| infinito, page 1, one thread, three seeds | 2.3, 2.2, 3.1 s | 3.9, 4.0, 3.2 s |
+| Conformance | 353 / 353 | 353 / 353 |
+| Everyday pages | 408 / 408 | 407 / 408 |
+| Text | 177 / 177 | 177 / 177 |
+| Stability, hostile files | 288 / 288 | 288 / 288 |
+| Stability, mutations | 150 / 150 | 150 / 150 |
 
-How far they are from the arena's answer, in levels of 255:
+- The everyday page that fails is 401, as in v0.3.1.
+- Surprise PDFs, judged without Ghostscript, which the arena does use: 1268 / 1268 with seed 792533160 and 1326 / 1326 with 1000001, of the pages on which the other four judges agree. 0111810, the page that failed in the arena with v0.3.1, is good now.
+- The real pages of pdf.js and the internet, interactivity and the other hard pages were not measured.
 
-| Page | 512907364 | 647351059 | 792533160 |
-|---|---|---|---|
-| fractal | 0.535 → 0.408 | 0.507 → 0.395 | 0.489 → 0.382 |
-| infinito, page 1 | 0.253 → 0.189 | 0.223 → 0.170 | 0.637 → 0.390 |
-| infinito, page 982335 | 0.247 → 0.149 | 0.029 → 0.027 | |
-| infinito, page 999999 | 0.542 → 0.351 | 0.018 → 0.018 | |
+**Before is 613fbbc**, the engine just before the last nine changes, and not v0.3.2 nor v0.3.1. Both were run by turns:
 
-- `ocmd_miles` and `letras_translucidas` have the same pixels as before. The first was slower in v0.3.2 than in v0.3.1, and the second in both than in v0.3.0.
-- The times of fractal and infinito were taken once each.
-- Conformance, on Linux: 353 / 353 with seeds 647351059 and 512907364, with the engine of 92be842, which is that of the version but for its number.
-- Surprise PDFs, on the Mac with PDFKit and without Ghostscript, which the arena does use: 1268 / 1268 with seed 792533160 and 1326 / 1326 with 1000001, of the pages on which the four judges agree. The page that failed in the arena with v0.3.1, 0111810, is among those of the first.
+| Time | 647351059, before | Now | 512907364, before | Now |
+|---|---|---|---|---|
+| `ocmd_miles`, about 3 s in other runs of before | 3.56 s | 0.004 s | 3.83 s | 0.004 s |
+| `letras_translucidas` | 2.77 s | 0.60 s | 3.21 s | 0.71 s |
+| `forms_cuartos` | 11.87 s | 11.89 s | 11.82 s | 11.74 s |
+| fractal | 0.261 to 0.265 s | 0.282 to 0.285 s | 0.280 to 0.288 s | 0.319 to 0.323 s |
+| infinito, page 1 | 0.103 to 0.110 s | 0.184 to 0.193 s | 0.103 to 0.109 s | 0.143 to 0.151 s |
+| infinito, page 982335 | 0.374 to 0.379 s | 0.404 to 0.408 s | 0.379 to 0.387 s | 0.444 to 0.457 s |
+| infinito, page 999999 | 0.379 to 0.388 s | 0.408 to 0.410 s | 0.458 to 0.466 s | 0.496 to 0.510 s |
+
+| Distance from the arena's answer, in levels of 255 | 647351059 | 512907364 |
+|---|---|---|
+| fractal | 0.489 → 0.389 to 0.393 | 0.513 → 0.397 to 0.400 |
+| infinito, page 1 | 0.217 → 0.167 | 0.253 → 0.189 |
+| infinito, page 982335 | 0.030 → 0.027 | 0.247 → 0.149 |
+| infinito, page 999999 | 0.018 → 0.018 | 0.534 → 0.346 |
+
+- fractal takes less memory, 284 to 298 → 217 to 219 MB and 247 to 260 → 218 to 223 MB. Page 982335 of infinito takes some 70 MB more with 512907364.
+- Five pages of real documents with JPEG 2000: 92 → 85, 20.2 → 18.1, 41.0 → 30.3, 25.4 → 22.0 and 32.0 → 21.8 ms. The third goes from 114 to 68 MB and the fifth from 53 to 38.
+- 20 real documents take the same, within the noise: 0.7% more in their pages.
 
 ### v0.3.2
 
