@@ -1392,7 +1392,7 @@ priv fn Doc.made_again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: 
     if s.last { return .None }
     let k = s.made.get_cloned(o.b) ?? return .None
     if k.res.k != res.k || k.res.b != res.b || k.want != wanted(m) { return .None }
-    let p = d.placed(s, o, m, k.w, k.h, vis) ?? return .None
+    let p = d.placed(s, o, m, k.w, k.h, vis, .Some(k.place)) ?? return .None
     if !p.same(k.place) { return .None }
     let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, tint, image: k.image, smooth: p.smooth }
     if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
@@ -1449,7 +1449,7 @@ priv fn shared_side(n: u64, m: i64) -> u64 {
 }
 
 /// Where a picture of `w` by `h` lands. Turned, its cells have to do for its mask too: a flat colour seen through the shape of a logo has one sample of its own.
-priv fn Doc.placed(mut d: Doc, s: Scene, o: Obj, m: Mat, w: u64, h: u64, vis: Rect) -> Option<Place> {
+priv fn Doc.placed(mut d: Doc, s: Scene, o: Obj, m: Mat, w: u64, h: u64, vis: Rect, had: Option<Place>) -> Option<Place> {
     let smooth = d.smooth(o)
     let p = place(m, w, h, vis, smooth) ?? return .None
     let veil = d.get(o, "SMask")
@@ -1458,14 +1458,19 @@ priv fn Doc.placed(mut d: Doc, s: Scene, o: Obj, m: Mat, w: u64, h: u64, vis: Re
     let mw = shared_side(w, d.get(veil, "Width").int())
     let mh = shared_side(h, d.get(veil, "Height").int())
     let q = place(m, mw, mh, vis, smooth) ?? p
+    let room = s.most_stored()
     if q.dw * q.dh > MAX_CUT {
+        // the largest masks leave the other half to the pictures that come after them
+        room /= 2
         let less = std.f64.sqrt(MAX_CUT.to_f64() / (q.dw * q.dh).to_f64())
         let dw = std.num.max<u64>(p.dw, (q.dw.to_f64() * less).to_u64())
         q = place(m, dw, std.num.max<u64>(p.dh, std.num.min<u64>(q.dh, MAX_CUT / dw)), vis, smooth) ?? return .Some(p)
     }
+    q = Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q }
+    // one that is there already takes no more room
+    if had is .Some(k) && q.same(k) { return .Some(q) }
     // where that has no room left, the mask loses its detail, and not the page its picture
-    if s.stored + q.dw * q.dh > s.most_stored() { return .Some(p) }
-    .Some(Place { sx: w.to_f64() / q.dw.to_f64(), sy: h.to_f64() / q.dh.to_f64(), ..q })
+    if s.stored + q.dw * q.dh > room { .Some(p) } else { .Some(q) }
 }
 
 /// Makes the paint of a picture that lands on the unit square under `m`, for the device pixels in `vis`.
@@ -1480,7 +1485,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let cs = d.get2(o, "ColorSpace", "CS")
     if !stencil && cs.k != NULL && d.space_in(cs, res, mut s) == NONE { return .None }
     if !d.unpacked(o, res, mut s, stencil, own, mut pic, mut rows, want) { return .None }
-    let p = d.placed(s, o, m, pic.w, pic.h, vis) ?? return .None
+    let p = d.placed(s, o, m, pic.w, pic.h, vis, .None) ?? return .None
     let sm = d.get(o, "SMask")
     let mk = d.get(o, "Mask")
     // A picture that grows stays as it is and is stretched while painting. Smooth with a mask it is not: what goes from one sample to the
@@ -2042,6 +2047,39 @@ test "a turned picture with a large mask is drawn with less detail where there i
             let o = d.load(5)
             let k = d.picture(mut s, o, Obj {}, Mat { a: 600.0, b: 60.0, c: -60.0, d: 600.0, e: -200.0, f: -200.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None)
             assert k is .Some(_) && !s.crowded() && s.stored - before == (if full { 1 } else { 160000 })
+        }
+    }
+}
+
+test "a turned picture with a large mask that is there already is used again, also where there is no room left" {
+    let more = "5 0 obj<</Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Mask 6 0 R/Length 7/Filter/ASCIIHexDecode>>stream\n0000ff>\nendstream endobj\n6 0 obj<</Subtype/Image/Width 400/Height 400/ImageMask true/BitsPerComponent 1/Filter[/ASCIIHexDecode/RunLengthDecode]/Length 628>>stream\n${"8100".repeat(157)}\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // with its detail, and without it if there was no room the first time either
+        for full in [false, true] {
+            let d = Doc.open(page_of("/XObject<</S 5 0 R>>", "", more))
+            let s = Scene.new(100, 100)
+            let o = d.load(5)
+            for again in [false, true] {
+                if full || again { s.stored = s.most_stored() - 1000 }
+                assert d.picture(mut s, o, Obj {}, Mat { a: 600.0, b: 60.0, c: -60.0, d: 600.0, e: -200.0, f: -200.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+            }
+            assert s.images.len() == 1 && s.paints.len() == 2 && s.images[0].px.len() == (if full { 1 } else { 160000 })
+        }
+    }
+}
+
+test "the detail of the largest masks leaves half of the room to other pictures" {
+    let runs = "8100".repeat(17293)
+    let more = "5 0 obj<</Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Mask 6 0 R/Length 7/Filter/ASCIIHexDecode>>stream\n0000ff>\nendstream endobj\n6 0 obj<</Subtype/Image/Width 4208/Height 4208/ImageMask true/BitsPerComponent 1/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${runs.len}>>stream\n$runs\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        for full in [false, true] {
+            let d = Doc.open(page_of("/XObject<</S 5 0 R>>", "", more))
+            let s = Scene.new(100, 100)
+            if full { s.stored = s.most_stored() / 2 - 1000 }
+            let o = d.load(5)
+            assert d.picture(mut s, o, Obj {}, Mat { a: 6000.0, b: 60.0, c: -60.0, d: 6000.0, e: -2920.0, f: -2980.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+            let n = s.images[0].px.len()
+            assert if full { n == 1 } else { n > 15000000 && n <= MAX_CUT }
         }
     }
 }
