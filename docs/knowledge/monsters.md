@@ -111,7 +111,8 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
   is only made under the elements that are seen through it (`Scene.needed`, which there is only while a list is painted: while the page is read, `Gen.hold` asks for clips too).
 - **Black over black and white over white are left out** (`Band.already`): where all the box of a shape has its colour, nothing that it covers changes, and the bytes of those two are never
   rounded. Two everyday pages have a mask of 70,000 white squares, seven deep, and on the finer grid it was nearly all of their time: 1.14 → 0.36 s and 0.51 → 0.19. Other colours
-  could be a level away where a shape is half covered, so they are painted.
+  could be a level away where a shape is half covered, so they are painted. So is one that lets something through, as under a soft mask (`Op.sheer`): it changes nothing itself, but from it on the
+  layer keeps more than bytes (`Band.deepen`), and without it a later pixel could be a level away.
 - **A soft mask chooses its own grid** (`Band.soft_mask`), by the shapes in its list, where the page has the coarse one: a million boxes side by side left a third of the paper to be seen, and nothing if the page painted them itself. What it adds has a limit
   for each band, `Band.veiled`, and past it the masks are as they were. Paints and blends count 16 times there, as in `Scene.detail`, and a mask inside another goes on with what the outer one has left: with
   85 KB of blends, or 85 masks inside each of 20, a page that was whole did not end in time. What is inside another mask is not counted, so a mask with something seen through one stays on the coarse grid, and that one chooses its own.

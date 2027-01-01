@@ -1532,7 +1532,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         // both sides of a thin one may be on the same line. What it leaves is nothing, and the rows below want something
         if r.x0 >= r.x1 { return }
     }
-    if !s.is_group(o) && o.paint == 0 && o.blend == 0 && !o.replace && b.already(r, mul8(o.color, Rgb.byte(o.alpha))) { return }
+    // one that lets something through is painted: the layer keeps more than bytes from it on, and what comes later is rounded in another way
+    if !o.sheer && !s.is_group(o) && o.paint == 0 && o.blend == 0 && !o.replace && b.already(r, mul8(o.color, Rgb.byte(o.alpha))) { return }
     let m = b.clip_mask(s, o.clip, id)
     let mine: Vec<Edge> = []
     let edges = s.edges.view_of()[o.a.to_u64()..o.b.to_u64()]
@@ -2670,5 +2671,15 @@ test "black over black and white over white are left out, and nothing else" {
         assert b.already(r, 0xffffffff) == stays && !b.already(r, 0xff000000) && !b.already(r, 0x80ffffff)
         b.paint(s, 0, r)
         for i in 0u64..1280 { assert b.layers[0].px[i] == if i == at && seen { 0xff123456 } else { 0xffffffff } }
+    }
+    // under a soft mask it changes no pixel either, but from it on the layer keeps more than bytes
+    s.piled = true
+    for sheer in [false, true] {
+        s.ops[0].sheer = sheer
+        let b = Band { y0: 0, y1: 32, w: 40, prof: Prof {} }
+        b.cov = Vec.filled(104, 0)
+        b.layers.push(Layer { px: Vec.filled(1280, 0xffffffff), r, op: NONE })
+        b.paint(s, 0, r)
+        assert (b.layers[0].deep.len() > 0) == sheer
     }
 }
