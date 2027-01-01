@@ -1969,6 +1969,23 @@ test "a small copy has eight points across each pixel, and four if its group pai
     }
 }
 
+test "what a picture of eight points takes more than one of four leaves a large copy its room" {
+    for (finest, side) in [(0u64, 512u64), (1000000, 1024)] {
+        let file = page_of("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 2.3 0 0 2.3 10 20 cm /F Do", dear("0 g 0 0 64 64 re f "))
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            let p = d.page(0) ?? return
+            let g = Gen.new(200, 200, 0)
+            g.grouped = GROUP_ROOM
+            g.finest = finest
+            base_spaces(mut g.s.spaces)
+            let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
+            g.run(mut d, content, p.res)
+            assert g.s.groups[g.s.groups.len() - 1].w.to_u64() == side + 2
+        }
+    }
+}
+
 test "the ink of a stroke that folds over itself counts once in the picture of a group" {
     // a line of 0.3 pixels, forth and back a hundred times
     let c = "0 G .3 w 20.5 0 m "

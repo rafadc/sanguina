@@ -293,6 +293,8 @@ The page is the first one unless it says another. The last column is of the seed
 - **A picture is read with as many points as see all of it, and no more** (`Mat.points`): each sees two of its pixels, so six need three. With a power of two it was four, and 16 readings in place of 9 were most of the time of a page of many copies.
   Reading with whole numbers was no faster, and two of each four points, on a diagonal, lost half of the gain.
 - Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512, and past 1 GB there are no more (`GROUP_MOST`): the copies are drawn one by one.
+  One with eight points counts there as if it had four (`Gen.finest`). When it counted whole, two of them took the room of a copy of 240 pixels that came later in the first page of infinito with seed 904417731, and it had two points across each pixel:
+  0.262 levels before there were eight points, 0.388 with them, and 0.249 now.
 - They are in `Scene.groups`, once, and go from a list to the one inside it as the functions do. They were also copied to each list that used them.
 - **A large copy comes from a picture only if drawing the group again costs much more** (`SMALL`, `AGAIN_TIMES`, `Gen.spent`). A group of nothing but copies costs little more than its own pixels, and a picture of it would fill `GROUP_ROOM` and leave the small copies, which
   need their eight points, with pictures of 512: infinito 0.380 and 1.071. It is so until `AGAIN_WORK` has been drawn again; then it has to cost less than the copy: a point of a picture is
