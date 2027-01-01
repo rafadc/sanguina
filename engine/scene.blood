@@ -491,11 +491,11 @@ fn Scene.render(s: Scene, white: bool, mut deep: Vec<Vec<u16>>, mut prof: Prof) 
             let (k, n) = s.detail(list, r)
             if k > 1 && nests && s.nested(list) is .Some(lead) {
                 let paper: Vec<u32> = if lead > 0 {
-                    let first = b.part(s, [], list[0..lead], s.detail(list[0..lead], r).0, r, i * run + j, bare, false)
-                    coarser(first, b.w, b.k.to_u64())
+                    // on the grid of the whole band: with one colour for each pixel, what goes over a shape along the same side would let it through
+                    b.part(s, [], list[0..lead], k, r, i * run + j, bare, false)
                 } else if s.below.len() > 0 { s.below[i * run + j].clone() } else { Vec.filled(w * (r.y1 - r.y0).to_u64(), if bare { 0 } else { 0xffffffff }) }
                 b.prof.turn(T_CLIP)
-                let (px, done) = s.nest(heights, list[lead..list.len()], r, paper)
+                let (px, done) = s.nest(heights, list[lead..list.len()], r, paper, if lead > 0 { k.to_u64() } else { 1 })
                 done += lead
                 if done < list.len() {
                     let rest = list[done..list.len()]

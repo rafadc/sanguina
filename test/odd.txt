@@ -222,6 +222,7 @@ grains laid 4	0.0	0
 grains laid 7	0.166	15
 nested .05	0.126	5
 nested .2	0.176	6
+copies clipped	0.07	20
 copies specks	1.433	43
 copies knockout	1.63	87
 greys Color	0.0	14

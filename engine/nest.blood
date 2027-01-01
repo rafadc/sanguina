@@ -76,10 +76,25 @@ struct Nest {
     touched: Vec<u64> = []
 }
 
-fn Nest.new(w: u64, r: Rect, move px: Vec<u32>) -> Nest {
+/// `px` is what is below, with `k` by `k` colours for each pixel: 1, 2, 4 or 8.
+fn Nest.new(w: u64, r: Rect, move px: Vec<u32>, k: u64) -> Nest {
     let rows = (r.y1 - r.y0).to_u64()
-    Nest { w, y0: r.y0, rows, px, slot: Vec.filled(w * rows, 0), mask: Vec.filled(w * rows, ALL), lo: Vec.filled(rows, 0), hi: Vec.filled(rows, w),
+    let n = Nest { w, y0: r.y0, rows, px: [], slot: Vec.filled(w * rows, 0), mask: Vec.filled(w * rows, ALL), lo: Vec.filled(rows, 0), hi: Vec.filled(rows, w),
         count: Vec.filled(rows * POINTS, 0), cross: Vec.filled(rows * POINTS * CROSSINGS, 0), here: Vec.filled(w + 1, 0), after: Vec.filled(w + 1, 0) }
+    if k == 1 { n.px = px } else {
+        n.px = Vec.with_capacity(w * rows)
+        for y in 0..rows { for x in 0..w {
+            let at = (y * w * k + x) * k
+            let c = px[at]
+            let one = true
+            for j in 0..k { for i in 0..k { if px[at + j * w * k + i] != c { one = false } } }
+            n.px.push(c)
+            if one { continue }
+            for j in 0..POINTS { for i in 0..POINTS { n.points.push(px[at + j * k / POINTS * w * k + i * k / POINTS]) } }
+            n.slot[y * w + x] = (n.points.len() / 64).to_u32() | SPLIT_PIXEL
+        } }
+    }
+    n
 }
 
 /// Gives a colour to some points of a pixel.
@@ -404,11 +419,24 @@ fn Scene.opaque(s: Scene, o: Op) -> bool {
     (o.kind == O_FILL || o.kind == O_RECT) && o.paint == 0 && o.blend == 0 && !o.replace && o.alpha >= 1.0 && o.color >> 24 == 255 && !s.clips[o.clip.to_u64()].sheer
 }
 
-/// From which shape of a band on they are of these. A few others may go before, that are painted as always.
+/// Whether clip `m` is inside clip `of`, with few between them.
+priv fn Scene.within(s: Scene, m: u32, of: u32) -> bool {
+    let k = m
+    for _i in 0..8 {
+        if k == of || k == 0 { break }
+        k = s.clips[s.clips[k.to_u64()].parent.to_u64()].mask
+    }
+    k == of
+}
+
+/// From which shape of a band on they are of these. A few others may go before, that are painted as always, if from there on each clip is inside
+/// the one before: copies of a few clips and a shape in one place are nearer with exact coverages on the finer grid, and take little longer.
 fn Scene.nested(s: Scene, list: [u32]) -> Option<u64> {
     let n: u64 = 0
     let from: u64 = 0
     let open: u64 = 0
+    let last: u32 = 0
+    let chain: u64 = 0
     for i in 0..list.len() {
         let o = s.ops[list[i].to_u64()]
         if o.kind == O_BEGIN { open += 1 }
@@ -418,19 +446,26 @@ fn Scene.nested(s: Scene, list: [u32]) -> Option<u64> {
             // a group goes whole
             from = i + 1
             n = 0
+            last = 0
+            chain = 0
             continue
         }
         let m = s.clips[o.clip.to_u64()].mask
         if m != 0 && s.clips[s.clips[m.to_u64()].parent.to_u64()].mask != 0 { n += 1 }
-        if n == NESTED { return .Some(from) }
+        if m != last {
+            chain = if last != 0 && s.within(m, last) { chain + 1 } else { 0 }
+            last = m
+        }
+        if n >= NESTED && (from == 0 || chain >= NESTED) { return .Some(from) }
     }
     .None
 }
 
 /// Paints the first shapes of a band over `px`, as far as they are of these, and says how many they were. Those thinner than a pixel
 /// are not: straight ones fall on one more or one less row of points, and that is much of their ink.
-fn Scene.nest(s: Scene, q: Heights, list: [u32], r: Rect, move px: Vec<u32>) -> (Vec<u32>, u64) {
-    let n = Nest.new(s.w.to_u64(), r, px)
+/// `px` has `k` by `k` colours for each pixel, and what comes back has one.
+fn Scene.nest(s: Scene, q: Heights, list: [u32], r: Rect, move px: Vec<u32>, k: u64) -> (Vec<u32>, u64) {
+    let n = Nest.new(s.w.to_u64(), r, px, k)
     let left = list.len() + NESTED
     let seen: u64 = 0
     let done: u64 = 0
@@ -471,8 +506,8 @@ test "a clip leaves out the same points if only what it can cut is looked at" {
     for turn in 0u64..40 {
         let rows: u64 = if turn % 5 == 0 { 13 } else { 32 }
         let r = Rect { x0: 0, y0: 64, x1: 120, y1: 64 + rows.to_i32() }
-        let n = Nest.new(120, r, Vec.filled(120 * rows, 0))
-        let all = Nest.new(120, r, Vec.filled(120 * rows, 0))
+        let n = Nest.new(120, r, Vec.filled(120 * rows, 0), 1)
+        let all = Nest.new(120, r, Vec.filled(120 * rows, 0), 1)
         for i in 0u64..60 {
             let v: [f32; 4] = [0.0; 4]
             for k in 0..4 {
@@ -551,6 +586,26 @@ test "clips one inside another let through what each leaves, and what comes afte
         assert worst <= 14
         assert px[7594] == 0xff999999 && px[4594] == 0xff000000
         assert px[5005] == 0xff7f7f7f || px[5005] == 0xff808080
+    }
+}
+
+test "a shape painted many times in the same place, or under many clips, shows at its sides nothing of what is below" {
+    let shape = "20.3 12.6 m 88.7 31.4 l 71.2 86.9 l 13.8 64.1 l h f"
+    // three clips for each copy
+    let place = "3 -2 m 104 3 l 97 104 l -3 97 l h W n 2 -3 m 105 2 l 98 105 l -2 98 l h W n 1 -4 m 106 1 l 99 106 l -1 99 l h W n"
+    // and a hundred that are one inside another
+    let chain = ""
+    for i in 0i32..100 { chain.push("${i.to_f64() * 0.02 - 3.0} -2 m 104 3 l 97 104 l -3 97 l h W n 0 g $shape ") }
+    provide { std.tasks.PoolTasks } {
+        let once = drawn("", "0 g $shape", "")
+        for over in ["${"q $place 1 0 0 rg $shape Q ".repeat(100)}q $place 0 g $shape Q", chain] {
+            // what goes before is painted in another way, along the same sides
+            let px = drawn("/ExtGState<</G<</ca .5>>/H<</ca 1>>>>", "/G gs ${"1 0 0 rg $shape ".repeat(20)}/H gs $over", "")
+            for k in 0..px.len() { for b in 0u32..3 {
+                let one = ((px[k] >> (b * 8)) & 255).to_i32() - ((once[k] >> (b * 8)) & 255).to_i32()
+                assert one >= -24 && one <= 24
+            } }
+        }
     }
 }
 
