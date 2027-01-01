@@ -31,6 +31,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
 - **Lines shorter than a dash that is too fine to be seen** have all their ink, for each line begins its dashes again. They came out as faint as a long one.
 - **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
+- **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
 
 ## 0.3.3 (2027-01-01)
 

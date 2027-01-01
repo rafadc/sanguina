@@ -221,6 +221,8 @@ pub struct Gen {
     later: Vec<Later> = []
     /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
     reads: bool = false
+    /// The edges of its list are those of a page, and not of a picture that is put in one.
+    whole_page: bool = false
     letters: Vec<Glyph> = []
     actual: Actual = Actual {}
     /// Elements of the structure by the marks of the page, and the ones whose text is already said.
@@ -291,7 +293,23 @@ fn Gen.clip_now(mut g: Gen) -> u32 {
     id
 }
 
-fn Gen.clip_box(mut g: Gen, b: Box4) {
+/// How near the edge of the page, in pixels, a side is taken to it.
+const BRINK: f64 = 0.1
+
+/// A box whose sides end almost at the edge of the page, taken to it. Sizes that were rounded leave a hair of paper there, which fades a whole row of pixels.
+fn Gen.to_brink(g: Gen, b: Box4) -> Box4 {
+    if !g.whole_page { return b }
+    let q = b
+    if q.x0 > 0.0 && q.x0 < BRINK { q.x0 = 0.0 }
+    if q.y0 > 0.0 && q.y0 < BRINK { q.y0 = 0.0 }
+    let (w, h) = (g.s.w.to_f64(), g.s.h.to_f64())
+    if q.x1 < w && q.x1 > w - BRINK { q.x1 = w }
+    if q.y1 < h && q.y1 > h - BRINK { q.y1 = h }
+    q
+}
+
+fn Gen.clip_box(mut g: Gen, inside: Box4) {
+    let b = g.to_brink(inside)
     let c = g.s.clips[g.g.clip.to_u64()]
     let q = Clip { parent: g.g.clip, mask: c.mask, box: c.box }
     q.box[0] = max32(q.box[0], b.x0.to_f32())
@@ -1583,7 +1601,8 @@ fn Gen.pen(g: Gen) -> Pen {
 }
 
 fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
-    if g.path.as_box(g.g.m) is .Some(b) {
+    if g.path.as_box(g.g.m) is .Some(own) {
+        let b = g.to_brink(own)
         let clip = g.clip_now()
         let r = b.out().meet(g.s.clips[clip.to_u64()].r)
         if r.empty() || g.hide > 0 { return }
@@ -2239,7 +2258,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     let clip = if !stencil && d.own_opacity(x) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
-    let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
+    let b = g.to_brink(m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }))
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || !(b.x1 - b.x0 < 1e9 && b.y1 - b.y0 < 1e9) { return }
     let under: u32 = 0
