@@ -1166,13 +1166,18 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         let band = Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }
         let (k, n) = s.detail(list, r)
         let work: u64 = around(band).0
+        let inside = false
         // paints and blends cost as in `Scene.detail`
         for id in list {
             let o = s.ops[id.to_u64()]
             let a = around(o.r.meet(band)).0
             work += if o.paint != 0 || o.blend != 0 { a * 16 } else { a }
+            // what is inside another mask is not counted here: with one the grid stays coarse, and that one chooses its own
+            let m = s.clips[o.clip.to_u64()].mask
+            while m != 0 && s.clips[m.to_u64()].soft == 0 { m = s.clips[s.clips[m.to_u64()].parent.to_u64()].mask }
+            if m != 0 { inside = true }
         }
-        if k > 1 && b.veiled + work * 16 <= FINE_VEILS * 4 {
+        if k > 1 && !inside && b.veiled + work * 16 <= FINE_VEILS * 4 {
             sub.veiled += work * 16
             // as in `Scene.paint`: the specks and what goes before them, and then the rest. Below there is nothing, and not the page
             let none: Vec<u32> = Vec.filled(around(band).0, 0)
@@ -2436,6 +2441,22 @@ test "a soft mask inside others goes on with what they have left of that limit" 
         for v in seen_through(0, true) { assert v >= 248 }
         let some = seen_through(10, true)
         assert some[0] >= 248 && some[11] < 230
+    }
+}
+
+test "a soft mask with something seen through another stays on the coarse grid, and that other one chooses its own" {
+    let form = "/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>"
+    let boxes = "1 g "
+    for i in 0i32..223 * 71 { boxes.push("${(i % 223).to_f64() * 0.45} ${68.0 + (i / 223).to_f64() * 0.45} .45 .45 re f ") }
+    provide { std.tasks.PoolTasks } {
+        for inside in [false, true] {
+            // the boxes on the left, and on the right a rectangle, alone or through a mask of the same boxes
+            let text = "q 0 0 50 100 re W n $boxes Q ${if inside { "/M gs " } else { "" }}1 g 50 0 50 100 re f"
+            let more = "5 0 obj<<$form/Length ${boxes.len}>>stream\n$boxes\nendstream endobj\n6 0 obj<<$form/Resources<</ExtGState<</M<</SMask<</S/Luminosity/G 5 0 R>>>>>>>>/Length ${text.len}>>stream\n$text\nendstream endobj\n"
+            let px = drawn("/ExtGState<</N<</SMask<</S/Luminosity/G 6 0 R>>>>>>", "1 1 0 rg 0 0 100 100 re f /N gs 0 0 1 rg 0 0 100 100 re f", more)
+            let left = px[1625] >> 16 & 255
+            assert (if inside { left < 230 } else { left >= 248 }) && px[1675] >> 16 & 255 >= 248
+        }
     }
 }
 
