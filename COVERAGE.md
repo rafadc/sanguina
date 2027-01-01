@@ -82,7 +82,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 |---|---|---|
 | Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`. `NoZoom` is not used |
 | Annotations without it | in part | Links, text notes, free text, lines, shapes, ink, highlights and other marks of text, and stamps. Not carets, redactions, files, sounds, films, screens, watermarks, 3D and rich media |
-| Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, and a button without a drawing for its state gets its box. They cannot be filled in |
+| Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, a button without a drawing for its state gets its box, and a field whose drawing paints nothing is drawn again. They cannot be filled in |
 | XFA forms | no | PDF 2.0 advises against them. The page that the file has for others is drawn |
 | Signatures | in part | Their drawing is shown. They are not checked |
 | Outlines, destinations, page labels, links | in part | In the reader. Links go to a place of the same document or to the web, and never to other files or programs |

@@ -20,6 +20,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Smooth shadings of thousands of patches**, as drawing programs make them, are drawn in about half the time. Large meshes in CMYK, which could be missing, are seen.
 - **Pages with the same picture in several places**, as logos and textures, are drawn sooner: it is unpacked once.
 - **Round gradients**, as the shade around a photograph, are painted about twice as fast.
+- **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
 
 ## 0.3.3 (2027-01-01)
 
