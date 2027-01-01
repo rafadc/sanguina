@@ -261,6 +261,8 @@ The page is the first one unless it says another. The last column is of the seed
 - What is below and what is laid are taken as not tied to each other, for nothing says how they fall inside the pixel. Copies exactly one over another are tied.
 - **A soft mask is opacity, in all of the pixel, and not a part of it** (`Band.join`, `Layer.spreads`). Taken as a part, as the side of a shape is, a flat colour got a spread:
   a copy in Difference with a mask of 0.4, laid twice over one colour, was 6 levels off, and 0.5 without the spread. The sides of a shape under a soft mask are taken as opacity too.
+- **The square of a flat colour is that of the colour as it is painted, with its `rest`** (`Layer.spreads`). Of the byte alone, it did not go with the mean and was taken for a spread:
+  a Difference of two colours that are nearly the same was up to 9 levels too light.
 - **Where one deviation goes out of 0 to 1 the points are not at the same distance** (`two_of`): cut there, the mean would be another, and nine white stripes for each
   black one under Multiply were 4.5 levels off. The four modes that mix colours need as much of each point, and there the three colours only go nearer.
 - The three colours go together, to one side or to the other. With signs that set them apart, in eight points, the four modes that mix colours were no nearer (Luminosity
