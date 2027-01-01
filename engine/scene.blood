@@ -1624,7 +1624,7 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alph
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
     if b.layers[top].deep.len() > 0 {
-        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], alpha, false, soft) }
+        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], rest, alpha, false, soft) }
         lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], [color], rest, alpha, false)
         return
     }
@@ -1786,7 +1786,7 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
                 if b.cov[x] != 0 { b.mixed[x] = mix(mode, src[x], b.backdrop(s, top, at + x, replace)) }
             }
         }
-        if own { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], src[x0..x1], opacity, replace, !replace && s.clips[clip.to_u64()].sheer) }
+        if own { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], src[x0..x1], 0, opacity, replace, !replace && s.clips[clip.to_u64()].sheer) }
         lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], if mode != 0 { b.mixed.view_of()[x0..x1] } else { src[x0..x1] }, 0, opacity, replace)
         return
     }
@@ -2079,9 +2079,20 @@ pub fn spread_of(deep: [u16]) -> Vec<u16> {
 
 /// What a row of colours, or one for all, does to the spread from pixel `at` on: `lay` does the rest, and has to come after it.
 /// With `soft`, `cov` has a soft mask in it, and is taken as opacity.
-fn Layer.spreads(mut l: Layer, at: u64, cov: [u8], from: [u32], alpha: f32, replace: bool, soft: bool) {
+fn Layer.spreads(mut l: Layer, at: u64, cov: [u8], from: [u32], rest: u32, alpha: f32, replace: bool, soft: bool) {
     let one = from.len() == 1
     let q = Moments.flat(from[0], std.f32.clamp(alpha, 0.0, 1.0))
+    // `lay` paints the colour with its rest: the square of another would be taken for a spread
+    if one && rest != 0 && from[0] >> 24 == 255 {
+        let c: [f32; 4] = [1.0; 4]
+        for i in 0u64..3 {
+            let at = (i * 8).to_u32()
+            c[i] = std.f32.clamp((((from[0] >> at) & 255) * 256).to_f32() + ((rest << (24 - at)).to_i32() >> 24).to_f32(), 0.0, DEEP_ONE) / DEEP_ONE
+        }
+        let a = std.f32.clamp(alpha, 0.0, 1.0)
+        let v = std.simd.f32x4.from_array(c)
+        q = Moments { m: v * all4(a), v: v * v * rgb_a(a, a * a) }
+    }
     // most of a big shape
     let whole: [u16; 4] = [0; 4]
     round_to(q.v, q.alpha(), mut whole[0..4])

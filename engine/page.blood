@@ -1600,6 +1600,16 @@ test "copies of a group that takes long are blended point by point, and their ed
     }
 }
 
+test "a flat colour between two bytes has no spread where a page keeps them" {
+    provide { std.tasks.PoolTasks } {
+        // the last copy makes the rows of the middle keep their spreads. .3509 is 89.48 of 255 and .3511 is 89.53: each rounds to another byte
+        for c in [".3509", ".3511"] {
+            let px = drawn("/ExtGState<</G<</BM/Difference>>>>/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q q .9 0 0 .9 20 20 cm /F Do Q $c g 20 20 60 60 re f /G gs $c g 20 20 60 60 re f", dear_group(false))
+            assert px[5050] & 255 <= 1
+        }
+    }
+}
+
 /// The corner of the page with the last copy of a dear group, drawn in one way after several in another.
 priv fn last_copy(res: str, before: str, after: str, group: str) -> Vec<u32> needs { std.tasks.Tasks } {
     let px = drawn(res, "q .1 0 0 .1 0 0 cm $before $before $before Q q .7 0 0 .7 0 50 cm $before Q q .7 0 0 .7 50 50 cm $after Q", group)
