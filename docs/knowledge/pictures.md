@@ -188,9 +188,15 @@ It would need the picture kept already reduced, by halves as a JPEG is, and then
 
 Three ways, in this order (`jpeg.blood`):
 
-1. With all its restart markers: each thread takes a stretch.
+1. With all its restart markers: each thread takes a stretch. If they fall at the end of rows of units, as layout programs write them, it takes those
+   rows and turns each block into pixels as soon as it has read it (`Jpeg.bands`): the coefficients never leave the nearest memory. Otherwise
+   a turn of them is read first and then turned into pixels.
 2. Without them: `Jpeg.leap`, from places in the middle. The header of `leap.blood` tells why that works.
 3. One thread reads, while others turn the rows already read into pixels.
+
+In a scan of more than 4,000 blocks a table of 1,024 entries gives the code and its number in one step (`Huff.quick`); in a small one, filling it takes longer than what it
+saves. `idct` turns its floats into bytes several at once (`bytes_px`): the processor has no such step for bytes, but adding 2^23 leaves the number in the low bits.
+Pages with one large photograph in CMYK or RGB, with 6 threads: 29.3 → 24.8 and 33.4 → 25.9 ms, the same pixels.
 
 **The trap of the second.** Two threads meet when both begin a unit in the same bit, so `Jpeg.place` must give the same place
 however many bytes each one has read ahead. It did not with bytes of 255 used as filling, and the threads met where they

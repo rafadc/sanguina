@@ -89,7 +89,7 @@ priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec
             let pred = preds[i & 3]
             for b in 0..parts[i].h * parts[i].v {
                 let c = blank
-                k.block(dct[parts[i].dc], act[parts[i].ac], mut pred, mut c)
+                let _last = k.block(dct[parts[i].dc], act[parts[i].ac], mut pred, mut c)
                 let at = to + (parts[i].off + b) * keep
                 if keep == 64 {
                     let whole = p.coef.slice_mut(at, at + 64)
