@@ -651,7 +651,7 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
     let long: u64 = 0
     let begin: u64 = 0
     let from: u64 = 0
-    // those that begin where the one before ends, as the cells of a heat map, and whether most of the longest row do
+    // those that tile with the one before, as the cells of a heat map (`tiles`), and whether most of the longest row do
     let touch: u64 = 0
     let last: [f32; 4] = [-1e9; 4]
     let tiled = false
@@ -678,10 +678,7 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
         if o.kind == O_FILL || o.kind == O_RECT || o.kind >= O_DOTS { sides += n }
         if o.kind == O_DOTS || s.speck(o) {
             row += n
-            if o.kind == O_RECT {
-                let (b, c) = (o.box, last)
-                if std.f32.abs(b[0] - c[2]) < SAME_SIDE || std.f32.abs(b[1] - c[3]) < SAME_SIDE || std.f32.abs(b[2] - c[0]) < SAME_SIDE || std.f32.abs(b[3] - c[1]) < SAME_SIDE { touch += 1 }
-            }
+            if o.kind == O_RECT && tiles(o.box, last) { touch += 1 }
             last = o.box
         } else {
             row = 0
@@ -734,6 +731,21 @@ priv fn Scene.slices(s: Scene, list: [u32], band: Rect, k: i32) -> i32 {
     if sum < area * 3 || sum < list.len() * 6000 { return 0 }
     let fit: i32 = 16384 / std.num.max<i32>(s.w * k * k, 1)
     std.num.max<i32>(1, fit)
+}
+
+/// Area of the cells from which those in no order count as tiles: smaller ones come out better on the finer grid.
+const LEAST_CELL: f32 = 1.0 / 32.0
+
+/// Whether a cell begins where another ends, or they are of one size and a whole number of times that size apart: a heat map may be written in any order.
+fn tiles(b: [f32; 4], c: [f32; 4]) -> bool {
+    if std.f32.abs(b[0] - c[2]) < SAME_SIDE || std.f32.abs(b[1] - c[3]) < SAME_SIDE || std.f32.abs(b[2] - c[0]) < SAME_SIDE || std.f32.abs(b[3] - c[1]) < SAME_SIDE { return true }
+    if (b[2] - b[0]) * (b[3] - b[1]) < LEAST_CELL { return false }
+    for i in 0u64..2 {
+        let n = b[i + 2] - b[i]
+        let by = (b[i] - c[i]) / n
+        if !(std.f32.abs(c[i + 2] - c[i] - n) < n * 0.1 && std.f32.abs(by - std.f32.floor(by + 0.5)) < 0.1) { return false }
+    }
+    true
 }
 
 /// The pixels of a rectangle, and about how many a shape of that size has on its sides.

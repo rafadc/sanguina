@@ -1060,12 +1060,13 @@ test "a run of specks may take the strings of a text object from the list" {
     }
 }
 
-/// Specks of one size in rows, `step` from one to the next, over a band of a page of 100 x 100, each of another colour. `down` goes by columns.
-priv fn heat(size: f64, step: f64, down: bool) -> str {
+/// Specks of one size in rows, `step` from one to the next, over a band of a page of 100 x 100, each of another colour. `order` 0 goes by rows, 1 by columns and 2 by neither.
+priv fn heat(size: f64, step: f64, order: u32) -> str {
     let out = ""
     let (n, m) = ((80.0 / step).to_u64(), (24.0 / step).to_u64())
     for i in 0..n * m {
-        let (x, y) = if down { (i / m, i % m) } else { (i % n, i / n) }
+        let i = if order == 2 { i * 7919 % (n * m) } else { i }
+        let (x, y) = if order == 1 { (i / m, i % m) } else { (i % n, i / n) }
         out.push("0 .${(i * 7919 % 90 + 10)} .${(i * 31 % 90 + 10)} rg ${10.0 + x.to_f64() * step} ${70.0 + y.to_f64() * step} $size $size re f\n")
     }
     out
@@ -1077,13 +1078,17 @@ test "letters under a pixel before a crowd of specks are painted on the finer gr
     provide { std.tasks.PoolTasks } {
         // the letters, the specks, the side of the page, the grid, and whether the letters go apart and the specks on the pixels of the page
         for (small, specks, side, grid, apart, page) in [
-            (false, heat(0.2, 0.4, false), 100i32, 4i32, false, true),
-            (true, heat(0.2, 0.4, false), 100, 4, false, false),
+            (false, heat(0.2, 0.4, 0), 100i32, 4i32, false, true),
+            (true, heat(0.2, 0.3, 0), 100, 4, false, false),
             // a heat map with gaps, where the page is so large that the grid is only twice as fine
-            (true, heat(0.4, 0.55, false), 2000, 2, true, true),
+            (true, heat(0.4, 0.55, 0), 2000, 2, true, true),
             // and others without gaps
-            (true, heat(0.5, 0.5, false), 100, 4, true, true),
-            (true, heat(0.5, 0.5, true), 100, 4, true, true),
+            (true, heat(0.5, 0.5, 0), 100, 4, true, true),
+            (true, heat(0.5, 0.5, 1), 100, 4, true, true),
+            // also written in no order, but not if they are so small that the finer grid suits them
+            (true, heat(0.5, 0.5, 2), 100, 4, true, true),
+            (true, heat(0.2, 0.2, 2), 100, 4, true, true),
+            (true, heat(0.16, 0.16, 2), 100, 4, false, false),
         ] {
             let g = Gen.new(100, 100, 0)
             base_spaces(mut g.s.spaces)
@@ -1100,7 +1105,7 @@ test "letters under a pixel before a crowd of specks are painted on the finer gr
         }
         // the cells come out as they do with no letters below
         let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
-        let cells = heat(0.25, 0.25, false)
+        let cells = heat(0.25, 0.25, 0)
         let a = drawn(res, "$low$cells", "")
         let b = drawn(res, cells, "")
         for y in 8u64..28 { for x in 12u64..88 { assert a[y * 100 + x] == b[y * 100 + x] } }
