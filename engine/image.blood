@@ -669,11 +669,14 @@ priv fn Convert.four_inks(c: Convert, src: [u8], n: u64, mut out: [u8]) {
     while x < n {
         let some = std.num.min<u64>(n - x, 8)
         let from = src[x * 4..(x + some) * 4]
-        for k in 0..4 {
-            let table = c.inks[k * 256..k * 256 + 256]
-            for i in 0..some { ink[k * 8 + i] = table[from[i * 4 + k].to_u64()] }
+        // a flat colour has the same eight again and again
+        if x == 0 || some < 8 || from != src[(x - 8) * 4..x * 4] {
+            for k in 0..4 {
+                let table = c.inks[k * 256..k * 256 + 256]
+                for i in 0..some { ink[k * 8 + i] = table[from[i * 4 + k].to_u64()] }
+            }
+            cmyk8(ink, mut got)
         }
-        cmyk8(ink, mut got)
         for i in 0..some { put(mut out, (x + i) * 4, got[i]) }
         x += some
     }
@@ -1735,6 +1738,9 @@ test "four inks eight at a time have the colour of each sample" {
             // the ends of each ink too, where it goes out of what a screen can show
             src.push(if v >> 30 == 0 { 0 } else if v >> 30 == 1 { 255 } else { (v >> 16).to_u8() })
         }
+        // some of one flat colour, and eight that are others only in the last byte
+        for x in 1000u64..1100 { for k in 0u64..4 { src[x * 4 + k] = (k * 60 + 9).to_u8() } }
+        src[1063 * 4 + 3] = 0
         let out: Vec<u8> = Vec.filled(pic.w * 4, 0)
         let c = Convert.new(s, pic)
         assert c.inks.len() == 1024
