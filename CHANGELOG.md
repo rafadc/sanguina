@@ -15,6 +15,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
 - **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
 - **Scanned pages in JBIG2** are drawn in about half the time.
+- **Soft masks made of tens of thousands of white shapes**, one over another, are drawn about three times sooner.
 
 ## 0.3.3 (2027-01-01)
 
