@@ -31,7 +31,8 @@ struct Pic {
     alpha: Vec<u8> = []
 }
 
-const MAX_SIDE: i64 = 1000000
+/// The standard sets no limit. Each thread has a row or four of the samples, of up to 20 bytes each.
+const MAX_SIDE: i64 = 4000000
 
 /// Average of the samples under each cell of a grid of dw x dh, for one or four channels of f32.
 struct Shrink {
@@ -1905,6 +1906,18 @@ test "of a picture too large to be kept whole there is only what is seen" {
             for c in row { if c & 255 < 128 { black += 1 } }
             // from the 64th to the 70th sample, whichever way they go
             assert black > 54 && black < 66 && (row[2] & 255 == 255) != flip && (row[97] & 255 == 0) != flip
+        }
+    }
+}
+
+test "a picture of more than a million samples of side is drawn, and one past the limit makes the page partial" {
+    provide { std.tasks.PoolTasks } {
+        for (w, h, whole) in [(1000001i64, 1i64, true), (1, 1000001, true), (MAX_SIDE, 1, true), (MAX_SIDE + 1, 1, false), (1, MAX_SIDE + 1, false)] {
+            let row = (w + 7) / 8 * h
+            let data = ""
+            for _ in 0..(row + 127) / 128 { data.push("8100") }
+            let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "1 0 0 rg 100 0 0 100 0 0 cm /I Do", "5 0 obj<</Type/XObject/Subtype/Image/ImageMask true/Width $w/Height $h/BitsPerComponent 1/Filter[/ASCIIHexDecode/RunLengthDecode]/Length ${data.len}>>stream\n$data\nendstream endobj\n"))
+            assert partial != whole && (px[5050] == 0xff0000ff) == whole
         }
     }
 }
