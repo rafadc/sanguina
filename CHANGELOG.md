@@ -17,7 +17,6 @@ Pages:
 - **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
 - **Links and other annotations whose border has dashes of no length** (`/Border [10 10 10 [0]]`) have no border. A thick black frame was drawn round them.
 - **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
-- **A file with a table of codes (CMap) of more than 100,000 rows of valid codes**, or of more than 1,000 with holes, as `<8140> <FEFE>`, may miss letters, and its page says that it is not whole. So does a page whose functions join more than a million others. They had no such limits, and no file of our sample gets to them.
 
 Text:
 
@@ -45,13 +44,14 @@ The times are of one page of each kind, on a MacBook with an M4 where it is said
 - Many large translucent letters in one text object are painted over four times sooner. On the Mac one page went from 2.8 to 0.6 s.
 - Pages that ask thousands of times for the same layers open at once: what a layer is, is worked out once in a page. On the Mac one went from about 3 s to a moment.
 
-### What gets slower
+### What gets slower, or is not drawn whole
 
 - Some pages that repeat a group many times, now that the copies are sharper. On the Mac the worst that we have went from 0.11 to 0.19 s, and the others take 5 to 19% more.
 - Pages with hundreds of turned copies of a heavy group may take two to three times as long. On Linux one with 500 copies went from 3.7 to 9.7 s. The most that we have found is 12 s more of processor. A page that 0.3.2 finished just before the limit of 30 s may come out partial, and says so.
 - A soft mask of a million small shapes, now that it covers all that it should: 2.2 s and not 0.8.
 - Pictures with masks of over 16 million samples, turned a little: eleven of them with three photographs took 0.6 s and take 1.4.
 - 200,000 translucent letters of a Type 3 font in one text object: 0.85 s and not 0.54.
+- **A file with a table of codes (CMap) of more than 100,000 rows of valid codes**, or of more than 1,000 with holes, as `<8140> <FEFE>`, may miss letters, and its page says that it is not whole. So does a page whose functions join more than a million others. They had no such limits, and no file of our sample gets to them.
 
 ### In the arena
 
