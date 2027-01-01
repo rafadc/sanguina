@@ -9,7 +9,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 - **Strings of letters smaller than a pixel**, one after another in one colour, are painted as one shape. Each was painted over the one before, and what is below was seen through a text that covers all of it.
 
-## 0.3.2 (2026-12-31)
+## 0.3.2 (2027-01-01)
 
 Damaged files come out as in other readers: with another font where theirs is broken, with no stains over the page, and with a word when something is missing. Some heavy drawings and documents
 protected with AES-256 open sooner, and a fault that 0.3.1 also has is gone: letters and shapes with an invisible outline were too thin.

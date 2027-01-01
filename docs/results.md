@@ -22,10 +22,10 @@ Poppler 26.12.0 and PDFKit.
 | Stability, hostile files | 288 / 288 | 288 / 288 |
 | Stability, mutations | 150 / 150 | 150 / 150 |
 
-- **Not all is of the engine of the version**, which is 72f3896 with the turned cells of [PR 153](https://github.com/rafadc/sanguina/pull/153). Stability is of 72f3896, and what is said of 792add8 is of an engine somewhat earlier.
+- **Not all is of the engine of the version**, which is 72f3896 with the turned cells of [PR 153](https://github.com/rafadc/sanguina/pull/153) and the exact sides of copied shapes of [PR 168](https://github.com/rafadc/sanguina/pull/168). That last one came after these measurements. Stability is of 72f3896, and what is said of 792add8 is of an engine somewhat earlier.
 - The everyday page that fails is 401, as in v0.3.1.
 - Real pages: the files of pdf.js whose drawing changes are judged right. Three pages of the internet change from v0.3.1, by one level, and are judged right. The others were not judged again.
-- Hard pages: 11 were compared with v0.3.1, in four writings and with both seeds. All are the same pixel for pixel, but for abismo in writings 2 and 3, by 0.011 levels on average. babel changes with PR 153, and is as near to its answer.
+- Hard pages: 11 were compared with v0.3.1, in four writings and with both seeds. All are the same pixel for pixel, but for abismo in writings 2 and 3, by 0.011 levels on average, and with PR 168 it is the same too. babel changes with PR 153, and is as near to its answer.
 - Text, interactivity and the surprise PDFs were not measured.
 
 | Time and memory | Before | Now |

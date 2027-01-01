@@ -312,6 +312,12 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
 - **Up to 64 other elements may go before them**, a group whole: they are painted as always and this goes over them. Before, one faint shape at the
   bottom of a band sent all its clips the slow way. In cebolla of seed 344430630 four bands
   of 32 took half of the processor time, and were painted worse: where they change, 1.41 levels from the exact page and now 0.39 (64 of their 128 rows, 8 by 8 points).
+- **Only if from there on each clip is inside the one before** (`chain` in `Scene.nested`), as in cebolla. A form with a clip in it, drawn 155 times in one place, is not that: the points are
+  a coarser answer than exact coverages on the grid of 4 (a leaning side can be 8% of a pixel off), and `left` ended among the copies. The rest went over one colour for each pixel, and dark dots of the
+  copies below were seen at the sides: 7.2 levels off where it changed, and 0.5 without. What goes before is painted on the grid of the whole band and given to the points as it is, for the same reason.
+- What comes after them still goes over one colour for each pixel. On the finer grid cebolla was farther from its answer, 0.112 and 0.081 with two seeds, and not 0.082 and 0.067. **Known:** copies of a shape that begin
+  among these and go on after them let some of the ones below through. So it is, as in 0.3.1, with many copies of a few clips and a shape when nothing at all goes before them: 70 levels off at
+  the worst pixel, and 19 when something does.
 - Of each clip a band only looks at the sides near it (`Heights`: how high each 16 sides go), and works out where they cross the rows of points only in the
   slices of 4 pixels where some side goes through what is left of the clip in use (`Nest.cuts`). Judging a side by its whole box, and not by its part in the slice, spared so
   little that it took 9 to 40% longer than without any of this.

@@ -497,6 +497,18 @@ def copies(body, places, knock=False):
     return dict(page(False), twin=page(True))
 
 
+def clipped(many, lead):
+    """A shape under three clips, many times in one place and each time in another colour. Only the last one is seen."""
+    clips = '3 -2 m 204 3 l 197 204 l -3 197 l h W n 2 -3 m 205 2 l 198 205 l -2 198 l h W n 1 -4 m 206 1 l 199 206 l -1 199 l h W n'
+    shape = '40.3 25.6 m 178.7 61.4 l 141.2 173.9 l 27.8 129.1 l h f'
+    under = ' '.join('q %s %g %g %g rg %s Q' % (clips, i * .37 % 1, i * .61 % 1, i * .83 % 1, shape) for i in range(many))
+    text = lambda t: dict(text=('/H gs .9 .8 .1 rg 60 5 90 190 re f /N gs ' if lead else '') + t + ' q %s 0 0 .4 rg %s Q' % (clips, shape), res='/ExtGState<</H<</ca .5>>/N<</ca 1>>>>')
+    return dict(text(under), twin=text(''))
+
+
+# what was painted before the clips sent all of it to 64 points, and one colour for each pixel after them let the copies through (0.3.2 before it was out)
+case('copies clipped', clipped, 150, True)
+
 SMALL = ['.01 0 0 .01 %g 98' % (i * 2) for i in range(4)]
 case('copies specks', copies, '/H gs 0 1 0 rg 0 0 100 100 re f /N gs 1 0 0 rg ' + SPECKS + '0 0 1 rg 10 10 30 30 re f', [p.replace('98', '196') for p in SMALL] + ['.4 0 0 .4 %g 2' % (2 + i * 84) for i in range(2)])
 case('copies knockout', copies, '0 g ' + HEAVY + ' '.join('%g 0 m %g 100 l S' % (x, x + 7) for x in range(0, 100, 4)), [p.replace('98', '196') for p in SMALL] + ['.9 0 0 .9 %g %g' % (2 + x * 95, 2 + y * 95) for x in (0, 1) for y in (0, 1)], True)
