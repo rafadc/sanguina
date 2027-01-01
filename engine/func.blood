@@ -97,6 +97,8 @@ const MAX_STEPS: u64 = 4000000
 
 /// Pieces of one function that joins others: `Doc.nums` reads two numbers of `/Encode` for each.
 const MAX_PIECES: u64 = 50000
+/// And of all those that are loaded: each has its own copy of its list, 28 bytes for a piece.
+const MAX_JOINED: u64 = 1000000
 
 /// Loads a function into `fns` and returns its index, or .None if it makes no sense.
 pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u32> {
@@ -187,7 +189,9 @@ pub fn Doc.func(mut d: Doc, o: Obj, mut fns: Vec<Func>, depth: u32) -> Option<u3
         if list.k != ARR || list.a == 0 || f.nin != 1 { return .None }
         // several functions may name the same long list, and each has its own copy
         let room = list.a.to_u64() * 8
-        if list.a.to_u64() > MAX_PIECES || d.samples + room > MAX_SAMPLES {
+        let joined = list.a.to_u64()
+        for i in 0..fns.len() { joined += fns[i].subs.len() }
+        if list.a.to_u64() > MAX_PIECES || joined > MAX_JOINED || d.samples + room > MAX_SAMPLES {
             d.short = true
             return .None
         }
@@ -864,6 +868,25 @@ test "a function may join any number of others, up to what is read of a list" {
             if n == 1 { assert px[5050] == 0xff000000 }
         }
     }
+}
+
+test "the functions of a page join a million others at most, among all" {
+    let (subs, bounds) = ("", "")
+    for i in 0..10000 {
+        subs.push("5 0 R ")
+        if i > 0 { bounds.push("${i.to_f64() / 10000.0} ") }
+    }
+    let objects = "5 0 obj<</FunctionType 2/Domain[0 1]/N 1>>endobj\n6 0 obj[$subs]endobj\n7 0 obj[$bounds]endobj\n"
+    for i in 0..101 { objects.push("${i + 10} 0 obj<</FunctionType 3/Domain[0 1]/Functions 6 0 R/Bounds 7 0 R/Encode[]>>endobj\n") }
+    let d = Doc.open(page_of("", "", objects))
+    let fns: Vec<Func> = []
+    for i in 0u32..101 {
+        let o = d.load(i + 10)
+        assert d.func(o, mut fns, 0) is .Some(_) == (i < 100) && d.short == (i == 100)
+    }
+    let all: u64 = 0
+    for f in fns { all += f.subs.len() }
+    assert all == MAX_JOINED
 }
 
 test "a page that loses a colour for a calculator that is too long, or makes no sense, is partial" {

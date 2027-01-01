@@ -30,7 +30,7 @@ Who looks, and at a cancelled drawing too:
 | `Room`, `jbig2.blood` | every 4 million units of work (`spend`) |
 | `Scene.look`, `Band.apply_clip`, `scene.blood` | every 64 clips of a chain, and every `LOOK` sides of one. The mask of a chain that is cut hides all, and is not kept |
 | `eval`, `func.blood` | each time that a calculator of more than `DEAR_STEPS`, or a table with more than that many samples around a point, is asked, for whoever asks: the thousand steps of a gradient and the rows of a shading did not look. Past the time a calculator says 0 and a table its nearest sample, and `any_cut` makes the page partial |
-| `Doc.spare_time`, `doc.blood` | before each function, colour space or profile, and each of the maps of codes that are built one on another (`Doc.cmap`: up to `MAX_PARENTS`, with `MAX_SPACES` rows of spaces of codes among all, and past either the page is partial) |
+| `Doc.spare_time`, `doc.blood` | before each function, colour space or profile, and each of the maps of codes that are built one on another (`Doc.cmap`: up to `MAX_PARENTS`, with `MAX_SPACES` rows of spaces of codes among all, and past either the page is partial. Of too many rows the shortest stay: a file with 200,000 of four bytes and a last one of two, the only one that its text uses, lost that one. Each letter looks for its row by halves, and one by one only among those with holes, as `<8140> <FEFE>`, up to `MAX_HOLED`) |
 | `Doc.spend`, `nav.blood` | links, outline, labels and properties, with a time of their own |
 
 An array or dictionary has a limit of things (`MOST_ITEMS`, `obj.blood`), and so have all of a document (`ALL_ITEMS`). One past it reads as `LOST`, and `skip_rest`
@@ -112,7 +112,7 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   the whole page: bytes unpacked (`MAX_INFLATED`), samples of functions (`MAX_SAMPLES`), nodes of profiles (`MAX_NODES`), precincts of JPEG 2000 (`JP_LAID`) and
   pixels of pictures (`MAX_STORED`, `Scene.crowded`). See 78919e5 and [PR 9](https://github.com/rafadc/sanguina/pull/9). A new
   thing that a page can repeat needs its sum.
-- **A function of type 3 may join 50,000 others** (`MAX_PIECES`): `Doc.nums` reads 100,000 numbers of a list, and /Encode has two for each piece. Each piece counts in `MAX_SAMPLES` too. The piece of a value is found by halves (`Func.piece`), so many cost no more time than few.
+- **A function of type 3 may join 50,000 others** (`MAX_PIECES`): `Doc.nums` reads 100,000 numbers of a list, and /Encode has two for each piece. Each piece counts in `MAX_SAMPLES` too, and all the functions of a page join a million at most (`MAX_JOINED`): each has its own copy of its list, and a thousand that name one of 10,000 took 236 MB. The piece of a value is found by halves (`Func.piece`), so many cost no more time than few.
 - **A content may be longer than any other stream.** What comes out of a stream has 1 GiB (`MAX_STREAM`), and a content 1.6 GB (`MAX_CONTENT`), of one stream or
   of many. Up to 0.3.0 one stream alone had the first limit, and in one of its writings helipuerto is a form of 1.02 GiB: its last strokes were missing. In 32
   writings, of 8 seeds, it goes from 0.82 to 1.02 GiB. Only the last filter has the longer limit, and what a content of many streams has already
