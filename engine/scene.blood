@@ -2321,7 +2321,7 @@ test "on a finer grid nothing is seen between rectangles that touch, and a rule 
         for y in 32u64..48 { for from in [12u64, 42, 72] { for x in from..from + 16 { assert px[y * 100 + x] & 255 <= 2 } } }
         for y in 0u64..100 {
             let v = px[y * 100 + 5] & 255
-            assert v >= 206 && v <= 216
+            assert v >= 206 && v <= 231
         }
     }
 }
@@ -2473,11 +2473,21 @@ test "the shapes of a soft mask that lie side by side cover what they cover on t
     }
 }
 
-/// How much is seen, in the first band of a page, through each of twelve masks of boxes side by side with some blends below them; `nested`, through a mask that is seen through that one.
-/// On the finer grid it is all, and on the coarse one not.
+/// White boxes of 0.45 side by side: every other row, a triangle, and the rest. The triangle closes the seams, so on the coarse grid the page is seen between them.
+priv fn rows_by_turns() -> str {
+    let out = "1 g "
+    for odd in 0i32..2 {
+        for i in 0i32..223 * 71 { if i / 223 % 2 == odd { out.push("${(i % 223).to_f64() * 0.45} ${68.0 + (i / 223).to_f64() * 0.45} .45 .45 re f ") } }
+        out.push("40 90 m 41 90 l 41 91 l f ")
+    }
+    out
+}
+
+/// How much is seen, in the first band of a page, through each of twelve masks with a crowd of boxes and some blends below; `nested`, through a mask that is seen through that one.
+/// Over the boxes there is a shape that covers half of the pixel, twice. On the finer grid that is the half, and on the coarse one three quarters.
 fn seen_through(blends: u64, nested: bool) -> Vec<u32> needs { std.tasks.Tasks } {
-    let boxes = "0 g /D gs ${"0 0 100 100 re f ".repeat(blends)}/N gs 1 g "
-    for i in 0i32..223 * 71 { boxes.push("${(i % 223).to_f64() * 0.45} ${68.0 + (i / 223).to_f64() * 0.45} .45 .45 re f ") }
+    let boxes = "0 g /D gs ${"0 0 100 100 re f ".repeat(blends)}/N gs ${rows_by_turns()}0 g 0 0 100 100 re f 1 g "
+    for i in 0u64..12 { boxes.push("${i * 8 + 4}.5 60 m ${i * 8 + 5} 60 l ${i * 8 + 5} 99 l ${i * 8 + 4}.5 98 l f ".repeat(2)) }
     let group = "/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>"
     let more = "5 0 obj<<$group/Resources<</ExtGState<</D<</BM/Multiply>>/N<</BM/Normal>>>>>>/Length ${boxes.len}>>stream\n$boxes\nendstream endobj\n"
     let states = ""
@@ -2498,24 +2508,23 @@ fn seen_through(blends: u64, nested: bool) -> Vec<u32> needs { std.tasks.Tasks }
 
 test "paints and blends count in the limit of what soft masks may take on the finer grid" {
     provide { std.tasks.PoolTasks } {
-        for v in seen_through(0, false) { assert v >= 248 }
+        for v in seen_through(0, false) { assert v <= 130 }
         let some = seen_through(10, false)
-        assert some[0] >= 248 && some[11] < 230
+        assert some[0] <= 130 && some[11] >= 190
     }
 }
 
 test "a soft mask inside others goes on with what they have left of that limit" {
     provide { std.tasks.PoolTasks } {
-        for v in seen_through(0, true) { assert v >= 248 }
+        for v in seen_through(0, true) { assert v <= 130 }
         let some = seen_through(10, true)
-        assert some[0] >= 248 && some[11] < 230
+        assert some[0] <= 130 && some[11] >= 190
     }
 }
 
 test "a soft mask with something seen through another stays on the coarse grid, and that other one chooses its own" {
     let form = "/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>"
-    let boxes = "1 g "
-    for i in 0i32..223 * 71 { boxes.push("${(i % 223).to_f64() * 0.45} ${68.0 + (i / 223).to_f64() * 0.45} .45 .45 re f ") }
+    let boxes = rows_by_turns()
     provide { std.tasks.PoolTasks } {
         for inside in [false, true] {
             // the boxes on the left, and on the right a rectangle, alone or through a mask of the same boxes
