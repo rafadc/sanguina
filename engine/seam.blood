@@ -93,6 +93,8 @@ const RULE_LONG: f32 = 8.0
 const RULE_GAP: f32 = 0.02
 /// Pictures that are looked at for one that may be a rule. With more so near, it is taken for a strip.
 const RULE_NEAR: u64 = 256
+/// Plain rectangles that are looked at for all the rules of a page. With more, the last ones stay where they were.
+const RULE_CELLS: u64 = 4000000
 
 /// Where a picture is, across and along, and its place in the list.
 @derive(Copy)
@@ -130,24 +132,68 @@ fn Scene.rule(mut s: Scene) {
         all.sort_by { (a: Lies, b: Lies) -> Ordering => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
         let ends = all.clone()
         ends.sort_by { (a: Lies, b: Lies) -> Ordering => if a.to < b.to { .Less } else if a.to > b.to { .Greater } else { .Equal } }
+        let rules: Vec<(Lies, f32, f32)> = []
         for k in 0..all.len() {
             let v = all[k]
             let o = s.ops[v.op]
             if !o.drawn_out || v.to - v.from > RULE || v.high - v.low < max32(1.0, v.to - v.from) * RULE_LONG || lies_by(all, ends, k) { continue }
             let wide = max32(1.0, std.f32.floor(v.to - v.from + 0.5))
             let from = std.f32.floor((v.from + v.to - wide) * 0.5 + 0.5)
-            o.box[i] = from
-            o.box[i + 2] = from + wide
-            // a clip that ends inside a pixel, as one of its own size or the page, does not cut it
-            let c = s.clips[o.clip.to_u64()]
-            if c.box[i] > from || c.box[i + 2] < from + wide {
-                let q = Clip { parent: o.clip, mask: c.mask, box: c.box, r: c.r }
-                q.box[i] = min32(q.box[i], from)
-                q.box[i + 2] = max32(q.box[i + 2], from + wide)
-                o.clip = s.clips.len().to_u32()
-                s.clips.push(q)
+            s.put(v.op, i, from)
+            s.put(v.op, i + 2, from + wide)
+            rules.push((v, from, from + wide))
+        }
+        if rules.len() > 0 { s.meet_rules(rules, i) }
+    }
+}
+
+/// Puts side `i` of a rectangle in another place, as it is seen: a clip that ends before it, as one of its own size or the page, does not cut it there.
+fn Scene.put(mut s: Scene, op: u64, i: u64, at: f32) {
+    let o = s.ops[op]
+    o.box[i] = at
+    let c = s.clips[o.clip.to_u64()]
+    if if i < 2 { c.box[i] > at } else { c.box[i] < at } {
+        let q = Clip { parent: o.clip, mask: c.mask, box: c.box, r: c.r }
+        q.box[i] = at
+        o.clip = s.clips.len().to_u32()
+        s.clips.push(q)
+    }
+    s.ops[op] = o
+}
+
+/// A plain rectangle that ended against a rule, as the field of a cell, ends where the rule does now. Otherwise there was paper between them, or the field covered a part of the rule.
+/// `rules` has where each was, and its new sides across `i`.
+fn Scene.meet_rules(mut s: Scene, rules: [(Lies, f32, f32)], i: u64) {
+    let left = RULE_CELLS
+    // once by the side where they begin, and once by the other
+    for end in [false, true] {
+        let all: Vec<Lies> = []
+        for k in 0..s.ops.len() {
+            let o = s.ops[k]
+            if o.kind != O_RECT || o.paint != 0 || o.blend != 0 || o.replace { continue }
+            let b = o.box
+            s.cut(o.clip, 1.0, mut b)
+            if b[i + 2] - b[i] < 1.0 { continue }
+            let at = b[if end { i + 2 } else { i }]
+            all.push(Lies { from: at, to: at, low: b[1 - i], high: b[3 - i], op: k })
+        }
+        all.sort_by { (a: Lies, b: Lies) -> Ordering => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+        for (v, from, to) in rules {
+            let (lo, hi) = if end { (v.from - RULE_GAP, max32(from, v.from + RULE_GAP)) } else { (min32(to, v.to - RULE_GAP), v.to + RULE_GAP) }
+            let (a, b) = (0u64, all.len())
+            while a < b {
+                let mid = (a + b) / 2
+                if all[mid].from < lo { a = mid + 1 } else { b = mid }
             }
-            s.ops[v.op] = o
+            while a < all.len() && all[a].from <= hi && left > 0 {
+                let w = all[a]
+                // the rule goes along half of that side or more
+                if (min32(v.high, w.high) - max32(v.low, w.low)) * 2.0 >= w.high - w.low {
+                    if end { s.put(w.op, i + 2, from) } else { s.put(w.op, i, to) }
+                }
+                left -= 1
+                a += 1
+            }
         }
     }
 }
@@ -706,6 +752,21 @@ test "a rule that is a stretched picture is whole pixels, and a strip of a scan 
             for v in px { if v & 255 == 0 { black += 1 } else { assert v & 255 == 255 } }
             assert black == 100 && px[at] & 255 == 0 && px[at + step * 99] & 255 == 0
         }
+        // cells that end against a rule, before and after it, some with a clip of their size, and 300 bars on an axis: no paper between them, and the rule whole
+        let bars = ""
+        for i in 0..300 { bars.push("${10.0 + i.to_f64() * 0.25} 50.3 .2 20 re f ") }
+        for at in [50.0f64, 50.2, 50.4, 50.6, 50.8] { for high in [0.5f64, 0.75, 1.0] { for clip in ["", "10 20 80 ${at - 20.0} re W n "] {
+            let cells = "q .2 g ${clip}10 20 80 ${at - 20.0} re f Q .2 g 10 ${at + high} 80 20 re f "
+            let rule = "q 80 0 0 $high 10 $at $cell "
+            for text in ["$cells$rule", "$rule$cells"] {
+                let px = drawn("", text, "")
+                let black: u64 = 0
+                for y in 40u64..60 { if px[y * 100 + 50] & 255 == 0 { black += 1 } else { assert px[y * 100 + 50] & 255 == 51 } }
+                assert black == 1
+            }
+        } } }
+        let px = drawn("", "0 g ${bars}q 80 0 0 .6 10 49.7 $cell", "")
+        for x in 11u64..84 { assert px[5000 + x] & 255 == 0 && px[4900 + x] & 255 <= 60 && px[5100 + x] & 255 == 255 }
         // a rule with a clip of its own size, and one that the page cuts, here both inside a pixel
         for text in ["q 10 50.3 80 1.1 re W n q 80 0 0 1.1 10 50.3 $cell Q", "q 0 50.3 100 9 re W n q 80 0 0 1.6 10 49.4 $cell Q"] {
             let px = drawn("", text, "")
