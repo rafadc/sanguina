@@ -350,12 +350,12 @@ priv fn Place.cell(p: Place, x: u64, y: u64) -> u64 {
     j * p.dw + i
 }
 
-/// A picture too large to be kept whole, or a JPEG that may be drawn again (`photo`), before its samples are pixels, and all that they depended on.
+/// A picture too large to be kept whole, or one that may be drawn again (`photo`), before its samples are pixels, and all that they depended on.
 struct Loaded { from: u64, res: Obj, mask: bool, want: u64, pic: Pic, rows: Rows, photo: bool = false }
 
 /// Bytes that they may take together. A scan is often drawn in strips, each with the same picture.
 const MAX_LOADED: u64 = 256000000
-/// The same for the JPEGs, apart. One is read with less than twice the samples that it needs on each side, so any that is drawn up to 1,100 pixels long fits.
+/// The same for the JPEGs and for what was unpacked whole, apart. A JPEG is read with less than twice the samples that it needs on each side, so any that is drawn up to 1,100 pixels long fits.
 /// Each counts as `LEAST` or more, so they are not many either.
 const MAX_PHOTOS: u64 = 16000000
 const LEAST: u64 = 65536
@@ -403,7 +403,7 @@ fn Scene.pack(mut s: Scene, move k: Loaded, most: u64) {
 /// Keeps a JPEG for the next time that it is drawn, if there may be one.
 fn Scene.keep_photo(mut s: Scene, move k: Loaded, share: u64) {
     k.photo = true
-    if !s.last && k.rows.planes.n > 0 { s.pack(k, MAX_PHOTOS / share) }
+    if !s.last { s.pack(k, MAX_PHOTOS / share) }
 }
 
 /// What a JPEG 2000 picture does with an opacity of its own: nothing (0), it is one (1), or the colours are multiplied by it too (2).
@@ -1562,7 +1562,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
         // one read at less detail would not do for a larger place
         if kept && whole && std.num.max<u64>(pic.w, pic.h) < want { s.whole.insert(o.b, Whole { image: s.images.len().to_u32(), res, tint, stencil }) }
     }
-    if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) } else if kept && !d.short { s.keep_photo(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, d.share) }
+    if kept && grow && !whole && !d.short && !own_alpha { s.pack(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, MAX_LOADED / d.share) } else if kept && !d.short && !own_alpha { s.keep_photo(Loaded { from: o.b, res, mask: stencil, want, pic, rows }, d.share) }
     if !p.grid { paint.inv = p.cells_of(m) ?? return .None }
     if kept && !grow && !d.short { s.made.insert(o.b, Laid { image: s.images.len().to_u32(), res, w, h, want, place: p }) }
     paint.image = s.store(im)
@@ -2205,6 +2205,32 @@ test "a picture is read from few samples of its table for its size, and not for 
     // the time of the page being over does not change it
     s.deadline = 1
     assert !Convert.new(s, Pic { w: most / 256, h: 256, n: 12, space }).few
+}
+
+test "a picture that is made smaller in several places is unpacked once" {
+    let data = ""
+    for _i in 0..10000 { data.push("FF") }
+    let kind = "<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceGray/Width 100/Height 100/Filter/ASCIIHexDecode/Length ${data.len()}"
+    let file = page_of("", "", "5 0 obj$kind>>stream\n$data\nendstream endobj\n6 0 obj$kind/SMask 5 0 R>>stream\n$data\nendstream endobj\n")
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(file)
+        for n in [5u32, 6] {
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(n)
+            for k in 0u64..3 {
+                g.s.last = k == 2
+                assert d.picture(mut g.s, o, Obj {}, Mat { a: 20.0, d: 20.0, e: 3.0 + k.to_f64() * 30.3, f: 9.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+                let im = g.s.images[k]
+                let i = im.w.to_u64() * 9 + 9
+                let v = if im.grey.len() > 0 { im.grey[i].to_u32() } else { im.px[i] & 255 }
+                assert v == if k == 0 { 255 } else { 0 }
+                // black from here on: whoever reads the stream again does not see it. After the last one nothing is kept
+                assert g.s.packed.len() == if k == 2 { 0 } else { (n - 4).to_u64() }
+                for z in 0..g.s.packed.len() { g.s.packed[z].rows.data = Vec.filled(10000, 0) }
+            }
+        }
+    }
 }
 
 test "a picture too large to be kept whole is unpacked once" {

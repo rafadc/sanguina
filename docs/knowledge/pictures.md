@@ -159,7 +159,11 @@ did. So do JPEGs that are the mask of a picture. What is kept is for one stream,
   `Gen.take_back`): with a list for each, 16 patterns one inside another kept 16 times the limit.
 - One that the clock or a cancelled drawing cut short is not kept (`Doc.short`).
 
-Not done: a large Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
+What is unpacked whole goes the same way, with the same limit: Flate up to 4 MB, and what comes with no compression, in CCITT, JBIG2 or JPEG 2000 without an
+opacity of its own. A page with two pictures of 635 x 635 drawn five times in all unpacked them five times, two thirds of its instructions: 19.8 → 8.8 ms
+with 4 threads and 29.9 → 17.6 with one, with the same pixels.
+
+Not done: a larger Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
 It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change. Keeping it as it is, or as it was made smaller, is in [left-out](left-out.md).
 
 ## JPEG 2000
