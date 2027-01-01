@@ -47,7 +47,7 @@ The times are of one page of each kind, on a MacBook with an M4 where it is said
 ### What gets slower
 
 - Some pages that repeat a group many times, now that the copies are sharper. On the Mac the worst that we have went from 0.11 to 0.19 s, and the others take 5 to 19% more.
-- Pages with hundreds of turned copies of a heavy group may take two to three times as long. On Linux one with 500 copies went from 3.7 to 9.7 s. The most that we have found is 12 s more of processor, and no page was cut short by it.
+- Pages with hundreds of turned copies of a heavy group may take two to three times as long. On Linux one with 500 copies went from 3.7 to 9.7 s. The most that we have found is 12 s more of processor. A page that 0.3.2 finished just before the limit of 30 s may come out partial, and says so.
 - A soft mask of a million small shapes, now that it covers all that it should: 2.2 s and not 0.8.
 - Pictures with masks of over 16 million samples, turned a little: eleven of them with three photographs took 0.6 s and take 1.4.
 - 200,000 translucent letters of a Type 3 font in one text object: 0.85 s and not 0.54.

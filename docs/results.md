@@ -50,7 +50,8 @@ The arena was at 5c64ab2d, with the files of its tests that changed up to 9ac6c2
 - fractal takes less memory, 284 to 298 → 217 to 219 MB and 247 to 260 → 218 to 223 MB. Page 982335 of infinito takes some 70 MB more with 512907364.
 - Five pages of real documents with JPEG 2000: 92 → 85, 20.2 → 18.1, 41.0 → 30.3, 25.4 → 22.0 and 32.0 → 21.8 ms. The third goes from 114 to 68 MB and the fifth from 53 to 38.
 - 20 real documents take the same, within the noise: 0.7% more in their pages.
-- **Hundreds of turned copies of a heavy group may take two to three times as long.** An isolated group of 300 small rectangles, on Linux with 3 threads at side 1000, against v0.3.2. The most found is 12 s more of processor, and no page was cut:
+- **Hundreds of turned copies of a heavy group may take two to three times as long.** An isolated group of 300 small rectangles, on Linux with 3 threads at side 1000, against v0.3.2. The most found is 12 s more of processor.
+  Pages that v0.3.2 finished just before the limit of 30 s may come out partial: with one thread, 9,300 copies of 27 pixels were whole in 3 runs of 4 (27 to 30 s), and now in none of 4. With 7,800 or fewer both are whole, and with 12,000 both partial:
 
 | Copies | Time | Processor |
 |---|---|---|
