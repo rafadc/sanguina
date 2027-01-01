@@ -205,7 +205,8 @@ The page is the first one unless it says another. The last column is of the seed
   Without patterns inside, the finer picture is nearer to the exact page, and nothing changes ([left out](left-out.md)).
 - **Cells with patterns inside** (`NESTED_PAGES` in `Gen.tiling`) have pictures up to 20 times finer than the page if they are small, and up to 12 if not, where others have 12 and 6. What is in the cells
   inside them has its sides blurred in the picture and again on the page, and babel is all of it such sides. A picture may have 1.5 pages of pixels, and all of them together 4 (or half of `CELLS_ROOM`): past that
-  they are as the others. How fine one is, is kept (`Gen.finest`), so that all the shapes with it look the same. The time is less than twice, because `Band.paint` now asks for the colours of a pattern
+  they are as the others. How fine one is, is kept (`Gen.finest`), so that all the shapes with it look the same. The page of babel takes 1.95 times the instructions (4.19 → 8.16 thousand million, seed 647351059, one thread; with 16 times and not 20 it is 1.44, and 0.347 levels and not 0.338). Enlarged it takes
+  little more than before (19.7 → 21 s, seed 792533160, one thread, x86-64), because `Band.paint` now asks for the colours of a pattern
   only between the first and the last point of a row that its clip lets through: the box of a turned cell has many others, and babel enlarged read some 11 pages to paint less than one. The pixels are the same.
 - **How near babel can get.** Against 4093 points in each pixel, in one row of five and only where there is pattern, levels; 16 is the whole page in the arena:
 
