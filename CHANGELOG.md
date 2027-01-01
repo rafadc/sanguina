@@ -13,6 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Black ink** (`0 0 0 1 k`) is the black of other readers, (35, 31, 32), and no longer a little darker.
 - **The tracks of printed circuits**, and other lines written as going and coming back by the same points, have their own width. Thin ones came out too dark.
 - **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
+- **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
 
 ## 0.3.3 (2027-01-01)
 
