@@ -148,6 +148,8 @@ pub struct Gen {
     group_ids: Map<u64, u32> = Map.new()
     /// What the pictures of groups take, in words.
     grouped: u64 = 0
+    /// Of those, what the ones with eight points across each pixel take more than with four. See `GROUP_ROOM`.
+    finest: u64 = 0
     /// Pixels drawn to make small ones of them. See `EXTRA`.
     enlarged: u64 = 0
     /// Work of the large copies that were drawn again. See `AGAIN_TIMES`.
@@ -904,6 +906,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.page_res = g.page_res
     c.near = g.near
     c.grouped = g.grouped
+    c.finest = g.finest
     c.enlarged = g.enlarged
     c.finer = g.finer
     c.sharp = g.sharp
@@ -930,6 +933,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
     g.grouped = c.grouped
+    g.finest = c.finest
     g.enlarged = c.enlarged
     g.finer = c.finer
     g.sharp = c.sharp
@@ -2014,7 +2018,8 @@ const FOLD_ROOM: u64 = 2000000
 /// What a side counts there besides the pixels.
 const FOLD_SIDE: u64 = 8
 /// Pixels in these pictures, four times, from which the next are small, `MODEST` pixels across; and from which there are no more, and the
-/// copies are drawn one by one: 1 GB.
+/// copies are drawn one by one: 1 GB. In the first, one with eight points counts as with four: it has its own room, `READ_MOST`, and would take that
+/// of the large ones that come later.
 const GROUP_ROOM: u64 = 32000000
 const GROUP_MOST: u64 = 256000000
 const MODEST: f64 = 512.0
@@ -2049,7 +2054,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let eight = !g.s.fine && long <= EIGHT && g.eights <= EIGHT_ROOM
     let whole = eight && (long <= READ_LONG || g.s.w.to_u64() * g.s.h.to_u64() <= READ_ROOM) && g.read < READ_ROOM && g.grouped < READ_MOST
     let points = if g.s.fine { 1.0 } else if whole { 8.0 } else { 4.0 }
-    let most = if g.grouped < GROUP_ROOM { LARGEST } else { MODEST }
+    let most = if g.grouped - g.finest < GROUP_ROOM { LARGEST } else { MODEST }
     if !(long * std.f64.min(points, 2.0) <= most) { return false }
     let inv = m.inverse() ?? return false
     let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
@@ -2126,6 +2131,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         g.take_back(mut sub)
         made = g.s.groups.len().to_u32()
         g.grouped += deep.len() / 2
+        if whole { g.finest += deep.len() / 8 * 3 }
         if k > 1 {
             g.enlarged += deep.len() / 8 * k * k
             if finer { g.finer += deep.len() / 8 * k * k + work }
