@@ -220,6 +220,8 @@ The page is the first one unless it says another. The last column is of the seed
   line through each is not enough, and the points are read (2 x 7000 pixels turned by 45 degrees: 2.2 levels off, and 10.7 with the lines).
 - **What nobody can gain**: the digits in a corner of each page are 0.05 to 0.08 levels, for the arena looks at 16 points of each pixel there and
   the engine is nearer to the same with 256. The arena's answers to infinito are made with 841 to 1225 points in each pixel, and are 0.08 to 0.14 levels from the exact page.
+  They are not what infinito loses, as in babel: with seeds 792533160 and 512907364 the engine is at 0.14 to 0.39 from a denser answer, so an exact drawing would gain some 0.05 points, and would still be
+  at some 0.05 to 0.12 levels from the answer. Less than that is had only with nearly the same points as the answer.
 - **Straight cells of which there are few** are painted one by one, but a joint inside a pixel was seen there: it gets 0.3 of one cell over 0.7 of the next, and the page
   through both, and a shape that ends with its cell is cut twice (up to 143 levels in one row of pixels). They come from a picture too, if a joint is inside a pixel
   (`Mat.splits`) and something is painted in the pixel next to it (`Scene.beside`; `APART` remembers that there is nothing). Not if something in the cell has a blend mode: in a picture there is no page behind to blend with (45 levels off
