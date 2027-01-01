@@ -1911,13 +1911,21 @@ test "a large copy is drawn again and not taken from a picture, if that is less 
     }
 }
 
-test "also if it is some more work" {
-    let c = "0 g 2.002 0 .01 64 re "
-    for _i in 0..30000 { c.push("0 0 1 .001 re ") }
-    provide { std.tasks.PoolTasks } {
-        // the work is more than the pixels of the copy, 90000, and less than four times those
-        let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do Q 4.7 0 0 4.7 20 0 cm /F Do", dear(move c))
-        assert px[5028] == 0xffffffff && px[5030] == 0xffffffff && px[5029] & 255 >= 241 && px[5029] & 255 <= 245
+test "also if it is some more work, when that is of the groups inside it and not its own" {
+    let many = ""
+    for _i in 0..30000 { many.push("0 0 1 .001 re ") }
+    let line = "0 g 2.002 0 .01 64 re f"
+    let form = "0 obj<</Type/XObject/Subtype/Form/BBox[0 0 64 64]/Group<</S/Transparency/I true>>"
+    // the work is more than the pixels of the copy, 90000, and less than four times those
+    for inside in [true, false] {
+        let c = if inside { "$line /E Do" } else { "$line $many f" }
+        let more = "5 $form/Resources<</XObject<</E 6 0 R>>>>/Length ${c.len()}>>stream\n$c\nendstream endobj\n6 $form/Length ${many.len() + 1}>>stream\n${many}f\nendstream endobj\n"
+        provide { std.tasks.PoolTasks } {
+            let px = drawn("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do Q 4.7 0 0 4.7 20 0 cm /F Do", more)
+            // drawn again it is only where it has to be
+            let exact = px[5028] == 0xffffffff && px[5030] == 0xffffffff && px[5029] & 255 >= 241 && px[5029] & 255 <= 245
+            assert exact == inside
+        }
     }
 }
 

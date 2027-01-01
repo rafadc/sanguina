@@ -291,6 +291,8 @@ The page is the first one unless it says another. The last column is of the seed
   a quarter of a pixel or a half, so drawing is more exact, and in pages of 3000 to 8000 pixels it takes a half or a third of the time. What a copy
   costs is its sides and elements, and the pixels of the copies inside it that came from pictures (`Gen.laid`). Without those the fractal, which
   is nearly all copies, seemed cheap and lost what it had gained (0.164 → 0.307).
+  Only what it draws itself, and not the groups inside it, says whether to draw it again for some more work (`AGAIN_SHAPE`): a page of ours with 300 copies of a group of 30,000 shapes took 5 s more, and ended past the limit
+  of time. The groups inside count as shapes until they have a picture, so all the work of the group would be too much: fractal 0.369 and 0.515.
 - **A copy may be laid on a finer or a coarser grid, and must always see the whole pixel** (`Mat.points`, `Image.copied`): point by point in a deep layer, which every
   layer with a copy is, and on a coarser grid; the picture may have several points in each. A single point of the picture for
   each pixel leaves jagged edges.
