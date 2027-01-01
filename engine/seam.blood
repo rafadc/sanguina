@@ -22,7 +22,12 @@ struct Seam {
 }
 
 struct Seams {
+    /// Only those that are open, one for each pixel at the most, in any order.
     cells: Vec<Seam> = []
+    /// Whether there have been some since all were closed: a plain rectangle goes on leaving its sides for what comes later.
+    some: bool = false
+    /// Columns looked at to close them. A test counts them.
+    looked: u64 = 0
     /// For each pixel of the band its place in `cells`, plus one.
     place: Vec<u32> = []
     /// In each row of the band, two stretches where there may be some, from and to: a pile of large pictures leaves them at its two sides, and
@@ -329,12 +334,14 @@ fn Band.close_seams(mut b: Band) {
         b.seams.place[b.seams.cells[i].at.to_u64()] = 0
     }
     b.seams.cells.clear()
+    b.seams.some = false
     fill(mut b.seams.rows.slice_mut(0, b.seams.rows.len()), NO_STRETCH)
 }
 
 /// The same between two columns of the row that begins at `at`: something comes over all of them.
 fn Band.close_row(mut b: Band, at: u64, from: u64, to: u64) {
     let none = std.simd.u32x8.splat(0)
+    b.seams.looked += to - from
     let x = from
     while x < to {
         if x + 8 <= to && (std.simd.u32x8.load_slice(b.seams.place, at + x) == none).bitmask() == 255 {
@@ -343,10 +350,15 @@ fn Band.close_row(mut b: Band, at: u64, from: u64, to: u64) {
         }
         let i = b.seams.place[at + x].to_u64()
         if i != 0 {
-            // it is out of the map, for what comes later not to walk it again, and has nothing for `close_seams`
             b.close_seam(i - 1)
-            b.seams.cells[i - 1] = Seam { at: (at + x).to_u32() }
             b.seams.place[at + x] = 0
+            // the last one takes its place, so that the list does not grow with what is closed
+            let last = b.seams.cells[b.seams.cells.len() - 1]
+            if i < b.seams.cells.len() {
+                b.seams.cells[i - 1] = last
+                b.seams.place[last.at.to_u64()] = i.to_u32()
+            }
+            b.seams.cells.truncate(b.seams.cells.len() - 1)
         }
         x += 1
     }
@@ -433,6 +445,7 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             if mask is .Some(m) { q = mul8(q, b.masks[m].m[at + x].to_u32()) }
             let i = b.seams.place[at + x].to_u64()
             if i == 0 {
+                b.seams.some = true
                 b.seams.cells.push(Seam { at: (at + x).to_u32() })
                 i = b.seams.cells.len()
                 b.seams.place[at + x] = i.to_u32()
@@ -552,6 +565,7 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
             let q = mul8(if alpha == 255 { row[here] } else { mul8(row[here], alpha) }, c)
             let i = b.seams.place[at + here].to_u64()
             if i == 0 {
+                b.seams.some = true
                 b.seams.cells.push(Seam { at: (at + here).to_u32() })
                 i = b.seams.cells.len()
                 b.seams.place[at + here] = i.to_u32()
@@ -574,8 +588,6 @@ fn Band.room_for_seams(mut b: Band) {
     let tall = (b.y1 - b.y0).to_u64()
     if b.seams.place.len() < b.w * tall { b.seams.place = Vec.filled(b.w * tall, 0) }
     if b.seams.rows.len() < tall { b.seams.rows = Vec.filled(tall, NO_STRETCH) }
-    // most are closed already, and out of the map
-    if b.seams.cells.len() > b.seams.place.len() { b.close_seams() }
 }
 
 test "nothing is seen between turned pictures that lie side by side" {
@@ -797,24 +809,45 @@ test "a rule that is a stretched picture is whole pixels, and a strip of a scan 
     }
 }
 
-test "rules between large rectangles, each pair a little above the last, take little more than the rectangles alone" {
-    // on the finer grid each left its seams to all that came after, and that took twelve times as long as the rectangles alone
-    let (with, alone) = ("", "")
-    for i in 0..2500 {
-        let y = 2.5 + i.to_f64() * 0.005
-        let field = ".${i % 9 + 1} g 2.5 $y 94 75 re f "
-        with.push("q 93 0 0 .06 2.5 $y cm /I Do Q q 93 0 0 .06 2.5 ${y + 75.0} cm /I Do Q $field")
-        alone.push(field)
+/// A band of 16 rows of 100 pixels after some rectangles, on a grid `k` times finer: where they are, and whether each is black from a gradient or plain grey.
+fn banded(k: i32, boxes: [([f32; 4], bool)]) -> Band {
+    let s = Scene.new(100, 16)
+    s.paints.push(Paint { kind: PT_AXIAL, c: [0.0, 0.0, 100.0, 0.0, 0.0, 0.0], lut: Vec.filled(1025, 0xff000000) })
+    let list: Vec<u32> = []
+    for (box, black) in boxes {
+        list.push(s.ops.len().to_u32())
+        s.ops.push(Op { kind: O_RECT, r: Rect { x1: 100, y1: 16 }, box, paint: if black { 1 } else { 0 }, color: 0xff808080 })
     }
-    let least: [u64; 2] = [0xffffffffffff; 2]
-    provide { std.tasks.PoolTasks } {
-        for _ in 0..2 { for (k, text) in [(0u64, with.clone()), (1, alone.clone())] {
-            let d = Doc.open(page_of("/XObject<</I 5 0 R>>", text, "5 0 obj<</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Length 1>>stream\n0\nendstream endobj\n"))
-            let from = std.perf.now_ns()
-            if d.draw(0, 300, from + 60000000000) is .Some(p) { assert !p.partial } else { assert false }
-            least[k] = std.num.min<u64>(least[k], std.perf.now_ns() - from)
-        } }
+    let w = 100 * k.to_u64()
+    let b = Band { y0: 0, y1: 16 * k, w, k, cov: Vec.filled(w + 64, 0), row: Vec.filled(w + 64, 0), wide: Vec.filled(w + 64, 0), prof: Prof {} }
+    b.layers.push(Layer { px: Vec.filled(w * 16 * k.to_u64(), 0xffffffff), r: Rect { x1: 100 * k, y1: 16 * k }, op: NONE })
+    assert b.run(s, list) && b.seams.cells.len() == 0
+    b
+}
+
+test "two rectangles that meet inside a pixel show no paper, however many others have come and gone between them" {
+    // each of the others leaves some 120 seams, and the next one covers them. The band has 1,600 pixels
+    let boxes: Vec<([f32; 4], bool)> = [([10.0, 0.0, 30.5, 16.0], false)]
+    for _ in 0..40 {
+        boxes.push(([40.5, 1.5, 90.5, 14.5], false))
+        boxes.push(([40.0, 1.0, 91.0, 15.0], false))
     }
-    // two and a fifth, for the rules themselves
-    assert least[0] < least[1] * 4
+    boxes.push(([30.5, 0.0, 35.0, 16.0], false))
+    let b = banded(1, boxes)
+    for y in 0u64..16 { assert b.layers[0].px[y * 100 + 30] & 255 == 128 }
+}
+
+test "rules between large rectangles, each pair a little above the last, leave no seams that all the later ones look at" {
+    // on the finer grid, as in a crowded band, with seams open in another place. Two rules and a rectangle, which covers what they leave: 917,000 columns, and
+    // 7,500,000 if it is still looked at when it is closed. One rule and a rectangle: 1,030, and 459,000 if the rule leaves seams with none near
+    for (two, most) in [(true, 1500000u64), (false, 5000)] {
+        let boxes: Vec<([f32; 4], bool)> = [([2.1, 15.1, 50.1, 15.9], true), ([50.1, 15.1, 90.1, 15.9], true)]
+        for i in 0..1000 {
+            let y = i.to_f32() * 0.004
+            boxes.push(([2.5, y, 96.5, y + 10.0], false))
+            boxes.push(([2.5, y, 95.5, y + 0.06], true))
+            if two { boxes.push(([2.5, y + 10.0, 95.5, y + 10.06], true)) }
+        }
+        assert banded(4, boxes).seams.looked < most
+    }
 }
