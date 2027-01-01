@@ -1558,8 +1558,11 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             continue
         }
         if o.paint == 0 {
-            if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.rest, o.alpha, s.clips[o.clip.to_u64()].sheer)
-                continue }
+            if o.blend == 0 {
+                // ponytail: one that replaces leaves out what the bytes of its colour lack (`Op.rest`), as it always did
+                b.solid(y, x0, x1, o.color, if o.replace { 0 } else { o.rest }, o.alpha, o.replace, !o.replace && s.clips[o.clip.to_u64()].sheer)
+                continue
+            }
             if b.k == 1 { fill(mut b.row.slice_mut(x0, x1), o.color) } else { fill(mut b.wide.slice_mut(x0, x1), o.color) }
         } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if wide != y / b.k {
             wide = y / b.k
@@ -1592,13 +1595,14 @@ fn Band.colours(mut b: Band, s: Scene, paint: u32, y: i32, x0: u64, x1: u64) {
     if s.paints[p].kind == PT_GROW { b.stretch.row(s.paints[p], paint, s.images[s.paints[p].image.to_u64()], y, x0, x1, mut b.row) } else { s.paint_row(paint - 1, y, x0, x1, mut b.row, mut b.cuts) }
 }
 
+/// A row of one colour over the top layer, or in the place of what it has.
 @overflow(wrap)
-fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alpha: f32, soft: bool) {
+fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alpha: f32, replace: bool, soft: bool) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
     if b.layers[top].deep.len() > 0 {
-        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], alpha, false, soft) }
-        lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], [color], rest, alpha, false)
+        if b.layers[top].spread.len() > 0 { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], [color], alpha, replace, soft) }
+        lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], [color], rest, alpha, replace)
         return
     }
     let dst = b.layers[top].px.slice_mut(at + x0, at + x1)
@@ -1617,7 +1621,7 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alph
                 i = to
                 continue
             }
-            if c >> 24 == 255 && (v == all).bitmask() == ONES {
+            if (replace || c >> 24 == 255) && (v == all).bitmask() == ONES {
                 for k in 0..4 { std.simd.u32x8.store_slice(std.simd.u32x8.splat(c), mut dst, i + k * 8) }
                 i = to
                 continue
@@ -1626,7 +1630,7 @@ fn Band.solid(mut b: Band, y: i32, x0: u64, x1: u64, color: u32, rest: u32, alph
         while i < to {
             // the same for 0 and for 255
             let q = mul8(c, cov[i].to_u32())
-            dst[i] = q + mul8(dst[i], 255 - (q >> 24))
+            dst[i] = q + mul8(dst[i], 255 - (if replace { cov[i].to_u32() } else { q >> 24 }))
             i += 1
         }
     }
@@ -1689,9 +1693,9 @@ fn lay(mut deep: [u16], cov: [u8], from: [u32], rest: u32, alpha: f32, replace: 
                 continue
             }
             // the same as `four`, where all of them let the same through, as under a flat soft mask
-            if one && !replace && (v == std.simd.u8x32.splat(cov[i])).bitmask() == ONES {
+            if one && (v == std.simd.u8x32.splat(cov[i])).bitmask() == ONES {
                 let t = high_half(every, std.simd.u16x16.splat((cov[i].to_u32() * 257).to_u16()))
-                fade(mut deep[i * 4..i * 4 + 128], high_half(t, std.simd.u16x16.splat(((from[0] >> 24) * 257).to_u16())) + std.simd.u16x16.splat(1), high_half(color, t))
+                if replace { fade(mut deep[i * 4..i * 4 + 128], t, high_half(high_half(color, part), t)) } else { fade(mut deep[i * 4..i * 4 + 128], high_half(t, std.simd.u16x16.splat(((from[0] >> 24) * 257).to_u16())) + std.simd.u16x16.splat(1), high_half(color, t)) }
                 i += 32
                 continue
             }
@@ -2504,5 +2508,34 @@ test "a row with the same cover all along is laid as pixel by pixel" {
         lay(mut a, Vec.filled(40, cov), [color], 0, alpha, false)
         for i in 0u64..40 { lay(mut b.slice_mut(i * 4, i * 4 + 4), [cov], [color], 0, alpha, false) }
         assert a == b
+    } } }
+    // and so is one that takes the place of what there is, as it was when a colour was given for each pixel
+    for color in [0xff2060a0u32, 0x80102030, 0xffffffff] { for cov in [1u8, 77, 128, 254, 255] { for alpha in [1.0f32, 0.37, 0.0] {
+        let a: Vec<u16> = []
+        for i in 0u32..160 { a.push((i * 397 % 65281).to_u16()) }
+        let b = a.clone()
+        let c = a.clone()
+        lay(mut a, Vec.filled(40, cov), [color], 0, alpha, true)
+        for i in 0u64..40 { lay(mut b.slice_mut(i * 4, i * 4 + 4), [cov], [color], 0, alpha, true) }
+        lay(mut c, Vec.filled(40, cov), Vec.filled(40, color), 0, alpha, true)
+        assert a == b && a == c
+    } } }
+}
+
+test "a plain colour that takes the place of what there is comes out as a row of that colour would" {
+    for deep in [false, true] { for color in [0xff2060a0u32, 0x80102030, 0] { for alpha in [1.0f32, 0.37, 0.0] {
+        let b = Band { y0: 0, y1: 2, w: 200, prof: Prof {} }
+        b.layers.push(Layer { px: Vec.filled(400, 0), r: Rect { x0: 0, y0: 0, x1: 200, y1: 2 }, op: NONE })
+        for i in 0u64..400 {
+            let v = (i.to_u32() % 200 * 7919) % 256
+            b.layers[0].px[i] = mul8(0xffc08040, v)
+        }
+        if deep { for i in 0u64..1600 { b.layers[0].deep.push((i.to_u32() % 800 * 397 % 65281).to_u16()) } }
+        // all covered, all by a half, all bare, and each one in its way
+        for x in 0u64..200 { b.cov.push(if x < 50 { 255 } else if x < 100 { 128 } else if x < 140 { 0 } else { (x * 37 % 256).to_u8() }) }
+        b.solid(0, 3, 197, color, 0, alpha, true, false)
+        b.blend(Scene.new(200, 2), 1, 3, 197, Vec.filled(200, color), 0, alpha, true, 0)
+        for x in 0u64..200 { assert b.layers[0].px[x] == b.layers[0].px[200 + x] }
+        if deep { for x in 0u64..800 { assert b.layers[0].deep[x] == b.layers[0].deep[800 + x] } }
     } } }
 }

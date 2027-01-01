@@ -342,6 +342,8 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
   so that it fits in the cache. Without that, and without the product of 16 bits by 16 (`high_half`), it was 3 to 6 times slower.
 - What a band keeps from one call to the next has a size: with few rows it is smaller, and a whole band must not use it (`Band.rows`,
   `Band.spare_mask`). It is only seen in pages over some 3000 pixels high, where a thread has several bands one after another.
+- A plain colour that takes the place of what there is (`Op.replace`, the letters of a text object) goes through `Band.solid`, as the one that mixes does, and `lay`
+  fades 32 pixels at a time where the cover is the same. Going through a row of colours, `letras_translucidas` took four times longer, with the same pixels.
 - A soft mask is made again for each part of a band: one of 60,000 shapes under 30 faint layers takes 2.1 s at 5000 pixels, and 0.7 before.
 - `Paint.point` must stay out of line. Inlined, the loops of every other paint took 10% more processor time.
 
