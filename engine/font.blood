@@ -13,6 +13,9 @@ priv fn number_of(o: Obj) -> u32 { std.num.clamp<i64>(o.int(), 0, 0xffffff).to_u
 
 /// Rows of `CMap.bare`. A true map has a few, and they are looked at one by one for each letter without a CID.
 const MAX_BARE: u64 = 256
+/// Rows of `CMap.spaces`, with those of all the maps that one is built on: 1.6 MB. None of Adobe has more than 5, nor any of 1040 in test
+/// files more than 7.
+const MAX_SPACES: u64 = 100000
 
 struct CMap {
     /// Two bytes, code = CID.
@@ -1158,7 +1161,9 @@ priv fn CMap.list(mut c: CMap, kind: [u8], st: Store, args: Vec<Obj>) {
         let hi = if k == 3 || kind[0] == 'c' && kind[1] == 'o' { code_of(st.bytes(args[i + 1])) } else { lo }
         i += k
         if kind[0] == 'c' && kind[1] == 'o' {
-            if a.len() > 0 && a.len() <= 4 { c.spaces.push(CRange { len, lo, hi, cid: 0 }) }
+            if a.len() > 0 && a.len() <= 4 {
+                if c.spaces.len() < MAX_SPACES { c.spaces.push(CRange { len, lo, hi, cid: 0 }) } else { c.short = true }
+            }
         } else if kind[0] == 'c' { c.ranges.push(CRange { len, lo, hi, cid: number_of(o) }) } else if kind[0] == 'n' {
             if c.bare.len() < MAX_BARE { c.bare.push(CRange { len, lo, hi, cid: number_of(o) }) } else { c.short = true }
         } else if k == 3 && o.k == ARR {
@@ -1185,6 +1190,19 @@ test "a list of a map that is cut, or has something odd in it, gives the codes t
         c.read("1 begincodespacerange <00> <ff> endcodespacerange 2 begincidchar $t")
         assert c.next(b"A", 0).2 == 7 && c.next(b"B", 0).2 == 8
     }
+}
+
+test "a map keeps so many rows of spaces of codes, with those of the map that it is built on, and then says that it is short" {
+    let row = "1 begincodespacerange <00> <ff> endcodespacerange "
+    let half = ""
+    for _i in 0..MAX_SPACES / 2 { half.push(row) }
+    let c = CMap {}
+    c.read("$half 1 begincidchar <41> 7 endcidchar")
+    c.read(half)
+    assert !c.short && c.spaces.len() == MAX_SPACES
+    c.read("$row 1 begincidchar <42> 8 endcidchar")
+    // the codes are still those that it has
+    assert c.short && c.spaces.len() == MAX_SPACES && c.next(b"A", 0).2 == 7 && c.next(b"B", 0).2 == 8
 }
 
 test "a ToUnicode table gives characters one by one, in rows and in lists" {
