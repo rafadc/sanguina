@@ -23,6 +23,8 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **JPEG photographs** are read sooner, above all those with a mark at the end of each row of blocks, as layout programs write them.
 - **Photographs in CMYK** are turned into the colours of the screen sooner.
 - **Pages with a picture without loss of four to eight megabytes**, as a whole page at 150 dpi, are drawn in about two thirds of the time. Their pixels are the same, also enlarged.
+- **A small soft mask with no data, or with data that cannot be read**, hides its picture, and the page says that it is partial, as a large one did. The picture was seen without it, and nothing was said.
+- **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
 
 ## 0.3.3 (2027-01-01)
 

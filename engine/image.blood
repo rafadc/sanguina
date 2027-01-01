@@ -578,7 +578,8 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     }
     if pic.w == 0 || pic.h == 0 { return false }
     rows.row = (pic.w * pic.n * pic.bits + 7) / 8
-    rows.data.len() > 0 || rows.planes.n > 0
+    // by rows, one that gives nothing is all missing, and says so
+    rows.data.len() > 0 || rows.planes.n > 0 || rows.grid
 }
 
 fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
@@ -1643,7 +1644,8 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
     let rows = Rows {}
     // without /ImageMask it is a picture of the opacity, whatever key it hangs from
     let hard = invert && d.get(o, "ImageMask").truth()
-    if !d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return if pic.bits == 0 { .None } else { .Some([]) } }
+    // one that is a picture in all but its samples, that are not there, hides as the rows that one lacks, and says so
+    if !(d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || rows.row > 0) || pic.n != 1 { return if pic.bits == 0 { .None } else { .Some([]) } }
     let lut: Vec<u8> = []
     let bits = std.num.min<u64>(pic.bits, 8)
     let top = ((1u64 << bits.to_u32()) - 1).to_f64()
@@ -2144,6 +2146,41 @@ test "a soft mask with a number of bits that no picture has is left out, and the
                 let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "$m cm /I Do", more))
                 assert px[5050] == (if seen { 0xff000000 } else { 0xffffffff }) && partial == lost
             }
+        }
+    }
+}
+
+test "a soft mask that gives no samples hides its picture, and the page says so" {
+    provide { std.tasks.PoolTasks } {
+        // small, and of over 4 MB. Empty, and with what cannot be inflated. And a large picture that gives none itself
+        for (side, size, data, veil) in [(300u64, 0u64, "", true), (300, 4, "abcd", true), (2300, 0, "", true), (2300, 4, "abcd", true), (2300, 0, "", false)] {
+            let lost = "<</Subtype/Image/Width $side/Height $side/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/Length $size>>stream\n$data\nendstream endobj\n"
+            let more = if veil { "5 0 obj<</Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n6 0 obj$lost" } else { "5 0 obj$lost" }
+            let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", more))
+            assert partial && px[5050] == if veil { 0xffffffff } else { 0xff000000 }
+        }
+    }
+}
+
+test "a predictor that does not exist is none, at any size" {
+    provide { std.tasks.PoolTasks } {
+        // whole, whole and on the grid, and by rows
+        for side in [50u64, 2100, 2900] {
+            let raw: Vec<u8> = Vec.with_capacity(side * side)
+            for y in 0..side { for x in 0..side { raw.push_byte(((x * 3 + y * 5) * 50 / side).to_u8()) } }
+            let z = std.compress.gzip.compress(raw)
+            let seen: Vec<Vec<u32>> = []
+            for pr in [1u64, 3, 9] {
+                let file = page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", "")
+                file.push_bytes("5 0 obj<</Subtype/Image/Width $side/Height $side/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor $pr/Columns $side>>/Length ${z.len() - 8}>>stream\n")
+                file.append_copy([0x78u8, 1].to_vec())
+                file.append_copy(z[10..z.len()].to_vec())
+                file.push_bytes("\nendstream endobj\n")
+                let (px, partial) = told(file)
+                assert !partial && px[5050] != px[5099]
+                seen.push(px)
+            }
+            assert seen[0] == seen[1] && seen[0] == seen[2]
         }
     }
 }
