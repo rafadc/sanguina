@@ -22,6 +22,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Blends of flat colours on pages that repeat heavy groups** are as exact as on the others. A difference of two nearly equal colours was up to 9 levels too light.
 - **Pages that ask thousands of times for the same layers** open sooner: what a layer is, is worked out once in a page.
 - **What is not to be printed** is seen on the screen, as the footer that some archives of papers add to each page. Some documents lost it.
+- **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
 
 ## 0.3.2 (2027-01-01)
 

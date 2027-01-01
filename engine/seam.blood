@@ -4,6 +4,9 @@
 /// colour, until something else than a picture comes. What lies on what is there hides it, and what lies beside it is added.
 namespace sg
 
+/// Sides that nothing covers.
+const UNTOUCHED: [f32; 4] = [-9.0, -9.0, 1e9, 1e9]
+
 /// A pixel that pictures cover in part.
 @derive(Copy)
 struct Seam {
@@ -12,6 +15,10 @@ struct Seam {
     sum: simd<f32, 4> = std.simd.f32x4.splat(0.0)
     /// How much of each sixteenth is covered, four by four. In one that two cover in part they are taken to lie side by side, as far as they fit.
     parts: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    /// The sides of the last one in the pixel, and the two from before it: one that covers the same, or more, takes its place.
+    last: [f32; 4] = UNTOUCHED
+    old_sum: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    old_parts: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
 }
 
 struct Seams {
@@ -47,6 +54,10 @@ fn Scene.tile(s: Scene, o: Op) -> bool { o.kind == O_RECT && o.paint != 0 && o.b
 @inline
 fn Scene.turned(s: Scene, o: Op) -> bool { o.kind == O_FILL && o.paint != 0 && o.blend == 0 && !o.replace && s.paints[(o.paint - 1).to_u64()].kind == PT_WARP }
 
+/// Whether an element is a plain rectangle, which shares out the pixels where it ends with the pictures next to it. On a finer grid `Band.join_sides` sees to it.
+@inline
+fn Band.flat(b: Band, s: Scene, o: Op) -> bool { b.k == 1 && o.kind == O_RECT && o.paint == 0 && o.blend == 0 && !o.replace }
+
 /// Whether an element shares out with others the pixels that it covers in part.
 @inline
 fn Scene.joins(s: Scene, o: Op) -> bool { s.tile(o) || s.turned(o) }
@@ -81,6 +92,20 @@ fn Seam.add(mut c: Seam, color: u32, cols: simd<f32, 4>, rows: [f32; 4], part: f
     let p: [simd<f32, 4>; 4] = [cols; 4]
     for i in 0u64..4 { p[i] = cols * std.simd.f32x4.splat(rows[i]) }
     c.lay(color, p, part)
+}
+
+/// Before one with these sides in the pixel is added. If it covers the last one, it takes its place, and lets through what its colour does.
+@inline
+fn Seam.hide(mut c: Seam, color: u32, box: [f32; 4]) {
+    let was = c.last
+    if box[0] < was[0] + SAME_SIDE && box[1] < was[1] + SAME_SIDE && box[2] > was[2] - SAME_SIDE && box[3] > was[3] - SAME_SIDE {
+        let a = std.simd.f32x4.splat((color >> 24).to_f32() / 255.0)
+        c.sum = c.sum + (c.old_sum - c.sum) * a
+        c.parts = c.old_parts
+    }
+    c.last = box
+    c.old_sum = c.sum
+    c.old_parts = c.parts
 }
 
 /// The same with how much it has of each sixteenth.
@@ -200,7 +225,7 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
     for y in all.y0..all.y1 {
         let high = overlap(box[1], box[3], y.to_f32())
         if !(high > 0.0) { continue }
-        if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if last != y / b.k {
+        if o.paint == 0 { fill(mut b.row.slice_mut(x0, x1), o.color) } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if last != y / b.k {
             last = y / b.k
             b.colours(s, o.paint, last, x0 / n, (x1 + n - 1) / n)
             for x in x0..x1 { b.wide[x] = b.row[x / n] }
@@ -229,6 +254,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
                 b.seams.place[at + x] = i.to_u32()
             }
             let whole = x >= from && x < to
+            let (u, v) = (x.to_f32(), y.to_f32())
+            b.seams.cells[i - 1].hide(q, [max32(box[0], u), max32(box[1], v), min32(box[2], u + 1.0), min32(box[3], v + 1.0)])
             b.seams.cells[i - 1].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
             x += 1
         }
@@ -237,7 +264,7 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             for i in 0u64..2 { b.close_row(at, std.num.max<u64>(from, some[i * 2].to_u64()), std.num.min<u64>(to, some[i * 2 + 1].to_u64())) }
             fill(mut b.cov.slice_mut(from, to), 255)
             if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
-            b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip)
+            if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
         }
         if b.k == 1 { b.row = row } else { b.wide = row }
     }
@@ -348,6 +375,7 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
                 i = b.seams.cells.len()
                 b.seams.place[at + here] = i.to_u32()
             }
+            b.seams.cells[i - 1].last = UNTOUCHED
             b.seams.cells[i - 1].lay(q, p, part)
             first = std.num.min<u64>(first, here)
             end = x
@@ -415,6 +443,25 @@ test "nothing is seen between pictures that lie side by side, nor is any ink los
             } }
             if high > 0.4 { for y in 64u64..76 { for x in 52u64..64 { assert px[y * 100 + x] & 255 <= 1 } } }
         } }
+    }
+}
+
+test "nothing is seen where plain rectangles and pictures end together" {
+    let cell = "cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID"
+    provide { std.tasks.PoolTasks } {
+        // two halves of a page, each a picture with a rectangle over it and a clip of its own, and a mark somewhere else between them
+        let half = "q 100 0 0 100 0 0 $cell 00> EI Q 0 0 100 100 re f Q "
+        let px = drawn("", "q 0 0 50.6 100 re W n ${half}q 5 0 0 5 10 10 $cell ff> EI Q q 50.6 0 49.4 100 re W n $half", "")
+        for x in 30u64..70 { assert px[5000 + x] & 255 <= 1 }
+        // strips that are a black rectangle with a white picture over it
+        let text = ""
+        for i in 0..12 { text.push("10 ${20.3 + i.to_f64() * 3.7} 80 3.7 re f q 80 0 0 3.7 10 ${20.3 + i.to_f64() * 3.7} $cell ff> EI Q ") }
+        let px = drawn("", text, "")
+        for y in 38u64..78 { assert px[y * 100 + 50] & 255 >= 254 }
+        // a translucent one over a red rectangle of its own size, which ends in the middle of a pixel: half of it is paper
+        let px = drawn("/ExtGState<</H<</ca .5>>>>", "1 0 0 rg 10 20 80 30.5 re f /H gs q 80 0 0 30.5 10 20 $cell 00> EI Q", "")
+        let edge = px[4950]
+        for (by, want) in [(0u32, 191u32), (8, 128), (16, 128)] { assert ((edge >> by) & 255) + 2 >= want && (edge >> by) & 255 <= want + 2 }
     }
 }
 
