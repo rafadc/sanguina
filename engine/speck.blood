@@ -1060,6 +1060,26 @@ test "a run of specks may take the strings of a text object from the list" {
     }
 }
 
+test "letters under a pixel before a crowd of specks are painted on the finer grid too" {
+    provide { std.tasks.PoolTasks } {
+        // each square touches four pixels
+        let dots = ""
+        for i in 0..2500 { dots.push("${i % 90}.9 ${70 + i / 90}.9 .2 .2 re f\n") }
+        for (size, apart) in [("20", true), (".9", false)] {
+            let ink = "BT /F $size Tf 10 80 Td (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII) Tj ET\n$dots"
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", "5 0 obj<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>endobj\n"))
+            let res = d.load(5)
+            g.run(mut d, std.bytes.of_str(ink), res)
+            let list: Vec<u32> = []
+            for i in 0..g.s.ops.len() { list.push(i.to_u32()) }
+            let (k, n) = g.s.detail(list, Rect { y0: 64, x1: 100, y1: 96 })
+            assert k > 1 && (n > 0) == apart
+        }
+    }
+}
+
 test "runs of specks with soft masks, clips and groups between them" {
     let group = "/H gs\n${scattered(700)}"
     let whole = "/H gs\n${scattered(3600)}"
