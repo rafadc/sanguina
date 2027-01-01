@@ -167,6 +167,10 @@ The limit was 4 MB. By rows, one thread inflates a batch while the page waits, a
 by itself and the others unpack the rest. Pictures of 5 to 7.6 MB, with 6 threads and with one: 26 → 14 and 34 → 18 ms, 30 → 20 and 40 → 26. One of them alone takes less memory (43 → 32 MB) and six
 in the same page more (49 → 79 MB, with 4 threads). With 16 MB, one of 15 MB goes from 34 to 32 ms, and takes 15 MB more: not worth it. Smaller batches by rows gain nothing.
 
+Whole does not mean all the stream: of the last filter, if it is Flate, only what the rows need is inflated, and `HELP` more (`Doc.needed`), with the rows of the predictor whole. A picture of
+7.7 MB whose 875 KB unpack to 900 MB took 912 MB, and eight of under 4 MB 950. What is left out is not missing, so the page is not partial. LZW and ASCII85 go to the end, for they say
+what is damaged after the rows too.
+
 Not done: a larger Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
 It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change. Keeping it as it is, or as it was made smaller, is in [left-out](left-out.md).
 
