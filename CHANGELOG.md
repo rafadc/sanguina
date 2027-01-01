@@ -28,6 +28,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Text of only spaces used as a clip** leaves the clip as it was, as the standard says. Since 0.3.1 it hid what came after it.
 - **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
 - **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
+- **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
 
 ## 0.3.3 (2027-01-01)
 
