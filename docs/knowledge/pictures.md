@@ -65,8 +65,8 @@ pixels too thick, and ours were a grey with the exact ink. In six seeds of the s
 a logo stay as they are.
 
 - **A strip of a pile stays as it is too**: a picture that touches another, or lies in part on another as thin, along half of its length. It is looked for when the whole list is known. Looking only at the picture written just before or after was not enough: in a photograph (`7414435`) the
-  strips lie a little on each other and in a logo (`1245475`) they are written in another order, and paper was seen between them, 6 to 8 levels off where there was 1. The sides of a frame touch only at the corners, and are rules.
-- A clip that ends inside a pixel, of the size of the rule or that of the page, gives way to it (a clip of its own, wider). Otherwise the rule lost the row that the clip covers in part, and a page still failed for it (`7225585`).
+  strips lie a little on each other and in a logo (`1245475`) they are written in another order, and paper was seen between them, 6 to 8 levels off where there was 1. A gap of two hundredths of a pixel, as two decimals leave, counts as touching (`RULE_GAP`). The sides of a frame touch only at the corners, and are rules.
+- A clip that ends inside a pixel, of the size of the rule or that of the page, gives way to it (a clip of its own, wider). What the edge of the page cuts is as thick as what is left inside. Otherwise the rule lost the row that the clip covers in part, and a page still failed for it (`7225585`).
 - To every pixel that it touches, as the others do, was left out: the bars of a bar code run together. So two of the eleven pages may still fail: one with rules of 0.7 to 1.5 pixels that the others make 2 and 3 (`7572039`), and a logo in strips (`6791201`), which is a stain in the others.
 
 ## Pictures side by side

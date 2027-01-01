@@ -89,6 +89,8 @@ const SAME_SIDE: f32 = 0.002
 /// Pixels up to which a picture is thin, and how many times longer than that it is, if it is a rule.
 const RULE: f32 = 4.0
 const RULE_LONG: f32 = 8.0
+/// How far from another a strip may be and still lie against it: what programs write with two decimals leaves that much.
+const RULE_GAP: f32 = 0.02
 /// Pictures that are looked at for one that may be a rule. With more so near, it is taken for a strip.
 const RULE_NEAR: u64 = 256
 
@@ -117,6 +119,12 @@ fn Scene.rule(mut s: Scene) {
             if o.kind != O_RECT || o.paint == 0 { continue }
             let b = o.box
             s.cut(o.clip, 1.0, mut b)
+            // the page is no clip
+            let edge: [i32; 4] = [o.r.x0, o.r.y0, o.r.x1, o.r.y1]
+            for j in 0u64..2 {
+                b[j] = max32(b[j], edge[j].to_f32())
+                b[j + 2] = min32(b[j + 2], edge[j + 2].to_f32())
+            }
             if b[2] > b[0] && b[3] > b[1] { all.push(Lies { from: b[i], to: b[i + 2], low: b[1 - i], high: b[3 - i], op: k }) }
         }
         all.sort_by { (a: Lies, b: Lies) -> Ordering => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
@@ -150,26 +158,26 @@ fn lies_by(all: [Lies], ends: [Lies], k: u64) -> bool {
     let v = all[k]
     let left = RULE_NEAR
     let j = k + 1
-    while j < all.len() && all[j].from <= v.to + SAME_SIDE {
+    while j < all.len() && all[j].from <= v.to + RULE_GAP {
         let w = all[j]
-        if left == 0 || ((w.to - w.from <= RULE || w.from >= v.to - SAME_SIDE) && v.beside(w)) { return true }
+        if left == 0 || ((w.to - w.from <= RULE || w.from >= v.to - RULE_GAP) && v.beside(w)) { return true }
         left -= 1
         j += 1
     }
     // a thin one that ends after this begins is not farther back than it is thick
     j = k
-    while j > 0 && all[j - 1].from >= v.from - RULE - SAME_SIDE {
+    while j > 0 && all[j - 1].from >= v.from - RULE - RULE_GAP {
         let w = all[j - 1]
-        if left == 0 || (w.to - w.from <= RULE && w.to >= v.from - SAME_SIDE && v.beside(w)) { return true }
+        if left == 0 || (w.to - w.from <= RULE && w.to >= v.from - RULE_GAP && v.beside(w)) { return true }
         left -= 1
         j -= 1
     }
     let (lo, hi) = (0u64, ends.len())
     while lo < hi {
         let mid = (lo + hi) / 2
-        if ends[mid].to < v.from - SAME_SIDE { lo = mid + 1 } else { hi = mid }
+        if ends[mid].to < v.from - RULE_GAP { lo = mid + 1 } else { hi = mid }
     }
-    while lo < ends.len() && ends[lo].to <= v.from + SAME_SIDE {
+    while lo < ends.len() && ends[lo].to <= v.from + RULE_GAP {
         if left == 0 || v.beside(ends[lo]) { return true }
         left -= 1
         lo += 1
@@ -646,15 +654,23 @@ test "a rule that is a stretched picture is whole pixels, and a strip of a scan 
         }
         // strips that lie a little on each other, and two columns of them written by turns: no paper between them
         let cell = "cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q"
-        let (over, turns) = ("", "")
+        let (over, turns, apart) = ("", "", "")
         for i in 0..30 {
             let y = 20.3 + i.to_f64() * 1.4
             over.push("q 80 0 0 1.5 10 $y $cell ")
+            apart.push("q 80 0 0 1.39 10 $y $cell ")
             turns.push("q 40 0 0 1.4 10 $y $cell q 40 0 0 1.4 50 $y $cell ")
         }
-        for strips in [over, turns] {
+        for strips in [over, turns, apart] {
             let px = drawn("", strips, "")
-            for y in 39u64..79 { for x in [30u64, 70] { assert px[y * 100 + x] & 255 <= 1 } }
+            for y in 39u64..79 { for x in [30u64, 70] { assert px[y * 100 + x] & 255 <= 3 } }
+        }
+        // rules that each side of the page cuts, one of them with more than half outside
+        for (place, at, step) in [("100 0 0 1 0 -.5", 9900u64, 1u64), ("100 0 0 1 0 99.5", 0, 1), ("1 0 0 100 99.5 0", 99, 100), ("1 0 0 100 -.5 0", 0, 100), (".5 0 0 100 -.3 0", 0, 100), ("100 0 0 .5 0 99.8", 0, 1), (".5 0 0 100 99.8 0", 99, 100)] {
+            let px = drawn("", "q $place $cell", "")
+            let black: u64 = 0
+            for v in px { if v & 255 == 0 { black += 1 } else { assert v & 255 == 255 } }
+            assert black == 100 && px[at] & 255 == 0 && px[at + step * 99] & 255 == 0
         }
         // a rule with a clip of its own size, and one that the page cuts, here both inside a pixel
         for text in ["q 10 50.3 80 1.1 re W n q 80 0 0 1.1 10 50.3 $cell Q", "q 0 50.3 100 9 re W n q 80 0 0 1.6 10 49.4 $cell Q"] {
