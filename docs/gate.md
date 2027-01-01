@@ -1,0 +1,52 @@
+# The quick gate
+
+    python3 test/gate.py --prepare      # once for each computer: it writes and downloads what it needs, 7 GB
+    python3 test/gate.py                # this checkout, as it is now, against the commit where it left origin/main
+
+Run it on a change that touches the engine before asking for its review. It is for the faults that used to be found hours later, in the long checks before
+a version. It builds the change, and the engine of main if it is not kept, and ends with a table: what passes, what got worse and by how much, and what was not run.
+It ends with 1 if something got worse. It needs `git`, Python with numpy and, if the computer has it, the queue ([testing.md](testing.md#several-people-on-one-computer)).
+
+| Part | What is run | It fails if |
+|---|---|---|
+| `unit`, `smoke`, `odd` | The three checks, as they are in the checkout | They fail |
+| `compare` | `compare.py --all` | A file stops, or a page that was whole is not. Other pixels are only told |
+| `hostile` | The 288 hostile files of PDF Arena, with one seed | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
+| `pages` | Conformance with one seed; infinito and fractal with six; the other hard pages, and abismo in four writings; and the faults of before | The same, or it is farther from its answer |
+
+`--only hostile,pages` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
+`gate.py FOLDER` looks at another checkout.
+
+## How it decides
+
+Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
+What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. A page that the clock stopped has then three times more.
+
+**The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
+For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels farther than main, or if one square of 16 by 16 pixels
+is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
+
+**If a change is meant to be seen**, as another black, the pages whose answer is a drawing of main may fail. Look at them, say it in the pull request and, once it is in main, remove
+`~/.cache/sanguina/gate/larger` and run `--prepare`.
+
+## To add a case
+
+A case is a page that stopped a version, or that a reviewer found. One of these:
+
+- A page of a document of the public collection CC-MAIN-2021-31: `python3 test/gate.py --find 3949880 1 'even: QR code, PR 166' >> test/gate.txt`. That is its line, with its place and its sum; the document is never
+  in the repository. Write `1@1600` for page 1 drawn at 1600 pixels. If the reason begins with `even`, it also fails when only some of the squares that were far come nearer: a QR code half
+  mended is worse than a grey one.
+- An everyday page of the arena, which has its own exact answer: `everyday SEED NUMBER WHY` in `test/gate.txt`.
+- A page made by a script: one line in `MADE` of `test/gate.py`. If its exact answer can be summed, `odd.py` is the better place, and the gate runs it too.
+- Any PDF of your own that cannot be shared: put it in `~/.cache/sanguina/gate/more`. Its first page is drawn, on that computer only.
+
+Then run `--prepare` again, and the gate with an engine that has the fault, to see that it is found.
+
+## What it does not see
+
+- Whether it is faster, or a little slower: only `round.py` decides about times.
+- A fault that main has too, or a page that is as far from its answer as before but in another way.
+- A hostile file that main leaves at 30 seconds: that it got slower still.
+- Other seeds of the hostile files and of conformance, `mix.py`, `extremes.py`, the thread sanitizer and the reader. Before a release all of that is run as always.
+
+The files of the arena are for these checks only. The engine must never recognise any of them.

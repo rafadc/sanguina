@@ -12,6 +12,7 @@ A PDF engine and a small desktop reader in Blood 0.0.23. Blood has its own agent
     python3 test/smoke.py ./sanguina           # draws a page and looks at it
     python3 test/compare.py OLD NEW            # which pages of a sample of PDFs differ between two engines; --all before a merge. It keeps what OLD draws (--time: no)
     python3 test/odd.py ./sanguina             # the odd pages of earlier reviews. Before asking for a review; a reviewer who finds a fault adds its page
+    python3 test/gate.py                       # all of the above against main, with the hostile files, the hard pages and the faults of before (docs/gate.md)
     sh reader/build.sh [test]                  # the reader (docs/build.md for Linux)
 
 Needs clang 16 or newer.
@@ -27,6 +28,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
 - [COVERAGE.md](COVERAGE.md): what is done of PDF 2.0, clause by clause. Change it with what the engine draws.
 - [docs/testing.md](docs/testing.md): before handing over a change, merging or releasing, when a test passes its time, and before
   changing a check: what each one looks for, how long it takes and when it is run.
+- [docs/gate.md](docs/gate.md): before asking for the review of a change in the engine, and to add a page that showed a fault.
 - [docs/measuring.md](docs/measuring.md): before measuring against the arena, comparing two versions or looking for a slow part.
 - [docs/knowledge/](docs/knowledge/index.md): what the code does not say by itself, one card for each part. Read the card before changing
   that part. If your change makes a card untrue, or you try something and leave it out, change the card in the same pull request.

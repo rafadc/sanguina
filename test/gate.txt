@@ -1,0 +1,48 @@
+# The cases of test/gate.py that stopped a version or a review before: one line for each, and docs/gate.md says how to add one.
+#
+# internet ID PAGE OFFSET SIZE SHA256 WHY   a page (or page@side, if it is not drawn at 1000 pixels) of a document of the public collection CC-MAIN-2021-31 (digitalcorpora.org), and where its
+#                                          zip has it: `gate.py --find ID PAGE WHY` writes the line.
+#                                          A WHY that begins with `even` is of a page that may not come nearer to its answer only in part
+# everyday SEED NUMBER WHY                  an everyday page of PDF Arena, with its own exact answer
+everyday 512907364 354 edges that lost their colour
+everyday 512907364 372 edges
+internet 6347380 1 519989013 239532 ccd58018ebc8942a573fd78836198105c45bf112dd64de888960cc8fd0b34fb9 even: QR code lost its cells
+internet 3949880 1 1427973658 57558 7f7781e14c123e8975ff7894f0067542f13b042dedf2747ac0046ab55d97dbeb even: QR code, PR 166
+internet 3949880 1@1600 1427973658 57558 7f7781e14c123e8975ff7894f0067542f13b042dedf2747ac0046ab55d97dbeb even: QR code, PR 166
+internet 3949880 1@800 1427973658 57558 7f7781e14c123e8975ff7894f0067542f13b042dedf2747ac0046ab55d97dbeb even: QR code, PR 166
+internet 5760240 2 438391854 180355 b9e26330513dcddc4680cffba570f1e0b3f6150eb8c06b996fd79fcdad054d34 black bars
+internet 0569746 1 930566957 404826 12670d59b2126572607861d451e9dc39f73002ed7540aa7500bd22e4538fbe76 failed once as a surprise page
+internet 0949075 1 241027686 144306 1e9bd51df179617e9692aa875b112eb3cde42637f5431cdb15b14b97babef18c failed once as a surprise page
+internet 7804336 1 388576058 246634 fbdd15909ece44a962258df2c3b9a5f2ed9c0d49969e4a9dd77d837a6a3a9a8d failed once as a surprise page
+internet 3688992 2 1420616020 257040 77077583cdc206aa7ea21c89b4724deb116d53f69b0c042175b776bee73dc08f failed once as a surprise page
+internet 4272707 1 908564120 43602 89e1a29ce2c1ce67fb2005039c9b51a258dab01b3fcdb52827cfe67da9eb6e33 failed once as a surprise page
+internet 0092021 1 8739690 203464 02fb09f270b1cac9af15764371e1371b2937ab1f2e1784ef379730954644ec40 failed once as a surprise page
+internet 0092021 2 8739690 203464 02fb09f270b1cac9af15764371e1371b2937ab1f2e1784ef379730954644ec40 failed once as a surprise page
+internet 0111810 1 1043110536 92877 039f1b03bdecbc4cc549f57a256ac1b33606389ca5d9ffd16f1ecb9299a84d6a failed once as a surprise page
+internet 1341185 2 322292342 55578 2b3f440cf04ad314d259a25b8d5ad349d06ddaaf30ddda4e82d1f76008802e69 failed once as a surprise page
+internet 1754291 7 415777597 267003 38934450eba335fb809fe42217d2e38ce24e86583e4781be4e88a0995ab72067 failed once as a surprise page
+internet 1840026 1 14906328 51305 3b5537a4a0a48288b425e6b5cd5a9dba948931277c2c1c6b6143abbcb56453f1 failed once as a surprise page
+internet 1840026 3 14906328 51305 3b5537a4a0a48288b425e6b5cd5a9dba948931277c2c1c6b6143abbcb56453f1 failed once as a surprise page
+internet 1956749 3 963339704 266319 3f1a25b0a6a8a62cbec034eafacca6409379b3d74bf33dfa9e616e987d5e904a failed once as a surprise page
+internet 2197661 110 925836906 1567990 46df4544f10da6853d2d884cf3b313226899666ea69f5712c15739573beb9162 failed once as a surprise page
+internet 2197995 52 1354603986 6902401 46e259b120b5cd21a1b0ec5d021f6af912a20a1070a0d8e07f057ca055b36be5 failed once as a surprise page
+internet 2667578 1 682572331 267136 5608b0b0434282451e85d62ed2dd051b924eb61a5dcaed820646959cd59ccbd5 failed once as a surprise page
+internet 2677173 1 238485534 2021164 56582f3e2cec28f0231cf843c27f603f78e9498e0648fd7a6103bf3fb9c32fd9 failed once as a surprise page
+internet 2677303 2 422885301 3250873 5659560f53e13ed79f61010b2b1e0d349fb180045126ce8532c1ee131c9bd969 failed once as a surprise page
+internet 4190059 124 77668191 1273899 873749ae70f35dcc133487d35eb3fa45ae84bd3bc0bfe0d9cf5a3a1093119602 failed once as a surprise page
+internet 4292168 1 272436722 48117 8a81ee46870be0951e8807e5da8ded5a57d7f14e0a413ca1bcf153980b932e0d failed once as a surprise page
+internet 4314923 1 1135991258 64055 8b3e0ed796f98b004e43090c0f75176d52fd0a8d813c731980be78a548957fdc failed once as a surprise page
+internet 4314923 2 1135991258 64055 8b3e0ed796f98b004e43090c0f75176d52fd0a8d813c731980be78a548957fdc failed once as a surprise page
+internet 4326022 17 47309614 554989 8b9ae76dfdd819c9eae39039db8ed369470de22339d80e0182216885e8c10690 failed once as a surprise page
+internet 4650756 3 1046858876 67941 961860a58275463b72e820d2979bc31ab14f13ec773ab1b66ed4afc227d29db5 failed once as a surprise page
+internet 5045775 1 938190362 171505 a2d3b967cb924b1a99f9a4d133afeb9d4e1cbdebe9e35951c0b530ce61422f8b failed once as a surprise page
+internet 6125045 1 42248174 1112588 c5a6228d4166cbd4704c2f48dfb3cee06007fd1a8fa1fcb789376f2e26d13285 failed once as a surprise page
+internet 6791201 1 247130314 15490570 db2db5133f6357a3eb45f4c656b055fddeabc4a4e2db030929ab22bc4e9a83df failed once as a surprise page
+internet 7060297 5 329120665 783538 e3e27fd4de9e6400d2da97876e22eb6c5079ba7be0c77013c554e4dfbe8e8495 failed once as a surprise page
+internet 7225585 2 796758857 112448 e932827fdfc003e92f3524996fba959a810394b4cbeaea8eaf479bc896b7a824 failed once as a surprise page
+internet 7330381 12 338784046 939475 ec966e65f5c7d919559082c4416e565c1fc3872e1c18c05a3228a2653785ceb7 failed once as a surprise page
+internet 7465102 1 139350281 4663172 f0f06e61ce8f8f65af54abdea9931d07a004ddd724e6b96ac1f5e430a75506b1 failed once as a surprise page
+internet 7465102 2 139350281 4663172 f0f06e61ce8f8f65af54abdea9931d07a004ddd724e6b96ac1f5e430a75506b1 failed once as a surprise page
+internet 7572039 5 45882175 129746 f46460f4678a28549508fc5eef05d7c4b2e42817ec16a7dddadba1723ed71e25 failed once as a surprise page
+internet 7578506 17 694001932 286634 f49932e76b3fcb61321dde906e0536f3de30cf865249449b9a2c8fa310ecd8c6 failed once as a surprise page
+internet 7578511 6 709334066 12859 f499403345eae95ffc50389909fd60530e4d1683cc492411807d4efbc72b8a36 failed once as a surprise page
