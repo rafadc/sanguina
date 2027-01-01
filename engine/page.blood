@@ -1957,6 +1957,27 @@ test "a large copy is drawn again and not taken from a picture, if that is less 
     }
 }
 
+test "copies stretched each in its own way share a few pictures" {
+    for step in [0u64, 1] {
+        let c = "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q "
+        for i in 0u64..200 { c.push("q ${0.1 + (i * step).to_f64() * 0.001} 0 0 ${0.3 - (i * step).to_f64() * 0.001} 10 20 cm /F Do Q ") }
+        let file = page_of("/XObject<</F 5 0 R>>", c, dear("0 g 0 0 64 64 re "))
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            let p = d.page(0) ?? return
+            let g = Gen.new(200, 200, 0)
+            base_spaces(mut g.s.spaces)
+            let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
+            g.run(mut d, content, p.res)
+            let n = g.s.groups.len()
+            assert if step == 0 { n == 2 } else { n > STRETCHED && n < STRETCHED + 12 }
+            // and each goes to its place: what is inside is painted whole, and what is outside is not
+            let px = drawn("/XObject<</F 5 0 R>>", c, dear("0 g 0 0 64 64 re "))
+            assert px[7512] == 0xff000000 && px[5012] == 0xffffffff
+        }
+    }
+}
+
 test "also if it is some more work, when that is of the groups inside it and not its own" {
     let many = ""
     for _i in 0..30000 { many.push("0 0 1 .001 re ") }

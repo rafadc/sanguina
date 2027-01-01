@@ -2075,6 +2075,11 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let k = side / long
     let w = std.f64.max(1.0, std.f64.ceil(lx * k - 1e-6))
     let h = std.f64.max(1.0, std.f64.ceil(ly * k - 1e-6))
+    // copies stretched each in its own way would have a picture each: after many, both sides go by powers of two
+    if g.s.groups.len() >= STRETCHED {
+        w = doubled(w)
+        h = doubled(h)
+    }
     let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
     let key = cm.key(group)
     let made: u32 = NONE
@@ -2155,6 +2160,16 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     g.s.paints.push(Paint { kind: PT_COPY, inv: to, image: made, sharp })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
+}
+
+/// Pictures of groups in a page from which those of copies with different proportions are shared. The more there are, the fewer pages change.
+const STRETCHED: u64 = 16
+
+/// The power of two that is not below `n`.
+fn doubled(n: f64) -> f64 {
+    let out = 1.0
+    while out < n { out *= 2.0 }
+    out
 }
 
 /// The shortest side of the picture from which a small one is made, once so many pixels were drawn for others.

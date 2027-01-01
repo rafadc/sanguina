@@ -101,6 +101,9 @@ smaller sample. The fall comes from interactivity.
 | Adding up the samples of a turned cell four at a time (`Image.tile_row`) | The same pixels, 2 to 9% less time and 3% fewer instructions, for fifteen lines more | the same |
 | Laying a colour or a row over what there is eight pixels at a time, by hand (`Band.solid`, `Band.blend`) | The compiler does it already: the same time in seven pages, and 0.5% more instructions | [budgets](budgets.md) |
 | Painting a string or a dashed line of many millions of sides in parts, so that the list never has more than 8 million | The memory of two hostile files goes from 2.2 to 0.9 GB and from 2.0 to 0.6, but they take 6.5 → 9.6 s and 10 → 30 s: a shorter list has a finer grid. With parts of 16 and 32 million it is as slow, with more memory. Both pages are partial before and after | the same |
+| Drawing crowded hairs by columns as well as by rows, and taking the mean | ovillo 0.328 → 0.308 and 0.348 → 0.333, some 0.006 points of the arena, for twice the time. Choosing for each place the better of the two, knowing the answer, would give 0.265 and 0.276 | [monsters](monsters.md) |
+| The same 16 × 16 points in each pixel as the arena's answer, for babel | It would be a copy of its way of sampling and not a better drawing. Against an answer with 40 × 40 points of our own, in four pieces of the page, ours is 0.43, 0.36, 0.69 and 0.54 levels off and the arena's 0.55, 0.47, 0.58 and 0.65 | the same |
+| Reading the sixteen points of a picture eight numbers at a time (`Image.between_sixteen`) | The same pixels, and fractal 2% sooner with one thread on x86-64: most of the time of `Band.lay_copy` is not in the sum | the same |
 
 What the standard has and the engine does not do is in [COVERAGE.md](../../COVERAGE.md), and what the reader does not do in
 [reader.md](../reader.md#what-it-does-not-do).
