@@ -721,7 +721,7 @@ def prepare():
                 ok = ok and 'failed' not in x
         return ok
     # what main draws larger needs the files
-    return not (all_of(jobs) and all_of([('larger', 4500, 4, ['python3', os.path.join(HERE, 'gate.py'), '--enlarge', engine_of('origin/main', os.path.dirname(HERE))], None)]))
+    return not (all_of(jobs) and all_of([('larger', 4500, 3, ['python3', os.path.join(HERE, 'gate.py'), '--enlarge', engine_of('origin/main', os.path.dirname(HERE))], None)]))
 
 
 def main():

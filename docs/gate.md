@@ -29,6 +29,9 @@ Two gates may run at once, also from the same folder: each stops only its own jo
 For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 
+`--prepare` works out only the first page of infinito and fractal, ten minutes or more for each. The answers of their other pages, and of babel, enigma and the rest, have to be put by hand in
+`answers/SEED` of `~/.cache/sanguina/gate`, as `medir/referencia.py` of the arena writes them. Without them those pages are looked at only for their time, their memory and being whole, and infinito only on its first page.
+
 **If a change is meant to be seen**, as another black, the pages whose answer is a drawing of main may fail. Look at them, say it in the pull request and, once it is in main, remove
 `~/.cache/sanguina/gate/larger` and run `--prepare`.
 
