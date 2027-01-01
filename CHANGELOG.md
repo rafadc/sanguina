@@ -27,6 +27,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
 - **Text of only spaces used as a clip** leaves the clip as it was, as the standard says. Since 0.3.1 it hid what came after it.
 - **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
+- **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
 
 ## 0.3.3 (2027-01-01)
 

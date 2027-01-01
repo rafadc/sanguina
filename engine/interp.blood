@@ -203,6 +203,8 @@ pub struct Gen {
     space_name: Vec<u8> = []
     space_res: u64 = 0
     space_id: u32 = 0
+    /// Of four inks with a profile: it begins with none of them. DeviceCMYK begins with black.
+    space_bare: bool = false
     /// Matrix that patterns hang from: the one of the page, or of the form.
     base: Mat = Mat {}
     ticks: u64 = 0
@@ -1639,10 +1641,13 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     g.space_name = t.bytes(o).to_vec()
     g.space_res = if res.k == DICT { res.b + 1 } else { 0 }
     g.space_id = id
+    let kind = d.at(v, 0)
+    g.space_bare = d.is(kind, "ICCBased") && g.s.spaces[id.to_u64()].n == 4
     g.begin_space(id, stroke)
 }
 
 /// Chooses a space, with the colour that it begins with.
+/// The space is the one of `space_id`.
 priv fn Gen.begin_space(mut g: Gen, id: u32, stroke: bool) {
     if stroke { g.g.scs = id } else { g.g.fcs = id }
     let sp = id.to_u64()
@@ -1652,7 +1657,7 @@ priv fn Gen.begin_space(mut g: Gen, id: u32, stroke: bool) {
         return
     }
     let c: [f64; 32] = [0.0; 32]
-    for i in 0..std.num.min<u64>(32, g.s.spaces[sp].n) { c[i] = g.s.spaces[sp].initial(i) }
+    if !g.space_bare { for i in 0..std.num.min<u64>(32, g.s.spaces[sp].n) { c[i] = g.s.spaces[sp].initial(i) } }
     g.set_rgb(id, c, stroke)
 }
 
@@ -2272,6 +2277,18 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         d.shade_state(pat, mut o)
     }
     g.push(o)
+}
+
+test "a space of four inks with a profile begins with no ink, and DeviceCMYK with black" {
+    provide { std.tasks.PoolTasks } {
+        let icc = "5 0 obj<</N 4/Alternate/DeviceCMYK/Length 0>>stream\n\nendstream endobj\n"
+        let all = "0 0 100 100 re f"
+        for (content, c) in [("/I cs $all", 0xffffffu32), ("0 1 0 rg /I cs $all", 0xffffff), ("/I cs 0 1 0 0 sc /I cs $all", 0xffffff), ("/I CS 200 w 0 50 m 100 50 l S", 0xffffff), ("/DeviceCMYK cs $all", 0x201f23), ("/I cs /DeviceCMYK cs $all", 0x201f23), ("/K cs $all", 0x201f23), ("/I cs /DeviceGray cs $all", 0)] {
+            // over green, to tell white from nothing
+            let px = drawn("/ColorSpace<</I[/ICCBased 5 0 R]/K/DeviceCMYK>>", "0 1 0 rg $all $content", icc)
+            assert px[5050] == 0xff000000 | c
+        }
+    }
 }
 
 test "a shading pattern has a state of its own" {
