@@ -821,7 +821,7 @@ priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows,
                 if more { next.with() { mut p => p.next(src, need) } }
                 worked(busy, t)
             }
-            rows_in(raw.view_of()[0..n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
+            rows_in(raw.view_of()[0..n * full], mut prof, s, rows, pic, r, y, n, until, mut above, mut px, mut k)
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
             prof.helped(busy)
@@ -844,12 +844,13 @@ priv fn wide_rows(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows,
 }
 
 /// `n` rows as they are in the stream, from row `y` on, into the grid.
-priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, n: u64, mut above: Vec<u8>, mut px: Vec<u8>, mut k: Shrink) needs { std.tasks.Tasks } {
+priv fn rows_in(raw: [u8], mut prof: Prof, s: Scene, rows: Rows, pic: Pic, r: Reader, y: u64, n: u64, until: u64, mut above: Vec<u8>, mut px: Vec<u8>, mut k: Shrink) needs { std.tasks.Tasks } {
     if n == 0 { return }
     let full = raw.len() / n
     let step = std.num.max<u64>(std.num.min<u64>(SQUEEZED / (k.dw * k.ch + 1), ENOUGH / full), 1)
     let i: u64 = 0
-    while i < n {
+    // a batch may have millions of rows of a few samples: whoever calls says what is missing
+    while i < n && !late(until) {
         let m = std.num.min<u64>(step, n - i)
         let from = raw[i * full..(i + m) * full]
         if rows.pred >= 10 {
@@ -911,7 +912,7 @@ priv fn batches(src: [u8], mut prof: Prof, move g: Flow, s: Scene, rows: Rows, p
                 } }
                 worked(busy, t)
             }
-            rows_in(ready[from..from + n * full], mut prof, s, rows, pic, r, y, n, mut above, mut px, mut k)
+            rows_in(ready[from..from + n * full], mut prof, s, rows, pic, r, y, n, until, mut above, mut px, mut k)
             prof.enter(P_FLATE)
             std.tasks.Task.join_ok(move task)
             prof.helped(busy)
@@ -1850,6 +1851,28 @@ test "a long picture stops when the time is over, and says so" {
             let o = d.load(5)
             assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
             assert d.short == (until != 0)
+        }
+    }
+}
+
+test "a batch of rows stops when the time is over, however many rows it has" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let pic = Pic { w: 1, h: 20000, n: 3, space: 1 }
+    let rows = Rows { row: 3, flow: true }
+    let r = Reader { ch: 4, conv: Convert.new(s, pic) }
+    provide { std.tasks.PoolTasks } {
+        // one that is long past, and none
+        for (until, want) in [(1u64, 0.0f32), (0, 4.0)] {
+            let k = Shrink.new(1, 20000, 4, 1000, 4, 0.0, 0.0, 0.001, 5000.0)
+            let above: Vec<u8> = []
+            let px: Vec<u8> = []
+            let raw: Vec<u8> = Vec.filled(60000, 255)
+            let prof = Prof {}
+            rows_in(raw, mut prof, s, rows, pic, r, 0, 20000, until, mut above, mut px, mut k)
+            let sum: f32 = 0.0
+            for y in 0u64..4 { sum += k.out[y * 4000] / 255.0 }
+            assert (sum - want).abs() < 0.01
         }
     }
 }
