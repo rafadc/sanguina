@@ -22,15 +22,20 @@ There is no right answer: the PDF does not say which inks they are. The arena le
 reason ("each engine converts it in its own way", `EXCLUIDAS` in its `internet.py`).
 
 So `cmyk` (`color.blood`) is **fitted to what common readers show**, not taken from a norm (879caef). It mixes the colours of
-the 16 ways to print four inks one over another (`INKS`), with a correction for how each ink spreads (`SPREAD`). Two things
-look like errors and are not:
+the 81 ways to print four inks one over another with none, half or all of each (`INKS`), with a correction for how each ink spreads between them (`SPREAD`).
+Each of red, green and blue was fitted by least squares to the mean of MuPDF and PDFium on 14,641 colours, eleven tones of each ink. The whole inks weigh sixty times more: a page
+of one flat colour is judged by that colour alone, and three to seventeen levels were enough for the arena to fail it. Three things look like errors and are not:
 
 - Values under 0 or over 255 in `INKS`: colours that a screen cannot show. Cut them only at the end, or the mixes near them
-  change.
-- The black ink alone is not fitted but put there: (35, 31, 32), as in MuPDF, PDFium and Poppler within one level. The fit gave (32, 28, 30), and in a page that is all black three levels are
-  all the ink there is: two pages of the surprise set failed for it and two came near the limit. To put the other inks as they have them too, or to fit all again with those as a condition, made the tones between them worse (5.5 levels off MuPDF on average to 6.1 and 7.1).
+  change. For the fit, what the readers show as 0 or 255 asks only for that or beyond: taken as 0, it pulled the tones near it up to 39 levels away.
+- The black ink alone is not fitted but put there: (35, 31, 32), as in MuPDF, PDFium and Poppler within one level: all the text has it.
+- Poppler is not in the fit. Its mixes of whole inks are those of the others, but its tones are 6 to 7 levels from them, and it never goes to 0 in red.
+
+With 16 colours and one correction for each ink, as until 0.3.3, the mean was 3.0 levels from MuPDF and 2.8 from PDFium, 27 at most; with 81 it is 1.2 and 1.2, 18 at most. From Poppler it is the same, 6.6 and 6.7.
+To put the whole inks in the table of 16 made the tones between them worse (5.5 levels off MuPDF on average to 6.1 and 7.1).
+
 - The simple formula, 1 - min(1, C + K), is in the standard, but gives brighter colours: pure cyan is (0, 255, 255) there, and
-  (0, 171, 233) in `INKS`.
+  (0, 173, 239) in `INKS`.
 
 ## ICC profiles
 
