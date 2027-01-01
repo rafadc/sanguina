@@ -1925,11 +1925,8 @@ fn Gen.fill_letter(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), a: u64
 
 fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
     let k = d.outline(mut q, gid)
-    if q.paths[k].verbs.len() == 0 {
-        // a clip of spaces alone lets nothing through: a side without length says that there is one
-        if mode >= 4 && g.tclip.len() == 0 { g.tclip.push(Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }) }
-        return
-    }
+    // nor does it clip: text without any outline, as one of only spaces, leaves the clip as it was (9.3.6)
+    if q.paths[k].verbs.len() == 0 { return }
     let m = place.then(g.g.m)
     let r = m.box(q.boxes[k])
     let pad = g.g.pen.width * g.g.m.scale() + 2.0
@@ -2219,10 +2216,10 @@ test "a letter that reaches far from its place makes no hole in the others" {
     }
 }
 
-test "a clip of spaces hides all that comes after, and one of nothing does not count" {
+test "text without outlines, of spaces or of nothing, does not clip, and with a letter only the letter does" {
     provide { std.tasks.PoolTasks } {
         // what is written as a clip, and whether the centre and a corner are painted after it
-        for t in [("7 Tr ( ) Tj", false, false), ("5 Tr [( ) -200 ( )] TJ", false, false), ("7 Tr () Tj", true, true), ("7 Tr", true, true), ("7 Tr ( ) Tj -60 -10 Td (I) Tj", true, false), ("7 Tr ( ) Tj ET BT", false, false)] {
+        for t in [("7 Tr ( ) Tj", true, true), ("5 Tr [( ) -200 ( )] TJ", true, true), ("7 Tr () Tj", true, true), ("7 Tr", true, true), ("7 Tr ( ) Tj -60 -10 Td (I) Tj", true, false), ("7 Tr ( ) Tj ET BT", true, true)] {
             let px = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>", "q BT /F 100 Tf 95 25 Td ${t.0} ET 1 0 0 rg 0 0 100 100 re f Q 0 0 1 rg 0 0 9 9 re f", "")
             assert (px[5050] == 0xff0000ff) == t.1 && (px[205] == 0xff0000ff) == t.2 && px[9505] == 0xffff0000
         }
