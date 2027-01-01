@@ -34,6 +34,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
 - **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
 - **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
+- **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.
 
 ## 0.3.3 (2027-01-01)
 
