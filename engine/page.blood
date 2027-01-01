@@ -247,12 +247,21 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     let sy = (r.y1 - r.y0) / (q.y1 - q.y0)
     g.g.m = Mat { a: sx, d: sy, e: r.x0 - q.x0 * sx, f: r.y0 - q.y0 * sy }.then(g.g.m)
     g.base = g.g.m
+    let before = g.s.edges.len() + g.s.ops.len() + g.laid + g.under
     g.form(mut d, n, Obj {}, false)
-    if d.unwritten(a, n) {
+    // what is only read paints nothing
+    let blank = !g.reads && !g.stop && g.s.edges.len() + g.s.ops.len() + g.laid + g.under == before
+    if d.unwritten(a, n) || (blank && d.has(a, "Subtype", "Widget") && !d.signature(a) && d.wants_drawings()) {
         g.g = had
         g.base = had.m
         g.invent(mut d, a, r)
     }
+}
+
+/// Whether a field is for a signature, which nobody can draw for its author.
+fn Doc.signature(mut d: Doc, a: Obj) -> bool {
+    let kind = d.look_up(a, "FT")
+    d.is(kind, "Sig")
 }
 
 /// Whether the form asks for the drawings of its fields to be made again.
@@ -339,6 +348,18 @@ test "a field whose drawing lacks its value has it written, if the form asks for
             let ink: u64 = 0
             for c in px { if c & 0xff00 < 0x8000 { ink += 1 } }
             assert px[4200 + 85] == 0xff00ffff && (ink > 15) == t.3
+        }
+    }
+}
+
+test "a field whose drawing paints nothing has its box, if the form asks for that" {
+    provide { std.tasks.PoolTasks } {
+        // the field, its drawing, what the form says, and the colour in the middle. What is painted out of its box is not seen
+        for (what, look, asks, c) in [("/FT/Tx/V()", "/Tx BMC BT /F 12 Tf () Tj ET EMC", "true", 0xff00ff00u32), ("/FT/Tx", "1 0 0 rg 200 200 20 20 re f", "true", 0xff00ff00), ("/FT/Btn/AS/On", "", "true", 0xff00ff00),
+            ("/FT/Tx", "", "false", 0xffffffff), ("/FT/Sig", "", "true", 0xffffffff), ("/FT/Tx", "1 0 0 rg 0 0 80 80 re f", "true", 0xff0000ff)] {
+            let more = "5 0 obj<</Subtype/Widget$what/MK<</BG[0 1 0]/CA( )>>/DA(/Helv 12 Tf 0 g)/Rect[10 10 90 90]/AP<</N 6 0 R>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 80 80]/Length ${look.len}>>stream\n$look\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/NeedAppearances $asks>>>>endobj\n"
+            let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
+            assert pixels(std.bytes.of_str(text), 4000000)[5050] == c
         }
     }
 }
