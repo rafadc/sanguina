@@ -14,6 +14,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **The tracks of printed circuits**, and other lines written as going and coming back by the same points, have their own width. Thin ones came out too dark.
 - **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
 - **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
+- **Scanned pages in JBIG2** are drawn in about half the time.
 
 ## 0.3.3 (2027-01-01)
 
