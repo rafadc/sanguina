@@ -1006,8 +1006,17 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
 fn Band.close(mut b: Band, s: Scene, id: u32) {
     // Late, a page that is all in one group still shows what was painted of it. Of hundreds, one inside another, each costs as much, and those left are dropped:
     // the page says already that it is partial
-    if b.over && (std.perf.now_ns() > s.until + CLOSING_NS || std.tasks.scope_cancelled()) {
+    let inks = s.ops[s.ops[id.to_u64()].a.to_u64()].blend == INKED
+    if b.over && !inks && (std.perf.now_ns() > s.until + CLOSING_NS || std.tasks.scope_cancelled()) {
         if b.layers.try_pop() is .Some(l) { b.spare_px.push(l.px) }
+        return
+    }
+    if inks {
+        if b.layers.try_pop() is .Some(l) {
+            b.prof.turn(T_GROUP)
+            b.join_inks(s, l, s.ops[l.op.to_u64()].a)
+            b.spare_px.push(l.px)
+        }
         return
     }
     // with copies in it, all that its pixels have goes on

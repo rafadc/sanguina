@@ -1,13 +1,17 @@
 ---
 type: Engine note
 title: Colour
-description: Why CMYK has a formula of its own, what is done with ICC profiles, and that all blending is in RGB.
+description: Why CMYK has a formula of its own, what is done with ICC profiles, and where blending is in the inks.
 ---
 
 # Colour
 
-Every colour becomes RGB of the screen as soon as it is read, and all blending is in RGB, whatever the group says. Blending in
-inks was written and left out ([ideas left out](left-out.md)).
+Every colour becomes RGB of the screen as soon as it is read, and blending is in RGB, with one exception. Blending the
+whole page in inks was written and left out ([ideas left out](left-out.md)).
+
+The exception (`ink.blood`): an isolated group of a form, of four inks, that blends and has only plain colours made of inks or greys. Its elements are listed twice, once
+with what cyan, magenta and yellow leave of the paper as red, green and blue, and once, in a group over them, with what black leaves. When that one closes, both become the colour that
+the inks give. `Gen.inks` remembers what inks each colour was made of. With a picture, a shading, a pattern, a soft mask inside, a knockout or a colour of the screen, the group goes in RGB.
 
 ## CMYK without a profile
 
@@ -53,5 +57,5 @@ look like errors and are not:
 A CMYK photograph of 12 megapixels with a profile went from 31 to 37 ms at 1000 pixels when its profile began to count
 ([CHANGELOG](../../CHANGELOG.md), 0.1.7).
 
-**Change this card when** the formula, the test for sRGB or the black of profiles changes, or blending stops being only in
-RGB.
+**Change this card when** the formula, the test for sRGB or the black of profiles changes, or other groups blend in
+inks.

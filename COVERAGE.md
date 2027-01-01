@@ -74,7 +74,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Isolated and knockout groups | yes | |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
 | `/AIS` | no | Alpha is never taken as shape |
-| Blending in the colours of the group (`/CS`) | no | Always in RGB. A page of inks that blends does not look as it would printed |
+| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys. All else is in RGB, also the group of the page: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 

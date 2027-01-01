@@ -438,18 +438,23 @@ fn to_rgb_as(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32], few: bool) 
         if sp.kind == CS_TABLE { return sp.from_table(v) }
         hops += 1
         if sp.kind != CS_TINT || hops > 10 { return Rgb {} }
-        let out: [f64; 32] = [0.0; 32]
-        if sp.fun.len() == 1 { eval_as(fns, sp.fun[0], v, mut out, few) } else {
-            for i in 0..sp.fun.len() {
-                let one: [f64; 1] = [0.0]
-                eval_as(fns, sp.fun[i], v, mut one, few)
-                out[i] = one[0]
-            }
-        }
-        v = out
+        v = tint_of(fns, sp, v, few)
         s = sp.base
     }
     Rgb {}
+}
+
+/// What a tint is in the space underneath.
+fn tint_of(fns: Vec<Func>, sp: Space, v: [f64; 32], few: bool) -> [f64; 32] {
+    let out: [f64; 32] = [0.0; 32]
+    if sp.fun.len() == 1 { eval_as(fns, sp.fun[0], v, mut out, few) } else {
+        for i in 0..sp.fun.len() {
+            let one: [f64; 1] = [0.0]
+            eval_as(fns, sp.fun[i], v, mut one, few)
+            out[i] = one[0]
+        }
+    }
+    out
 }
 
 /// Whether a smooth change of the components is a smooth change of the colour. Tables may have anything in between.
