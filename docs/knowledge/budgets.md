@@ -100,7 +100,9 @@ Who does **not** look, as read in the code and not measured with a hostile file:
 - At the most it adds some 3 s of processor: a page of 4,000 copies, all of other proportions, takes 4.8 s and not 2.4.
 - **The first ones come from 512 pixels, with a limit of their own** (`FINER`: pixels, 100 for each operation, and one for each 8 pixels that they paint), and never those of a group that is dear by itself (`DEAR`).
   Without what they paint, a group of 1,000 translucent rectangles as large as itself went from 45 s, whole, to the end of its time. One that alone passes the limit is read again for a small picture.
-  With only the limit of pixels, 4,000 copies of 9,000 rectangles went from 17 s of processor to 37, for few pictures and each twice as long; so it is 2 or 3 s more. fractal needs 10 such pictures.
+  With only the limit of pixels, 4,000 copies of 9,000 rectangles went from 17 s of processor to 37, for few pictures and each twice as long; so there it is 2 or 3 s more. fractal needs 10 such pictures.
+  **Turned copies pay more**, up to 12 s more of processor in the worst found, and no page was cut. An isolated group of 300 small rectangles, turned, on Linux with 3 threads at side 1000, 0.3.2 and 0.3.3: 2,000 copies of 27 pixels
+  8.3 and 18.5 s of processor (3.6 and 7.6 s), 500 of 60 pixels 9.6 and 21.4 (3.7 and 9.7), and 150 of 120 pixels 6.7 and 16.6 (2.6 and 7.1).
 - **Copies inside pictures are read between sixteen points up to `SHARP` points** in all the page, and then between four. fractal reads 12 million, infinito 8.
   Nor is it done where the grid is finer than the pixels of the picture.
 - What each pixel has in it is kept always, before and after: it costs the same in all, and without it the change would be seen.
