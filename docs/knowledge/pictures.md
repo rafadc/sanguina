@@ -119,6 +119,7 @@ The colours and the mask share those samples, so there are as many as the one th
 (`shared_side`). They were those of the colours, and a flat colour of one sample with a logo in its mask, turned a little, came out as a faint box. Where they would be over `MAX_CUT`, there are as many as fit in it, in the same proportion:
 until 0.3.2 it went back to those of the colours, and the faint box with it.
 Those of the colours are still what is left when the pictures of the page have no room for more (`Scene.most_stored`): the picture loses the detail of its mask, and the page not its picture.
+Masks over `MAX_CUT` have only half of that room: 11 of them left none for three turned photographs that came after. One that is there already is used again without looking at the room.
 
 ## Photographs that are drawn many times
 
