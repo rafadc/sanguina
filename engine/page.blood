@@ -1949,20 +1949,22 @@ test "also if it is some more work, when that is of the groups inside it and not
     }
 }
 
-test "a small copy has eight points across each pixel, and four if its group paints too much" {
+test "a small copy has eight points across each pixel, and four if its group paints too much or much has been read" {
     // some 260000 points each time it is painted whole
-    for (times, points) in [(1u32, 8u64), (300, 4)] {
+    for (times, read, side, points) in [(1u32, 0u64, 100i32, 8u64), (200, 0, 100, 4), (1, READ_ROOM, 100, 4), (1, 0, 3000, 8)] {
         let c = "0 g "
         for _i in 0..times { c.push("0 0 64 64 re f ") }
         let file = page_of("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 1 0 0 1 10 20 cm /F Do", dear(move c))
         provide { std.tasks.PoolTasks } {
             let d = Doc.open(file)
             let p = d.page(0) ?? return
-            let g = Gen.new(100, 100, 0)
+            let g = Gen.new(side, side, 0)
+            g.read = read
             base_spaces(mut g.s.spaces)
             let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
             g.run(mut d, content, p.res)
             assert g.s.groups[g.s.groups.len() - 1].w.to_u64() == 64 * points + 2
+            assert (g.read >= read + 64 * 64) == (points == 8)
         }
     }
 }

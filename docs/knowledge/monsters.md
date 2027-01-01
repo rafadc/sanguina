@@ -278,14 +278,20 @@ The page is the first one unless it says another. The last column is of the seed
   one point wide stopped the engine. In a crowded band the grid of the picture is four times finer already, and all its points count (`Layer.gather`).
 - The functions `min` and `max` of `std.simd.f32x4` stay as calls in Blood 0.0.23, and were a third of the time of a blend: `min4` and `max4`.
 - **Eight points, and not four, because each level reads the one inside it.** With four, what was left of infinito and fractal was half of it the blur of those readings. With seeds 512907364, 647351059 and 792533160
-  the first page of infinito goes from 0.253, 0.223 and 0.637 levels to 0.189, 0.170 and 0.380, one in the middle from 0.247 to 0.149, and fractal from 0.535, 0.507 and 0.489 to 0.398, 0.381 and 0.369, in 10 to 35% more processor time
-  and no more memory. With sixteen for the smallest copies, or a grid of the page twice as fine, nothing more is gained.
+  the first page of infinito goes from 0.253, 0.223 and 0.637 levels to 0.189, 0.170 and 0.380, one in the middle from 0.247 to 0.149, and fractal from 0.535, 0.507 and 0.489 to 0.398, 0.381 and 0.369, in 10 to 35% more processor time. With sixteen for the smallest copies, or a grid of the page twice as fine, nothing more is gained.
 - **A stroke is counted by points in these pictures** (`folds` in `Band.paint`): the outline of a star of fractal has a tenth less ink than the sum of its areas, for it folds over itself at each tip, and that made the whole page too dark (0.25 levels of
   the 0.64 above). On the page it would take too long ([left out](left-out.md)), and a picture is drawn once for all its copies.
-  That is dear, so there is room for 4 million pixels under such strokes in all of the page (`FOLD_ROOM`), and then the areas are added as before.
-- **What is sharper here has a limit in all of the page, looked at before painting**: 64 million pixels painted in pictures of eight points (`EIGHT_ROOM`), and 4 million of work in copies drawn again
-  (`AGAIN_WORK`). Without them a page of ours with 1,500 copies of a group of 400 strokes of 100 sides, that took 20 s, came out partial at 30: one picture of it alone takes seconds. fractal and infinito are the
-  same to the last figure with half of each.
+  That is dear, so there is room for 2 million pixels under such strokes in all of the page (`FOLD_ROOM`), and then the areas are added as before. With half of that fractal and infinito lose it.
+  In a crowded band, whose grid is four times finer, each of its squares has its part of the points and not all of them (`Dense.begin`).
+- **What is sharper here has a limit in all of the page, looked at before painting**, and each has a page of ours that took 2 to 4 times longer without it:
+  - Painting the pictures of eight points (`EIGHT_ROOM`, 20 million pixels). The elements count too (30,000 squares of 3 by 3, 4 and 11 s), and the rows that their sides cross: six strokes of 3,000 long sides took 8 s more.
+    The number of sides does not do: fractal has as many, but short.
+  - Reading them (`READ_ROOM`, 2 million pixels of the page under copies): 40,000 copies of 14 pixels, 6 and 20 s. Past it the picture is drawn with eight and kept with four, which is read as fast as before and is nearer all the same,
+    for its blends were finer: about half of the gain. With half of the room a tenth of the gain is lost, with twice as much there is no more.
+  - Their memory (`READ_MOST`, `READ_LONG`): one for a copy of 255 pixels takes 64 MB, and on a page of 3,000 by 3,000 the room for reading is gone after thirty of them.
+  - Copies drawn again (`AGAIN_WORK`, 4 million).
+- **A picture is read with as many points as see all of it, and no more** (`Mat.points`): each sees two of its pixels, so six need three. With a power of two it was four, and 16 readings in place of 9 were most of the time of a page of many copies.
+  Reading with whole numbers was no faster, and two of each four points, on a diagonal, lost half of the gain.
 - Its pictures are of up to 2048 points and 128 MB in all (`GROUP_ROOM`). After that they are of 512, and past 1 GB there are no more (`GROUP_MOST`): the copies are drawn one by one.
 - They are in `Scene.groups`, once, and go from a list to the one inside it as the functions do. They were also copied to each list that used them.
 - **A large copy comes from a picture only if drawing the group again costs much more** (`SMALL`, `AGAIN_TIMES`, `Gen.spent`). A group of nothing but copies costs little more than its own pixels, and a picture of it would fill `GROUP_ROOM` and leave the small copies, which

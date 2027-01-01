@@ -667,7 +667,7 @@ priv fn Image.upright_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, tall: f64
 /// How many points across a square of side `step` see all that a picture has there: each sees two of its pixels, across and down.
 fn Mat.points(m: Mat, step: f64) -> u64 {
     let across = std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)) * step
-    if across < 2.01 { 1 } else if across < 4.02 { 2 } else { 4 }
+    if across < 2.01 { 1 } else if across < 4.02 { 2 } else if across < 6.02 { 3 } else { 4 }
 }
 
 /// What a copy of a group has in a square of the device, from its corner: the mean of `n` by `n` points. `sharp` is for the copies inside

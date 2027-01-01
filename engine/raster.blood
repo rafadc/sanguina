@@ -444,8 +444,9 @@ pub fn piled(edges: [Edge], r: Rect, zoom: f32, few: bool = false) -> bool {
 
 pub fn Dense.begin(mut q: Dense, edges: [Edge], r: Rect, zoom: f32, few: bool = false) {
     q.w = (r.x1 - r.x0).to_u64()
-    q.across = if few { FOLDS } else { ACROSS / zoom.to_u64() }
-    q.down = if zoom > 1.0 { DOWN / 2 } else { DOWN }
+    // a finer grid has part of the points of a pixel in each of its own
+    q.across = if few { std.num.max<u64>(FOLDS / zoom.to_u64(), 16) } else { ACROSS / zoom.to_u64() }
+    q.down = if few { std.num.max<u64>(DOWN / zoom.to_u64(), 4) } else if zoom > 1.0 { DOWN / 2 } else { DOWN }
     q.x.clear()
     q.k.clear()
     q.a.clear()
