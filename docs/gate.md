@@ -11,10 +11,11 @@ It ends with 1 if something got worse. It needs `git`, Python with numpy and, if
 |---|---|---|
 | `unit`, `smoke`, `odd` | The three checks, as they are in the checkout | They fail |
 | `compare` | `compare.py --all` | A file stops, or a page that was whole is not. Other pixels are only told |
-| `hostile` | The 288 hostile files of PDF Arena, with one seed | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
-| `pages` | Conformance with one seed; infinito and fractal with six; the other hard pages, and abismo in four writings; and the faults of before | The same, or it is farther from its answer |
+| `hostile`, `large` | The 288 hostile files of PDF Arena, with one seed. The three that take over 1.9 GB are in a job of their own | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
+| `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
+| `cases` | Conformance with one seed, and the faults of before | The same |
 
-`--only hostile,pages` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
+`--only hostile,hard` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
 `gate.py FOLDER` looks at another checkout.
 
 ## How it decides
@@ -22,8 +23,10 @@ It ends with 1 if something got worse. It needs `git`, Python with numpy and, if
 Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
 What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. A page that the clock stopped has then three times more.
 
+Two gates may run at once, also from the same folder: each stops only its own jobs, and what they keep of main is joined.
+
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
-For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels farther than main, or if one square of 16 by 16 pixels
+For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 
 **If a change is meant to be seen**, as another black, the pages whose answer is a drawing of main may fail. Look at them, say it in the pull request and, once it is in main, remove
@@ -46,7 +49,8 @@ Then run `--prepare` again, and the gate with an engine that has the fault, to s
 
 - Whether it is faster, or a little slower: only `round.py` decides about times.
 - A fault that main has too, or a page that is as far from its answer as before but in another way.
-- A hostile file that main leaves at 30 seconds: that it got slower still.
+- A hostile file that main leaves at 30 seconds (seven of them) is given only 8, with both engines: it sees there whether it ends and the memory, and nothing else.
+- The three hostile files of over 1.9 GB, if the queue has no room for them in 10 minutes. The table says it.
 - Other seeds of the hostile files and of conformance, `mix.py`, `extremes.py`, the thread sanitizer and the reader. Before a release all of that is run as always.
 
 The files of the arena are for these checks only. The engine must never recognise any of them.

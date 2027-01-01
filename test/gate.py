@@ -3,7 +3,7 @@ with a table: what passes, what got worse, and what was not run. Ends with 1 if 
 
   gate.py                        this checkout, as it is now, against the commit where it left origin/main
   gate.py --prepare              writes or downloads what is missing of the files and the answers. Once for each computer, and it is long
-  gate.py --only hostile,pages   only those parts: build is always done. The parts are in PARTS
+  gate.py --only hostile,hard    only those parts: build is always done. The parts are in PARTS
   gate.py --find ID PAGE WHY     the line of gate.txt for a document of the public collection
 
 Each page is drawn once with the change. What main takes and how far it is from the answer is kept for each engine. Only what looks worse is
@@ -26,6 +26,9 @@ DEEP = (1, 982335, 999999)      # the pages of infinito that the arena draws
 HARD = {'babel': (1, 2), 'oraculo': (1,), 'firmamento': (1,), 'enigma': (1,), 'guiones': (1,), 'ovillo': (1,), 'cebolla': (1,), 'pergamino': (1,),
         'helipuerto': (1,), 'abismo': (1,), 'malla': (1,), 'gigapixel': (1,)}
 WRITINGS = {'abismo': (0, 1, 2, 3)}
+LARGE = {'letras_en_su_sitio', 'runlength_cuatro', 'tinta_guiones'}      # hostile files that take over 1.9 GB: in a job of their own, that may find no room
+SHORT = 8               # seconds for a page that main leaves at its 30: a change cannot make it worse but in memory, or by not ending
+PATIENCE = 600          # seconds from the start after which the large ones are left out, and the table says it
 DATA = os.path.join(kept.CACHE, 'gate')
 SCRIPTS = os.path.join(DATA, 'arena')
 LARGER = 4              # an answer that nobody can compute is the drawing of main so many times larger, made small
@@ -34,14 +37,16 @@ TIMES, SECONDS, MORE = 3, .5, 100       # worse: over so many times what main ta
 SQUARE = 4              # levels that a square of BLOCK pixels may move away from its answer
 AGAIN = 100             # seconds that measuring again may take, once all is drawn
 HEAVY = shutil.which('heavy') or os.path.expanduser('~/.local/bin/heavy')
-# name: megabytes, threads, whether it is a quick one for the queue, and the command
+# name: megabytes, threads, whether it is a quick one for the queue, and the command. The hostile ones fit beside another long job of 3 GB
 PARTS = {'unit': (1300, 2, True, ['blood', 'test', '--release', '--timeout', '90']),
          'smoke': (200, 1, True, ['python3', 'test/smoke.py', 'NEW']),
          'odd': (1100, 3, True, ['python3', 'test/odd.py', 'NEW']),
          'compare': (600, 3, True, ['python3', 'test/compare.py', 'OLD', 'NEW', '--all']),
-         'hostile': (2600, 4, False, None),
-         'pages': (2400, 5, False, None)}
-TITLES = {'build': 'build', 'unit': 'unit tests', 'smoke': 'smoke.py', 'odd': 'odd.py', 'compare': 'compare.py --all', 'hostile': 'hostile files',
+         'hostile': (1900, 4, False, None),
+         'large': (2500, 3, False, None),
+         'hard': (1800, 3, True, None),
+         'cases': (1000, 3, True, None)}
+TITLES = {'build': 'build', 'unit': 'unit tests', 'smoke': 'smoke.py', 'odd': 'odd.py', 'compare': 'compare.py --all', 'hostile': 'hostile files', 'large': 'hostile files of over 1.9 GB',
           'conformance': 'conformance', 'exact': 'infinito and fractal', 'hard': 'other hard pages', 'case': 'faults of before'}
 
 
@@ -117,18 +122,22 @@ def tasks(part):
     """What is drawn: a dict for each page. `answer` is a picture, or None, or 'larger' if main has to draw it; `target` is a colour of conformance."""
     def one(kind, name, pdf, page=1, side=1000, **k):
         return dict(kind=kind, name=name, pdf=pdf, page=page, side=side, **{'threads': 2, 'limit': 30, 'answer': None, **k})
-    if part == 'hostile':
-        return [one('hostile', os.path.basename(f)[:-4], f) for f in sorted(glob.glob(where('hostile', SEED, '*.pdf')))]
+    if part in ('hostile', 'large'):
+        return [one(part, n, f) for f in sorted(glob.glob(where('hostile', SEED, '*.pdf'))) if ((n := os.path.basename(f)[:-4]) in LARGE) == (part == 'large')] or [one(part, 'all', where('hostile', SEED, 'all'))]
     got = []
+    if part == 'hard':
+        for s in SEEDS:
+            got += [one('exact', f'{n} {s} p{p}', hard(s, n), p, side_of(s), limit=80, answer=answer(s, n, p))
+                    for n, ps in (('infinito', DEEP), ('fractal', (1,))) for p in ps if p == 1 or os.path.exists(answer(s, n, p))]
+        for n, ps in HARD.items():
+            for w in WRITINGS.get(n, (0,)):
+                got += [one('hard', f'{n} p{p}' + f' writing {w}' * bool(w), hard(SEED, n, w), p, side_of(SEED), limit=80, threads=3 if n == 'firmamento' else 2,
+                            answer='larger' if n == 'abismo' else a if os.path.exists(a := answer(SEED, n, p)) else None) for p in ps]
+        return with_larger(got)
     if os.path.exists(aims := where('conforme', SEED, 'objetivos.json')):
         got += [one('conformance', os.path.basename(f)[:-4], f, side=side_of(SEED), threads=1, target=True) for f in sorted(glob.glob(where('conforme', SEED, '*.pdf')))]
-    for s in SEEDS:
-        got += [one('exact', f'{n} {s} p{p}', hard(s, n), p, side_of(s), limit=80, answer=answer(s, n, p))
-                for n, ps in (('infinito', DEEP), ('fractal', (1,))) for p in ps if p == 1 or os.path.exists(answer(s, n, p))]
-    for n, ps in HARD.items():
-        for w in WRITINGS.get(n, (0,)):
-            got += [one('hard', f'{n} p{p}' + f' writing {w}' * bool(w), hard(SEED, n, w), p, side_of(SEED), limit=80, threads=3 if n == 'firmamento' else 2,
-                        answer='larger' if n == 'abismo' else a if os.path.exists(a := answer(SEED, n, p)) else None) for p in ps]
+    else:
+        got.append(one('conformance', 'all', aims))
     for kind, *w in listed():
         if kind == 'internet':
             page, _, side = w[1].partition('@')
@@ -140,6 +149,10 @@ def tasks(part):
             sys.exit('gate.txt: what is ' + kind)
     got += [one('case', n, where('made', None, slug(n) + '.pdf'), answer='larger') for n in MADE]
     got += [one('case', os.path.basename(f)[:-4], f, answer='larger') for f in sorted(glob.glob(where('more', None, '*.pdf')))]
+    return with_larger(got)
+
+
+def with_larger(got):
     for t in got:
         if t['answer'] == 'larger':
             t['answer'] = where('larger', None, f"{slug(t['kind'] + ' ' + t['name'])}-{t['side']}.ppm")
@@ -228,7 +241,7 @@ def measure(exe, t, folder, cap):
     out = f'{pre}_p{pages[-1]}.ppm'
     if os.path.exists(out):
         im = ppm(out)
-        r['blank'] = not im.reshape(-1, 3).std(0).any()
+        r['blank'] = bool((im == 255).all())      # white: one of another colour may be the right answer
         if 'target' in t:
             r['far'] = (0, '') if t['judge'](im) else (255, '')
         elif t['answer']:
@@ -251,7 +264,7 @@ def least(a, b):
                 blank=a['blank'] and b['blank'], far=a['far'] and b['far'] and min(a['far'], b['far'], key=lambda f: f[0]))
 
 
-def worse(old, new, times=TIMES, seconds=SECONDS):
+def worse(old, new, times=TIMES, seconds=SECONDS, slack=.03):
     """What the change does worse with a page: a list of texts."""
     w = []
     if new['end'] and not old['end']:
@@ -269,7 +282,7 @@ def worse(old, new, times=TIMES, seconds=SECONDS):
         more = max(((y - x, x, y) for x, y in zip(squares(b), squares(d)) if y > x * 1.25 + SQUARE * 100), default=None)
         if c == 255 and a < 255:
             w.append('wrong' if a == 0 else 'not drawn, or of another size')
-        elif c > a * 1.1 + .03 or more:
+        elif c > a * 1.1 + slack or more:
             w.append(f'{a:.3f} -> {c:.3f} levels from the answer' + (f', and {more[1] / 100:.1f} -> {more[2] / 100:.1f} in a square' if more else ''))
     return w
 
@@ -298,22 +311,25 @@ def enlarge(exe, t, folder):
     os.remove(out)
     im = im[np.minimum(np.arange(h * LARGER), len(im) - 1)][:, np.minimum(np.arange(w * LARGER), im.shape[1] - 1)]
     im = im.reshape(h, LARGER, w, LARGER, 3).mean((1, 3)).round().astype(np.uint8)
-    os.makedirs(os.path.dirname(t['answer']), exist_ok=True)
-    with open(t['answer'] + '.part', 'wb') as f:
-        f.write(b'P6\n%d %d\n255\n' % (w, h) + im.tobytes())
-    os.replace(t['answer'] + '.part', t['answer'])
+    put(t['answer'], b'P6\n%d %d\n255\n' % (w, h) + im.tobytes())
 
 
 def enlarge_all(exe):
     with tempfile.TemporaryDirectory(dir='/var/tmp') as folder:
-        for t in tasks('pages'):
+        for t in tasks('hard') + tasks('cases'):
             if t.get('larger') and not os.path.exists(t['answer']):
                 enlarge(exe, t, folder)
+
+
+def book_of(exe, part):
+    return where('old', None, f'{kept.engine(exe)[:16]}-{part}.json')
 
 
 def look(part, old, new, only):
     """All the pages of a part with both engines: what is printed is a line of JSON for each thing to tell."""
     started = time.time()
+    # the hard pages are drawn the same each time, and all that they lose is many small things
+    bad_of = lambda t, a, b, *limits: worse(a, b, *limits, slack=.005 if t['kind'] in ('exact', 'hard') else .03)
     room = [int(os.environ.get('HEAVY_THREADS') or 4), int(os.environ.get('HEAVY_MEMORY') or 3 << 30) / (1 << 30) * .85]
     todo, missing = [], {}
     for t in tasks(part):
@@ -329,7 +345,7 @@ def look(part, old, new, only):
         for t in todo:
             if t['kind'] == 'conformance':
                 t['judge'], t['pages'] = functools.partial(judge, t['name']), pages.get(t['name'], [1])
-    book = where('old', None, f'{kept.engine(old)[:16]}-{part}.json')
+    book = book_of(old, part)
     had = json.load(open(book)) if os.path.exists(book) else {}
     lock = threading.Lock()
     key = lambda t: ' '.join(map(str, [t['kind'], t['name'], t['side'], t['threads'], os.path.getsize(t['pdf']), t['answer'] and int(os.path.getmtime(t['answer']))]))
@@ -337,7 +353,8 @@ def look(part, old, new, only):
     def note(t, r):
         with lock:          # written each time: what was measured is not lost if the job is stopped
             had[key(t)] = r
-            put(book, json.dumps(had).encode())
+            # another gate may have measured the same engine meanwhile
+            put(book, json.dumps({**(json.load(open(book)) if os.path.exists(book) else {}), **had}).encode())
         return r
 
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR', '/var/tmp')) as folder:
@@ -351,9 +368,16 @@ def look(part, old, new, only):
             others.update(json.load(open(f)))
         about = {t['name']: known[t['name']] or others.get(key(t)) or {'wall': 9, 'mb': 9999} for t in todo}
 
+        # over this it is a fault, and is stopped before it ends the whole job
+        most = lambda a: min(max(a['mb'] * 1.5, a['mb'] + 400), max(room[1] / .85 * 1024 - 150, a['mb'] + MORE))
+
         def both(t):
             a = known[t['name']] or note(t, measure(old, t, folder, 4000))
-            return a, measure(new, t, folder, max(a['mb'] * 1.5, a['mb'] + 400))
+            if t['kind'] == 'hostile' and (a.get('short') or a['partial'] and a['wall'] > t['limit'] * .9):
+                t['limit'] = SHORT
+                if not a.get('short'):
+                    a = note(t, dict(measure(old, t, folder, 4000), short=True))
+            return a, measure(new, t, folder, most(a))
 
         todo.sort(key=lambda t: -about[t['name']]['wall'])      # the long ones first: at the end they would be alone
         got = [f.result() for f in together(todo, [(t['threads'], (about[t['name']]['mb'] + 50) / 1024) for t in todo], room, 8, both)]
@@ -367,19 +391,19 @@ def look(part, old, new, only):
                 t, a, b = {**t, 'limit': t['limit'] * 3}, NOTHING, NOTHING
             for i in range(3):
                 # once more is enough for what is twice past the limit, and for a distance or a memory: they are the same each time
-                if a is not NOTHING and not worse(a, b, 2, .3) or i and worse(a, b, TIMES * 2) or time.time() - begun > AGAIN * (1 if i else 2):
+                if a is not NOTHING and not bad_of(t, a, b, 2, .3) or i and bad_of(t, a, b, TIMES * 2) or time.time() - begun > AGAIN * (1 if i else 2):
                     break
                 for e in ((old, new) if i % 2 else (new, old)):
-                    r = measure(e, t, folder, max(job[1]['mb'] * 1.5, job[1]['mb'] + 400))
+                    r = measure(e, t, folder, most(job[1]))
                     a, b = (least(a, r), b) if e == old else (a, least(b, r))
             if a is not NOTHING and t['limit'] == job[0]['limit']:
-                note(t, a)
+                note(t, dict(a, **({'short': True} if job[1].get('short') else {})))
             return (t, a, b) if NOTHING not in (a, b) else job
-        bad = [(t, a, b) for t, (a, b) in zip(todo, got) if worse(a, b, 2, .3)]
+        bad = [(t, a, b) for t, (a, b) in zip(todo, got) if bad_of(t, a, b, 2, .3)]
         gone = together(bad, [(3, 3 if b['mb'] > 1000 else 1) for _, _, b in bad], room, 2, turns)
         for t, a, b in (f.result() for f in gone):
-            full = worse(a, b)
-            some = full or [w for w in worse(a, b, 2, .5) if 'clock' not in w]
+            full = bad_of(t, a, b)
+            some = full or [w for w in bad_of(t, a, b, 2, .5) if 'clock' not in w]
             if some:
                 print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(full), 'what': '; '.join(some)}))
         for t, (a, b) in zip(todo, got):
@@ -423,15 +447,14 @@ def engine_of(ref, tree):
             files = subprocess.Popen(['git', '-C', tree, 'archive', ref], stdout=subprocess.PIPE)
             subprocess.run(['tar', 'x', '-C', d], stdin=files.stdout, check=True)
             os.makedirs(os.path.dirname(exe), exist_ok=True)
-            build(d, exe + '.part', 'main')
-            os.replace(exe + '.part', exe)
+            os.replace(build(d, f'{exe}.{os.getpid()}', 'main'), exe)
     return exe
 
 
 def tell(name, code, said, rows, bad, left):
     """Reads what a part said: rows of the table, what got worse, and what was not run."""
     last = ' '.join([l for l in said.splitlines() if l.strip() and not l.startswith('heavy: ')][-1:])[:200]
-    if name in ('hostile', 'pages'):
+    if PARTS[name][3] is None:
         facts = [f for l in said.splitlines() if l.startswith('{') and 'kind' in (f := json.loads(l))]
         for f in facts:
             if 'pages' not in f:
@@ -481,20 +504,35 @@ def gate(a):
                 sys.exit(str(e))
         rows.append(('build', True, f'in {time.time() - begun:.0f} s'))
         running, ended, asked = {}, [], time.time()
-        for n in parts:
+
+        def start(n, may=True):
             mb, threads, quick, command = PARTS[n]
             command = [{'OLD': old, 'NEW': new}.get(c, c) for c in command] if command else ['python3', os.path.join(HERE, 'gate.py'), '--look', n, '--old', old, '--new', new, *(['--name', a.name] if a.name else [])]
-            running[n] = heavy(n, mb, threads, quick, command, tree)
+            # with an engine of main that was never measured it takes twice as long, over the 5 minutes of a quick job
+            return heavy(n, mb, threads, may and quick and (bool(PARTS[n][3]) or os.path.exists(book_of(old, n))), command, tree)
+        for n in parts:
+            running[n] = start(n)
         try:
             with concurrent.futures.ThreadPoolExecutor(len(parts)) as pool:
                 def wait(n):
-                    said = running[n].communicate()[0]
+                    try:
+                        said = running[n].communicate(timeout=max(1, PATIENCE - time.time() + begun) if n == 'large' else None)[0]
+                    except subprocess.TimeoutExpired:
+                        running[n].terminate()
+                        running[n].communicate()
+                        return None
+                    if 'was not quick' in said:         # what was measured of main is kept, and the rest is done again with more time
+                        running[n] = start(n, False)
+                        said = running[n].communicate()[0]
                     own = re.search(r'^{"seconds": (\d+)}', said, re.M)
                     ended.append((time.time() - asked, time.time() - asked - int(own[1]) if own else 0))
                     print(f'{n} done, {time.time() - begun:.0f} s', file=sys.stderr, flush=True)
                     return said
                 for n, said in zip(parts, pool.map(wait, parts)):
-                    tell(n, running[n].returncode, said, rows, bad, left)
+                    if said is None:
+                        left.append(f"{len(LARGE)} {TITLES[n]}, for the queue had no room for them in {PATIENCE // 60} minutes: {', '.join(sorted(LARGE))}")
+                    else:
+                        tell(n, running[n].returncode, said, rows, bad, left)
         finally:
             for p in running.values():
                 if p.poll() is None:
@@ -662,7 +700,7 @@ def main():
     p.add_argument('--new', help='the engine of the change, if it is built')
     p.add_argument('--base', default='origin/main')
     p.add_argument('--only')
-    p.add_argument('--name', help='of hostile and pages, only those with any of these in their names, with commas')
+    p.add_argument('--name', help='of hostile, hard and cases, only those with any of these in their names, with commas')
     p.add_argument('--prepare', action='store_true')
     p.add_argument('--find', nargs=3, metavar=('ID', 'PAGE', 'WHY'))
     p.add_argument('--look', help=argparse.SUPPRESS)

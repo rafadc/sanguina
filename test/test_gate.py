@@ -24,7 +24,7 @@ for kind, *w in gate.listed():
 rows, bad, left = [], [], []
 gate.tell('hostile', 0, '{"kind": "hostile", "name": "a", "why": "", "bad": true, "what": "1.00 -> 9.00 s of processor"}\n'
           '{"kind": "hostile", "pages": 2, "cpu": [2, 10], "nearer": 0, "farther": 0, "missing": ["b"]}\n', rows, bad, left)
-gate.tell('pages', 143, 'heavy: it was killed\n', rows, bad, left)
+gate.tell('hard', 143, 'heavy: it was killed\n', rows, bad, left)
 gate.tell('compare', 1, 'x.pdf p1: 3.1% of the pixels, by up to 9 of 255\n80 files, 90 pages, 1 differences\n', rows, bad, left)
 assert [ok for _, ok, _ in rows] == [False, False, True], rows
 gate.tell('compare', 1, 'x.pdf: 0, 3 pages -> 0, 4 pages\ny.pdf page 2 (1_p2): partial -> whole; 3 pixels, by up to 9 of 255\n80 files, 90 pages, 2 differences\n', rows, [], left)
