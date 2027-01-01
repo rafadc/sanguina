@@ -90,6 +90,8 @@ Before trying one of these again, see whether its reason is still true.
 | Reading once a huge Flate picture that is drawn many times, for all its uses | Not built. 8000 x 8000 samples drawn 72 times take 5.7 s with one thread on x86-64 and 2.6 with 3, of the 30 that the arena gives. Inflating is a fifth of it: the rest is making it smaller, which each use needs for itself | [pictures](pictures.md) |
 | Giving 64 MB at first to each filter of a stream but the last, and the whole limit only if that was not enough | 1 GB less in one hostile file of four run lengths, 2.1 → 1.1 GB. Left out after three reviews: a block that needs more is done twice, up to 1.4 times the time; what it says of being cut was lost between one round of threads and the next; and other pages came out partial | [PR 154](https://github.com/rafadc/sanguina/pull/154) |
 | Giving each component of a JPEG 2000 picture the planes of its bands only when its turn comes | One tile of 2400 x 3000 in three components: 199 → 186 MB with one thread, and 199 → 205 with three. Nothing in seven real files | [pictures](pictures.md) |
+| Unpacking a Flate picture that goes by rows in batches of 512 KB or 1 MB, and not of 4 | Turning to a page whose picture is 5.3 MB: 32.7 → 32.5 and 33.0 ms with 6 threads, 62 → 59 with one. What helps is not going by rows | [pictures](pictures.md) |
+| Reading the JPEG that is a soft mask at a half or less, as its picture is | Not built. In a page whose mask is 4093 x 1390 for colours read at a quarter it would save some 8 of 36 ms, but it changes the pixels and nothing says that they would be nearer | [pictures](pictures.md) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
