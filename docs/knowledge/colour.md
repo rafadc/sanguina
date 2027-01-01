@@ -20,6 +20,8 @@ look like errors and are not:
 
 - Values under 0 or over 255 in `INKS`: colours that a screen cannot show. Cut them only at the end, or the mixes near them
   change.
+- The black ink alone is not fitted but put there: (35, 31, 32), as in MuPDF, PDFium and Poppler within one level. The fit gave (32, 28, 30), and in a page that is all black three levels are
+  all the ink there is: two pages of the surprise set failed for it and two came near the limit. To put the other inks as they have them too, or to fit all again with those as a condition, made the tones between them worse (5.5 levels off MuPDF on average to 6.1 and 7.1).
 - The simple formula, 1 - min(1, C + K), is in the standard, but gives brighter colours: pure cyan is (0, 255, 255) there, and
   (0, 171, 233) in `INKS`.
 
