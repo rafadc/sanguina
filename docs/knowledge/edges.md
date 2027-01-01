@@ -26,6 +26,9 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
   and the standard does not say. Until 0.3.0 the two were one dash with a corner.
 - **A dash that would begin where the line ends is not begun**: with caps it would be a dot. The three judges leave it out, and draw one that begins just before. The lengths are sums of roots, so "where it ends" has some room
   (a ten-millionth of the segment).
+- **Dashes too fine to be seen are a proportion only in a line with some turns of them** (`few_turns`). Each line begins the pattern again, so one shorter than its first dash is all ink, and thousands of them side by side
+  are an area, not a grey. `Gen.paint` parts the path: the long ones go first, whole and fainter, and the short ones over them, cut with the pattern as it is, in a group if they are translucent. Ghostscript, Poppler and PDFKit do so; PDFium
+  paints the proportion. Cutting the whole path for one short line took 2 GB with 300,000 long ones, and a limit for that made equal lines come out differently. A pattern of more than 16 lengths is always a proportion.
 
 ## Parts of a path that touch
 

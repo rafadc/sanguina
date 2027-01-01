@@ -900,6 +900,42 @@ test "dashes far below a pixel are a fainter line, the same all along" {
     }
 }
 
+test "each line begins the pattern again, also one shorter than a dash far below a pixel" {
+    provide { std.tasks.PoolTasks } {
+        // lines of two hundredths of a pixel, one after another, and how much of each has ink
+        for (dash, phase, want) in [(".03 .03", "0", 255i64), (".03 .03", ".03", 0), (".03 .03", ".02", 128), (".01 .01", "0", 128), (".005 .015", "0", 64), (".02 .001 .02 .001", "0", 255)] {
+            let c = "[$dash] $phase d 200 w "
+            for i in 0..5000 { c.push("${i.to_f64() * 0.02} 50 m ${i.to_f64() * 0.02 + 0.02} 50 l ") }
+            let px = drawn("", "${c}S", "")
+            for x in 20u64..80 { assert (255 - (px[5000 + x] & 255).to_i64() - want).abs() < 6 }
+        }
+    }
+}
+
+test "short lines with fine dashes come out the same whatever else is in their path, and do not have the long ones cut" {
+    provide { std.tasks.PoolTasks } {
+        let comb = ""
+        for i in 0..1000 { comb.push("${20.0 + i.to_f64() * 0.02} 50 m ${20.0 + i.to_f64() * 0.02 + 0.02} 50 l ") }
+        let long = ""
+        for i in 0..450 { long.push("0 ${80.0 + i.to_f64() * 0.01} m 100 ${80.0 + i.to_f64() * 0.01} l ") }
+        // one that crosses the short ones, half as dark as them
+        for (state, ink) in [("", 255i64), ("/A gs ", 128)] {
+            for more in ["", long.clone(), "0 50 m 100 50 l "] {
+                let px = drawn("/ExtGState<</A<</CA .5>>>>", "$state[.03 .03] 0 d 10 w $comb${more}S", "")
+                for x in 22u64..38 { assert (255 - (px[5000 + x] & 255).to_i64() - ink).abs() < 4 }
+                if more.len == 16 { assert (255 - (px[5080] & 255).to_i64() - ink / 2).abs() < 4 }
+            }
+        }
+        let d = Doc.open(page_of("", "", ""))
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let c = "[.0025 .0025] 0 d .25 w "
+        for _ in 0..50 { c.push("5 5 m 5.005 5 l 0 50 m 100 51 l S ") }
+        g.run(mut d, std.bytes.of_str(c), Obj {})
+        assert g.s.edges.len() < 50 * 16
+    }
+}
+
 test "a cell at an absurd place ends" {
     provide { std.tasks.PoolTasks } {
         let cell = "0 0 1 rg 0 0 20 20 re f"

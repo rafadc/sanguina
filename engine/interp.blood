@@ -1514,14 +1514,28 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     let both: Option<u64> = if rule != 0 && stroke { g.begin_both() } else { .None }
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
-        let a = g.s.edges.len()
-        let dashed = g.g
-        g.blur_dashes()
-        let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
-        g.worked(work)
-        if g.s.edges.len() > MAX_EDGES { g.give_up() }
-        g.fill_edges(mut d, a, b, false, true)
-        g.g = dashed
+        let fine = g.fine_dashes()
+        let least = fine * few_turns((g.g.dash1 - g.g.dash0).to_u64())
+        let few = if least > 0.0 { g.path.parts(least, true) } else { Path {} }
+        if few.verbs.len() == 0 { g.stroke_path(mut d, fine > 0.0) } else {
+            // those that have only some dashes are cut, over the others: in a group if it would show where they cross
+            let all = std.mem.take(mut g.path)
+            let now = g.g
+            g.path = all.parts(least, false)
+            if g.path.verbs.len() > 0 {
+                g.g.fa = g.g.sa
+                let apart = g.begin_both()
+                g.stroke_path(mut d, true)
+                g.path = few
+                g.stroke_path(mut d, false)
+                if apart is .Some(open) { g.end_both(open, now) }
+                g.g = now
+            } else {
+                g.path = few
+                g.stroke_path(mut d, false)
+            }
+            g.path = all
+        }
     }
     if both is .Some(open) { g.end_both(open, save) }
     if g.pend != 0 {
@@ -1532,14 +1546,30 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if long { d.prof.leave() }
 }
 
-/// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter. Their ends must add nothing,
-/// and what is below must not have to go.
-fn Gen.blur_dashes(mut g: Gen) {
+/// Strokes the path, with its dashes as a proportion if `blur` says so.
+fn Gen.stroke_path(mut g: Gen, mut d: Doc, blur: bool) needs { std.tasks.Tasks } {
+    let a = g.s.edges.len()
+    let dashed = g.g
+    if blur { g.blur_dashes() }
+    let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
+    g.worked(work)
+    if g.s.edges.len() > MAX_EDGES { g.give_up() }
+    g.fill_edges(mut d, a, b, false, true)
+    g.g = dashed
+}
+
+/// How much the pattern of dashes measures if it is far smaller than a pixel, and a long line can be painted whole and fainter. Their ends must
+/// add nothing, and what is below must not have to go. If not, 0.
+fn Gen.fine_dashes(mut g: Gen) -> f64 {
+    if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return 0.0 }
     let m = g.g.m
-    let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
-    if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return }
     let c = g.cadence()
-    if !(c.total * most < 0.25) || !(c.total > 0.0) { return }
+    if c.total * (std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)) < 0.25 { c.total } else { 0.0 }
+}
+
+/// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter.
+fn Gen.blur_dashes(mut g: Gen) {
+    let c = g.cadence()
     g.g.dash1 = g.g.dash0
     g.g.sa *= (c.on / c.total).to_f32()
 }

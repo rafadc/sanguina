@@ -29,6 +29,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
 - **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
 - **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
+- **Lines shorter than a dash that is too fine to be seen** have all their ink, for each line begins its dashes again. They came out as faint as a long one.
 
 ## 0.3.3 (2027-01-01)
 
