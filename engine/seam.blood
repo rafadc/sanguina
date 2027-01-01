@@ -343,19 +343,39 @@ fn Band.close_row(mut b: Band, at: u64, from: u64, to: u64) {
         }
         let i = b.seams.place[at + x].to_u64()
         if i != 0 {
+            // it is out of the map, for what comes later not to walk it again, and has nothing for `close_seams`
             b.close_seam(i - 1)
             b.seams.cells[i - 1] = Seam { at: (at + x).to_u32() }
+            b.seams.place[at + x] = 0
         }
         x += 1
     }
 }
 
-/// The same in a rectangle.
-fn Band.close_within(mut b: Band, r: Rect) {
+/// The same where there are seams in a row of the band, which are no more there.
+fn Band.close_part(mut b: Band, line: u64, from: u64, to: u64) {
+    for i in 0u64..2 {
+        let (p, q) = (b.seams.rows[line][i * 2].to_u64(), b.seams.rows[line][i * 2 + 1].to_u64())
+        let (a, z) = (std.num.max<u64>(from, p), std.num.min<u64>(to, q))
+        if a >= z { continue }
+        b.close_row(line * b.w, a, z)
+        if a == p { b.seams.rows[line][i * 2] = if z == q { NO_STRETCH[0] } else { z.to_u32() } }
+        if z == q { b.seams.rows[line][i * 2 + 1] = if a == p { 0 } else { a.to_u32() } }
+    }
+}
+
+/// Whether there may be seams in a rectangle. In a crowded band, one with none near is painted as if there were none at all: a seam in each of its pixels takes long.
+fn Band.open_in(b: Band, r: Rect) -> bool {
     for y in r.y0..r.y1 {
         let some = b.seams.rows[(y - b.y0).to_u64()]
-        for i in 0u64..2 { b.close_row((y - b.y0).to_u64() * b.w, std.num.max<u64>(r.x0.to_u64(), some[i * 2].to_u64()), std.num.min<u64>(r.x1.to_u64(), some[i * 2 + 1].to_u64())) }
+        for i in 0u64..2 { if std.num.max<u32>(some[i * 2], r.x0.to_u32()) < std.num.min<u32>(some[i * 2 + 1], r.x1.to_u32()) { return true } }
     }
+    false
+}
+
+/// Closes the seams in a rectangle.
+fn Band.close_within(mut b: Band, r: Rect) {
+    for y in r.y0..r.y1 { b.close_part((y - b.y0).to_u64(), r.x0.to_u64(), r.x1.to_u64()) }
 }
 
 /// Paints a picture that has others before or after it. The clips that are rectangles cut it, and do not fade it: a strip often
@@ -396,7 +416,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
         let at = (y - b.y0).to_u64() * b.w
         let rows = in_quarters(box[1], box[3], y.to_f32())
         let line = (y - b.y0).to_u64()
-        let some = b.seams.rows[line]
+        // what others left in part goes below
+        if high >= 1.0 && from < to { b.close_part(line, from, to) }
         if high < 1.0 { stretch(mut b.seams.rows[line], x0, x1) } else {
             stretch(mut b.seams.rows[line], x0, from)
             stretch(mut b.seams.rows[line], to, x1)
@@ -423,8 +444,6 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             x += 1
         }
         if high >= 1.0 && from < to {
-            // what others left in part goes below
-            for i in 0u64..2 { b.close_row(at, std.num.max<u64>(from, some[i * 2].to_u64()), std.num.min<u64>(to, some[i * 2 + 1].to_u64())) }
             fill(mut b.cov.slice_mut(from, to), 255)
             if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
             if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, false, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
@@ -505,7 +524,6 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
         b.clip_row(s, o.clip, mask, y, x0, x1)
         let at = (y - b.y0).to_u64() * b.w
         let line = (y - b.y0).to_u64()
-        let some = b.seams.rows[line]
         let (first, end) = (x1, x0)
         let x = x0
         while x < x1 {
@@ -544,7 +562,7 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
             end = x
         }
         if from < to {
-            for i in 0u64..2 { b.close_row(at, std.num.max<u64>(from, some[i * 2].to_u64()), std.num.min<u64>(to, some[i * 2 + 1].to_u64())) }
+            b.close_part(line, from, to)
             b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip)
         }
         stretch(mut b.seams.rows[line], first, end)
@@ -556,6 +574,8 @@ fn Band.room_for_seams(mut b: Band) {
     let tall = (b.y1 - b.y0).to_u64()
     if b.seams.place.len() < b.w * tall { b.seams.place = Vec.filled(b.w * tall, 0) }
     if b.seams.rows.len() < tall { b.seams.rows = Vec.filled(tall, NO_STRETCH) }
+    // most are closed already, and out of the map
+    if b.seams.cells.len() > b.seams.place.len() { b.close_seams() }
 }
 
 test "nothing is seen between turned pictures that lie side by side" {
@@ -775,4 +795,26 @@ test "a rule that is a stretched picture is whole pixels, and a strip of a scan 
             assert black == 1
         }
     }
+}
+
+test "rules between large rectangles, each pair a little above the last, take little more than the rectangles alone" {
+    // on the finer grid each left its seams to all that came after, and that took twelve times as long as the rectangles alone
+    let (with, alone) = ("", "")
+    for i in 0..2500 {
+        let y = 2.5 + i.to_f64() * 0.005
+        let field = ".${i % 9 + 1} g 2.5 $y 94 75 re f "
+        with.push("q 93 0 0 .06 2.5 $y cm /I Do Q q 93 0 0 .06 2.5 ${y + 75.0} cm /I Do Q $field")
+        alone.push(field)
+    }
+    let least: [u64; 2] = [0xffffffffffff; 2]
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..2 { for (k, text) in [(0u64, with.clone()), (1, alone.clone())] {
+            let d = Doc.open(page_of("/XObject<</I 5 0 R>>", text, "5 0 obj<</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Length 1>>stream\n0\nendstream endobj\n"))
+            let from = std.perf.now_ns()
+            if d.draw(0, 300, from + 60000000000) is .Some(p) { assert !p.partial } else { assert false }
+            least[k] = std.num.min<u64>(least[k], std.perf.now_ns() - from)
+        } }
+    }
+    // two and a fifth, for the rules themselves
+    assert least[0] < least[1] * 4
 }
