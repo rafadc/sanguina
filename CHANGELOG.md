@@ -11,6 +11,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Rules that are written as a stretched picture**, as many programs do in tables and fractions, are sharp and as dark as they should be. They came out as a faint grey over two rows of pixels.
 - **Plain rectangles that touch**, as the squares of a QR code, the cells of a table or the steps of a gradient, show no line where they meet, also with text between them, as the field of a cell and its border.
 - **Black ink** (`0 0 0 1 k`) is the black of other readers, (35, 31, 32), and no longer a little darker.
+- **The tracks of printed circuits**, and other lines written as going and coming back by the same points, have their own width. Thin ones came out too dark.
 
 ## 0.3.3 (2027-01-01)
 

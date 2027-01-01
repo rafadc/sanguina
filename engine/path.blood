@@ -834,6 +834,13 @@ priv fn Line.clear(mut l: Line) {
     l.closed = false
 }
 
+/// Whether a closed line of `n` points goes back by the same ones from the middle of them, as programs for circuits write each track. What both ways cover would count twice.
+priv fn Line.comes_back(l: Line, n: u64) -> bool {
+    if n % 2 != 0 { return false }
+    for i in 1..n / 2 { if l.x[i] != l.x[n - i] || l.y[i] != l.y[n - i] || l.soft[i] != l.soft[n - i] { return false } }
+    !l.soft[0] && !l.soft[n / 2]
+}
+
 priv fn Stroker.line(mut s: Stroker, l: Line, mut out: Vec<Edge>) {
     let n = l.x.len()
     if n == 0 { return }
@@ -844,6 +851,16 @@ priv fn Stroker.line(mut s: Stroker, l: Line, mut out: Vec<Edge>) {
             s.cap(mut out, l.x[0], l.y[0], 1.0, 0.0)
             s.cap(mut out, l.x[0], l.y[0], -1.0, 0.0)
         }
+        return
+    }
+    if l.closed && l.comes_back(n) {
+        // once, and where it turns it ends as a corner does that turns all the way round
+        let half = Line {}
+        for i in 0..n / 2 + 1 { half.add(l.x[i], l.y[i], l.soft[i]) }
+        let cap = s.pen.cap
+        s.pen.cap = if s.pen.join == 1 { 1 } else { 0 }
+        s.line(half, mut out)
+        s.pen.cap = cap
         return
     }
     let segs = if l.closed { n } else { n - 1 }
@@ -1150,6 +1167,26 @@ test "a stroked line is a rectangle of its width" {
     for v in c { sum += v.to_u64() }
     assert sum == 12 * 255
     assert c[4 * 10 + 2] == 255 && c[4 * 10 + 1] == 0
+}
+
+test "a closed line that comes back by its own way has the ink of going once" {
+    for join in 0i64..3 { for bent in [false, true] { for width in [0.5f64, 3.0] {
+        let covers: Vec<Vec<u8>> = []
+        for back in [false, true] {
+            let p = Path {}
+            p.move_to(3.0, 5.3)
+            p.line_to(12.0, 5.3)
+            if bent { p.line_to(16.2, 9.1) }
+            if back {
+                if bent { p.line_to(12.0, 5.3) }
+                p.close()
+            }
+            let e: Vec<Edge> = []
+            let _b = p.stroke(Mat {}, Pen { width, join, cap: if join == 1 { 1 } else { 0 } }, [], Rect { x1: 20, y1: 14 }, mut e)
+            covers.push(cover(e, Rect { x0: 0, y0: 0, x1: 20, y1: 14 }, false))
+        }
+        assert covers[0] == covers[1]
+    } } }
 }
 
 test "a flat dashed line without end stops" {

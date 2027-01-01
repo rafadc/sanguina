@@ -19,6 +19,8 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
   vertex as before.
 - **A stroke that folds back over itself still counts the fold twice**, wherever the pixel is not full, unless `piled` sends it to `Dense`. It can be corrected, and it
   takes too long: see [ideas left out](left-out.md).
+- **A closed line that comes back by its own points is stroked once** (`Line.comes_back`): Allegro writes every track of a circuit so, as `0 0 m a l b l a l h S`, and tracks half a pixel wide came out
+  nearly black (`6125045`, page 1: 87 levels off in the worst blocks). Where it turns, its end is that of a corner that turns all the way round: a round one, or a flat one.
 
 - **A closed outline with dashes is not closed.** Where its last dash meets the first there is no join, only the two ends, also if one dash goes all the way round: MuPDF, PDFium and Poppler do so,
   and the standard does not say. Until 0.3.0 the two were one dash with a corner.
