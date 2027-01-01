@@ -807,7 +807,7 @@ fn Jpeg.resync(mut j: Jpeg) {
     if j.qm.on { j.arith_start() }
 }
 
-/// Pixels per side of a block, 8, 4, 2 or 1, for a picture whose longer side is `big` in the file and needs `want`.
+/// Pixels per side of a block, 8, 4, 2 or 1, for a picture whose longer side is `big` in the file and needs `want` (`Doc.wanted`).
 fn block_side(big: u64, want: u64) -> u64 {
     let size: u64 = 8
     if want > 0 { while size > 1 && big / (16 / size) >= want { size /= 2 } }
