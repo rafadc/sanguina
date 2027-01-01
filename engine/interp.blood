@@ -159,6 +159,8 @@ pub struct Gen {
     enlarged: u64 = 0
     /// Work of the large copies that were drawn again. See `AGAIN_TIMES`.
     redrawn: u64 = 0
+    /// And the pixels that they painted. See `AGAIN_PAINTED`.
+    painted: u64 = 0
     /// Pixels painted in the pictures with eight points across. See `EIGHT`.
     eights: u64 = 0
     /// Pixels of the page under copies read from eight points across. See `READ_ROOM`.
@@ -179,8 +181,8 @@ pub struct Gen {
     /// Work that the list does not show: the pixels under the copies of groups that come from a picture, each as much as an edge, and
     /// the specks and lines that were added up as they were read.
     laid: u64 = 0
-    /// What was spent so far on each group, in edges, ops and that, what its last copy took, and how much of it was not of the groups inside it.
-    spent: Map<u64, (u64, u64, u64)> = Map.new()
+    /// What was spent so far on each group, in edges, ops and that, what its last copy took, how much of it was not of the groups inside it, and the pixels it painted.
+    spent: Map<u64, (u64, u64, u64, u64)> = Map.new()
     /// The work of the isolated groups there have been.
     inner: u64 = 0
     /// The groups that paint with a pattern from outside: each copy has another part of it. And whether something did since this was last set.
@@ -1935,7 +1937,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
             if g.is_lent(key) { key = there }
             let now = g.s.edges.len() + g.s.ops.len() + g.laid
             let cost = (if now > before { now - before } else { 0 }) + 1
-            g.spent.insert(key, ((g.spent.get_cloned(key) ?? (0, 0, 0)).0 + cost, cost, cost - std.num.min<u64>(cost, g.inner - inner)))
+            // what it paints is not in its cost: thousands of wide shapes have few sides
+            let area: u64 = 0
+            if open < g.s.ops.len() { for o in g.s.ops[open..] { area += around(o.r).0 } }
+            g.spent.insert(key, ((g.spent.get_cloned(key) ?? (0, 0, 0, 0)).0 + cost, cost, cost - std.num.min<u64>(cost, g.inner - inner), area))
             g.inner = inner + cost
         }
         if borrows { g.borrows = true }
@@ -2017,6 +2022,8 @@ const READ_MOST: u64 = 24000000
 /// Drawing it again is worth up to this many times the pixels of the copy, until that has taken so much work.
 const AGAIN_TIMES: f64 = 4.0
 const AGAIN_WORK: u64 = 4000000
+/// Pixels painted in large copies that are drawn again, in all of the page, from which they come from pictures too: some seconds.
+const AGAIN_PAINTED: u64 = 500000000
 /// Only if it is nearly all copies: a side or an element of its own takes as long as many pixels.
 const AGAIN_SHAPE: f64 = 16.0
 /// Pixels under the strokes of pictures, in all of the page, up to which the ink of their folds is counted once: it takes points, and not areas.
@@ -2051,7 +2058,7 @@ priv fn tall(edges: [Edge]) -> u64 {
 /// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
 fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
     let group = if g.is_lent(own) { there } else { own }
-    let (spent, last, shapes) = g.spent.get_cloned(group) ?? (0, 0, 0)
+    let (spent, last, shapes, area) = g.spent.get_cloned(group) ?? (0, 0, 0, 0)
     if spent < DEAR { return false }
     let m = g.g.m
     let lx = std.f64.hypot(m.a, m.b) * (box.x1 - box.x0)
@@ -2065,8 +2072,9 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let inv = m.inverse() ?? return false
     let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { return true }
-    if !g.s.fine && long > SMALL && last.to_f64() < lx * ly * (if long > EIGHT && shapes.to_f64() * AGAIN_SHAPE < lx * ly && g.redrawn < AGAIN_WORK { AGAIN_TIMES } else { 1.0 }) {
+    if !g.s.fine && long > SMALL && g.painted < AGAIN_PAINTED && last.to_f64() < lx * ly * (if long > EIGHT && shapes.to_f64() * AGAIN_SHAPE < lx * ly && g.redrawn < AGAIN_WORK { AGAIN_TIMES } else { 1.0 }) {
         g.redrawn += last
+        g.painted += area
         return false
     }
     // sizes go by powers of two, and there is an empty cell all around

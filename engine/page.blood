@@ -1957,6 +1957,24 @@ test "a large copy is drawn again and not taken from a picture, if that is less 
     }
 }
 
+test "large copies come from a picture once those drawn again have painted very much" {
+    let file = page_of("/XObject<</F 5 0 R>>", "q .1 0 0 .1 0 0 cm /F Do /F Do /F Do Q 10 0 0 10 0 0 cm /F Do /F Do", dear("0 g 0 0 64 64 re f 0 0 64 64 re "))
+    for (painted, pictures) in [(0u64, 1u64), (AGAIN_PAINTED, 2)] {
+        provide { std.tasks.PoolTasks } {
+            let d = Doc.open(file)
+            let p = d.page(0) ?? return
+            let g = Gen.new(200, 200, 0)
+            g.painted = painted
+            base_spaces(mut g.s.spaces)
+            let content = d.decode_together(d.get(p.dict, "Contents"), MAX_CONTENT).data
+            g.run(mut d, content, p.res)
+            assert g.s.groups.len() == pictures
+            // the small copies make one. A copy drawn again counts what the one before it painted
+            assert pictures == 2 || g.painted >= 200 * 200 * 2
+        }
+    }
+}
+
 test "also if it is some more work, when that is of the groups inside it and not its own" {
     let many = ""
     for _i in 0..30000 { many.push("0 0 1 .001 re ") }

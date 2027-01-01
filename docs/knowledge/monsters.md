@@ -311,6 +311,8 @@ The page is the first one unless it says another. The last column is of the seed
   is nearly all copies, seemed cheap and lost what it had gained (0.164 → 0.307).
   Only what it draws itself, and not the groups inside it, says whether to draw it again for some more work (`AGAIN_SHAPE`): a page of ours with 300 copies of a group of 30,000 shapes took 5 s more, and ended past the limit
   of time. The groups inside count as shapes until they have a picture, so all the work of the group would be too much: fractal 0.369 and 0.515.
+  Its cost leaves out the pixels that it paints, and a few thousand wide shapes have few sides: hundreds of copies were painted whole one after another. Past 500 million pixels painted in copies drawn again (`AGAIN_PAINTED`), a page takes them all from pictures.
+  At side 1000, 300 copies of 30,000 shapes go from 396 to 56 s of processor, and 1000 of 3000 shapes from 160 to 71, with 85 MB and not 393. Two pages of 400, unfinished before, end. Against the same two drawn three times larger they are a little farther, 0.047 → 0.065 and 0.151 → 0.230 levels. fractal and infinito have the same pixels with three seeds.
 - **A copy may be laid on a finer or a coarser grid, and must always see the whole pixel** (`Mat.points`, `Image.copied`): point by point in a deep layer, which every
   layer with a copy is, and on a coarser grid; the picture may have several points in each. A single point of the picture for
   each pixel leaves jagged edges.

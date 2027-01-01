@@ -16,6 +16,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
 - **Scanned pages in JBIG2** are drawn in about half the time.
 - **Soft masks made of tens of thousands of white shapes**, one over another, are drawn about three times sooner.
+- **Pages with hundreds of large copies of a crowded drawing** are drawn two to seven times sooner. Some were left unfinished.
 
 ## 0.3.3 (2027-01-01)
 
