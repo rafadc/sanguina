@@ -32,7 +32,7 @@ struct Coding {
 
 struct Steps { kind: u64 = 0, guard: u64 = 0, exp: Vec<u64> = [], mant: Vec<u64> = [], roi: u64 = 0 }
 
-struct Comp2 { bits: u64 = 8, sign: bool = false, dx: u64 = 1, dy: u64 = 1, x0: u64 = 0, y0: u64 = 0, w: u64 = 0, h: u64 = 0, px: Vec<f32> = [] }
+struct Comp2 { bits: u64 = 8, sign: bool = false, dx: u64 = 1, dy: u64 = 1, x0: u64 = 0, y0: u64 = 0, w: u64 = 0, h: u64 = 0, add: f32 = 0.0, by: f32 = 1.0, px: Vec<u8> = [] }
 
 /// A run of passes that share a codeword.
 struct Seg { bytes: u64 = 0, passes: u64 = 0, room: u64 = 0 }
@@ -70,6 +70,16 @@ struct Cell { first: u64 = 0, w: u64 = 0, h: u64 = 0, incl: Tree = Tree {}, zero
 struct Precinct { c: u64 = 0, r: u64 = 0, x: u64 = 0, y: u64 = 0, layer: u64 = 0, cells: Vec<Cell> = [] }
 
 struct Sub { x0: u64 = 0, y0: u64 = 0, w: u64 = 0, h: u64 = 0, px: Vec<f32> = [] }
+
+/// A part of a component, in 8 bits.
+struct Slate { x0: u64, y0: u64, w: u64, h: u64, px: Vec<u8> }
+
+/// A sample in 8 bits.
+@inline(always)
+priv fn Comp2.byte(k: Comp2, x: f32) -> u8 {
+    let v = (x + k.add) * k.by + 0.5
+    if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.to_u8() }
+}
 
 struct Order { r0: u64 = 0, c0: u64 = 0, layers: u64 = 0, r1: u64 = 0, c1: u64 = 0, kind: u64 = 0 }
 
@@ -131,15 +141,23 @@ priv fn Head.bits(mut b: Head, n: u64) -> u64 {
     v
 }
 
-const S_SELF: u32 = 0x1000
-const S_FINE: u32 = 0x2000
-const S_SEEN: u32 = 0x4000
+/// A block is read in stripes of four rows, and in each of them column by column. A word for each of those columns has all that the four
+/// coefficients need to know of themselves and of those around: bit 3 * r + c is whether the one in row r, from the row above the stripe to the one below it, and in
+/// column c, from that on the left to that on the right, is significant. So nine bits that lie together are a coefficient and its eight neighbours.
+/// After those 18 come four bits for each of these, one a row: whether it has been refined, whether this plane has gone by it, and its sign.
+const S_NEAR: u32 = 0x3ffff
+const S_FINE: u32 = 0x40000
+const S_SEEN: u32 = 0x400000
+const S_MINUS: u32 = 0x4000000
+/// The four of a column by themselves, and of nine bits those that are not the middle one.
+const S_OWN: u32 = 0x2490
+const S_ROUND: u32 = 0x1ef
 
 struct Tier {
     f: Vec<u32>
     v: Vec<u32>
     w: u64
-    kind: u64
+    h: u64
     ctx: [u8; 20] = [0; 20]
     causal: bool = false
 }
@@ -151,47 +169,67 @@ priv fn Tier.reset(mut t: Tier) {
     t.ctx[18] = 92
 }
 
-/// Marks a coefficient as significant for its neighbours.
-@inline
-priv fn Tier.light(mut t: Tier, i: u64, neg: u32) {
+/// The context of a coefficient by those nine bits, for each kind of band.
+priv fn near_table() -> Vec<u8> {
+    // where each of them is in the number that `NEAR` goes by, and the middle one is not
+    let to: [u64; 9] = [128, 1, 64, 4, 0, 8, 32, 2, 16]
+    let zc: [u8] = NEAR
+    let out: Vec<u8> = []
+    for kind in 0u64..3 { for bits in 0u64..512 {
+        let n: u64 = 0
+        for i in 0u64..9 { if bits >> i & 1 == 1 { n += to[i] } }
+        out.push(zc[kind * 256 + n] - '0')
+    } }
+    out
+}
+
+/// Marks a coefficient, in row `r` of the stripe, as significant for itself and for its neighbours.
+@inline(always)
+@overflow(wrap)
+priv fn Tier.light(mut t: Tier, i: u64, r: u32, neg: u32) {
     let s = t.w + 2
-    t.f[i] = t.f[i] | S_SELF
-    t.f[i - s] = t.f[i - s] | 2 | (neg << 9)
-    t.f[i + s] = t.f[i + s] | 1 | (neg << 8)
-    t.f[i - 1] = t.f[i - 1] | 8 | (neg << 11)
-    t.f[i + 1] = t.f[i + 1] | 4 | (neg << 10)
-    t.f[i - s - 1] = t.f[i - s - 1] | 16
-    t.f[i - s + 1] = t.f[i - s + 1] | 32
-    t.f[i + s - 1] = t.f[i + s - 1] | 64
-    t.f[i + s + 1] = t.f[i + s + 1] | 128
+    let at = r * 3 + 3
+    t.f[i - 1] |= 4u32 << at
+    t.f[i] |= (2u32 << at) | (neg * S_MINUS << r)
+    t.f[i + 1] |= 1u32 << at
+    // the stripe above does not see this one in causal mode
+    if r == 0 && !t.causal {
+        t.f[i - s - 1] |= 1 << 17
+        t.f[i - s] |= 1 << 16
+        t.f[i - s + 1] |= 1 << 15
+    }
+    if r == 3 {
+        t.f[i + s - 1] |= 4
+        t.f[i + s] |= 2
+        t.f[i + s + 1] |= 1
+    }
 }
 
-/// What a coefficient sees around it; in causal mode the last row of a stripe does not see the next one.
-@inline
-priv fn Tier.around(t: Tier, i: u64, last: bool) -> u32 {
-    let f = t.f[i]
-    // below are the south bits: 1, and the diagonals that the row underneath sets (16 and 32)
-    if t.causal && last { f & ~(2u32 | 16 | 32 | 512) } else { f }
-}
+/// 1 or -1 if a neighbour is significant, by its sign, and 0 if not.
+@inline(always)
+@overflow(wrap)
+priv fn side_of(on: u32, minus: u32) -> i32 { (on & 1).to_i32() * (1 - 2 * (minus & 1).to_i32()) }
 
-@inline
-priv fn side_of(f: u32, bit: u32) -> i32 { if f & (1u32 << bit) == 0 { 0 } else if f & (256u32 << bit) == 0 { 1 } else { -1 } }
-
-@inline
-priv fn Tier.sign(mut t: Tier, mut m: Mq, f: u32) -> u32 {
-    let h = std.num.clamp<i32>(side_of(f, 2) + side_of(f, 3), -1, 1)
-    let v = std.num.clamp<i32>(side_of(f, 0) + side_of(f, 1), -1, 1)
+/// The sign of the coefficient in row `r`, whose column is `f`.
+@inline(always)
+@overflow(wrap)
+priv fn Tier.sign(mut t: Tier, mut m: Mq, i: u64, f: u32, r: u32) -> u32 {
+    let s = t.w + 2
+    let near = f >> (r * 3)
+    let up = if r == 0 { t.f[i - s] >> 29 } else { f >> (25 + r) }
+    let down = if r == 3 { t.f[i + s] >> 26 } else { f >> (27 + r) }
+    let h = std.num.clamp<i32>(side_of(near >> 3, t.f[i - 1] >> (26 + r)) + side_of(near >> 5, t.f[i + 1] >> (26 + r)), -1, 1)
+    let v = std.num.clamp<i32>(side_of(near >> 1, up) + side_of(near >> 7, down), -1, 1)
     let k = h * 3 + v
     let flip: u32 = if k < 0 { 1 } else { 0 }
     let c: u64 = 9 + (if k < 0 { -k } else { k }).to_u64()
     m.bit(mut t.ctx[c]) ^ flip
 }
 
-priv fn Block.decode(mut b: Block, zc: [u8]) {
+priv fn Block.decode(mut b: Block, near: [u8]) {
     let n = b.w * b.h
     if b.passes == 0 || b.zero >= b.planes { return }
-    let s = b.w + 2
-    let t = Tier { f: Vec.filled(s * (b.h + 2), 0), v: Vec.filled(n, 0), w: b.w, kind: b.kind, causal: b.flags & 8 != 0 }
+    let t = Tier { f: Vec.filled((b.w + 2) * ((b.h + 3) / 4 + 2), 0), v: Vec.filled(n, 0), w: b.w, h: b.h, causal: b.flags & 8 != 0 }
     t.reset()
     let p = (b.planes - b.zero - 1).to_u32()
     if p > 30 { return }
@@ -199,7 +237,7 @@ priv fn Block.decode(mut b: Block, zc: [u8]) {
     let kind: u64 = 2
     let done: u64 = 0
     let from: u64 = 0
-    let table = zc[b.kind * 256..b.kind * 256 + 256]
+    let table = near[b.kind * 512..b.kind * 512 + 512]
     for g in b.segs {
         let to = std.num.min<u64>(from + g.bytes, b.data.len())
         let raw = b.flags & 1 != 0 && done >= 10 && kind != 2
@@ -207,8 +245,12 @@ priv fn Block.decode(mut b: Block, zc: [u8]) {
         let r = Head { s: b.data[from..to] }
         from = to
         for _k in 0..g.passes {
-            if kind == 0 { t.spread(mut m, mut r, raw, p, b.h, table) } else if kind == 1 { t.finer(mut m, mut r, raw, p, b.h) } else {
-                t.clean(mut m, p, b.h, table)
+            if kind == 0 {
+                if raw { t.spread_raw(mut r, p) } else { t.spread(mut m, p, table) }
+            } else if kind == 1 {
+                if raw { t.finer_raw(mut r, p) } else { t.finer(mut m, p) }
+            } else {
+                t.clean(mut m, p, table)
                 if b.flags & 32 != 0 { for _i in 0..4 { m.bit(mut t.ctx[18]) } }
             }
             if b.flags & 2 != 0 { t.reset() }
@@ -237,106 +279,172 @@ priv fn Block.decode(mut b: Block, zc: [u8]) {
     }
 }
 
-priv fn Tier.spread(mut t: Tier, mut m: Mq, mut r: Head, raw: bool, p: u32, h: u64, zc: [u8]) {
-    let s = t.w + 2
-    let y0: u64 = 0
-    while y0 < h {
-        let y1 = std.num.min<u64>(y0 + 4, h)
-        for x in 0..t.w { for y in y0..y1 {
-            let i = (y + 1) * s + x + 1
-            let f = t.around(i, y == y0 + 3)
-            if f & S_SELF != 0 || f & 255 == 0 { continue }
-            let c = (zc[(f & 255).to_u64()] - '0').to_u64()
-            let on = if raw { r.bit() } else { m.bit(mut t.ctx[c]) }
-            if on == 1 {
-                let neg = if raw { r.bit() } else { t.sign(mut m, f) }
-                t.v[y * t.w + x] = (1u32 << p) | (neg << 31)
-                t.light(i, neg)
-            }
-            t.f[i] = t.f[i] | S_SEEN
-        } }
-        y0 = y1
-    }
-}
-
-priv fn Tier.finer(mut t: Tier, mut m: Mq, mut r: Head, raw: bool, p: u32, h: u64) {
-    let s = t.w + 2
-    let y0: u64 = 0
-    while y0 < h {
-        let y1 = std.num.min<u64>(y0 + 4, h)
-        for x in 0..t.w { for y in y0..y1 {
-            let i = (y + 1) * s + x + 1
-            let f = t.around(i, y == y0 + 3)
-            if f & (S_SELF | S_SEEN) != S_SELF { continue }
-            let c: u64 = if f & S_FINE != 0 { 16 } else if f & 255 != 0 { 15 } else { 14 }
-            let on = if raw { r.bit() } else { m.bit(mut t.ctx[c]) }
-            let k = y * t.w + x
-            t.v[k] = t.v[k] | (on << p)
-            t.f[i] = t.f[i] | S_FINE
-        } }
-        y0 = y1
-    }
-}
-
-priv fn Tier.clean(mut t: Tier, mut m: Mq, p: u32, h: u64, zc: [u8]) {
-    let s = t.w + 2
-    let y0: u64 = 0
-    while y0 < h {
-        let y1 = std.num.min<u64>(y0 + 4, h)
+/// The first pass of a plane: those that are not significant and have a neighbour that is.
+@overflow(wrap)
+priv fn Tier.spread(mut t: Tier, mut from: Mq, p: u32, near: [u8]) {
+    // in a place of its own the decoder stays in registers
+    let m = from.twin()
+    for k in 0..(t.h + 3) / 4 {
+        let rows = std.num.min<u64>(t.h - k * 4, 4).to_u32()
+        let at = (k + 1) * (t.w + 2) + 1
         for x in 0..t.w {
-            let y = y0
+            let i = at + x
+            if t.f[i] & S_NEAR == 0 { continue }
+            for r in 0..rows {
+                let f = t.f[i]
+                let q = f >> (r * 3)
+                if q & 16 != 0 || q & S_ROUND == 0 { continue }
+                let seen = S_SEEN << r
+                if m.bit(mut t.ctx[near[(q & 511).to_u64()].to_u64()]) == 1 {
+                    let neg = t.sign(mut m, i, f, r)
+                    t.v[(k * 4 + r.to_u64()) * t.w + x] = (1u32 << p) | (neg << 31)
+                    t.light(i, r, neg)
+                }
+                t.f[i] |= seen
+            }
+        }
+    }
+    let to = m.place()
+    from.go(to)
+}
+
+/// The same with bits as they are, without the decoder.
+@overflow(wrap)
+priv fn Tier.spread_raw(mut t: Tier, mut b: Head, p: u32) {
+    for k in 0..(t.h + 3) / 4 {
+        let rows = std.num.min<u64>(t.h - k * 4, 4).to_u32()
+        let at = (k + 1) * (t.w + 2) + 1
+        for x in 0..t.w { for r in 0..rows {
+            let q = t.f[at + x] >> (r * 3)
+            if q & 16 != 0 || q & S_ROUND == 0 { continue }
+            if b.bit() == 1 {
+                let neg = b.bit()
+                t.v[(k * 4 + r.to_u64()) * t.w + x] = (1u32 << p) | (neg << 31)
+                t.light(at + x, r, neg)
+            }
+            t.f[at + x] |= S_SEEN << r
+        } }
+    }
+}
+
+/// The second: one more bit of those that were significant before this plane.
+@overflow(wrap)
+priv fn Tier.finer(mut t: Tier, mut from: Mq, p: u32) {
+    let m = from.twin()
+    for k in 0..(t.h + 3) / 4 {
+        let rows = std.num.min<u64>(t.h - k * 4, 4).to_u32()
+        let at = (k + 1) * (t.w + 2) + 1
+        for x in 0..t.w {
+            let f = t.f[at + x]
+            if f & S_OWN == 0 { continue }
+            for r in 0..rows {
+                if f >> (r * 3) & 16 == 0 || f & (S_SEEN << r) != 0 { continue }
+                let c: u64 = if f & (S_FINE << r) != 0 { 16 } else if f >> (r * 3) & S_ROUND != 0 { 15 } else { 14 }
+                let on = m.bit(mut t.ctx[c])
+                t.v[(k * 4 + r.to_u64()) * t.w + x] |= on << p
+                t.f[at + x] |= S_FINE << r
+            }
+        }
+    }
+    let to = m.place()
+    from.go(to)
+}
+
+@overflow(wrap)
+priv fn Tier.finer_raw(mut t: Tier, mut b: Head, p: u32) {
+    for k in 0..(t.h + 3) / 4 {
+        let rows = std.num.min<u64>(t.h - k * 4, 4).to_u32()
+        let at = (k + 1) * (t.w + 2) + 1
+        for x in 0..t.w { for r in 0..rows {
+            let f = t.f[at + x]
+            if f >> (r * 3) & 16 == 0 || f & (S_SEEN << r) != 0 { continue }
+            t.v[(k * 4 + r.to_u64()) * t.w + x] |= b.bit() << p
+            t.f[at + x] |= S_FINE << r
+        } }
+    }
+}
+
+/// The third: all that the other two left. Four with nothing around them go together.
+@overflow(wrap)
+priv fn Tier.clean(mut t: Tier, mut from: Mq, p: u32, near: [u8]) {
+    let m = from.twin()
+    for k in 0..(t.h + 3) / 4 {
+        let rows = std.num.min<u64>(t.h - k * 4, 4).to_u32()
+        let at = (k + 1) * (t.w + 2) + 1
+        for x in 0..t.w {
+            let i = at + x
+            let r: u32 = 0
             let lit = false
-            let i = (y0 + 1) * s + x + 1
-            if y0 + 4 <= h && (t.f[i] | t.f[i + s] | t.f[i + 2 * s] | t.around(i + 3 * s, true)) & (255 | S_SELF | S_SEEN) == 0 {
+            if rows == 4 && t.f[i] & (S_NEAR | S_SEEN * 15) == 0 {
                 if m.bit(mut t.ctx[17]) == 0 { continue }
-                let skip = m.bit(mut t.ctx[18]) * 2
-                skip += m.bit(mut t.ctx[18])
-                y += skip.to_u64()
+                r = m.bit(mut t.ctx[18]) * 2
+                r += m.bit(mut t.ctx[18])
                 lit = true
             }
-            while y < y1 {
-                let i = (y + 1) * s + x + 1
-                let f = t.around(i, y == y0 + 3)
-                if lit || f & (S_SELF | S_SEEN) == 0 {
-                    let c = (zc[(f & 255).to_u64()] - '0').to_u64()
-                    if lit || m.bit(mut t.ctx[c]) == 1 {
-                        let neg = t.sign(mut m, f)
-                        t.v[y * t.w + x] = (1u32 << p) | (neg << 31)
-                        t.light(i, neg)
+            while r < rows {
+                let f = t.f[i]
+                let q = f >> (r * 3)
+                if lit || (q & 16 == 0 && f & (S_SEEN << r) == 0) {
+                    if lit || m.bit(mut t.ctx[near[(q & 511).to_u64()].to_u64()]) == 1 {
+                        let neg = t.sign(mut m, i, f, r)
+                        t.v[(k * 4 + r.to_u64()) * t.w + x] = (1u32 << p) | (neg << 31)
+                        t.light(i, r, neg)
                     }
                     lit = false
                 }
-                y += 1
+                r += 1
             }
-            for y in y0..y1 {
-                let i = (y + 1) * s + x + 1
-                t.f[i] = t.f[i] & ~S_SEEN
-            }
+            t.f[i] &= ~(S_SEEN * 15)
         }
-        y0 = y1
     }
+    let to = m.place()
+    from.go(to)
 }
 
-/// One lifting step: adds k * (sum of the neighbours) to every second row, with mirrored ends.
+/// One lifting step of eight values that have `s` at their sides: adds `k` times it.
 /// `whole` is 0 for the 9-7 wavelet, 1 for the even step of the 5-3 and 2 for the odd one.
+@inline(always)
+priv fn lift8(v: simd<f32, 8>, s: simd<f32, 8>, k: simd<f32, 8>, whole: u32) -> simd<f32, 8> {
+    if whole == 0 { return v + k * s }
+    let a = std.simd.f32x8.to_array(if whole == 1 { (s + std.simd.f32x8.splat(2.0)) * std.simd.f32x8.splat(0.25) } else { s * std.simd.f32x8.splat(0.5) })
+    for i in 0u64..8 { a[i] = std.f32.floor(a[i]) }
+    if whole == 1 { v - std.simd.f32x8.from_array(a) } else { v + std.simd.f32x8.from_array(a) }
+}
+@inline(always)
+priv fn lift1(v: f32, s: f32, k: f32, whole: u32) -> f32 {
+    if whole == 0 { v + k * s } else if whole == 1 { v - std.f32.floor((s + 2.0) * 0.25) } else { v + std.f32.floor(s * 0.5) }
+}
+
+/// A step for every second row, from `first` on, with the rows at its sides. At the ends the only one there is counts twice.
+@overflow(wrap)
 priv fn lift(mut px: Vec<f32>, w: u64, n: u64, first: u64, k: f32, whole: u32) {
+    let all = std.simd.f32x8.splat(k)
     let i = first
     while i < n {
         let a = (if i > 0 { i - 1 } else { i + 1 }) * w
         let b = (if i + 1 < n { i + 1 } else { i - 1 }) * w
         let at = i * w
-        if whole == 0 {
-            for x in 0..w { px[at + x] = px[at + x] + k * (px[a + x] + px[b + x]) }
-        } else if whole == 1 {
-            for x in 0..w { px[at + x] = px[at + x] - std.f32.floor((px[a + x] + px[b + x] + 2.0) * 0.25) }
-        } else {
-            for x in 0..w { px[at + x] = px[at + x] + std.f32.floor((px[a + x] + px[b + x]) * 0.5) }
+        let x: u64 = 0
+        while x + 8 <= w {
+            let s = std.simd.f32x8.load_slice(px, a + x) + std.simd.f32x8.load_slice(px, b + x)
+            std.simd.f32x8.store_slice(lift8(std.simd.f32x8.load_slice(px, at + x), s, all, whole), mut px, at + x)
+            x += 8
+        }
+        while x < w {
+            px[at + x] = lift1(px[at + x], px[a + x] + px[b + x], k, whole)
+            x += 1
         }
         i += 2
     }
 }
 
+const LOW_BY: f32 = 1.230174104914001
+const HIGH_BY: f32 = 0.8128930661159609
+/// The four steps of the 9-7 wavelet: low, high, low, high.
+const LIFTS: [f32; 4] = [-0.443506852043971, -0.882911075530934, 0.052980118572961, 1.586134342059924]
+
 /// Undoes the wavelet along rows of `w` values, `n` of them; `odd` if the first one is a high one.
+@overflow(wrap)
 priv fn unwave(mut px: Vec<f32>, w: u64, n: u64, odd: bool, whole: bool) {
     let e: u64 = if odd { 1 } else { 0 }
     let o: u64 = 1 - e
@@ -349,66 +457,104 @@ priv fn unwave(mut px: Vec<f32>, w: u64, n: u64, odd: bool, whole: bool) {
         lift(mut px, w, n, o, 0.0, 2)
         return
     }
-    for i in 0..n {
-        let k: f32 = if i % 2 == e { 1.230174104914001 } else { 0.8128930661159609 }
-        for x in 0..w { px[i * w + x] = px[i * w + x] * k }
+    for i in 0..n { scale(mut px.slice_mut(i * w, i * w + w), if i % 2 == e { LOW_BY } else { HIGH_BY }) }
+    for i in 0u64..4 { lift(mut px, w, n, if i % 2 == 0 { e } else { o }, LIFTS[i], 0) }
+}
+
+@overflow(wrap)
+priv fn scale(mut row: [f32], k: f32) { for x in 0..row.len() { row[x] = row[x] * k } }
+
+/// A step of a row: `side` has what is on the left of each value, and one more.
+@overflow(wrap)
+priv fn lift_row(mut row: [f32], side: [f32], k: f32, whole: u32) {
+    let n = row.len()
+    let all = std.simd.f32x8.splat(k)
+    let x: u64 = 0
+    while x + 8 <= n {
+        let s = std.simd.f32x8.load_slice(side, x) + std.simd.f32x8.load_slice(side, x + 1)
+        std.simd.f32x8.store_slice(lift8(std.simd.f32x8.load_slice(row, x), s, all, whole), mut row, x)
+        x += 8
     }
-    lift(mut px, w, n, e, -0.443506852043971, 0)
-    lift(mut px, w, n, o, -0.882911075530934, 0)
-    lift(mut px, w, n, e, 0.052980118572961, 0)
-    lift(mut px, w, n, o, 1.586134342059924, 0)
+    while x < n {
+        row[x] = lift1(row[x], side[x] + side[x + 1], k, whole)
+        x += 1
+    }
+}
+
+/// A row from its low values and its high ones, which are apart, so that each step works on eight at once. `odd` if the first one is a high one.
+/// `a` and `b` are room for both, with one more at each end: past the last one it is that one again.
+@overflow(wrap)
+priv fn unwave_row(mut out: [f32], low: [f32], high: [f32], odd: bool, whole: bool, mut a: Vec<f32>, mut b: Vec<f32>) {
+    if out.len() == 1 {
+        out[0] = if odd { high[0] * 0.5 } else { low[0] }
+        return
+    }
+    let e: u64 = if odd { 1 } else { 0 }
+    let n = low.len()
+    let m = high.len()
+    std.slice.copy_from(mut a.slice_mut(1, n + 1), low)
+    std.slice.copy_from(mut b.slice_mut(1, m + 1), high)
+    if !whole {
+        scale(mut a.slice_mut(1, n + 1), LOW_BY)
+        scale(mut b.slice_mut(1, m + 1), HIGH_BY)
+    }
+    for i in 0u64..(if whole { 2 } else { 4 }) {
+        let k = if whole { 0.0 } else { LIFTS[i] }
+        if i % 2 == 0 {
+            b[0] = b[1]
+            b[m + 1] = b[m]
+            lift_row(mut a.slice_mut(1, n + 1), b.view_of()[e..], k, if whole { 1 } else { 0 })
+        } else {
+            a[0] = a[1]
+            a[n + 1] = a[n]
+            lift_row(mut b.slice_mut(1, m + 1), a.view_of()[1 - e..], k, if whole { 2 } else { 0 })
+        }
+    }
+    for x in 0..n { out[x * 2 + e] = a[x + 1] }
+    for x in 0..m { out[x * 2 + 1 - e] = b[x + 1] }
 }
 
 /// Joins a low image and its three bands into the next resolution, at (x0, y0).
 priv fn join_bands(ll: Sub, hl: Sub, lh: Sub, hh: Sub, x0: u64, y0: u64, w: u64, h: u64, whole: bool) -> Sub needs { std.tasks.Tasks } {
     let px: Vec<f32> = Vec.filled(w * h, 0.0)
     if w == 0 || h == 0 { return Sub { x0, y0, w, h, px } }
-    // some rows at a time, held on their side, so that each step works on many at once
     std.tasks.par_for_chunks_mut(mut px, w * lines_for(w, h)) { i, mut out =>
         let from = i * lines_for(w, h)
-        let all = out.len() / w
-        let r0: u64 = 0
-        while r0 < all {
-            let n = std.num.min<u64>(16, all - r0)
-            let side: Vec<f32> = Vec.filled(w * n, 0.0)
-            for r in 0..n {
-                let v = from + r0 + r + y0
-                let low = v % 2 == 0
-                let sy = if low { v / 2 - up(y0, 2) } else { v / 2 - y0 / 2 }
-                for x in 0..w {
-                    let u = x + x0
-                    side[x * n + r] = if u % 2 == 0 {
-                        let k = u / 2 - up(x0, 2)
-                        if low { ll.px[sy * ll.w + k] } else { lh.px[sy * lh.w + k] }
-                    } else {
-                        let k = u / 2 - x0 / 2
-                        if low { hl.px[sy * hl.w + k] } else { hh.px[sy * hh.w + k] }
-                    }
-                }
+        let a: Vec<f32> = Vec.filled(w / 2 + 3, 0.0)
+        let b: Vec<f32> = Vec.filled(w / 2 + 3, 0.0)
+        for r in 0..out.len() / w {
+            let v = from + r + y0
+            let (low, high) = if v % 2 == 0 {
+                let sy = v / 2 - up(y0, 2)
+                (ll.px[sy * ll.w..sy * ll.w + ll.w], hl.px[sy * hl.w..sy * hl.w + hl.w])
+            } else {
+                let sy = v / 2 - y0 / 2
+                (lh.px[sy * lh.w..sy * lh.w + lh.w], hh.px[sy * hh.w..sy * hh.w + hh.w])
             }
-            unwave(mut side, n, w, x0 % 2 == 1, whole)
-            for r in 0..n { for x in 0..w { out[(r0 + r) * w + x] = side[x * n + r] } }
-            r0 += n
+            unwave_row(mut out[r * w..r * w + w], low, high, x0 % 2 == 1, whole, mut a, mut b)
         }
     }
     // and now some columns at a time
     let cols: Vec<u64> = []
     let wide = if w * h > HELP { 64 } else { w }
+    if wide == w {
+        unwave(mut px, w, h, y0 % 2 == 1, whole)
+        return Sub { x0, y0, w, h, px }
+    }
     for i in 0..up(w, wide) { cols.push(i * wide) }
     let strips = std.tasks.par_map_dynamic(cols, 1) { x =>
         let n = std.num.min<u64>(wide, w - x)
         let t: Vec<f32> = Vec.filled(n * h, 0.0)
-        for y in 0..h { for i in 0..n { t[y * n + i] = px[y * w + x + i] } }
+        for y in 0..h { std.slice.copy_from(mut t.slice_mut(y * n, y * n + n), px[y * w + x..y * w + x + n]) }
         unwave(mut t, n, h, y0 % 2 == 1, whole)
         t
     }
     std.tasks.par_for_chunks_mut(mut px, w * lines_for(w, h)) { i, mut out =>
         let from = i * lines_for(w, h)
-        for k in 0..strips.len() {
+        for r in 0..out.len() / w { for k in 0..strips.len() {
             let n = strips[k].len() / h
-            let t = strips[k].view_of()
-            for r in 0..out.len() / w { for x in 0..n { out[r * w + k * wide + x] = t[(from + r) * n + x] } }
-        }
+            std.slice.copy_from(mut out[r * w + k * wide..r * w + k * wide + n], strips[k][(from + r) * n..(from + r) * n + n])
+        } }
     }
     Sub { x0, y0, w, h, px }
 }
@@ -908,9 +1054,8 @@ priv fn Jpx.asks(j: Jpx, id: u64) -> u64 {
 }
 
 /// Decodes a tile: its part of each component, or nothing if it is not there or `until` came first.
-priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sync.Atomic<u64>, torn: std.sync.Atomic<u64>) -> Vec<Sub> needs { std.tasks.Tasks } {
-    let made: Vec<Sub> = []
-    if !j.tiles[id].set || late(until) || laid.load(.Relaxed) > JP_LAID { return made }
+priv fn Jpx.tile(j: Jpx, id: u64, near: [u8], share: u64, until: u64, laid: std.sync.Atomic<u64>, torn: std.sync.Atomic<u64>) -> Vec<Slate> needs { std.tasks.Tasks } {
+    if !j.tiles[id].set || late(until) || laid.load(.Relaxed) > JP_LAID { return [] }
     let orders: Vec<Order> = []
     for o in j.tiles[id].orders { orders.push(o.clone()) }
     for o in j.main.orders { if orders.len() < j.main.orders.len() { orders.push(o.clone()) } }
@@ -927,7 +1072,7 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sy
         let had = k.cells.len()
         let fits = k.lay(c, j.tiles[id].cod[c], j.tiles[id].qcd[c], j.comps[c].bits, j.comps[c].dx, j.comps[c].dy, x0, y0, x1, y1, j.drop)
         laid.fetch_add(k.cells.len() - had, .Relaxed)
-        if !fits { return made }
+        if !fits { return [] }
     }
     orders.push(Order { layers: 65535, r1: 33, c1: 65535, kind: j.tiles[id].cod[0].order })
     let at: u64 = 0
@@ -937,9 +1082,9 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sy
     let keep: Vec<u64> = []
     for b in k.bands { keep.push(b.px.len()) }
     std.tasks.par_for_chunks_mut(mut k.blocks, 8) { i, mut part =>
-        for n in 0..part.len() { if keep[part[n].band] > 0 { if !late(until) { part[n].decode(zc) } } }
+        for n in 0..part.len() { if keep[part[n].band] > 0 { if !late(until) { part[n].decode(near) } } }
     }
-    if k.over || late(until) { return made }
+    if k.over || late(until) { return [] }
     for n in 0..k.blocks.len() {
         let g = k.blocks[n].band
         if keep[g] == 0 || k.blocks[n].out.len() == 0 { continue }
@@ -947,10 +1092,11 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sy
         let x = k.blocks[n].x
         for y in 0..k.blocks[n].h {
             let to = (k.blocks[n].y + y) * k.bands[g].w + x
-            for i in 0..w { k.bands[g].px[to + i] = k.blocks[n].out[y * w + i] }
+            std.slice.copy_from(mut k.bands[g].px.slice_mut(to, to + w), k.blocks[n].out[y * w..y * w + w])
         }
     }
     k.blocks.clear()
+    let made: Vec<Sub> = []
     for c in 0..j.comps.len() {
         let st = j.tiles[id].cod[c]
         let first = starts[c]
@@ -964,17 +1110,31 @@ priv fn Jpx.tile(j: Jpx, id: u64, zc: [u8], share: u64, until: u64, laid: std.sy
             let hh = up(up(y1, j.comps[c].dy), 1u64 << d) - b
             let n = first + 3 * r - 2
             cur = join_bands(cur, k.bands[n], k.bands[n + 1], k.bands[n + 2], a, b, w, hh, st.whole)
+            for i in n..n + 3 { k.bands[i].px = [] }
         }
         made.push(cur)
     }
     if j.tiles[id].cod[0].mix && made.len() >= 3 && made[0].px.len() == made[1].px.len() && made[0].px.len() == made[2].px.len() {
         unmix(mut made, j.tiles[id].cod[0].whole)
     }
-    made
+    // more channels than any picture uses: nobody will look at them
+    let out: Vec<Slate> = []
+    for c in 0..std.num.min<u64>(made.len(), SEEN_CHANNELS) {
+        let px: Vec<u8> = Vec.filled(made[c].px.len(), 0)
+        std.tasks.par_for_chunks_mut(mut px, HELP) { i, mut to =>
+            let from = made[c].px[i * HELP..i * HELP + to.len()]
+            for x in 0..to.len() { to[x] = j.comps[c].byte(from[x]) }
+        }
+        out.push(Slate { x0: made[c].x0, y0: made[c].y0, w: made[c].w, h: made[c].h, px })
+        made[c].px = []
+    }
+    out
 }
 
+const SEEN_CHANNELS: u64 = 6
+
 /// Puts some tiles in the planes of the components.
-priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Sub>>) needs { std.tasks.Tasks } {
+priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Slate>>) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut j.comps, 1) { c, mut one =>
         for t in tiles {
             if c >= t.len() { continue }
@@ -985,8 +1145,7 @@ priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Sub>>) needs { std.tasks.Tasks } {
             let n = std.num.min<u64>(t[c].w, w - x)
             for y in 0..std.num.min<u64>(t[c].h, one[0].h.saturating_sub(y0)) {
                 let to = (y0 + y) * w + x
-                let row = t[c].px[y * t[c].w..y * t[c].w + n]
-                for i in 0..n { one[0].px[to + i] = row[i] }
+                std.slice.copy_from(mut one[0].px.slice_mut(to, to + n), t[c].px[y * t[c].w..y * t[c].w + n])
             }
         }
     }
@@ -1065,9 +1224,14 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
         let h = up(up(j.y1, k.dy), cut) - ay
         total += w * h
         if total > std.num.min<u64>(JP_MAX, room) { return out }
-        j.comps[c] = Comp2 { bits: k.bits, sign: k.sign, dx: k.dx, dy: k.dy, x0: ax, y0: ay, w, h, px: Vec.filled(w * h, 0.0) }
+        let one = Comp2 { bits: k.bits, sign: k.sign, dx: k.dx, dy: k.dy, x0: ax, y0: ay, w, h }
+        one.add = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
+        one.by = if pal.1 > 0 || raw { 1.0 } else { 255.0 / ((1u64 << k.bits) - 1).to_f32() }
+        // what no tile brings is 0
+        if c < SEEN_CHANNELS { one.px = Vec.filled(w * h, one.byte(0.0)) }
+        j.comps[c] = move one
     }
-    let zc: [u8] = NEAR
+    let near = near_table()
     // tiles that are too small to share out go several at a time
     let from_tile: u64 = 0
     let laid: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(had)
@@ -1083,7 +1247,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
             sum += std.num.min<u64>(j.tw, j.x1 - j.x0) * std.num.min<u64>(j.th, j.y1 - j.y0)
             from_tile += 1
         }
-        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, zc, share, until, laid, torn) }
+        let made = std.tasks.par_map_dynamic(ids, 1) { i => j.tile(i, near, share, until, laid, torn) }
         for i in 0..ids.len() { if made[i].len() == 0 { short = true } }
         j.place(made)
         for i in ids { j.tiles[i] = Tile {} }
@@ -1093,33 +1257,26 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
     let n = j.comps.len()
     let w = up(j.x1 - j.x0, cut)
     let h = up(j.y1 - j.y0, cut)
-    // each component at full size, in 8 bits
+    // each component at full size
     let planes: Vec<Vec<u8>> = []
     for c in 0..n {
+        let px = std.mem.take(mut j.comps[c].px)
         let k = j.comps[c]
-        // more channels than any picture uses: nobody will look at them
-        if c > 5 {
-            planes.push([])
+        if c >= SEEN_CHANNELS || (k.w == w && k.h == h && k.dx == 1 && k.dy == 1) {
+            planes.push(move px)
             continue
         }
         let p: Vec<u8> = Vec.filled(w * h, 0)
-        let top = ((1u64 << k.bits) - 1).to_f32()
-        let shift: f32 = if k.sign { 0.0 } else { (1u64 << (k.bits - 1)).to_f32() }
-        let by: f32 = if pal.1 > 0 || raw { 1.0 } else { 255.0 / top }
         if k.w > 0 && k.h > 0 {
             std.tasks.par_for_chunks_mut(mut p, w * lines_for(w, h)) { i, mut out =>
                 for r in 0..out.len() / w {
                     let sy = std.num.min<u64>((i * lines_for(w, h) + r) / k.dy, k.h - 1) * k.w
-                    let from = k.px[sy..sy + k.w]
-                    for x in 0..w {
-                        let v = (from[if k.dx == 1 { std.num.min<u64>(x, k.w - 1) } else { std.num.min<u64>(x / k.dx, k.w - 1) }] + shift) * by + 0.5
-                        out[r * w + x] = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.to_u8() }
-                    }
+                    let from = px[sy..sy + k.w]
+                    for x in 0..w { out[r * w + x] = from[std.num.min<u64>(x / k.dx, k.w - 1)] }
                 }
             }
         }
         planes.push(p)
-        j.comps[c].px.clear()
     }
     if pal.1 > 0 && !raw {
         let size = be(data, pal.0, 2)
@@ -1298,4 +1455,68 @@ test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page
             assert (jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12 || over == 1) && short
         }
     }
+}
+
+/// A number for what blocks of made up bytes leave, of many sizes, with all the ways of coding and in all the kinds of band.
+priv fn blocks_sum(near: [u8]) -> u64 {
+    let sum: u64 = 14695981039346656037
+    let seed: u64 = 7
+    for flags in 0u64..64 { for size in [(1u64, 1u64), (4, 4), (5, 7), (16, 3), (13, 64), (64, 10), (2, 33)] { for kind in 0u64..3 {
+        let data: Vec<u8> = []
+        for _i in 0u64..200 {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff
+            data.push((seed >> 16).to_u8())
+        }
+        let b = Block { w: size.0, h: size.1, kind, planes: 9, zero: flags % 3, flags, roi: if flags % 5 == 0 { 3 } else { 0 }, step: 0.75, whole: flags % 2 == 0, data: move data }
+        // as the headers of packets share them out
+        b.passes = 7 + flags % 12
+        let left = b.passes
+        let done: u64 = 0
+        while left > 0 {
+            let take = std.num.min<u64>(left, room(flags, done))
+            b.segs.push(Seg { bytes: 200 * take / b.passes, passes: take })
+            done += take
+            left -= take
+        }
+        b.decode(near)
+        for x in b.out { sum = (sum ^ ((x * 4.0).to_i64() + 1000000).to_u64()) & 0xffffffff
+            sum = sum * 16777619 }
+    } } }
+    sum & 0xffffffff
+}
+
+test "the blocks of a JPEG 2000 picture come out as one coefficient at a time left them" {
+    // the number is that of the decoder of 0.3.2, which asked each coefficient by itself
+    assert blocks_sum(near_table()) == 1095552126
+}
+
+test "a row whose halves are apart is joined as rows that lie together, and each step is that of one value at a time" {
+    for whole in [false, true] { for odd in [false, true] { for n in 1u64..44 {
+        // nine rows side by side, so that a step has eight together and one alone
+        let all: Vec<f32> = []
+        for i in 0..n * 9 { all.push((i * 7919 % 511).to_f32() - 255.0) }
+        let e: u64 = if odd { 1 } else { 0 }
+        let plain = all.clone()
+        if n == 1 { if odd { for x in 0u64..9 { plain[x] = plain[x] * 0.5 } } } else {
+            if !whole { for i in 0..n * 9 { plain[i] = plain[i] * (if i / 9 % 2 == e { LOW_BY } else { HIGH_BY }) } }
+            for step in 0u64..(if whole { 2 } else { 4 }) { for i in 0..n { if i % 2 == (e + step) % 2 { for x in 0u64..9 {
+                let s = plain[(if i > 0 { i - 1 } else { 1 }) * 9 + x] + plain[(if i + 1 < n { i + 1 } else { i - 1 }) * 9 + x]
+                let v = plain[i * 9 + x]
+                plain[i * 9 + x] = if !whole { v + LIFTS[step] * s } else if step == 0 { v - std.f32.floor((s + 2.0) * 0.25) } else { v + std.f32.floor(s * 0.5) }
+            } } } }
+        }
+        let down = all.clone()
+        unwave(mut down, 9, n, odd, whole)
+        for i in 0..n * 9 { assert down[i] == plain[i] }
+        let a: Vec<f32> = Vec.filled(n / 2 + 3, 0.0)
+        let b: Vec<f32> = Vec.filled(n / 2 + 3, 0.0)
+        for x in 0u64..9 {
+            let low: Vec<f32> = []
+            let high: Vec<f32> = []
+            for i in 0..n { if i % 2 == e { low.push(all[i * 9 + x]) } else { high.push(all[i * 9 + x]) } }
+            let out: Vec<f32> = Vec.filled(n, 0.0)
+            unwave_row(mut out.slice_mut(0, n), low, high, odd, whole, mut a, mut b)
+            for i in 0..n { assert out[i] == plain[i * 9 + x] }
+        }
+    } } }
 }

@@ -1,8 +1,9 @@
 /// The arithmetic decoder that JBIG2 and JPEG 2000 share.
 namespace sg
 
-/// By state << 1 | most probable symbol: its interval, and the next state after the most and the least probable.
-const MQ: [u32; 94] = [0x56010203, 0x56010302, 0x3401040c, 0x3401050d, 0x18010612, 0x18010713, 0xac10818, 0xac10919, 0x5210a3a, 0x5210b3b, 0x2214c42, 0x2214d43, 0x56010e0d, 0x56010f0c, 0x5401101c, 0x5401111d, 0x4801121c, 0x4801131d, 0x3801141c, 0x3801151d, 0x30011622, 0x30011723, 0x24011824, 0x24011925, 0x1c011a28, 0x1c011b29, 0x16013a2a, 0x16013b2b, 0x56011e1d, 0x56011f1c, 0x5401201c, 0x5401211d, 0x5101221e, 0x5101231f, 0x48012420, 0x48012521, 0x38012622, 0x38012723, 0x34012824, 0x34012925, 0x30012a26, 0x30012b27, 0x28012c26, 0x28012d27, 0x24012e28, 0x24012f29, 0x2201302a, 0x2201312b, 0x1c01322c, 0x1c01332d, 0x1801342e, 0x1801352f, 0x16013630, 0x16013731, 0x14013832, 0x14013933, 0x12013a34, 0x12013b35, 0x11013c36, 0x11013d37, 0xac13e38, 0xac13f39, 0x9c1403a, 0x9c1413b, 0x8a1423c, 0x8a1433d, 0x521443e, 0x521453f, 0x4414640, 0x4414741, 0x2a14842, 0x2a14943, 0x2214a44, 0x2214b45, 0x1414c46, 0x1414d47, 0x1114e48, 0x1114f49, 0x85504a, 0x85514b, 0x49524c, 0x49534d, 0x25544e, 0x25554f, 0x155650, 0x155751, 0x95852, 0x95953, 0x55a54, 0x55b55, 0x15a56, 0x15b57, 0x56015c5c, 0x56015d5d]
+/// By state << 1 | most probable symbol: its interval, and the next state after the most and the least probable. No state leads to the last
+/// 34, which are there so that seven bits are always inside.
+const MQ: [u32; 128] = [0x56010203, 0x56010302, 0x3401040c, 0x3401050d, 0x18010612, 0x18010713, 0xac10818, 0xac10919, 0x5210a3a, 0x5210b3b, 0x2214c42, 0x2214d43, 0x56010e0d, 0x56010f0c, 0x5401101c, 0x5401111d, 0x4801121c, 0x4801131d, 0x3801141c, 0x3801151d, 0x30011622, 0x30011723, 0x24011824, 0x24011925, 0x1c011a28, 0x1c011b29, 0x16013a2a, 0x16013b2b, 0x56011e1d, 0x56011f1c, 0x5401201c, 0x5401211d, 0x5101221e, 0x5101231f, 0x48012420, 0x48012521, 0x38012622, 0x38012723, 0x34012824, 0x34012925, 0x30012a26, 0x30012b27, 0x28012c26, 0x28012d27, 0x24012e28, 0x24012f29, 0x2201302a, 0x2201312b, 0x1c01322c, 0x1c01332d, 0x1801342e, 0x1801352f, 0x16013630, 0x16013731, 0x14013832, 0x14013933, 0x12013a34, 0x12013b35, 0x11013c36, 0x11013d37, 0xac13e38, 0xac13f39, 0x9c1403a, 0x9c1413b, 0x8a1423c, 0x8a1433d, 0x521443e, 0x521453f, 0x4414640, 0x4414741, 0x2a14842, 0x2a14943, 0x2214a44, 0x2214b45, 0x1414c46, 0x1414d47, 0x1114e48, 0x1114f49, 0x85504a, 0x85514b, 0x49524c, 0x49534d, 0x25544e, 0x25554f, 0x155650, 0x155751, 0x95852, 0x95953, 0x55a54, 0x55b55, 0x15a56, 0x15b57, 0x56015c5c, 0x56015d5d, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000, 0x56010000]
 
 pub struct Mq { s: [u8], at: u64 = 0, end: u64 = 0, c: u32 = 0, a: u32 = 0x8000, ct: u32 = 0, over: u64 = 0 }
 
@@ -15,6 +16,25 @@ fn Mq.new(s: [u8]) -> Mq {
     m
 }
 
+/// Another in the same place of the same bytes.
+@inline(always)
+fn Mq.twin(m: Mq) -> Mq { Mq { s: m.s, at: m.at, end: m.end, c: m.c, a: m.a, ct: m.ct, over: m.over } }
+
+/// Where a decoder is, without its bytes.
+@derive(Copy)
+struct MqPlace { at: u64, c: u32, a: u32, ct: u32, over: u64 }
+@inline(always)
+fn Mq.place(m: Mq) -> MqPlace { MqPlace { at: m.at, c: m.c, a: m.a, ct: m.ct, over: m.over } }
+@inline(always)
+fn Mq.go(mut m: Mq, to: MqPlace) {
+    m.at = to.at
+    m.c = to.c
+    m.a = to.a
+    m.ct = to.ct
+    m.over = to.over
+}
+
+@inline(always)
 @overflow(wrap)
 priv fn Mq.fill(mut m: Mq) {
     let b: u32 = if m.at < m.end { m.s[m.at].to_u32() } else { 255 }
@@ -36,10 +56,10 @@ priv fn Mq.fill(mut m: Mq) {
     }
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 fn Mq.bit(mut m: Mq, mut st: u8) -> u32 {
-    let e = MQ[(st & 127).to_u64() % 94]
+    let e = MQ[(st & 127).to_u64()]
     let q = e >> 16
     let d = (st & 1).to_u32()
     m.a -= q
@@ -57,12 +77,16 @@ fn Mq.bit(mut m: Mq, mut st: u8) -> u32 {
             st = (e & 255).to_u8()
         } else { st = ((e >> 8) & 255).to_u8() }
     }
+    // as many steps as the interval lacks to have its high bit, and bytes come between them
+    let n = m.a.leading_zeros() - 16
     while true {
         if m.ct == 0 { m.fill() }
-        m.a <<= 1
-        m.c <<= 1
-        m.ct -= 1
-        if m.a & 0x8000 != 0 { break }
+        let k = if n < m.ct { n } else { m.ct }
+        m.a <<= k
+        m.c <<= k
+        m.ct -= k
+        n -= k
+        if n == 0 { break }
     }
     d
 }

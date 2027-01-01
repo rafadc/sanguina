@@ -19,6 +19,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
 - **Soft masks made of very many small shapes** that lie side by side cover all that they should. Paper was seen between the shapes.
 - **Links and other annotations whose border has dashes of no length** (`/Border [10 10 10 [0]]`) have no border. A thick black frame was drawn round them.
+- **JPEG 2000 pictures**, as those of many scanned books and maps, are read in about half to three quarters of the time, and most pages with them take less memory.
 
 ## 0.3.2 (2027-01-01)
 
