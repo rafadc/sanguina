@@ -86,6 +86,111 @@ fn Scene.cuts(s: Scene, clip: u32, k: f32, was: [f32; 4]) -> [f32; 4] {
 /// Pixels between two sides that are the same but for the rounding.
 const SAME_SIDE: f32 = 0.002
 
+/// Pixels up to which a picture is thin, and how many times longer than that it is, if it is a rule.
+const RULE: f32 = 4.0
+const RULE_LONG: f32 = 8.0
+/// How far from another a strip may be and still lie against it: what programs write with two decimals leaves that much.
+const RULE_GAP: f32 = 0.02
+/// Pictures that are looked at for one that may be a rule. With more so near, it is taken for a strip.
+const RULE_NEAR: u64 = 256
+
+/// Where a picture is, across and along, and its place in the list.
+@derive(Copy)
+struct Lies {
+    from: f32 = 0.0
+    to: f32 = 0.0
+    low: f32 = 0.0
+    high: f32 = 0.0
+    op: u64 = 0
+}
+
+/// Many programs write a rule as a picture of one sample, or of a row of them, stretched from side to side. Half a pixel high it came out as
+/// a faint grey over two rows, and MuPDF, PDFium and Poppler paint whole pixels. It is as many as come nearest, and never under one.
+/// A strip of a scan, of a logo or of a gradient stays where it is: it lies against another, or on it, whatever comes between them in the list.
+fn Scene.rule(mut s: Scene) {
+    let some = false
+    for i in 0..s.ops.len() { if s.ops[i].drawn_out { some = true } }
+    if !some { return }
+    for i in 0u64..2 {
+        // in the order in which they begin, and then in that in which they end
+        let all: Vec<Lies> = []
+        for k in 0..s.ops.len() {
+            let o = s.ops[k]
+            if o.kind != O_RECT || o.paint == 0 { continue }
+            let b = o.box
+            s.cut(o.clip, 1.0, mut b)
+            // the page is no clip
+            let edge: [i32; 4] = [o.r.x0, o.r.y0, o.r.x1, o.r.y1]
+            for j in 0u64..2 {
+                b[j] = max32(b[j], edge[j].to_f32())
+                b[j + 2] = min32(b[j + 2], edge[j + 2].to_f32())
+            }
+            if b[2] > b[0] && b[3] > b[1] { all.push(Lies { from: b[i], to: b[i + 2], low: b[1 - i], high: b[3 - i], op: k }) }
+        }
+        all.sort_by { (a: Lies, b: Lies) -> Ordering => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+        let ends = all.clone()
+        ends.sort_by { (a: Lies, b: Lies) -> Ordering => if a.to < b.to { .Less } else if a.to > b.to { .Greater } else { .Equal } }
+        for k in 0..all.len() {
+            let v = all[k]
+            let o = s.ops[v.op]
+            if !o.drawn_out || v.to - v.from > RULE || v.high - v.low < max32(1.0, v.to - v.from) * RULE_LONG || lies_by(all, ends, k) { continue }
+            let wide = max32(1.0, std.f32.floor(v.to - v.from + 0.5))
+            let from = std.f32.floor((v.from + v.to - wide) * 0.5 + 0.5)
+            o.box[i] = from
+            o.box[i + 2] = from + wide
+            // a clip that ends inside a pixel, as one of its own size or the page, does not cut it
+            let c = s.clips[o.clip.to_u64()]
+            if c.box[i] > from || c.box[i + 2] < from + wide {
+                let q = Clip { parent: o.clip, mask: c.mask, box: c.box, r: c.r }
+                q.box[i] = min32(q.box[i], from)
+                q.box[i + 2] = max32(q.box[i + 2], from + wide)
+                o.clip = s.clips.len().to_u32()
+                s.clips.push(q)
+            }
+            s.ops[v.op] = o
+        }
+    }
+}
+
+/// Whether picture `k` of `all` begins where another ends or ends where it begins, or is thin and lies in part on another that is thin too.
+/// `ends` has the same in the order of their ends.
+fn lies_by(all: [Lies], ends: [Lies], k: u64) -> bool {
+    let v = all[k]
+    let left = RULE_NEAR
+    let j = k + 1
+    while j < all.len() && all[j].from <= v.to + RULE_GAP {
+        let w = all[j]
+        if left == 0 || ((w.to - w.from <= RULE || w.from >= v.to - RULE_GAP) && v.beside(w)) { return true }
+        left -= 1
+        j += 1
+    }
+    // a thin one that ends after this begins is not farther back than it is thick
+    j = k
+    while j > 0 && all[j - 1].from >= v.from - RULE - RULE_GAP {
+        let w = all[j - 1]
+        if left == 0 || (w.to - w.from <= RULE && w.to >= v.from - RULE_GAP && v.beside(w)) { return true }
+        left -= 1
+        j -= 1
+    }
+    let (lo, hi) = (0u64, ends.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ends[mid].to < v.from - RULE_GAP { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < ends.len() && ends[lo].to <= v.from + RULE_GAP {
+        if left == 0 || v.beside(ends[lo]) { return true }
+        left -= 1
+        lo += 1
+    }
+    false
+}
+
+/// Whether two are side by side along half of the longer one or more: the sides of a frame touch only at the corners. The same picture twice is one.
+fn Lies.beside(v: Lies, w: Lies) -> bool {
+    let same = std.f32.abs(v.from - w.from) < SAME_SIDE && std.f32.abs(v.to - w.to) < SAME_SIDE && std.f32.abs(v.low - w.low) < SAME_SIDE && std.f32.abs(v.high - w.high) < SAME_SIDE
+    !same && (min32(v.high, w.high) - max32(v.low, w.low)) * 2.0 >= max32(v.high - v.low, w.high - w.low)
+}
+
 /// Adds a colour, premultiplied, in the part of a pixel between those columns and rows, in quarters of it. `part` is how much of the pixel that is.
 @inline(always)
 fn Seam.add(mut c: Seam, color: u32, cols: simd<f32, 4>, rows: [f32; 4], part: f32) {
@@ -536,5 +641,77 @@ test "where two translucent pictures meet, the page is seen as much as through t
             let v = px[y * 100 + x] & 255
             assert v >= 126 && v <= 131
         } }
+    }
+}
+
+test "a rule that is a stretched picture is whole pixels, and a strip of a scan stays as it is" {
+    provide { std.tasks.PoolTasks } {
+        // one sample, and a row of four, from a tenth of a pixel to two and a half high, wherever it falls, lying and standing
+        for (w, data) in [(1u64, "00"), (4, "00000000")] { for (high, rows) in [(0.1f64, 1u64), (0.5, 1), (1.4, 1), (2.6, 3)] { for at in [50.0f64, 50.3, 50.5, 50.8] { for up in [false, true] {
+            let place = if up { "0 80 $high 0 $at 10" } else { "80 0 0 $high 10 $at" }
+            let px = drawn("", "q $place cm BI/BPC 8/CS/G/W $w/H 1/F/AHx ID $data> EI Q", "")
+            let black: u64 = 0
+            for i in 40u64..60 {
+                let v = px[if up { 5000 + i } else { i * 100 + 50 }] & 255
+                assert v == 0 || v == 255
+                if v == 0 { black += 1 }
+            }
+            assert black == rows
+        } } } }
+        // bars of eight tenths of a pixel with as much between them do not run together
+        let bars = ""
+        for i in 0..20 { bars.push("q 0.8 0 0 40 ${20.0 + i.to_f64() * 1.6} 30 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q ") }
+        let px = drawn("", bars, "")
+        let black: u64 = 0
+        for x in 20u64..52 { if px[5000 + x] & 255 == 0 { black += 1 } }
+        assert black == 20
+        // the sides of a frame touch, and are rules
+        let px = drawn("", "q 60 0 0 .5 20 79.75 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q q .5 0 0 59.75 20 20 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q", "")
+        let black: u64 = 0
+        for i in 10u64..30 { for v in [px[5000 + i] & 255, px[i * 100 + 50] & 255] { if v == 0 { black += 1 } else { assert v == 255 } } }
+        assert black == 2
+        // samples as wide as high, and strips that touch
+        let strip = "BI/BPC 8/CS/G/W 20/H 1/F/AHx ID 0000000000000000000000000000000000000000> EI Q "
+        let px = drawn("", "q 10 0 0 .5 10 50.25 cm $strip", "")
+        assert px[4915] & 255 > 100 && px[4915] & 255 < 150
+        // also the first, and when each is written twice
+        for twice in [false, true] {
+            let strips = ""
+            for y in ["50.5", "50", "49.5", "49"] { for again in [true, twice] { if again { strips.push("q 80 0 0 .5 10 $y cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q ") } } }
+            let px = drawn("", "0 1 -1 0 0 0 cm 1 0 0 1 0 -100 cm $strips", "")
+            let up = drawn("", "1 0 0 1 0 .25 cm $strips", "")
+            let (black, grey) = (0u64, 0u64)
+            for i in 40u64..60 {
+                for v in [px[5000 + i] & 255, up[i * 100 + 50] & 255] { if v <= 1 { black += 1 } else if v < 255 { grey += 1 } }
+            }
+            assert black == 3 && grey == 2
+        }
+        // strips that lie a little on each other, and two columns of them written by turns: no paper between them
+        let cell = "cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q"
+        let (over, turns, apart) = ("", "", "")
+        for i in 0..30 {
+            let y = 20.3 + i.to_f64() * 1.4
+            over.push("q 80 0 0 1.5 10 $y $cell ")
+            apart.push("q 80 0 0 1.39 10 $y $cell ")
+            turns.push("q 40 0 0 1.4 10 $y $cell q 40 0 0 1.4 50 $y $cell ")
+        }
+        for strips in [over, turns, apart] {
+            let px = drawn("", strips, "")
+            for y in 39u64..79 { for x in [30u64, 70] { assert px[y * 100 + x] & 255 <= 3 } }
+        }
+        // rules that each side of the page cuts, one of them with more than half outside
+        for (place, at, step) in [("100 0 0 1 0 -.5", 9900u64, 1u64), ("100 0 0 1 0 99.5", 0, 1), ("1 0 0 100 99.5 0", 99, 100), ("1 0 0 100 -.5 0", 0, 100), (".5 0 0 100 -.3 0", 0, 100), ("100 0 0 .5 0 99.8", 0, 1), (".5 0 0 100 99.8 0", 99, 100)] {
+            let px = drawn("", "q $place $cell", "")
+            let black: u64 = 0
+            for v in px { if v & 255 == 0 { black += 1 } else { assert v & 255 == 255 } }
+            assert black == 100 && px[at] & 255 == 0 && px[at + step * 99] & 255 == 0
+        }
+        // a rule with a clip of its own size, and one that the page cuts, here both inside a pixel
+        for text in ["q 10 50.3 80 1.1 re W n q 80 0 0 1.1 10 50.3 $cell Q", "q 0 50.3 100 9 re W n q 80 0 0 1.6 10 49.4 $cell Q"] {
+            let px = drawn("", text, "")
+            let black: u64 = 0
+            for y in 40u64..60 { if px[y * 100 + 50] & 255 == 0 { black += 1 } else { assert px[y * 100 + 50] & 255 == 255 } }
+            assert black == 1
+        }
     }
 }

@@ -2223,6 +2223,11 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         return
     }
     let o = Op { kind: O_RECT, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
+    let (w, h) = (d.get2(x, "Width", "W").num(), d.get2(x, "Height", "H").num())
+    if std.f64.abs(m.b) + std.f64.abs(m.c) > std.f64.abs(m.a) + std.f64.abs(m.d) { std.mem.swap(mut w, mut h) }
+    // how much longer than high each sample is
+    let drawn = (b.x1 - b.x0) * h / ((b.y1 - b.y0) * w)
+    o.drawn_out = drawn > 1.5 || drawn < 0.67
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}
         q.rect(0.0, 0.0, 1.0, 1.0)
