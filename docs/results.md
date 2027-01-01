@@ -11,6 +11,32 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### v0.3.3
+
+**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). The figures of the Mac are not here yet.
+
+On a busy Linux server, with the engine of each change against the one just before it, in time of processor:
+
+| Page | Before | Now |
+|---|---|---|
+| `ocmd_miles`, 3 threads | 28.7 s, 12 MB | 0.02 s, 20 MB |
+| `letras_translucidas`, 3 threads | 193.8 s, 13 MB | 33.9 s, 20 MB |
+| fractal, one thread, three seeds | 5.2, 5.2, 6.1 s | 5.9, 5.5, 5.2 s |
+| infinito, page 1, one thread, three seeds | 2.3, 2.2, 3.1 s | 3.9, 4.0, 3.2 s |
+
+How far they are from the arena's answer, in levels of 255:
+
+| Page | 512907364 | 647351059 | 792533160 |
+|---|---|---|---|
+| fractal | 0.535 → 0.408 | 0.507 → 0.395 | 0.489 → 0.382 |
+| infinito, page 1 | 0.253 → 0.189 | 0.223 → 0.170 | 0.637 → 0.390 |
+| infinito, page 982335 | 0.247 → 0.149 | 0.029 → 0.027 | |
+| infinito, page 999999 | 0.542 → 0.351 | 0.018 → 0.018 | |
+
+- `ocmd_miles` and `letras_translucidas` have the same pixels as before. The first was slower in v0.3.2 than in v0.3.1, and the second in both than in v0.3.0.
+- The times of fractal and infinito were taken once each.
+- Conformance, on Linux: 353 / 353 with seeds 647351059 and 512907364, with the engine of [PR 171](https://github.com/rafadc/sanguina/pull/171) and without the other changes of its batch.
+
 ### v0.3.2
 
 **The whole score was not measured again**, so there is no total here: the one below is of v0.3.1. These parts were, on 31 December 2026, on mains power, with the arena at 5c64ab2d:
@@ -80,7 +106,7 @@ and 288 hostile files.
 - Text was also run with a third seed, 980886247: 177 of 177.
 - helipuerto, writing 1 of 512907364, goes from 2.92 s and 8.8 GB in v0.3.0 to 1.63 s and 2.1 GB in 298d21a.
 - Slower than v0.3.0, and all accepted: the hostile files `blancos_dobles`, 0.84 → 1.11 s, `flate_dos_veces`, 0.43 → 0.57 s, and `bomba_flate`, 0.37 → 0.42 s. `flujo_repetido` uses 4.2 GB, and used 3.5.
-- Thousands of very large translucent letters in one text object take 3 to 5 times longer since ddac831, in line with their number: `letras_translucidas`, 0.55 → 2.74 s.
+- Thousands of very large translucent letters in one text object take 3 to 5 times longer since ddac831, in line with their number: `letras_translucidas`, 0.55 → 2.74 s. [v0.3.3](#v033) paints them sooner.
 - With seed 512907364 the arena's own generator fails at `jbig2_dobles`. That file was made by hand, with the largest size that it allows.
 - `results.jsonl` does not have these rounds: `round.py` lacks the text and the sums of now.
 - What was seen on Linux, with earlier engines, is [further down](#v031-on-linux).

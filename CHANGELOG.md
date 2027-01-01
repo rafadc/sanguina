@@ -5,27 +5,55 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
-## Unreleased
+## 0.3.3 (2027-01-01)
 
-- **Stencils painted with a gradient** (`/ImageMask`) keep inside the box of the gradient, its `/BBox`.
-- **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
-- **Thin strips of several colours side by side**, narrower than a pixel, leave the mean of their colours. Some widths left only one of the colours.
-- **A dash that would begin just where a line ends** is not drawn. With round or square ends it left a dot there.
-- **Gradients made of many pieces**: a function may join up to 50,000 others. With over 4,096 the gradient was missing.
-- **A picture with a very large mask**, turned a little, has the detail of the mask. With over 16 million samples in the mask it came out as an even veil.
+Scanned books and maps open sooner, footers that were missing are seen, and the lines that showed between the pieces of some pages and logos are gone. Drawings that repeat themselves many times are sharper.
+
+### What is drawn better
+
+Pages:
+
+- **What is not to be printed** is seen on the screen, as the footer that some archives of papers add to each page. Some documents lost it.
+- **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
+- **Links and other annotations whose border has dashes of no length** (`/Border [10 10 10 [0]]`) have no border. A thick black frame was drawn round them.
+- **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
+
+Text:
+
 - **Tables of codes (CMap) built one on another** are read up to a hundred deep, and past that the page says so. From the sixth on they were left out without a word, and letters were missing or were others.
 - **Translucent letters of Type 3 fonts, and those with a fill and a line,** take the place of the others of their text object where they overlap, as those of other fonts did. They were mixed.
 - **Strings of letters smaller than a pixel**, one after another in one colour, are painted as one shape. Each was painted over the one before, and what is below was seen through a text that covers all of it.
-- **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
-- **Soft masks made of very many small shapes** that lie side by side cover all that they should. Paper was seen between the shapes.
-- **Links and other annotations whose border has dashes of no length** (`/Border [10 10 10 [0]]`) have no border. A thick black frame was drawn round them.
-- **Blends of flat colours on pages that repeat heavy groups** are as exact as on the others. A difference of two nearly equal colours was up to 9 levels too light.
-- **Pages that ask thousands of times for the same layers** open sooner: what a layer is, is worked out once in a page.
-- **What is not to be printed** is seen on the screen, as the footer that some archives of papers add to each page. Some documents lost it.
-- **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
-- **JPEG 2000 pictures**, as those of many scanned books and maps, are read in about half to three quarters of the time, and most pages with them take less memory.
-- **Many large translucent letters in one text object** are painted over four times sooner.
+
+Drawings, pictures and colours:
+
 - **Drawings repeated many times one inside another** (copies of a transparent group) are sharper, and their thin outlines are no longer too dark.
+- **A picture with a very large mask**, turned a little, has the detail of the mask. With over 16 million samples in the mask it came out as an even veil.
+- **Soft masks made of very many small shapes** that lie side by side cover all that they should. Paper was seen between the shapes.
+- **Thin strips of several colours side by side**, narrower than a pixel, leave the mean of their colours. Some widths left only one of the colours.
+- **A dash that would begin just where a line ends** is not drawn. With round or square ends it left a dot there.
+- **Stencils painted with a gradient** (`/ImageMask`) keep inside the box of the gradient, its `/BBox`.
+- **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
+- **Gradients made of many pieces**: a function may join up to 50,000 others. With over 4,096 the gradient was missing.
+- **Blends of flat colours on pages that repeat heavy groups** are as exact as on the others. A difference of two nearly equal colours was up to 9 levels too light.
+
+### What gets quicker or lighter
+
+The times are of processor, of one page of each kind, on a busy Linux server.
+
+- JPEG 2000 pictures, as those of many scanned books and maps, are read in about half to three quarters of the time: six real pages went from between 1.2 and 6.0 s to between 0.7 and 2.7. Four of them take 40 to 60% less memory, one the same and one a little more.
+- Many large translucent letters in one text object are painted over four times sooner. One page went from 194 to 34 s.
+- Pages that ask thousands of times for the same layers open at once: what a layer is, is worked out once in a page. One went from 29 s to a moment.
+
+### What gets slower
+
+- Some pages that repeat a group many times, now that the copies are sharper: up to some 80% more in the worst that we have, 2.2 and 4.0 s.
+- A soft mask of a million small shapes, now that it covers all that it should: 2.2 s and not 0.8.
+- Pictures with masks of over 16 million samples, turned a little: eleven of them with three photographs took 0.6 s and take 1.4.
+- 200,000 translucent letters of a Type 3 font in one text object: 0.85 s and not 0.54.
+
+### In the arena
+
+The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. [The results](docs/results.md#v033) say what was measured of 0.3.3.
 
 ## 0.3.2 (2027-01-01)
 
