@@ -143,7 +143,7 @@ and 288 hostile files.
 - Slower than v0.3.0, and all accepted: the hostile files `blancos_dobles`, 0.84 → 1.11 s, `flate_dos_veces`, 0.43 → 0.57 s, and `bomba_flate`, 0.37 → 0.42 s. `flujo_repetido` uses 4.2 GB, and used 3.5.
 - Thousands of very large translucent letters in one text object take 3 to 5 times longer since ddac831, in line with their number: `letras_translucidas`, 0.55 → 2.74 s. [v0.3.3](#v033) paints them sooner.
 - With seed 512907364 the arena's own generator fails at `jbig2_dobles`. That file was made by hand, with the largest size that it allows.
-- `results.jsonl` does not have these rounds: `round.py` lacks the text and the sums of now.
+- `results.jsonl` does not have these rounds: `round.py` lacked the text and the sums of now until 1 January 2027.
 - What was seen on Linux, with earlier engines, is [further down](#v031-on-linux).
 
 ### v0.3.0

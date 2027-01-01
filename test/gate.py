@@ -15,21 +15,24 @@ sys.path[:0] = [HERE, os.path.join(HERE, 'arena')]
 import kept
 from monsters import together
 
+ARENA = '0489c056e8e239477f9dff6a7e76b06c885acf33'     # the commit of the arena whose scripts write the files: theirs are in folders with its name, for the gate of an older commit may still run
 SEED = 512907364        # of the hostile files, of conformance and of the hard pages
 SEEDS = (SEED, 647351059, 792533160, 904417731, 344430630, 525608750)      # of infinito and fractal
 DEEP = (1, 982335, 999999)      # the pages of infinito that the arena draws
 ANSWERED = (SEED, 647351059, 344430630)         # the seeds of which there is an answer for all three
 NOBODY = {'pergamino', 'malla', 'gigapixel'}    # hard pages of which nobody has an answer: for their time, their memory and being whole
-KINDS = {'hostile': {'hostile': 285}, 'large': {'large': 3}, 'hard': {'exact': 18, 'hard': 16}, 'cases': {'conformance': 353, 'case': 1}}    # of each part, and how many pages at least
+KINDS = {'hostile': {'hostile': 314}, 'large': {'large': 4, 'conformance': 1}, 'hard': {'exact': 18, 'hard': 16}, 'cases': {'conformance': 488, 'case': 1}}    # of each part, and how many pages at least
 # of the other hard pages, those drawn here, and the writings of each
 HARD = {'babel': (1, 2), 'oraculo': (1,), 'firmamento': (1,), 'enigma': (1,), 'guiones': (1,), 'ovillo': (1,), 'cebolla': (1,), 'pergamino': (1,),
         'helipuerto': (1,), 'abismo': (1,), 'malla': (1,), 'gigapixel': (1,)}
 WRITINGS = {'abismo': (0, 1, 2, 3)}
-LARGE = {'letras_en_su_sitio', 'runlength_cuatro', 'tinta_guiones'}      # hostile files that take over 1.9 GB: in a job of their own, that may find no room
+LARGE = {'hostile': {'contenidos_gigas', 'letras_en_su_sitio', 'runlength_cuatro', 'tinta_guiones'},
+         'conforme': {'cinco_forms_blancos'}}       # what takes over 1.9 GB: in a job of their own, that may find no room
 SHORT = 8               # seconds for a page that main leaves at its 30: a change cannot make it worse but in memory, or by not ending
 PATIENCE = 600          # seconds from the start after which the large ones are left out, and the table says it
 DATA = os.path.join(kept.CACHE, 'gate')
-SCRIPTS = os.path.join(DATA, 'arena')
+SCRIPTS = os.path.join(DATA, 'arena-' + ARENA[:8])
+WRITTEN = f'{SEED}-{ARENA[:8]}'     # the folder of the hostile files and of conformance
 LARGER = 4              # an answer that nobody can compute is the drawing of main so many times larger, made small
 BLOCK = 16              # pixels: a fault of a few of them is lost in the mean of a page, and not in that of its worst square
 TIMES, SECONDS, MORE = 3, .5, 100       # worse: over so many times what main takes, and so many seconds, or so many MB
@@ -41,7 +44,7 @@ PARTS = {'unit': (1300, 2, True, ['blood', 'test', '--release', '--timeout', '90
          'smoke': (200, 1, True, ['python3', 'test/smoke.py', 'NEW']),
          'odd': (1100, 3, True, ['python3', 'test/odd.py', 'NEW']),
          'compare': (600, 3, True, ['python3', 'test/compare.py', 'OLD', 'NEW', '--all']),
-         'hostile': (1900, 4, False, None),
+         'hostile': (2000, 4, False, None),
          'large': (2500, 3, False, None),
          'hard': (1800, 3, True, None),
          'cases': (1000, 3, True, None)}
@@ -128,8 +131,15 @@ def tasks(part):
     """What is drawn: a dict for each page. `answer` is a picture, or None, or 'larger' if main has to draw it; `target` is a colour of conformance."""
     def one(kind, name, pdf, page=1, side=1000, **k):
         return dict(kind=kind, name=name, pdf=pdf, page=page, side=side, **{'threads': 2, 'limit': 30, 'answer': None, **k})
+    def conformance(large):
+        if not os.path.exists(where('conforme', WRITTEN, 'objetivos.json')):
+            return []
+        # three of them take almost 30 s here with a thread, and are right: with that limit the work beside them would decide
+        return [one('conformance', n, f, side=side_of(SEED), threads=1, limit=80, target=True) for f in sorted(glob.glob(where('conforme', WRITTEN, '*.pdf')))
+                if ((n := os.path.basename(f)[:-4]) in LARGE['conforme']) == large]
     if part in ('hostile', 'large'):
-        return [one(part, n, f) for f in sorted(glob.glob(where('hostile', SEED, '*.pdf'))) if ((n := os.path.basename(f)[:-4]) in LARGE) == (part == 'large')]
+        got = [one(part, n, f) for f in sorted(glob.glob(where('hostile', WRITTEN, '*.pdf'))) if ((n := os.path.basename(f)[:-4]) in LARGE['hostile']) == (part == 'large')]
+        return got + conformance(True) * (part == 'large')
     got = []
     if part == 'hard':
         for s in SEEDS:
@@ -140,8 +150,7 @@ def tasks(part):
                 got += [one('hard', f'{n} p{p}' + f' writing {w}' * bool(w), hard(SEED, n, w), p, side_of(SEED), limit=80, threads=3 if n == 'firmamento' else 2,
                             answer='larger' if n == 'abismo' else None if n in NOBODY else answer(SEED, n, p)) for p in ps]
         return with_larger(got)
-    if os.path.exists(aims := where('conforme', SEED, 'objetivos.json')):
-        got += [one('conformance', os.path.basename(f)[:-4], f, side=side_of(SEED), threads=1, target=True) for f in sorted(glob.glob(where('conforme', SEED, '*.pdf')))]
+    got += conformance(False)
     for kind, *w in listed():
         if kind == 'internet':
             page, _, side = w[1].partition('@')
@@ -200,8 +209,8 @@ def aims():
     """What judges a page of conformance, with the arena's own sums: 0 if it is right, 255 if not."""
     side_of(SEED)
     import conformidad as c, conforme_fallos, numpy as np
-    tests, seed = c.importar_pruebas(where('conforme', SEED))
-    with open(where('conforme', SEED, 'objetivos.json')) as f:
+    tests, seed = c.importar_pruebas(where('conforme', WRITTEN))
+    with open(where('conforme', WRITTEN, 'objetivos.json')) as f:
         also = json.load(f).get('tambien', {})
 
     def judge(name, im):
@@ -296,11 +305,12 @@ NOTHING = {}    # not measured yet
 NOT_DRAWN = 'draws nothing and does not say why'
 
 
-def least(a, b):
-    """The best of two measures of the same page. But a crash stays: a busy computer makes none."""
+def least(a, b, mb=min):
+    """The best of two measures of the same page. But a crash stays: a busy computer makes none. `mb` is max for main: what a page takes depends on
+    how its threads fall, by a third in gigapixel, and one lucky measure of main would stop every change from then on."""
     if a is NOTHING:
         return b
-    return dict(a, cpu=min(a['cpu'], b['cpu']), wall=min(a['wall'], b['wall']), mb=min(a['mb'], b['mb']), end=next((x['end'] for x in (a, b) if x['end'].startswith('stops')), a['end'] and b['end']), partial=a['partial'] and b['partial'],
+    return dict(a, cpu=min(a['cpu'], b['cpu']), wall=min(a['wall'], b['wall']), mb=mb(a['mb'], b['mb']), end=next((x['end'] for x in (a, b) if x['end'].startswith('stops')), a['end'] and b['end']), partial=a['partial'] and b['partial'],
                 blank=a['blank'] and b['blank'], far=a['far'] and b['far'] and min(a['far'], b['far'], key=lambda f: f[0]))
 
 
@@ -423,7 +433,7 @@ def look(part, old, new, only):
             b = measure(new, t, folder, most(a))
             if a['cpu'] > max(b['cpu'] * 1.5, b['cpu'] + .3) or a['partial'] and not b['partial']:
                 # main was measured once, maybe at a busy moment, and that would hide a slower change from then on
-                a = note(t, {**least(a, measure(old, t, folder, 4000)), **({'short': True} if a.get('short') else {})})
+                a = note(t, {**least(a, measure(old, t, folder, 4000), max), **({'short': True} if a.get('short') else {})})
             return a, b
 
         todo.sort(key=lambda t: -about[t['name']]['wall'])      # the long ones first: at the end they would be alone
@@ -440,9 +450,9 @@ def look(part, old, new, only):
                 # once more is enough for what is twice past the limit, and for a distance or a memory: they are the same each time
                 if a is not NOTHING and not bad_of(t, a, b, 2, .3) or i and bad_of(t, a, b, TIMES * 2) or time.time() - begun > AGAIN * (1 if i else 2):
                     break
-                for e in ((old, new) if i % 2 else (new, old)):
-                    r = measure(e, t, folder, most(job[1]))
-                    a, b = (least(a, r), b) if e == old else (a, least(b, r))
+                for e in ((new, old) if i % 2 else (old, new)):      # main first: the cap of the change comes from what main takes
+                    r = measure(e, t, folder, 4000 if e == old else most(job[1] if a is NOTHING else a))
+                    a, b = (least(a, r, max), b) if e == old else (a, least(b, r))
             if a is not NOTHING and t['limit'] == job[0]['limit']:
                 note(t, dict(a, **({'short': True} if job[1].get('short') else {})))
             return (t, a, b) if NOTHING not in (a, b) else job
@@ -465,6 +475,7 @@ def look(part, old, new, only):
             n = [(a, b) for t, (a, b) in zip(todo, got) if t['kind'] == kind]
             d = [b['far'][0] - a['far'][0] for a, b in n if a['far'] and b['far']]
             print(json.dumps({'kind': kind, 'pages': len(n), 'cpu': [round(sum(x[i]['cpu'] for x in n), 1) for i in (0, 1)], 'nearer': sum(x < -.005 for x in d), 'farther': sum(x > .005 for x in d),
+                              'main_too': [t['name'] for t, (a, b) in zip(todo, got) if t['kind'] == kind == 'conformance' and a['far'][0] == b['far'][0] == 255],
                               'unanswered': answers.get(kind, [])}))
     print(json.dumps({'seconds': round(time.time() - started)}))
     for f in sorted(glob.glob(where('old', None, '*.json')), key=os.path.getmtime)[:-40]:
@@ -542,9 +553,10 @@ def tell(name, code, said, rows, bad, left):
                 bad.append((f['kind'], f['bad'], f"{f['name']}: {f['what']}" + f" ({f['why']})" * bool(f['why'])))
         for f in facts:
             if 'pages' in f:
-                n = sum(b[1] for b in bad if b[0] == f['kind'])
+                n = sum(b.get('bad', False) for b in facts if b['kind'] == f['kind'])
                 rows.append((f['kind'], not n, f"{f['pages']} pages, {n} worse" + (f", {f['nearer']} nearer and {f['farther']} farther" if f['nearer'] or f['farther'] else '')
-                             + f"; processor {f['cpu'][0]} -> {f['cpu'][1]} s"))
+                             + f"; processor {f['cpu'][0]} -> {f['cpu'][1]} s"
+                             + (f"; wrong in main too, {len(f['main_too'])}: {', '.join(f['main_too'])}" if f['main_too'] else '')))
                 if f['unanswered']:
                     left.append(f"the distance of {len(f['unanswered'])} of {TITLES[f['kind']]}, whose answers are not on this computer: {', '.join(f['unanswered'][:12])}{'...' if len(f['unanswered']) > 12 else ''}")
         if code or not facts:
@@ -614,7 +626,7 @@ def gate(a):
                     return said
                 for n, said in zip(parts, pool.map(wait, parts)):
                     if said is None:
-                        left.append(f"{len(LARGE)} {TITLES[n]}, that did not end in {PATIENCE // 60} minutes with their wait for the queue: {', '.join(sorted(LARGE))}")
+                        left.append(f"{len(LARGE['hostile'])} {TITLES[n]}, and {len(LARGE['conforme'])} of conformance, that did not end in {PATIENCE // 60} minutes with their wait for the queue: {', '.join(sorted(set().union(*LARGE.values())))}")
                     else:
                         tell(n, running[n].returncode, said, rows, bad, left)
         finally:

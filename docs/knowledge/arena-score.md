@@ -29,7 +29,11 @@ of its distance. The real pages are those of pdf.js and 600 PDFs that are drawn 
 
     overall = mean(performance, interactivity, stability, conformance) × everyday pages × text × real PDFs
 
-So a page of text costs about 0.0055, one of the everyday ones 0.0024, and one of conformance 0.0007, since there are 353 (0.001 with 239). `round.py` does not have these sums yet.
+So a page of text costs about 0.0055, one of the everyday ones 0.0024, and one of conformance 0.0007, since there are 353 (0.001 with 239). `overall` in `round.py` does these sums since 1 January 2027, and those of before for the lines of before.
+
+**Since 1e17ac8c, of 1 January 2027**, there are 489 tests of conformance, 0.0005 each, and 318 hostile files. The sums did not change: with what the arena published of 0.3.3 at 0489c056
+(483 of 489, all the basic ones right), `round.py` gives its 0.9945 to the last figure. In the other writings, infinito may now be only 4 levels away from the first, and not 8. A hole of the
+everyday pages 266 and 314 had a seam that depended on the seed: its cells now overlap. Page 1 of the surprise PDF 0562840, with the ink `All`, no longer counts.
 
 ## The notes for time
 

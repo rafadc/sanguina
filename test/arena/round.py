@@ -73,11 +73,16 @@ def given(arena):
             recursive=True) if os.path.isfile(f) and '__pycache__' not in f and '/.' not in f]
 
 
+def helpers(arena):
+    """What the scripts that write the files import, and is not in every commit: the cases of faults, and the letters."""
+    return sorted(os.path.basename(f) for p in ('*_fallos.py', 'letras*.py', 'tipos_letra.py') for f in glob.glob(os.path.join(arena, p)))
+
+
 def scripts(arena):
     """A hash of the arena's scripts, lists and judges' adapters, and of the page that computes the score."""
     names = [n + '.py' for n in ('generar', 'conforme', 'hostil', 'corrientes', 'figuras')] + ['medir/%s.py' % n for n in (
         'arena', 'conformidad', 'estabilidad', 'interactividad', 'internet', 'paginas_corrientes', 'reales', 'referencia', 'versiones')]
-    names += [n for n in ('conforme_fallos.py', 'hostil_fallos.py', 'medir/sorpresa.py', 'medir/fino.py') if os.path.exists(os.path.join(arena, n))]
+    names += helpers(arena) + [n for n in ('medir/sorpresa.py', 'medir/fino.py', 'medir/texto.py') if os.path.exists(os.path.join(arena, n))]
     files = ['medir/internet_lista.json', 'docs/visor.js', *ADAPTERS, *given(arena)]
     return sha(*(n + code(read(arena, n)) for n in names),
                *(n + hashlib.sha256(read(arena, n, mode='rb')).hexdigest() for n in sorted(files)))
@@ -97,6 +102,11 @@ def judges(arena):
 def surprises(arena):
     """Whether that commit of the arena has the surprise PDFs, since 87e449d1."""
     return os.path.exists(os.path.join(arena, 'medir/sorpresa.py'))
+
+
+def has_text(arena):
+    """Whether that commit of the arena has the pages of text, since c4c855c7."""
+    return os.path.exists(os.path.join(arena, 'medir/texto.py'))
 
 
 def corpora_id(folder):
@@ -166,12 +176,12 @@ def update(arena, ref):
     print('%s: from %s to %s of the arena; what had changed there is in %s' % (arena, old, new, keep), flush=True)
 
 
-WRITERS = (('hostil', 'todos'), ('conforme', 'todos'), ('corrientes',), ('generar', 'todos'), ('medir/referencia',), ('medir/versiones', 'generar'))
+WRITERS = (('hostil', 'todos'), ('conforme', 'todos'), ('corrientes',), ('letras',), ('generar', 'todos'), ('medir/referencia',), ('medir/versiones', 'generar'))
 
 
 def written(arena):
     """What identifies the files of a checkout: its seed and all that writes them."""
-    return sha(str(seed_of(arena)), code(read(arena, 'figuras.py')), *(code(read(arena, w[0] + '.py')) for w in WRITERS),
+    return sha(str(seed_of(arena)), *(code(read(arena, n)) for n in ('figuras.py', *(w[0] + '.py' for w in WRITERS if w[0] != 'letras'), *helpers(arena))),
                *(n + hashlib.sha256(read(arena, n, mode='rb')).hexdigest() for n in sorted(given(arena))))
 
 
@@ -182,7 +192,7 @@ def prepare(arenas):
         done = read(mark).split('\n') if os.path.exists(mark) else []
         if done[:1] != [now]:
             done = [now]
-        left = [w for w in WRITERS if w[0] not in done]
+        left = [w for w in WRITERS if w[0] not in done and (w[0] != 'letras' or has_text(a))]
         if not left:
             continue
         os.makedirs(os.path.dirname(mark), exist_ok=True)
@@ -341,7 +351,9 @@ def score(arena):
 
 
 def overall(scores):
-    """The score of the arena's page, from those of its axes."""
+    """The score of the arena's page, from those of its axes. Since 112527f3, with text, the basic ones multiply one by one."""
+    if 'text' in scores:
+        return statistics.fmean(scores[k] for k in ('conformance', 'performance', 'stability', 'interactivity')) * scores['everyday'] * scores['text'] * scores['real']
     return statistics.fmean(scores[k] for k in ('conformance', 'performance', 'stability', 'fidelity', 'interactivity') if k in scores) * (
         scores['everyday'] + scores['real']) / 2
 
@@ -400,6 +412,7 @@ def summary(folder, binary, seed, s):
     monsters, hostile, tests = rows('resultados', 'pdf', 'sesion'), rows('estabilidad', 'caso'), rows('conformidad', 'prueba')
     versions = rows('versiones', 'pdf', 'sesion', 'version')        # each monster, written in other ways
     everyday, pdfjs, web, inter = (rows(n)[()] for n in ('paginas_corrientes', 'reales', 'internet', 'interactividad'))
+    text = rows('texto')[()] if 'texto' in s['ax'] else None
     surprise = rows('sorpresa')[()] if os.path.exists(os.path.join(folder, 'sorpresa.jsonl')) else None
     fuzz = hostile.pop(('fuzz',))
     good = lambda r: r['cuenta'].get('bien', 0)
@@ -410,15 +423,16 @@ def summary(folder, binary, seed, s):
               'hostile': [sum(r['estado'] == 'aguanta' for r in hostile.values()), len(hostile)],
               'mutations': [fuzz['cuenta']['aguanta'], fuzz['n']],
               'pdfjs': [good(pdfjs), pdfjs['juzgadas']], 'internet': [good(web), web['juzgadas']],
-              **({'surprise': [good(surprise), surprise['juzgadas']]} if surprise else {})}
-    if [suites[k][0] for k in ('everyday', 'conformance', 'hostile')] != [s['cu'][k] for k in ('corr', 'conf', 'est')]:
+              **({'surprise': [good(surprise), surprise['juzgadas']]} if surprise else {}), **({'text': [text['bien'], text['paginas']]} if text else {})}
+    axes = {'everyday': 'corr', 'conformance': 'conf', 'hostile': 'est', **({'text': 'texto'} if text else {})}
+    if any(suites[k][0] != s['cu'][c] for k, c in axes.items()):
         raise SystemExit('the score of %s is not that of its results: %s, %s' % (folder, suites, s['cu']))
     heaviest = lambda d: max((round(r['rss_mb']), k[0]) for k, r in d.items())
     jump = sorted(inter['salto_muestras'])[1]
-    everything = [*monsters.values(), *versions.values(), *hostile.values(), fuzz, *tests.values(), everyday, pdfjs, web, inter]
+    everything = [*monsters.values(), *versions.values(), *hostile.values(), fuzz, *tests.values(), everyday, pdfjs, web, inter, *([text] if text else [])]
     return {'date': max(r['fecha'] for r in everything), 'version': monsters['babel', 'portada']['motor'].get('version'),
             'suites': suites, 'scores': {n: round(s['ax'][k], 5) for n, k in (
-                ('everyday', 'corr'), ('conformance', 'conf'), ('performance', 'rend'), ('stability', 'estab'), ('real', 'real'),
+                ('everyday', 'corr'), ('text', 'texto'), ('conformance', 'conf'), ('performance', 'rend'), ('stability', 'estab'), ('real', 'real'),
                 ('fidelity', 'fid'), ('interactivity', 'inter')) if k in s['ax']}, 'overall': round(s['m'], 5),
             'times': {'monsters_s': {p if n == 'portada' else p + '/' + n: round(sum(x.get('s', 0) for x in r['pasos'] if x['paso'] == 'pagina'), 3)
                                      for (p, n), r in monsters.items()},
@@ -443,7 +457,7 @@ def measure(arenas, exe, commit, code_id, nows, all_lines):
         traps.look(os.path.join(first, 'lectores/bin/sanguina'), [os.path.join(a, 'out/hostil') for a in arenas])     # the arena does not count them
         # Here time does not count, so two queues at once.
         with ThreadPoolExecutor(2) as ex:
-            list(ex.map(run, ([(first, 'reales')], [(a, 'paginas_corrientes') for a in arenas])))
+            list(ex.map(run, ([(first, 'reales')], [(a, s) for a in arenas for s in ('paginas_corrientes', *(['texto'] if has_text(a) else []))])))
         for a in arenas:
             if surprises(a):
                 script(a, 'medir/sorpresa', 'medir', '--semilla', str(seed_of(a)), '--lectores', 'sanguina')
@@ -492,7 +506,7 @@ def results_of(ref, arenas, nows, again=False):
 
 # ------------------------------------------------------------------------------------------ tables
 
-ROWS = (('Everyday pages', 'everyday'), ('Conformance', 'conformance'), ('Performance (monsters drawn and accepted)', 'monsters'),
+ROWS = (('Everyday pages', 'everyday'), ('Text', 'text'), ('Conformance', 'conformance'), ('Performance (monsters drawn and accepted)', 'monsters'),
         ('The monsters in other writings', 'versions'),
         ('Stability, hostile files', 'hostile'), ('Stability, mutations', 'mutations'), ('Real pages, pdf.js', 'pdfjs'),
         ('Real pages, internet', 'internet'), ('Real pages, surprise', 'surprise'))
