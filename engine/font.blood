@@ -14,8 +14,10 @@ priv fn number_of(o: Obj) -> u32 { std.num.clamp<i64>(o.int(), 0, 0xffffff).to_u
 /// Rows of `CMap.bare`. A true map has a few, and they are looked at one by one for each letter without a CID.
 const MAX_BARE: u64 = 256
 /// Rows of `CMap.spaces`, with those of all the maps that one is built on: 1.6 MB. None of Adobe has more than 5, nor any of 1040 in test
-/// files more than 7.
+/// files more than 7. Of more than that the shortest stay, which are the ones that cover most codes.
 const MAX_SPACES: u64 = 100000
+/// And those of them with holes, as <8140> <FEFE>, where each byte goes by itself: they are looked at one by one for each letter.
+const MAX_HOLED: u64 = 1000
 
 struct CMap {
     /// Two bytes, code = CID.
@@ -25,11 +27,12 @@ struct CMap {
     /// A name that nobody knows: what the codes mean is a guess.
     unknown: bool = false
     vertical: bool = false
+    /// In the order of `tidy`. `cid` is 1 for those with holes.
     spaces: Vec<CRange> = []
     ranges: Vec<CRange> = []
     /// What is shown for the codes that `ranges` does not have: all of each row, the same CID. The last ones win.
     bare: Vec<CRange> = []
-    /// `ranges` are in order, for binary search.
+    /// `ranges` go by the length of the codes and then by where they begin. This says that they are in order whatever the length.
     sorted: bool = false
     /// The codes that stand for several characters, or for one beyond 16 bits.
     long: Map<u64, Vec<u32>> = Map.new()
@@ -989,7 +992,7 @@ fn Doc.table(mut d: Doc, mut c: CMap, of: u64, name: [u8], depth: u32) -> bool {
         for _i in 0..group(b, mut p) {
             let len = group(b, mut p).to_u8()
             let lo = group(b, mut p)
-            c.spaces.push(CRange { len, lo, hi: group(b, mut p), cid: 0 })
+            c.space(len, lo, group(b, mut p))
         }
         for len in 1u8..5 {
             let lo: u32 = 0
@@ -1008,7 +1011,7 @@ fn Doc.table(mut d: Doc, mut c: CMap, of: u64, name: [u8], depth: u32) -> bool {
     if !found { return false }
     if base.len() > 0 && depth < 4 { let _b = d.table(mut c, of, base, depth + 1) }
     c.ranges = laid_over(c.ranges, more)
-    c.shortest_first()
+    c.tidy()
     c.sorted = true
     true
 }
@@ -1058,6 +1061,13 @@ test "a code that a table gives twice is what the last one says" {
     let many = CMap { ranges: last_wins(r), sorted: true }
     assert std.perf.now_ns() - from < 2000000000
     assert many.find(5, 4) == 5 && many.find(199999, 4) == 199999 && many.find(500000, 4) == 500000 && many.find(999999, 4) == 999999
+}
+
+test "codes of several lengths with the same numbers are each what their own row says" {
+    let c = CMap {}
+    c.read("3 begincodespacerange <00> <7f> <8000> <80ff> <81000000> <8100ffff> endcodespacerange 4 begincidrange <00> <7f> 100 <81000041> <81000050> 400 <8000> <80ff> 200 <00000000> <0000ffff> 500 endcidrange 2 begincidchar <81000045> 7 <45> 8 endcidchar")
+    assert !c.sorted
+    for v in [(0x41u32, 1u64, 165u32), (0x45, 1, 8), (0x80, 1, 0), (0x8041, 2, 265), (0x41, 2, 0), (0x81000044, 4, 403), (0x81000045, 4, 7), (0x81000046, 4, 405), (0x41, 4, 565), (0xffff0001, 4, 0), (0x41, 3, 0), (0x45, 0, 8), (0x8041, 0, 265)] { assert c.find(v.0, v.1) == v.2 }
 }
 
 test "ranges laid over others" {
@@ -1130,7 +1140,7 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     c.list(list, st, args)
     if st.full { c.short = true }
     c.identity = c.ranges.len() == 0 && (had || c.spaces.len() == 0)
-    c.shortest_first()
+    c.tidy()
     // a code that is given twice is what the last one says; codes of another length are others
     let all: Vec<CRange> = []
     std.mem.swap(mut all, mut c.ranges)
@@ -1139,7 +1149,6 @@ fn CMap.read(mut c: CMap, data: [u8]) {
         for r in all { if r.len == n && r.lo <= r.hi { same.push(r) } }
         c.ranges.append_copy(last_wins(same))
     }
-    c.ranges.sort_by { (a: CRange, b: CRange) -> Ordering => if a.lo < b.lo { .Less } else if a.lo > b.lo { .Greater } else { .Equal } }
     c.sorted = true
     for i in 1..c.ranges.len() { if c.ranges[i].lo <= c.ranges[i - 1].hi { c.sorted = false } }
 }
@@ -1161,9 +1170,7 @@ priv fn CMap.list(mut c: CMap, kind: [u8], st: Store, args: Vec<Obj>) {
         let hi = if k == 3 || kind[0] == 'c' && kind[1] == 'o' { code_of(st.bytes(args[i + 1])) } else { lo }
         i += k
         if kind[0] == 'c' && kind[1] == 'o' {
-            if a.len() > 0 && a.len() <= 4 {
-                if c.spaces.len() < MAX_SPACES { c.spaces.push(CRange { len, lo, hi, cid: 0 }) } else { c.short = true }
-            }
+            if a.len() > 0 && a.len() <= 4 { c.space(len, lo, hi) }
         } else if kind[0] == 'c' { c.ranges.push(CRange { len, lo, hi, cid: number_of(o) }) } else if kind[0] == 'n' {
             if c.bare.len() < MAX_BARE { c.bare.push(CRange { len, lo, hi, cid: number_of(o) }) } else { c.short = true }
         } else if k == 3 && o.k == ARR {
@@ -1273,6 +1280,64 @@ test "a code takes the bytes of its space, however many there are" {
     assert std.perf.now_ns() - from < 1000000000
 }
 
+test "the shortest spaces of codes stay when there are too many, and a code of none of them is looked for in few" {
+    // all of four bytes but the last one, and then as many with holes, by themselves and after the others
+    let (plain, holed) = ("1 begincodespacerange ", "1 begincodespacerange ")
+    let hex = "0123456789abcdef"
+    for i in 0u64..200000 {
+        let v = ""
+        for j in 0u64..5 { v.push(str.from_utf8([hex.byte((i >> (16 - j * 4)) & 15)]) ?? "") }
+        plain.push("<010$v> <010$v> ")
+        if i < 3000 { holed.push("<02${v}1> <03${v}2> ") }
+        // a list has up to a hundred
+        if i % 100 == 99 {
+            plain.push("endcodespacerange 100 begincodespacerange ")
+            holed.push("endcodespacerange 100 begincodespacerange ")
+        }
+    }
+    plain.push("<0000> <00ff> endcodespacerange ")
+    holed.push("<8140> <fefe> endcodespacerange ")
+    for (text, two, most) in [("$plain$holed", 0x24u32, MAX_HOLED + 100), (plain, 0x24, 100), (holed, 0x8150, MAX_HOLED + 100)] {
+        let c = CMap {}
+        c.read(text)
+        assert c.short && c.spaces.len() <= MAX_SPACES && c.next([(two >> 8).to_u8(), (two & 255).to_u8(), 0, 0], 0).1 == 2
+        for v in [0u32, 0x01000001, 0x0200ff00, 0x80000000, 0xffffffff] { for len in 1u8..5 {
+            let looked: u64 = 0
+            let _b = c.has(v, len, mut looked)
+            assert looked <= most
+        } }
+    }
+}
+
+test "what is in the spaces of codes is what it is when they are looked at one by one" {
+    let seed: u64 = 7
+    for _ in 0..300 {
+        let c = CMap {}
+        let all: Vec<CRange> = []
+        for _ in 0..12 {
+            // few numbers for each byte, for them to meet
+            let v: [u32; 3] = [0; 3]
+            for i in 0u64..3 { for j in 0u32..4 {
+                seed = (seed * 1103515245 + 12345) & 0x7fffffff
+                v[i] = v[i] << 8 | [0u32, 1, 2, 254, 255][(seed >> 12) % 5]
+            } }
+            let len = (v[2] % 4).to_u8() + 1
+            let mask: u32 = if len == 4 { 0xffffffff } else { (1 << (len * 8).to_u32()) - 1 }
+            let r = CRange { len, lo: v[0] & mask, hi: if v[2] & 0x200 == 0 { (v[0] | 0xff) & mask } else { v[1] & mask }, cid: 0 }
+            all.push(r)
+            c.space(r.len, r.lo, r.hi)
+            if all.len() % 5 == 0 { c.tidy() }
+        }
+        c.tidy()
+        for r in all { for len in 1u8..5 { for v in [r.lo, r.hi, r.lo + (r.hi.saturating_sub(r.lo)) / 2, r.lo ^ 1, r.hi ^ 0x100] {
+            let want = false
+            for q in all { if q.len == len && inside(v, q) { want = true } }
+            let looked: u64 = 0
+            assert c.has(v, len, mut looked) == want
+        } } }
+    }
+}
+
 test "ranges at the end of 32 bits do not overflow" {
     let c = CMap {}
     c.read("1 begincodespacerange <00000000> <ffffffff> endcodespacerange 2 beginbfrange <00000000> <fffffffe> <0041> <ffffffff> <ffffffff> [<0042> <0043>] endbfrange 1 begincidrange <00000001> <fffffff0> -7 endcidrange")
@@ -1280,8 +1345,63 @@ test "ranges at the end of 32 bits do not overflow" {
     let _b = c.next([255u8, 255, 255, 240], 0)
 }
 
-/// The lengths of codes in order: a file may bring a hundred thousand of them, and each letter goes only as far as its own.
-priv fn CMap.shortest_first(mut c: CMap) { c.spaces.sort_by { (a: CRange, b: CRange) -> Ordering => a.len.cmp(b.len) } }
+/// Adds a row of spaces of codes.
+priv fn CMap.space(mut c: CMap, len: u8, lo: u32, hi: u32) {
+    // without holes if, after the first byte where its ends are not the same, one has all zeros and the other all ones
+    let below: u32 = if lo ^ hi < 0x100 { 0 } else if lo ^ hi < 0x10000 { 0xff } else if lo ^ hi < 0x1000000 { 0xffff } else { 0xffffff }
+    c.spaces.push(CRange { len, lo, hi, cid: if lo & below == 0 && hi & below == below { 0 } else { 1 } })
+    // now and then, and not for each one
+    if c.spaces.len() >= MAX_SPACES * 2 { c.tidy() }
+}
+
+/// Puts the rows of spaces by their length, those without holes first, and each kind by where it begins, and leaves out what is over the limits.
+/// One without holes goes as far as any of those before it, for them to be searched by halves.
+priv fn CMap.tidy(mut c: CMap) {
+    c.spaces.sort_by { (a: CRange, b: CRange) -> Ordering => if before(a, b.len, b.cid, b.lo) { .Less } else if before(b, a.len, a.cid, a.lo) { .Greater } else { .Equal } }
+    let (n, holed) = (0u64, 0u64)
+    for i in 0..c.spaces.len() {
+        let r = c.spaces[i]
+        if n == MAX_SPACES || (r.cid == 1 && holed == MAX_HOLED) {
+            c.short = true
+            continue
+        }
+        if r.cid == 1 { holed += 1 } else if n > 0 && c.spaces[n - 1].len == r.len { r.hi = std.num.max<u32>(r.hi, c.spaces[n - 1].hi) }
+        c.spaces[n] = r
+        n += 1
+    }
+    c.spaces.truncate(n)
+}
+
+@inline
+priv fn before(r: CRange, len: u8, kind: u32, lo: u32) -> bool {
+    if r.len != len { return r.len < len }
+    if r.cid != kind { return r.cid < kind }
+    r.lo < lo
+}
+
+/// Whether a number of `len` bytes is a code. `looked` counts the rows that it looks at.
+priv fn CMap.has(c: CMap, v: u32, len: u8, mut looked: u64) -> bool {
+    // the last one without holes that begins at it or before, and then all those with holes that do
+    for kind in 0u32..2 {
+        let (i, hi) = (0u64, c.spaces.len())
+        while i < hi {
+            let mid = (i + hi) / 2
+            looked += 1
+            let r = c.spaces[mid]
+            if before(r, len, kind, v) || (r.len == len && r.cid == kind && r.lo == v) { i = mid + 1 } else { hi = mid }
+        }
+        while i > 0 && c.spaces[i - 1].len == len && c.spaces[i - 1].cid == kind {
+            i -= 1
+            looked += 1
+            if kind == 0 {
+                if v <= c.spaces[i].hi { return true }
+                break
+            }
+            if inside(v, c.spaces[i]) { return true }
+        }
+    }
+    false
+}
 
 /// Next character of a string: (code, bytes, cid).
 fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
@@ -1293,17 +1413,12 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     let n: u64 = 2
     if c.spaces.len() > 0 {
         n = 0
-        let v: u32 = 0
+        let looked: u64 = 0
         for k in 1..std.num.min<u64>(4, left) + 1 {
-            v = code_of(s[at..at + k])
-            for r in c.spaces {
-                if r.len.to_u64() > k { break }
-                if r.len.to_u64() == k && inside(v, r) {
-                    n = k
-                    break
-                }
+            if c.has(code_of(s[at..at + k]), k.to_u8(), mut looked) {
+                n = k
+                break
             }
-            if n != 0 { break }
         }
         if n == 0 {
             // not a valid code: as many bytes as the shortest one
@@ -1353,22 +1468,20 @@ priv fn CMap.character(c: CMap, s: [u8]) -> (u32, u64) {
 fn CMap.find(c: CMap, v: u32, n: u64) -> u32 { c.place(v, n) ?? 0 }
 
 priv fn CMap.place(c: CMap, v: u32, n: u64) -> Option<u32> {
-    if c.sorted {
+    if n > 0 || c.sorted {
         let lo: u64 = 0
         let hi = c.ranges.len()
         while lo < hi {
             let mid = (lo + hi) / 2
-            if c.ranges[mid].hi < v { lo = mid + 1 } else { hi = mid }
+            let r = c.ranges[mid]
+            if if c.sorted || r.len.to_u64() == n { r.hi < v } else { r.len.to_u64() < n } { lo = mid + 1 } else { hi = mid }
         }
         return if lo < c.ranges.len() && c.ranges[lo].lo <= v && (n == 0 || c.ranges[lo].len.to_u64() == n) { .Some(c.ranges[lo].at(v)) } else { .None }
     }
-    let i = c.ranges.len()
-    while i > 0 {
-        i -= 1
-        let r = c.ranges[i]
-        if (n == 0 || r.len.to_u64() == n) && v >= r.lo && v <= r.hi { return .Some(r.at(v)) }
-    }
-    .None
+    // codes of several lengths with the same numbers: the one that begins last
+    let found: Option<CRange> = .None
+    for r in c.ranges { if v >= r.lo && v <= r.hi && (found is .None || r.lo >= (found ?? r).lo) { found = .Some(r) } }
+    if found is .Some(r) { .Some(r.at(v)) } else { .None }
 }
 
 /// Each byte has to be within its own range.
