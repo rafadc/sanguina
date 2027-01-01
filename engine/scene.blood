@@ -627,7 +627,7 @@ const FINE_PAGE: i64 = 2000000
 /// the sides of several meet in a pixel nobody knows which part of it each one covers, and multiplying coverages is
 /// only right on average. That does not show where sides are few. Where more of them pass than there are pixels, it does.
 /// Specks know how to lie side by side, so if it is only for a row of them, they do without: it says up to where in the list.
-priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
+fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let area = ((band.x1 - band.x0).to_i64() * (band.y1 - band.y0).to_i64()).to_u64()
     let sides: u64 = 0
     let work: u64 = 0
@@ -641,6 +641,8 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     let row: u64 = 0
     let long: u64 = 0
     let end: u64 = 0
+    // the first shape with sides of its own in a crowd, as a string of letters under a pixel: its box does not tell
+    let dense = list.len()
     let plain = true
     let copy = false
     for m in s.softs { most = std.num.max<u64>(most, m.level.to_u64() * 2) }
@@ -659,7 +661,10 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
         // one under a soft mask that covers all the band has its sides elsewhere
         if o.kind == O_RECT && s.clips[s.clips[o.clip.to_u64()].mask.to_u64()].soft != 0 && o.box[0] <= band.x0.to_f32() && o.box[1] <= band.y0.to_f32() && o.box[2] >= band.x1.to_f32() && o.box[3] >= band.y1.to_f32() { n = 0 }
         if o.kind == O_FILL || o.kind == O_RECT || o.kind >= O_DOTS { sides += n }
-        if o.kind == O_DOTS || s.speck(o) { row += n } else { row = 0 }
+        if o.kind == O_DOTS || s.speck(o) { row += n } else {
+            row = 0
+            if o.kind == O_FILL && dense > i && (o.b - o.a).to_u64() > around(o.r).0 * CROWD { dense = i }
+        }
         if row > long {
             long = row
             end = i + 1
@@ -679,7 +684,7 @@ priv fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64) {
     if sides < area * CROWD { return (1, 0) }
     let room = area * most
     // with those apart, there may be nothing that asks for more
-    let calm = if plain && sides - long < area * CROWD { end } else { 0 }
+    let calm = if plain && dense >= end && sides - long < area * CROWD { end } else { 0 }
     if s.w.to_i64() * s.h.to_i64() <= FINE_PAGE && work * 16 <= FINE_WORK && room * 16 <= FINE_ROOM && veils * 16 <= FINE_VEILS { (4, calm) } else if work * 4 <= FINE_WORK * 8 && room * 4 <= FINE_ROOM && veils * 4 <= FINE_VEILS { (2, calm) } else { (1, calm) }
 }
 

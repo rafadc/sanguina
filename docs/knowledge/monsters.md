@@ -366,7 +366,9 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
   shape of those that come one after another with the same colour, up to `MAX_SMALL` sides. If they are translucent, only in one text object, where they do not mix.
 - In one shape, two that turn in opposite ways take away from each other. The outlines of glyphs always turn the same way, and so do the bars of `Gen.smear`.
 - Not in a run of specks: `Gen.hold` counts them in the list one by one, and in the pixels they are shared out anyway. The labels of abismo that are wider than a speck are joined: against the page
-  drawn 4 times larger by 0.3.2, what changes went from 2.03 to 0.87 levels, in the same time.
+  drawn 4 times larger by 0.3.2, what changes went from 1.99 to 0.80 levels in two of its writings and from 2.47 to 1.01 in the other two, in the same time.
+- A string has many more sides than its box shows, so `Scene.detail` looks at how many it has (`dense`): none goes with the specks that are painted on the pixels of the page. Before that, two writings
+  of abismo had their labels on the finer grid and two did not, and joining the strings changed which: two came nearer to the large page and two went from 1.0 to 1.9 levels off.
 - A bar of `Gen.smear` is as long as its string and has its ink, so it is lower than the letters. Rows of letters that touch but leave most of their advance empty are still seen as grey.
 
 ## Known limits
