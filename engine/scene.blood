@@ -1195,7 +1195,7 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
     sub.prof = std.mem.replace(mut b.prof, Prof {})
     if b.k == 1 && !s.fine {
         let band = Rect { x0: 0, y0: b.y0, x1: s.w, y1: b.y1 }
-        let (k, _from, n) = s.detail(list, r)
+        let (k, from, n) = s.detail(list, r)
         let work: u64 = around(band).0
         let inside = false
         // paints and blends cost as in `Scene.detail`
@@ -1210,9 +1210,10 @@ fn Band.soft_mask(mut b: Band, s: Scene, id: u32, r: Rect, mut m: Vec<u8>) {
         }
         if k > 1 && !inside && b.veiled + work * 16 <= FINE_VEILS * 4 {
             sub.veiled += work * 16
-            // as in `Scene.paint`: the specks and what goes before them, and then the rest. Below there is nothing, and not the page
+            // as in `Scene.render`: the specks and what goes before them, apart if it wants the finer grid, and then the rest. Below there is nothing, and not the page
             let none: Vec<u32> = Vec.filled(around(band).0, 0)
-            let first = if n > 0 { sub.part(s, none, list[0..n], 1, band, 0, true, true) } else { [] }
+            let under = if n > 0 && from > 0 { coarser(sub.part(s, none, list[0..from], k, band, 0, true, false), sub.w, sub.k.to_u64()) } else { [] }
+            let first = if n > 0 { sub.part(s, if under.len() > 0 { under } else { none }, list[from..n], 1, band, 0, true, true) } else { [] }
             let px = if first.len() == 0 { sub.part(s, none, list, k, band, 0, true, false) } else if n < list.len() { sub.part(s, first, list[n..list.len()], k, band, 0, true, false) } else { first }
             if px.len() == 0 { b.over = true }
             sub.layers.push(Layer { px: if px.len() > 0 { coarser(px, sub.w, sub.k.to_u64()) } else { none }, r, op: NONE })

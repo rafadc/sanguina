@@ -1107,6 +1107,27 @@ test "letters under a pixel before a crowd of specks are painted on the finer gr
     }
 }
 
+test "small letters below a heat map are in a soft mask as they are on the page" {
+    // strings of two greys by turns, one nearly over another, and cells side by side below them
+    let ink = "0 g 0 0 100 100 re f BT /F .9 Tf 10 95 Td "
+    for i in 0..16 { ink.push("${if i % 2 == 0 { "1" } else { ".3" }} g (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII) Tj .03 .02 Td ") }
+    ink.push("ET\n")
+    for i in 0u64..320 * 96 { ink.push(".${i * 7919 % 90 + 10} g ${10.0 + (i % 320).to_f64() * 0.25} ${70.0 + (i / 320).to_f64() * 0.25} .25 .25 re f\n") }
+    let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
+    let more = "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Resources<<$font>>/Length ${ink.len}>>stream\n$ink\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let page = drawn(font, ink, "")
+        let px = drawn("/ExtGState<</M<</SMask<</S/Luminosity/G 5 0 R>>>>>>", "0 g 0 0 100 100 re f /M gs 1 g 0 0 100 100 re f", more)
+        let seen: u32 = 0
+        for k in 0u64..3200 {
+            let one = (px[k] & 255).to_i32() - (page[k] & 255).to_i32()
+            assert one >= -2 && one <= 2
+            if k < 500 { seen = std.num.max<u32>(seen, page[k] & 255) }
+        }
+        assert seen > 60
+    }
+}
+
 test "runs of specks with soft masks, clips and groups between them" {
     let group = "/H gs\n${scattered(700)}"
     let whole = "/H gs\n${scattered(3600)}"
