@@ -1308,8 +1308,48 @@ priv fn between_centres(v: f64) -> i32 {
 @inline(always)
 priv fn misses(a: i32, b: i32, c: i32) -> bool { a == b && b == c && a & 1 == 1 }
 
-/// Some rows of a lattice, on a canvas as large as they are.
+/// The fewest patches of a mesh that a thread draws at a time. With fewer than two such parts one thread draws them all.
+const PATCHES: u64 = 512
+
+/// Some rows of a lattice, or some patches, on a canvas as large as they are.
 struct Slab { q: Canvas }
+
+/// Patches `from..to`, of `total` points and `size` bytes each, all of them whole: none takes a side from the one before.
+priv fn Slab.patches(mut z: Slab, f: Mesh, s: Scene, data: [u8], total: u64, size: u64, from: u64, to: u64, all: Canvas) {
+    let some: Vec<Patch> = Vec.with_capacity(to - from)
+    let box = Box4 { x0: 1e30, y0: 1e30, x1: -1e30, y1: -1e30 }
+    let seen: u64 = 0
+    for i in from..to {
+        if s.look(mut seen) { return }
+        let b = Bits { s: data, at: i * size + 1 }
+        let t = Patch {}
+        for k in 0..total {
+            let v = f.point(mut b)
+            if v.x < box.x0 { box.x0 = v.x }
+            if v.y < box.y0 { box.y0 = v.y }
+            if v.x > box.x1 { box.x1 = v.x }
+            if v.y > box.y1 { box.y1 = v.y }
+            t.p[ORDER[k].to_u64()] = v
+        }
+        for k in 0..4 { t.c[k] = f.color(s, mut b) }
+        some.push(t)
+    }
+    // the inner points of a Coons patch may be further than its sides
+    let r = if total == 12 { all.r } else { box.out().meet(all.r) }
+    if r.empty() { return }
+    let area = (r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64()
+    z.q = Canvas { r, px: Vec.filled(area, 0), lut: all.lut.clone(), on: Vec.filled(area, 0), inks: all.inks, fuel: all.fuel }
+    for t in some {
+        if s.look(mut seen) { return }
+        let g = t.p
+        if total == 12 { coons(mut g) }
+        z.q.patch(g, t.c)
+    }
+}
+
+/// The points of a patch, row by row, and the colours of its corners.
+@derive(Copy)
+struct Patch { p: [Vert; 16] = [Vert {}; 16], c: [[f32; 4]; 4] = [[0.0; 4]; 4] }
 
 /// Rows `from..to` of a lattice of `per` vertices in each and `size` bytes in each vertex, with the triangles between them. Most
 /// triangles of a fine one have no centre of a pixel: their colours are never read.
@@ -1367,23 +1407,34 @@ priv fn Slab.draw(mut z: Slab, f: Mesh, s: Scene, data: [u8], per: u64, size: u6
 
 /// A whole lattice, by many threads: each draws some rows of it, and they are put one over another in their order. It is the same as
 /// one triangle after another. `rows` is how many each takes at a time, and `at_once` how many of those are in memory.
-fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: u64, rows: u64, at_once: u64, mut prof: Prof) needs { std.tasks.Tasks } {
+/// With `total` points in each they are patches, one in each row. It gives the first row that it did not draw: patches have a limit of
+/// cells for all of them, and those that may not fit are left for who counts them in order.
+fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, total: u64, size: u64, rows: u64, at_once: u64, mut prof: Prof) -> u64 needs { std.tasks.Tasks } {
     let h = data.len() / (per * size)
+    // the last row of a part of a lattice is the first of the next one
+    let more: u64 = if total == 0 { 1 } else { 0 }
     let w = (q.r.x1 - q.r.x0).to_u64()
     let from: u64 = 0
-    while from + 1 < h && !s.tired() {
+    while from + more < h && !s.tired() {
         let slabs: Vec<Slab> = []
-        while slabs.len() < at_once && from + slabs.len() * rows + 1 < h { slabs.push(Slab { q: Canvas { r: Rect {}, px: [], lut: [] } }) }
+        while slabs.len() < at_once && from + slabs.len() * rows + more < h { slabs.push(Slab { q: Canvas { r: Rect {}, px: [], lut: [] } }) }
         // only what each needs of it
-        let all = Canvas { r: q.r, px: [], lut: q.lut.clone(), inks: q.inks }
+        let all = Canvas { r: q.r, px: [], lut: q.lut.clone(), inks: q.inks, fuel: q.fuel }
         let busy = prof.busy()
         std.tasks.par_for_chunks_mut(mut slabs, 1) { i, mut z =>
             let t = std.perf.now_ns()
             let y = from + i * rows
-            // the last row is the first of the next ones
-            z[0].draw(f, s, data, per, size, y, std.num.min<u64>(y + rows + 1, h), all)
+            let end = std.num.min<u64>(y + rows + more, h)
+            if total == 0 { z[0].draw(f, s, data, per, size, y, end, all) } else { z[0].patches(f, s, data, total, size, y, end, all) }
             worked(busy, t)
         }
+        let spent: u64 = 0
+        for z in slabs { if !z.q.r.empty() && total > 0 { spent += if z.q.short { q.fuel + 1 } else { q.fuel - z.q.fuel } } }
+        if spent > q.fuel {
+            prof.shared(move busy)
+            return from
+        }
+        q.fuel -= spent
         for z in slabs { if !z.q.used.empty() { q.uses(z.q.used) } }
         let top = q.r
         std.tasks.par_for_chunks_mut(mut q.px, w * 32) { i, mut to =>
@@ -1401,9 +1452,19 @@ fn Canvas.lattice(mut q: Canvas, f: Mesh, s: Scene, data: [u8], per: u64, size: 
             }
             worked(busy, t)
         }
+        if q.on.len() > 0 { for z in slabs {
+            let u = z.q.used
+            let c = z.q.r
+            for y in u.y0..u.y1 {
+                let a = (y - c.y0).to_u64() * (c.x1 - c.x0).to_u64() + (u.x0 - c.x0).to_u64()
+                let b = (y - top.y0).to_u64() * w + (u.x0 - top.x0).to_u64()
+                for k in 0..(u.x1 - u.x0).to_u64() { q.on[b + k] |= z.q.on[a + k] }
+            }
+        } }
         prof.shared(move busy)
         from += slabs.len() * rows
     }
+    h
 }
 
 /// Whether halfway between two colours of a space is not halfway between them on the screen: the amounts are what goes little by little from one
@@ -1466,7 +1527,7 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     if bc < 1 || bc > 32 || bp < 1 || bp > 16 || dv.len() < 4 + n * 2 || n > 32 { return .None }
     if kind != 5 && (bf < 1 || bf > 8) { return .None }
     let data: Vec<u8> = []
-    if !d.add_huge(sh, d.most, mut data) { data = d.decode(sh).data }
+    if !d.add_huge(sh, d.most, mut data) { data = (if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(sh, d.most) } else { d.decode(sh) }).data }
     let q = Canvas { r, px: Vec.filled((r.x1 - r.x0).to_u64() * (r.y1 - r.y0).to_u64(), p.back), lut: [] }
     // one amount of ink is as a function of one number, and has all its steps
     let one = n == 1 && p.fun.len() == 0 && bends_colours(s.spaces[p.space.to_u64()])
@@ -1483,6 +1544,8 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
     }
     let b = Bits { s: data.view_of() }
     let f = Mesh { m, bc: bc.to_u64(), bp: bp.to_u64(), n, dv, func, t0: p.t0, span: if p.t1 != p.t0 { p.t1 - p.t0 } else { 1.0 }, space: p.space, inks }
+    // pages that fit in what the threads may hold
+    let room = SLABS_ROOM / std.num.max<u64>(q.px.len(), 1)
     // looked at for each triangle, as large as the page, and for each colour, that a function may have to say
     let seen: u64 = 0
     if kind == 4 {
@@ -1518,10 +1581,9 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
         let prev: Vec<Vert> = []
         let size = (f.bc * 2 + f.bp * n + 7) / 8
         let row = size * per.to_u64()
-        let room = SLABS_ROOM / std.num.max<u64>(q.px.len(), 1)
         // whole rows, and not one more whose last number is cut
         if data.len() / size > LATTICE && data.len() % row <= row - size && room >= 2 && std.tasks.Tasks.width() > 1 {
-            q.lattice(f, s, data, per.to_u64(), size, SLAB / per.to_u64() + 1, std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof)
+            let _all = q.lattice(f, s, data, per.to_u64(), 0, size, SLAB / per.to_u64() + 1, std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof)
             b.at = data.len()
         }
         while b.at < data.len() {
@@ -1547,6 +1609,15 @@ fn Doc.mesh(mut d: Doc, mut s: Scene, sh: Obj, move p: Paint, kind: i64, m: Mat,
         let g: [Vert; 16] = [Vert {}; 16]
         let c: [[f32; 4]; 4] = [[0.0; 4]; 4]
         let total: u64 = if kind == 6 { 12 } else { 16 }
+        let size = 1 + (f.bc * total * 2 + f.bp * n * 4 + 7) / 8
+        let count = data.len() / size
+        if bf == 8 && count >= PATCHES * 2 && data.len() % size == 0 && room >= 2 && std.tasks.Tasks.width() > 1 {
+            let whole = true
+            for i in 0..count { if data[i * size] & 3 != 0 { whole = false } }
+            // each part has a canvas as large as its patches reach, and they may be anywhere: no more parts than it takes to share them out
+            let part = std.num.max<u64>(PATCHES, count / (std.tasks.Tasks.width() * 2) + 1)
+            if whole { b.at = size * q.lattice(f, s, data, 1, total, size, part, std.num.min<u64>(room, std.tasks.Tasks.width() * 2), mut d.prof) }
+        }
         while b.at < data.len() {
             let flag = b.get(bf.to_u64()) & 3
             let from: u64 = 0
@@ -1768,8 +1839,83 @@ test "a lattice by many threads is the same as one triangle after another" {
             for (rows, at_once) in [(1u64, 2u64), (5, 3), (7, 16), (40, 2)] {
                 let many = Canvas { ..blank.clone() }
                 let off = Prof {}
-                many.lattice(f, s, data, per, size, rows, at_once, mut off)
+                assert many.lattice(f, s, data, per, 0, size, rows, at_once, mut off) == 33
                 assert many.px == one.px && many.used.x0 == one.used.x0 && many.used.y0 == one.used.y0 && many.used.x1 == one.used.x1 && many.used.y1 == one.used.y1
+            }
+        }
+    }
+}
+
+test "patches by many threads, and lattices in inks, are the same as one after another" {
+    let s = Scene.new(90, 70)
+    base_spaces(mut s.spaces)
+    let r = Rect { x0: 3, y0: 2, x1: 88, y1: 69 }
+    provide { std.tasks.PoolTasks } {
+        for (total, bc, inks) in [(12u64, 16u64, false), (16, 32, false), (16, 16, true), (0, 16, true)] {
+            let n: u64 = if inks { 4 } else { 3 }
+            let points: u64 = if total == 0 { 1 } else { total }
+            let colors: u64 = if total == 0 { 1 } else { 4 }
+            let first: u64 = if total == 0 { 0 } else { 1 }
+            let size = first + bc / 4 * points + n * colors
+            let per: u64 = if total == 0 { 20 } else { 1 }
+            let count: u64 = if total == 0 { 30 } else { 90 }
+            let data: Vec<u8> = []
+            let v: u32 = 7
+            for i in 0..count * per {
+                // of the flag only two bits count
+                if total > 0 { data.push(4) }
+                for k in 0..points * 2 {
+                    v = v.wrapping_mul(1103515245).wrapping_add(12345)
+                    let at = (i * 37 % 80).to_u32() * 8 + (v >> 16) % 160
+                    if bc == 32 { data.push_bytes([0u8, 0]) }
+                    data.push((at >> 8).to_u8())
+                    data.push((at + (k % 2).to_u32()).to_u8())
+                }
+                for k in 0..n * colors { data.push((v >> (k % 4 * 6).to_u32()).to_u8()) }
+            }
+            assert data.len() == size * count * per
+            let top = ((1u64 << bc.to_u32()) - 1).to_f64() / 8.0
+            let dv: Vec<f64> = [0.0, top, 0.0, top]
+            for _i in 0..n {
+                dv.push(0.0)
+                dv.push(1.0)
+            }
+            let f = Mesh { m: Mat { e: -4.0, f: -5.0 }, bc, bp: 8, n, dv, func: false, t0: 0.0, span: 1.0, space: if inks { 2 } else { 1 }, inks }
+            let blank = Canvas { r, px: Vec.filled(85 * 67, 5), lut: [], on: if inks { Vec.filled(85 * 67, 0) } else { [] }, inks }
+            let one = blank.clone()
+            let b = Bits { s: data.view_of() }
+            let all: Vec<Vert> = []
+            for _i in 0..count * per {
+                if total == 0 {
+                    let p = f.point(mut b)
+                    p.c = f.color(s, mut b)
+                    all.push(p)
+                    continue
+                }
+                let _flag = b.get(8)
+                let t = Patch {}
+                for k in 0..total { t.p[ORDER[k].to_u64()] = f.point(mut b) }
+                for k in 0..4 { t.c[k] = f.color(s, mut b) }
+                let g = t.p
+                if total == 12 { coons(mut g) }
+                one.patch(g, t.c)
+            }
+            if total == 0 { for y in 0..count - 1 { for i in y * per..y * per + per - 1 {
+                one.tri(all[i], all[i + 1], all[i + per])
+                one.tri(all[i + 1], all[i + per + 1], all[i + per])
+            } } }
+            assert one.used.x1 > 60 && one.px != blank.px
+            for (rows, at_once) in [(1u64, 2u64), (5, 3), (7, 16), (100, 2)] {
+                let many = blank.clone()
+                let off = Prof {}
+                assert many.lattice(f, s, data, per, total, size, rows, at_once, mut off) == count
+                assert many.px == one.px && many.on == one.on && many.fuel == one.fuel
+                // those that may not fit are not drawn, and who comes next has all that was left
+                if total > 0 {
+                    let poor = Canvas { fuel: (blank.fuel - one.fuel) / 2, ..blank.clone() }
+                    let from = poor.lattice(f, s, data, per, total, size, rows, at_once, mut off)
+                    assert from < count && !poor.short
+                }
             }
         }
     }
