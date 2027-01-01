@@ -203,6 +203,19 @@ The page is the first one unless it says another. The last column is of the seed
   Each shape reads its cells again, where the finer picture was read once for all: 50 bars across the page, with 5000 marks in the cell, take 92 s of processor and not 38, and with 500 bars the clock stops both, with 419 MB and not 88.
   Only the cells of one level go this way (`Gen.in_large`). With all of them, six levels of cells one inside another took 49 s of processor instead of 5. As it is, ten levels take twice what they took.
   Without patterns inside, the finer picture is nearer to the exact page, and nothing changes ([left out](left-out.md)).
+- **Cells with patterns inside** (`NESTED_PAGES` in `Gen.tiling`) have pictures up to 20 times finer than the page if they are small, and up to 12 if not, where others have 12 and 6. What is in the cells
+  inside them has its sides blurred in the picture and again on the page, and babel is all of it such sides. A picture may have 1.5 pages of pixels, and all of them together 4 (or half of `CELLS_ROOM`): past that
+  they are as the others. How fine one is, is kept (`Gen.finest`), so that all the shapes with it look the same. The time is less than twice, because `Band.paint` now asks for the colours of a pattern
+  only between the first and the last point of a row that its clip lets through: the box of a turned cell has many others, and babel enlarged read some 11 pages to paint less than one. The pixels are the same.
+- **How near babel can get.** Against 4093 points in each pixel, in one row of five and only where there is pattern, levels; 16 is the whole page in the arena:
+
+  | Seed | answer from the truth, page and enlarged | ours from the truth | ours from the answer, whole page |
+  |---|---|---|---|
+  | 792533160 | 0.420, 0.306 | 0.203, 0.312 → 0.157, 0.170 | 0.377, 0.344 → 0.361, 0.283 |
+  | 512907364 | 0.463, 0.332 | 0.286, 0.385 → 0.232, 0.202 | 0.404, 0.413 → 0.388, 0.317 |
+  | 647351059 | 0.384, 0.290 | 0.242, 0.277 → 0.180, 0.145 | 0.365, 0.330 → 0.338, 0.264 |
+
+  So the page is now nearer to the truth than the answer is. With the first seed a perfect one would still be some 0.35 and 0.23 from the answer: less than that is only had with its own 16 x 16 points ([left out](left-out.md)).
 - `Path.alike`, which turns parts of a path that touch, has a card of its own: [edges](edges.md).
 - **Skewed cells and those little larger than a pixel** have more of the picture under each pixel than 12 times across: past `MOST_READ` only 16 points are read, and on
   a finer picture they leave out more. `Gen.tiling` draws the cell less fine until all of it is read. A cell under 0.13 pixels one way is

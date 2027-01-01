@@ -734,6 +734,56 @@ test "large turned cells with patterns inside are drawn as by hand, and the page
     }
 }
 
+test "stripes in the cells of a turned cell are as wide as they are, and the same in all its shapes" {
+    provide { std.tasks.PoolTasks } {
+        // cells of 50 pixels in a page of 400, each full of cells of 5, turned again and half black
+        let inner = "0 g 0 0 .625 1.25 re f"
+        let cell = "1 g 0 0 12.5 12.5 re f /Pattern cs /Q scn 0 0 12.5 12.5 re f"
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 1.25 1.25]/XStep 1.25/YStep 1.25/Matrix[.8 .6 -.6 .8 0 0]/Resources<<>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n6 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 12.5 12.5]/XStep 12.5/YStep 12.5/Matrix[.96 .28 -.28 .96 0 0]/Resources<</Pattern<</Q 5 0 R>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        // six shapes, for there is not room for six pictures so fine
+        let page = "/Pattern cs /P scn"
+        for i in 0..6 { page.push(" 0 ${i * 20} 100 20 re f") }
+        let d = Doc.open(page_of("/Pattern<</P 6 0 R>>", page, more))
+        let px: Vec<u32> = []
+        if d.draw(0, 400, std.perf.now_ns() + 20000000000) is .Some(p) { for b in p.px { px.append_copy(b) } }
+        assert px.len() == 160000
+        for top in [30u64, 330] {
+            let off: f64 = 0.0
+            for y in top..top + 40 { for x in 100u64..200 {
+                let white: u32 = 0
+                for j in 0u64..16 { for i in 0u64..16 {
+                    let a = (x.to_f64() + (i.to_f64() + 0.5) / 16.0) / 4.0
+                    let b = 100.0 - (y.to_f64() + (j.to_f64() + 0.5) / 16.0) / 4.0
+                    let u = lapped(0.96 * a + 0.28 * b, 12.5)
+                    let v = lapped(0.96 * b - 0.28 * a, 12.5)
+                    if lapped(0.8 * u + 0.6 * v, 1.25) >= 0.625 { white += 1 }
+                } }
+                off += std.f64.abs((px[y * 400 + x] & 255).to_f64() - white.to_f64() * 255.0 / 256.0)
+            } }
+            assert off / 4000.0 < 0.4
+        }
+    }
+}
+
+test "cells under a turned clip are those that there are without it, also on a finer grid" {
+    provide { std.tasks.PoolTasks } {
+        // hidden marks, enough for a finer grid
+        let crowd = ""
+        for y in 0i32..25 { for x in 0i32..50 { crowd.push("${x * 2} ${y * 4} m ${x * 2 + 2} ${y * 4} l ${x * 2} ${y * 4 + 6} l f ") } }
+        crowd.push("1 g 0 0 100 100 re f ")
+        let cell = "1 0 0 rg 0 0 3 2 re f 0 0 1 rg 3 2 2 4 re f"
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 7 7]/XStep 7/YStep 7/Matrix[.8 .6 -.6 .8 3 4]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        for before in ["", crowd] {
+            let whole = drawn("/Pattern<</P 5 0 R>>", "${before}/Pattern cs /P scn 0 0 100 100 re f", more)
+            let part = drawn("/Pattern<</P 5 0 R>>", "${before}50 2 m 98 50 l 50 98 l 2 50 l h W n /Pattern cs /P scn 0 0 100 100 re f", more)
+            for y in 0u64..100 { for x in 0u64..100 {
+                let far = std.f64.abs(x.to_f64() - 49.5) + std.f64.abs(y.to_f64() - 49.5)
+                if far < 46.5 { assert part[y * 100 + x] == whole[y * 100 + x] } else if far > 49.5 { assert part[y * 100 + x] == 0xffffffff }
+            } }
+        }
+    }
+}
+
 test "large cells with sides almost parallel, of which hundreds reach a shape, come from one picture" {
     provide { std.tasks.PoolTasks } {
         // of 10000 pixels by 9, in a page of 400

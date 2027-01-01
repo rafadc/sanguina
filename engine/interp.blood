@@ -151,6 +151,9 @@ pub struct Gen {
     /// Work spent on the largest of those, and points read between sixteen. See `FINER` and `SHARP`.
     finer: u64 = 0
     sharp: u64 = 0
+    /// How fine the picture of each cell with patterns inside is, if it is finer than others, and the pixels in all of them. See `NESTED_PAGES`.
+    finest: Map<u64, f64> = Map.new()
+    nested: f64 = 0.0
     used_pics: Map<u64, u32> = Map.new()
     /// Shapes filled with cells one by one that took more than `DEAR`: see `Gen.cells_again`.
     dear: Map<u64, bool> = Map.new()
@@ -396,7 +399,10 @@ fn Gen.shade_paint(mut g: Gen, mut d: Doc, pat: Obj, base: Mat) -> Option<u32> n
 const CELLS_ROOM: u64 = 32000000
 /// Pixels of the page in a cell under which its picture is 12 times finer than the page.
 const SMALL_CELL: f64 = 400.0
-/// And from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
+/// How many pages may be in the picture of a cell with patterns inside for it to be finer still, and in all of them together.
+const NESTED_PAGES: f64 = 1.5
+const NESTED_ALL: f64 = 4.0
+/// Pixels of the page in a cell from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
 const LARGE_CELL: f64 = 40000.0
 /// Large turned cells in a shape past which they come from a picture all the same: each one runs its content.
 const MOST_LARGE: f64 = 16.0
@@ -510,7 +516,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
     // cells are many, as those whose sides are almost parallel: millions of them may reach a shape.
     let seen_area = (o.r.x1 - o.r.x0).to_f64() * (o.r.y1 - o.r.y0).to_f64()
     let large = lone && area >= LARGE_CELL && area < 1e6 && count <= MOST_LARGE && area * 2.0 > seen_area && area < seen_area * 16.0
-    let under = direct && large && !g.in_large && g.s.w.to_f64() * g.s.h.to_f64() <= seen_area * 16.0 && g.g.soft == 0 && !g.knock && d.get(d.get(pat, "Resources"), "Pattern").k == DICT
+    // patterns that paint with others
+    let nested = d.get(ro, "Pattern").k == DICT
+    let under = direct && large && !g.in_large && g.s.w.to_f64() * g.s.h.to_f64() <= seen_area * 16.0 && g.g.soft == 0 && !g.knock && nested
     let whole = (count > 16.0 && (count > 4000.0 || area < 400.0)) || (lone && area < 1e6)
     // and so would straight ones, where a joint is not between two pixels and there is something in the pixel that it cuts
     let one = !whole && !turned && nx * ny <= 1.0 && area < LARGE_CELL
@@ -521,7 +529,21 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         let sx = std.f64.hypot(m.a, m.b) * xs
         let sy = std.f64.hypot(m.c, m.d) * ys
         // small ones cost little: each side is seen better the finer they are. One inside another would not get smaller
-        let fine = if under { 1.0 } else if area < SMALL_CELL && !g.in_cell && g.few_pics() { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
+        let tiny = area < SMALL_CELL && !g.in_cell && g.few_pics()
+        let fine = if under { 1.0 } else if tiny { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
+        // the sides of what is in the cells of a cell are blurred in its picture, and again on the page. The finer the picture, the less, but it has as many pixels as it takes
+        if !under && !g.in_cell && area < LARGE_CELL && nested {
+            let page = g.s.w.to_f64() * g.s.h.to_f64()
+            let more = std.f64.min(if tiny { 20.0 } else { 12.0 }, std.f64.sqrt(page * NESTED_PAGES / area))
+            // the same cell inside others, or in another of them, has the same size but for the rounding
+            let size = Mat { a: std.f64.round(sx * 64.0), d: std.f64.round(sy * 64.0) }.key(pat.b)
+            // as fine in all the shapes, also when there is no more room
+            if g.finest.get_cloned(size) is .Some(k) { fine = k } else if more > fine && g.nested + area * more * more <= std.f64.min(page * NESTED_ALL, CELLS_ROOM.to_f64() / 2.0) {
+                fine = more
+                g.finest.insert(size, fine)
+                g.nested += area * fine * fine
+            }
+        }
         // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
         let held: u64 = 0
         if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
@@ -894,6 +916,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.enlarged = g.enlarged
     c.finer = g.finer
     c.sharp = g.sharp
+    c.finest = std.mem.replace(mut g.finest, Map.new())
+    c.nested = g.nested
     c
 }
 /// After painting the list: what it needs goes away.
@@ -919,6 +943,8 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.enlarged = c.enlarged
     g.finer = c.finer
     g.sharp = c.sharp
+    g.finest = std.mem.replace(mut c.finest, Map.new())
+    g.nested = c.nested
 }
 
 /// Opens a group and returns its op, or 0 plus nothing if it cannot be seen.

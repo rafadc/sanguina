@@ -7,6 +7,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- **Patterns made of other patterns** are drawn with more detail: what is inside a cell was a little blurred. Cells turned on the page are also read only where they are seen.
 - **Stencils painted with a gradient** (`/ImageMask`) keep inside the box of the gradient, its `/BBox`.
 - **A gradient pattern may bring its own blend mode and opacity** (`/ExtGState`).
 - **Thin strips of several colours side by side**, narrower than a pixel, leave the mean of their colours. Some widths left only one of the colours.

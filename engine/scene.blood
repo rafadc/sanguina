@@ -1519,7 +1519,10 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     let speck = o.kind == O_RECT && b.k > 1 && o.box[2] - o.box[0] < 1.0 && o.box[3] - o.box[1] < 1.0
     let turn = ((id.to_u64() * 2654435769 & 0xffffffff) >> 8).to_f32() / 16777216.0
     b.deepen(s, o.sheer, s.is_group(o))
+    // on a finer grid, the row of pixels whose colours are known, and from which to which
     let wide: i32 = -1
+    let have: (u64, u64) = (0, 0)
+    let cells = o.paint != 0 && s.paints[(o.paint - 1).to_u64()].kind == PT_TILE
     let kind = if o.replace && o.paint != 0 { s.paints[(o.paint - 1).to_u64()].kind } else { PT_WARP }
     let hollow = kind != PT_WARP && kind != PT_GRID && kind != PT_GROW
     let picture = o.replace && o.paint != 0 && !hollow && !s.is_group(o)
@@ -1580,6 +1583,12 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             let at = (y - b.y0).to_u64() * b.w
             mul_row(mut b.cov.slice_mut(x0, x1), b.masks[i].m[at + x0..at + x1])
         }
+        // the box of a turned clip has much more in it than the clip, and to read the cells of a pattern is dear
+        if cells {
+            while x1 > x0 && b.cov[x1 - 1] == 0 { x1 -= 1 }
+            while x0 < x1 && b.cov[x0] == 0 { x0 += 1 }
+            if x0 == x1 { continue }
+        }
         if s.is_group(o) && b.layers[b.layers.len() - 1].deep.len() > 0 {
             b.lay_copy(s, o, y, x0, x1)
             continue
@@ -1588,13 +1597,20 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
             if o.blend == 0 && !o.replace { b.solid(y, x0, x1, o.color, o.rest, o.alpha, s.clips[o.clip.to_u64()].sheer)
                 continue }
             if b.k == 1 { fill(mut b.row.slice_mut(x0, x1), o.color) } else { fill(mut b.wide.slice_mut(x0, x1), o.color) }
-        } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if wide != y / b.k {
-            wide = y / b.k
+        } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else {
+            if wide != y / b.k {
+                wide = y / b.k
+                have = (0, 0)
+            }
             let n = b.k.to_u64()
-            let from = r.x0.to_u64()
-            let to = r.x1.to_u64()
-            b.colours(s, o.paint, wide, from / n, (to + n - 1) / n)
-            for x in from..to { b.wide[x] = b.row[x / n] }
+            let (from, to) = if cells { (x0 / n, (x1 + n - 1) / n) } else { (r.x0.to_u64() / n, (r.x1.to_u64() + n - 1) / n) }
+            // what the rows before of the same pixels did not ask for, at one side and at the other
+            if have.1 == 0 { have = (from, from) }
+            for (i, j) in [(std.num.min<u64>(from, have.0), have.0), (have.1, std.num.max<u64>(to, have.1))] { if j > i {
+                b.colours(s, o.paint, wide, i, j)
+                for x in i * n..std.num.min<u64>(j * n, b.w) { b.wide[x] = b.row[x / n] }
+            } }
+            have = (std.num.min<u64>(from, have.0), std.num.max<u64>(to, have.1))
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
         // between the marks of a pattern, or beyond the ends of a shading, there is nothing to take the place of others

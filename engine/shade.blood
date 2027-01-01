@@ -476,7 +476,7 @@ priv fn Image.tile_row(im: Image, m: Mat, y: i32, x0: u64, x1: u64, mut row: Vec
 }
 
 /// `v` in a picture that repeats each `n`.
-priv fn lapped(v: f64, n: f64) -> f64 { v - n * std.f64.floor(v / n) }
+fn lapped(v: f64, n: f64) -> f64 { v - n * std.f64.floor(v / n) }
 
 /// The line that begins `j` rows after the first one, `part` of a row tall, under a pixel that begins `begin` after it. `much` is 0 if it is not under it.
 @inline(always)
