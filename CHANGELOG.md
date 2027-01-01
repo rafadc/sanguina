@@ -8,6 +8,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 ## Unreleased
 
 - **Damaged fonts whose letters reach far from their place** are painted letter by letter. Where a letter turned the other way it made holes in those of the same line.
+- **Rules that are written as a stretched picture**, as many programs do in tables and fractions, are sharp and as dark as they should be. They came out as a faint grey over two rows of pixels.
 
 ## 0.3.3 (2027-01-01)
 
