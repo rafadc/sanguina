@@ -418,6 +418,10 @@ priv fn Doc.smask_in_data(mut d: Doc, o: Obj) -> i64 {
 /// Whether a picture has a soft mask, which rules over its /Mask and over the soft mask of the graphics state.
 fn Doc.own_opacity(mut d: Doc, o: Obj) -> bool { d.get(o, "SMask").k == STREAM || d.smask_in_data(o) != 0 }
 
+/// Bytes of samples up to which a Flate picture is unpacked whole, as one thread does while others unpack other pictures. By rows the page waits for it
+/// alone, and it takes as long again; from here on, memory rules.
+const WHOLE_FLATE: u64 = 8000000
+
 /// Loads the samples of a picture. JPEG, JPEG 2000, JBIG2 and CCITT come whole; Flate comes in rows.
 fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
     let w = d.get2(o, "Width", "W").int()
@@ -445,7 +449,7 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     let flat = d.space(Obj {}, res, mut s.spaces, mut s.fns, 0)
     let size = pic.w * pic.h * pic.n * pic.bits / 8
     // by rows if it is large, or if the stream is so long that it has much more than the picture needs
-    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > 4000000 || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
+    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > WHOLE_FLATE || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
         let pm = d.parms(o, 0)
         rows.flow = true
         rows.row = (pic.w * pic.n * pic.bits + 7) / 8
@@ -1793,12 +1797,48 @@ test "a long picture read by many threads is the same, its rows predicted every 
 test "a long picture read by many threads is the same, its rows predicted from the one above" { provide { std.tasks.PoolTasks } { same_by_many(2) } }
 test "a long picture read by many threads is the same, its rows predicted from the one above but for a few" { provide { std.tasks.PoolTasks } { same_by_many(3) } }
 
+test "a large picture is the same unpacked whole or by rows, and whole only once" {
+    let file = page_of("", "", "")
+    for (n, side) in [(5u64, 1630u64), (6, 1640)] {
+        // the first one fits just below the limit, and the other does not. The same with one more filter, which is never by rows
+        assert (side * side * 3 > WHOLE_FLATE) == (n == 6)
+        let raw: Vec<u8> = Vec.with_capacity(side * side * 3)
+        for y in 0..side { for x in 0..side * 3 { raw.push_byte((x * 7 / 30 + y * (x % 3 + 1) / 9).to_u8()) } }
+        let z = std.compress.gzip.compress(raw)
+        let hex = "7801"
+        for b in z[10..z.len()] {
+            hex.push_byte("0123456789abcdef".byte((b >> 4).to_u64()))
+            hex.push_byte("0123456789abcdef".byte((b & 15).to_u64()))
+        }
+        let kind = "<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width $side/Height $side"
+        file.push_bytes("$n 0 obj$kind/Filter/FlateDecode/Length ${z.len() - 8}>>stream\n")
+        file.append_copy([0x78u8, 1].to_vec())
+        file.append_copy(z[10..z.len()].to_vec())
+        file.push_bytes("\nendstream endobj\n${n + 2} 0 obj$kind/Filter[/ASCIIHexDecode/FlateDecode]/Length ${hex.len()}>>stream\n$hex\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        for n in [5u32, 6] {
+            let seen: Vec<Vec<u32>> = []
+            for k in [n, n + 2] {
+                let d = Doc.open(file.clone())
+                let g = Gen.new(100, 100, 0)
+                base_spaces(mut g.s.spaces)
+                let o = d.load(k)
+                assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+                assert g.s.packed.len() == if k == 6 { 0 } else { 1 }
+                seen.push(g.s.images[0].px.clone())
+            }
+            assert seen[0] == seen[1]
+        }
+    }
+}
+
 test "the rows that a picture lacks are samples of zero, and a stencil does not paint there" {
     provide { std.tasks.PoolTasks } {
         // half of the samples are there. What is seen of the others, the same at any size and with a filter or without it
         for (kind, n, seen) in [("/ColorSpace/DeviceRGB/BitsPerComponent 8", 3u64, 0u32), ("/ColorSpace/DeviceGray/BitsPerComponent 8/Decode[1 0]", 1, 0xffffff), ("/ColorSpace[/Indexed/DeviceRGB 1<ff000000ff00>]/BitsPerComponent 8", 1, 0x0000ff), ("/ImageMask true", 0, 0x00ff00)] {
             // the largest one is read little by little
-            for side in [8u64, 400, 1200] { for packed in [false, true] {
+            for side in [8u64, 400, 1200, 1664] { for packed in [false, true] {
                 let raw: Vec<u8> = Vec.filled((if n == 0 { side / 8 } else { side * n }) * side / 2, 1)
                 let z = std.compress.gzip.compress(raw)
                 let data: Vec<u8> = [0x78, 1]
