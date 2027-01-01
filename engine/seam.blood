@@ -264,7 +264,7 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             for i in 0u64..2 { b.close_row(at, std.num.max<u64>(from, some[i * 2].to_u64()), std.num.min<u64>(to, some[i * 2 + 1].to_u64())) }
             fill(mut b.cov.slice_mut(from, to), 255)
             if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
-            if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
+            if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, false, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
         }
         if b.k == 1 { b.row = row } else { b.wide = row }
     }
