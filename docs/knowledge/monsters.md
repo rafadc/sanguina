@@ -212,8 +212,8 @@ The page is the first one unless it says another. The last column is of the seed
     gradients is never finer.
   - **A pattern without colour is never finer**: each colour needs a picture of its own, and 60 colours took 898 MB and not 218.
   - What it costs, with one thread and seed 792533160: the page of babel takes 1.94 times the instructions at 1008 (4.23 → 8.20 thousand million), and a review saw about 3 times the processor at 1000. Enlarged, 1.21 times (36.3 → 43.8).
-    At side 3000 the enlarged page took a review 15.8 s, and it was partial at 30 s without this, for `Band.paint` reads less. At 1008 on a busy computer it was the other way once: an earlier version
-    of this was partial in three runs of three, and the engine without it ended in 27 to 30 s.
+    At side 3000 the enlarged page took a review 15.8 s, and it was partial at 30 s without this, for `Band.paint` reads less. At 1008 with one thread, on a computer so busy that
+    the engine without it ends in 27 to 30 s, it is the other way: with it the page passes the 30 s and is partial (two runs of two).
   - Only what is between the first and the last point of a row that its clip lets through is asked for (`Band.paint`): the box of a turned cell has much more, and babel enlarged read some 11 pages to paint less than one.
     The pixels are the same.
 - **How near babel can get.** Against 4093 points in each pixel, in one row of five and only where there is pattern, levels; 16 is the whole page in the arena:
