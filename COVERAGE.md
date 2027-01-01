@@ -20,7 +20,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | CCITT groups 3 and 4 | yes | |
 | JBIG2 | yes | Generic, refinement, symbol, text and halftone regions, Huffman and arithmetic |
 | DCT (JPEG) | yes | Sequential and progressive, Huffman and arithmetic, 8 and 12 bits; and without loss, which PDF does not ask for. Not hierarchical |
-| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong |
+| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong. `/Decode` counts only in masks |
 | Encryption with a password | yes | RC4 and AES of 128 and 256 bits, revisions 2 to 6, user's or owner's password, `/Crypt` in a stream |
 | Permissions of an encrypted document | no | They are not enforced. The engine only draws |
 | Encryption with certificates | no | The page is partial |
