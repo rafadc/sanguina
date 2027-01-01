@@ -304,6 +304,14 @@ fn Band.close_row(mut b: Band, at: u64, from: u64, to: u64) {
     }
 }
 
+/// The same in a rectangle.
+fn Band.close_within(mut b: Band, r: Rect) {
+    for y in r.y0..r.y1 {
+        let some = b.seams.rows[(y - b.y0).to_u64()]
+        for i in 0u64..2 { b.close_row((y - b.y0).to_u64() * b.w, std.num.max<u64>(r.x0.to_u64(), some[i * 2].to_u64()), std.num.min<u64>(r.x1.to_u64(), some[i * 2 + 1].to_u64())) }
+    }
+}
+
 /// Paints a picture that has others before or after it. The clips that are rectangles cut it, and do not fade it: a strip often
 /// has one of its own size.
 fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
@@ -567,6 +575,11 @@ test "nothing is seen where plain rectangles and pictures end together" {
         for i in 0..12 { text.push("10 ${20.3 + i.to_f64() * 3.7} 80 3.7 re f q 80 0 0 3.7 10 ${20.3 + i.to_f64() * 3.7} $cell ff> EI Q ") }
         let px = drawn("", text, "")
         for y in 38u64..78 { assert px[y * 100 + 50] & 255 >= 254 }
+        // the field of a cell, twice, its text and then the border, which covers what the field leaves of a pixel: no paper in it. A shape over that side closes it
+        let field = ".5 g 10 20 80 30.4 re f 10 20 80 30.4 re f 0 g BT /F 9 Tf 12 41 Td (a) Tj ET "
+        let fonts = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
+        let (v, w) = (drawn(fonts, "$field 10 50.4 80 .6 re f", "")[4950] & 255, drawn(fonts, "$field 40 40 m 60 40 l 60 60 l 40 60 l f 1 g 10 50.4 80 .6 re f", "")[4950] & 255)
+        assert v >= 49 && v <= 53 && w >= 151 && w <= 155
         // a turned picture is as exact with a plain rectangle before or after it as with a triangle between them
         let turned = "q 40 23 -23 40 45 20 cm BI/BPC 8/CS/G/W 2/H 1/F/AHx ID 40a0> EI Q "
         let sep = "3 3 m 5 3 l 5 5 l f "
