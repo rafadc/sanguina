@@ -70,6 +70,12 @@ Who does **not** look, as read in the code and not measured with a hostile file:
   keeps on the stack grows.
 - It was 110, passed without a word.
 
+## Layers
+
+- What `Doc.hidden` says of a layer is kept for the page, by its reference (`Gen.veils`, up to `MOST_VEILS`), and goes to the children of a `Gen` and back. A page may ask thousands of times
+  for the same one, and each time may look at thousands of members: `ocmd_miles`, 27 s of a busy server → 0.05.
+- It is not kept if the answer was cut short or the time was over, because then it is not the answer.
+
 ## Tables of many inputs
 
 - A point between the samples of a table has two of them in each input: 65,536 with 16 inks. A picture of 300 by 300 of noise in 16 inks took 20 s.

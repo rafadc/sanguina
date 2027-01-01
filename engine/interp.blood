@@ -94,6 +94,8 @@ pub struct Gen {
     /// Hidden layers around the current point.
     hide: u32 = 0
     marks: Vec<bool> = []
+    /// Whether the layers asked for are off, by what names them. See `Gen.hidden`.
+    veils: Map<(u64, u64), bool> = Map.new()
     /// Elements replace each other: inside a knockout group.
     knock: bool = false
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
@@ -881,6 +883,7 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.pic_ids = std.mem.replace(mut g.pic_ids, Map.new())
     c.spent = std.mem.replace(mut g.spent, Map.new())
     c.lent = std.mem.replace(mut g.lent, Map.new())
+    c.veils = std.mem.replace(mut g.veils, Map.new())
     c.dear = std.mem.replace(mut g.dear, Map.new())
     c.busy = g.busy.clone()
     c.in_cell = g.in_cell
@@ -912,6 +915,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.pic_ids = std.mem.replace(mut c.pic_ids, Map.new())
     g.spent = std.mem.replace(mut c.spent, Map.new())
     g.lent = std.mem.replace(mut c.lent, Map.new())
+    g.veils = std.mem.replace(mut c.veils, Map.new())
     g.dear = std.mem.replace(mut c.dear, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
@@ -1373,7 +1377,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             let o = a[n - 1]
             if o.k == NAME {
                 let layer = g.named_raw(mut d, res, "Properties", t.bytes(o))
-                hid = d.hidden(layer)
+                hid = g.hidden(mut d, layer)
             }
         }
         if g.reads && n >= 2 { g.actual_from(mut d, a[n - 1], t, res) }
@@ -1836,7 +1840,7 @@ fn Gen.xobject(mut g: Gen, mut d: Doc, x: Obj, res: Obj) needs { std.tasks.Tasks
         return
     }
     let oc = d.st.raw(x, "OC")
-    if d.hidden(oc) { return }
+    if g.hidden(mut d, oc) { return }
     if d.has(x, "Subtype", "Image") { g.image(mut d, x, res, .None) } else if d.has(x, "Subtype", "Form") || d.get(x, "BBox").k == ARR { g.form(mut d, x, res, false) }
 }
 
@@ -2416,6 +2420,23 @@ pub fn Doc.hidden(mut d: Doc, o: Obj) -> bool {
     d.veiled(o, 0, mut left)
 }
 
+/// Layers whose answer a page keeps.
+const MOST_VEILS: u64 = 100000
+
+/// `Doc.hidden`, worked out once for each layer: a page may ask for the same one at each of its marks, and the lists of the document are long. An answer
+/// that was cut short is not kept. Nobody changes the layers while a page is read.
+fn Gen.hidden(mut g: Gen, mut d: Doc, o: Obj) -> bool {
+    if o.k != REF && o.k != DICT { return d.hidden(o) }
+    let key = ((o.k.to_u64() << 32) | o.a.to_u64(), o.b)
+    if g.veils.get_cloned(key) is .Some(off) { return off }
+    let was = d.short
+    d.short = false
+    let off = d.hidden(o)
+    if !d.short && !d.watch.over && g.veils.len() < MOST_VEILS { g.veils.insert(key, off) }
+    d.short = d.short || was
+    off
+}
+
 /// `left` is how many more layers and operands may be looked at: some contain themselves.
 fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     let o = d.resolve(r)
@@ -2602,6 +2623,30 @@ test "a layer that is off is seen if the document does not list it" {
             assert d.layers(0).all[0].on == seen
         }
     }
+}
+
+test "what a layer is, is worked out once in a page, and not kept if it was cut" {
+    let many = "9 0 obj<</Type/OCMD/OCGs[${"7 0 R ".repeat(10001)}]>>endobj\n"
+    let file = page_of("/Properties<</A 8 0 R/B 7 0 R/C<</Type/OCMD/OCGs[7 0 R]>>/D<</Type/OCMD/OCGs[5 0 R]>>>>", "/OC /A BDC 0 0 25 100 re f EMC /OC /B BDC 25 0 25 100 re f EMC /OC /C BDC 50 0 25 100 re f EMC /OC /D BDC 75 0 25 100 re f EMC ".repeat(3), "5 0 obj<</Type/OCG/Name(A)>>endobj\n7 0 obj<</Type/OCG/Name(B)>>endobj\n8 0 obj<</Type/OCMD/VE[/Not 7 0 R]>>endobj\n${many}6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R 7 0 R]/D<</OFF[5 0 R]>>>>>>endobj\n")
+    let text = std.bytes.of_str((str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>"))
+    provide { std.tasks.PoolTasks } {
+        // the first and the last are hidden, each time
+        let px = pixels(text, 4000000)
+        for (x, hides) in [(10u64, true), (35, false), (60, false), (85, true)] { assert (px[5000 + x] == 0xffffffff) == hides }
+    }
+    let d = Doc.open(text)
+    let g = Gen.new(100, 100, 0)
+    for _i in 0..2 {
+        assert g.hidden(mut d, Obj { k: REF, a: 5 }) && !g.hidden(mut d, Obj { k: REF, a: 7 }) && g.hidden(mut d, Obj { k: REF, a: 8 })
+        assert g.veils.len() == 3 && !d.short
+    }
+    // more members than may be looked at
+    for _i in 0..2 {
+        d.short = false
+        assert !g.hidden(mut d, Obj { k: REF, a: 9 }) && d.short && g.veils.len() == 3
+    }
+    // and what was said before is not forgotten
+    assert g.hidden(mut d, Obj { k: REF, a: 5 }) && d.short
 }
 
 test "a layer that says how it is seen is so when the document lets it" {
