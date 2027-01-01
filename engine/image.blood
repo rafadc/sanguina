@@ -10,6 +10,8 @@ struct Rows {
     row: u64 = 0
     at: u64 = 0
     flow: bool = false
+    /// Whole, but made on the grid of the page also where it grows, as those that come by rows.
+    grid: bool = false
     pred: i64 = 1
     bpp: u64 = 1
     prev: Vec<u8> = []
@@ -421,6 +423,8 @@ fn Doc.own_opacity(mut d: Doc, o: Obj) -> bool { d.get(o, "SMask").k == STREAM |
 /// Bytes of samples up to which a Flate picture is unpacked whole, as one thread does while others unpack other pictures. By rows the page waits for it
 /// alone, and it takes as long again; from here on, memory rules.
 const WHOLE_FLATE: u64 = 8000000
+/// And up to which it is stretched while it is painted, if it grows. That rounds three times, and the grid of the page once.
+const STRETCHED_FLATE: u64 = 4000000
 
 /// Bytes to inflate at most of a picture whose last filter is Flate: what its rows need, and a little more. A small stream may have a thousand
 /// times as many, and nothing is lost without them. The other filters say what is damaged after the rows too.
@@ -469,7 +473,8 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     let flat = d.space(Obj {}, res, mut s.spaces, mut s.fns, 0)
     let size = pic.w * pic.h * pic.n * pic.bits / 8
     // by rows if it is large, or if the stream is so long that it has much more than the picture needs
-    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > WHOLE_FLATE || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
+    let by_rows = size > WHOLE_FLATE || (own is .None && d.raw_stream(o).len() > size * 2 + HELP)
+    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > STRETCHED_FLATE || by_rows) && d.plain_flate(o) {
         let pm = d.parms(o, 0)
         rows.flow = true
         rows.row = (pic.w * pic.n * pic.bits + 7) / 8
@@ -483,7 +488,9 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
             rows.bpp = q.bpp
             if pr == 2 || q.row != rows.row { rows.flow = false }
         }
-        if rows.flow { return true }
+        if rows.flow && by_rows { return true }
+        rows.grid = rows.flow
+        rows.flow = false
     }
     let most = d.needed(o, pic, mask)
     let got = if own is .Some(raw) { d.unfilter_upto(o, raw.clone(), most) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o, most) } else { d.decode_upto(o, most) }
@@ -1544,7 +1551,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     // next are the colours and the mask, each apart, and not their product.
     let veil = if sm.k == STREAM { sm } else { mk }
     let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64() && !p.smooth && !d.smooth(veil))
-    let grow = fits && p.grows() && !rows.flow && under == 0
+    let grow = fits && p.grows() && !rows.flow && !rows.grid && under == 0
     let real = p
     let whole = pic.w * pic.h <= MAX_WHOLE
     if grow { p = if whole { Place { grid: true, own: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } } else { real.seen(pic.w, pic.h) } }
@@ -1909,6 +1916,54 @@ test "a large picture is the same unpacked whole or by rows, and whole only once
         }
     }
 }
+
+test "a large picture drawn larger than it is has of each sample what it covers" {
+    // of the smaller one, that is stretched while painting, only the way is looked at
+    let file = page_of("", "", "")
+    for (n, side) in [(5u64, 1100u64), (6, 1200)] {
+        assert (side * side * 3 > STRETCHED_FLATE) == (n == 6)
+        let raw: Vec<u8> = Vec.with_capacity(side * side * 3)
+        for y in 0..side { for x in 0..side { for c in 0u64..3 { raw.push_byte(speckle(x, y, c).to_u8()) } } }
+        let z = std.compress.gzip.compress(raw)
+        file.push_bytes("$n 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width $side/Height $side/Filter/FlateDecode/Length ${z.len() - 8}>>stream\n")
+        file.append_copy([0x78u8, 1].to_vec())
+        file.append_copy(z[10..z.len()].to_vec())
+        file.push_bytes("\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        for (n, side) in [(5u32, 1100.0f64), (6, 1200.0)] {
+            let d = Doc.open(file.clone())
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(n)
+            let k = d.picture(mut g.s, o, Obj {}, Mat { a: 1800.0, d: -1800.0, e: -300.25, f: 1500.5 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) ?? 0xffff
+            assert g.s.paints[k.to_u64()].kind == if n == 5 { PT_GROW } else { PT_GRID }
+            if n == 5 { continue }
+            let step = side / 1800.0
+            let px = g.s.images[0].px.clone()
+            assert px.len() == 10000
+            let far = 0.0
+            for i in 0u64..100 { for j in 0u64..100 {
+                let u = (i.to_f64() + 300.25) * step
+                let v = (j.to_f64() + 299.5) * step
+                for c in 0u64..3 {
+                    let sum = 0.0
+                    for y in v.to_u64()..v.to_u64() + 2 { for x in u.to_u64()..u.to_u64() + 2 {
+                        let wide = std.f64.max(0.0, std.f64.min(u + step, x.to_f64() + 1.0) - std.f64.max(u, x.to_f64()))
+                        let high = std.f64.max(0.0, std.f64.min(v + step, y.to_f64() + 1.0) - std.f64.max(v, y.to_f64()))
+                        sum += wide * high * speckle(x, y, c).to_f64()
+                    } }
+                    far = std.f64.max(far, std.f64.abs(sum / (step * step) - ((px[j * 100 + i] >> (c * 8).to_u32()) & 255).to_f64()))
+                }
+            } }
+            // half a level is what there is in a byte; stretched it was over two
+            assert far < 0.51
+        }
+    }
+}
+
+/// A sample of the test above: nothing like its neighbours.
+priv fn speckle(x: u64, y: u64, c: u64) -> u64 { (x * 7919 + y * 104729 + c * 31 + x * y * 13) % 251 }
 
 test "of a picture only what its rows need is inflated, and it is whole" {
     provide { std.tasks.PoolTasks } {
