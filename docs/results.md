@@ -13,7 +13,8 @@ Poppler 26.12.0 and PDFKit.
 
 ### v0.3.3
 
-**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 92be842, which is that of the version but for its number.
+**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 92be842. The version has two corrections more, [192](https://github.com/rafadc/sanguina/pull/192) and [193](https://github.com/rafadc/sanguina/pull/193).
+On Linux they change no pixel of the 1,359 pages of our sample, and 193 gets the same 353 of conformance with both seeds.
 The arena was at 5c64ab2d, with the files of its tests that changed up to 9ac6c22c.
 
 | Suite | 647351059 | 512907364 |
@@ -47,6 +48,8 @@ The arena was at 5c64ab2d, with the files of its tests that changed up to 9ac6c2
 | infinito, page 982335 | 0.030 → 0.027 | 0.247 → 0.149 |
 | infinito, page 999999 | 0.018 → 0.018 | 0.534 → 0.346 |
 
+- With seed 904417731, page 1 of infinito is at 0.249 levels from the answer, and was at 0.262 in v0.3.2. That is with 192, and not part of the runs above.
+- With 193 the hostile files `codigos_rangos` and `funciones_cosidas` are drawn as soon as in v0.3.2, or sooner: 0.07 and 0.08 s on Linux with one thread.
 - fractal takes less memory, 284 to 298 → 217 to 219 MB and 247 to 260 → 218 to 223 MB. Page 982335 of infinito takes some 70 MB more with 512907364.
 - Five pages of real documents with JPEG 2000: 92 → 85, 20.2 → 18.1, 41.0 → 30.3, 25.4 → 22.0 and 32.0 → 21.8 ms. The third goes from 114 to 68 MB and the fifth from 53 to 38.
 - 20 real documents take the same, within the noise: 0.7% more in their pages.

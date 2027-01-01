@@ -17,6 +17,7 @@ Pages:
 - **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
 - **Links and other annotations whose border has dashes of no length** (`/Border [10 10 10 [0]]`) have no border. A thick black frame was drawn round them.
 - **A page with a broken font that should be drawn again with the one of the system**, and has no time for it, says that it is not whole. The same page could come out with other letters on a slower computer, without a word.
+- **A file with a table of codes (CMap) of more than 100,000 rows of valid codes**, or of more than 1,000 with holes, as `<8140> <FEFE>`, may miss letters, and its page says that it is not whole. So does a page whose functions join more than a million others. They had no such limits, and no file of our sample gets to them.
 
 Text:
 
@@ -54,7 +55,7 @@ The times are of one page of each kind, on a MacBook with an M4 where it is said
 
 ### In the arena
 
-The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.3, on a MacBook with an M4 and with the same two seeds, is as in 0.3.1: the 353 tests of conformance, the 177 pages of text, the 288 hostile files and the 150 damaged ones are right with both, and so are the everyday pages, but for one of 408 with the second. [The results](docs/results.md#v033) have the rest.
+The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.3, on a MacBook with an M4, with the same two seeds and before its last two corrections, is as in 0.3.1: the 353 tests of conformance, the 177 pages of text, the 288 hostile files and the 150 damaged ones are right with both, and so are the everyday pages, but for one of 408 with the second. [The results](docs/results.md#v033) have the rest.
 
 ## 0.3.2 (2027-01-01)
 
