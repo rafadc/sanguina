@@ -1625,6 +1625,8 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
 /// How far, in ems, a letter of a sound font may be from its place, and letters that may be painted by themselves: past that they go with their string.
 const WILD: f64 = 3.0
 const MAX_WILD: u64 = 4096
+/// And their sides: they are held twice.
+const MAX_WILD_SIDES: u64 = 1000000
 
 /// The letters that are left apart from their string: those of a damaged font, which cross themselves and lie on the others. In one shape
 /// what turns one way takes away from what turns the other.
@@ -1932,7 +1934,8 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     let r = m.box(q.boxes[k])
     let pad = g.g.pen.width * g.g.m.scale() + 2.0
     if mode < 4 && (r.x1 + pad < clip.x0.to_f64() || r.y1 + pad < clip.y0.to_f64() || r.x0 - pad > clip.x1.to_f64() || r.y0 - pad > clip.y1.to_f64()) { return }
-    let _t = g.tick(1)
+    // one of a hostile font may have as many sides as a whole page
+    if !g.tick(1 + q.paths[k].verbs.len() / 16) { return }
     // outlines always turn the same way, so that glyphs on top of each other add up instead of cancelling out
     let flip = (m.det() < 0.0) != q.back[k]
     if mode >= 4 {
@@ -1947,9 +1950,10 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     let both: Option<u64> = if mode & 3 == 2 { g.begin_both() } else { .None }
     if mode & 3 == 0 || mode & 3 == 2 {
         let z = q.boxes[k]
-        if mode == 0 && (z.x0 < -WILD || z.y0 < -WILD || z.x1 > WILD || z.y1 > WILD) && g.wilds < MAX_WILD && g.g.fa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 {
+        if mode == 0 && (z.x0 < -WILD || z.y0 < -WILD || z.x1 > WILD || z.y1 > WILD) && g.wilds < MAX_WILD && g.wild_sides < MAX_WILD_SIDES && g.g.fa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 {
             let e: Vec<Edge> = []
             let c = g.fonts.straight(mut q, k, m, flip, mut e)
+            g.wild_sides += e.len()
             g.wild.push((e, c))
             g.wilds += 1
             return
@@ -2201,6 +2205,16 @@ test "a letter that reaches far from its place makes no hole in the others" {
             let px = drawn(font, "BT /F 20 Tf -14 Tc 10 30 Td $text ET", file)
             // the square, the bar, and what is beside them
             assert px[5517] == 0xff000000 && px[6880] == 0xff000000 && px[5540] == 0xffffffff
+        }
+        // each has its own element, until the page has had as many sides as may wait
+        for (had, n) in [(0u64, 2u64), (MAX_WILD_SIDES, 1)] {
+            let d = Doc.open(page_of("", "", "6 0 obj<<$font>>endobj\n$file"))
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            g.wild_sides = had
+            let res = d.load(6)
+            g.run(mut d, std.bytes.of_str("BT /F 20 Tf -14 Tc 10 30 Td (aa) Tj ET"), res)
+            assert g.s.ops.len() == n && g.wild_sides >= had + (if had == 0 { 2u64 } else { 0 })
         }
     }
 }
