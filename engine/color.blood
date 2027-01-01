@@ -373,11 +373,11 @@ fn unit(v: f64) -> f64 { if !(v > 0.0) { 0.0 } else if v > 1.0 { 1.0 } else { v 
 
 /// Colours of the sixteen overprints of the four inks on paper (C is bit 0, K is bit 3), for red, green and blue, and
 /// how far each ink spreads in its halftones. Fitted by least squares to what common readers show for uncalibrated
-/// CMYK, so values outside 0..255 are inks that a screen cannot show.
+/// CMYK, so values outside 0..255 are inks that a screen cannot show. The black alone is not fitted: it is the one of all of them, as text and whole pages have it.
 const INKS: [[f32; 16]; 3] = [
-    [255.0, -110.1, 231.9, 41.2, 260.2, -37.8, 228.5, 50.9, 32.0, -35.6, 32.6, -14.6, 25.3, -39.4, 31.6, -20.1],
-    [255.0, 170.9, 12.5, 47.2, 237.8, 161.8, 31.1, 52.2, 27.8, 16.3, -19.6, -33.9, 23.8, 17.8, -20.8, -21.2],
-    [255.0, 233.2, 139.6, 141.6, 17.2, 77.9, 37.2, 54.3, 29.6, 31.6, 2.0, 6.9, -13.6, -11.1, -32.6, -22.4],
+    [255.0, -110.1, 231.9, 41.2, 260.2, -37.8, 228.5, 50.9, 35.0, -35.6, 32.6, -14.6, 25.3, -39.4, 31.6, -20.1],
+    [255.0, 170.9, 12.5, 47.2, 237.8, 161.8, 31.1, 52.2, 31.0, 16.3, -19.6, -33.9, 23.8, 17.8, -20.8, -21.2],
+    [255.0, 233.2, 139.6, 141.6, 17.2, 77.9, 37.2, 54.3, 32.0, 31.6, 2.0, 6.9, -13.6, -11.1, -32.6, -22.4],
 ]
 const SPREAD: [[f32; 4]; 3] = [[-0.338, 0.487, 0.15, -0.169], [0.375, -0.3, 0.544, -0.244], [0.806, 0.15, -0.169, -0.281]]
 
@@ -494,6 +494,13 @@ priv fn from_xyz(x: f64, y: f64, z: f64) -> Rgb {
         r: srgb(unit(3.2406 * x - 1.5372 * y - 0.4986 * z)).to_f32()
         g: srgb(unit(-0.9689 * x + 1.8758 * y + 0.0415 * z)).to_f32()
         b: srgb(unit(0.0557 * x - 0.2040 * y + 1.0570 * z)).to_f32()
+    }
+}
+
+test "black ink alone is the black of other readers, and no ink is the paper" {
+    for (k, want) in [(1.0f64, [35.0f32, 31.0, 32.0]), (0.0, [255.0, 255.0, 255.0])] {
+        let c = cmyk(0.0, 0.0, 0.0, k)
+        for (v, w) in [(c.r, want[0]), (c.g, want[1]), (c.b, want[2])] { assert std.f32.abs(v * 255.0 - w) < 0.1 }
     }
 }
 
