@@ -86,6 +86,9 @@ pub struct Gen {
     said: u64 = 0
     /// One more than the place of the last element, if it is of small letters: see `Gen.join_small`.
     small: u64 = 0
+    /// Letters of the string that are to be painted by themselves (`Gen.flush_wild`).
+    wild: Vec<(Vec<Edge>, Bounds)> = []
+    wilds: u64 = 0
     sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}

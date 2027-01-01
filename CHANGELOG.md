@@ -5,6 +5,10 @@ with an Apple M4 and 16 GB. They come from [results.jsonl](test/arena/results.js
 memory, and `python3 test/arena/round.py --check` fails if they are not those. The columns are seeds: each writes the
 arena's files in another way. [docs/results.md](docs/results.md) says what these numbers do not prove.
 
+## Unreleased
+
+- **Damaged fonts whose letters reach far from their place** are painted letter by letter. Where a letter turned the other way it made holes in those of the same line.
+
 ## 0.3.3 (2027-01-01)
 
 Scanned books and maps open sooner, footers that were missing are seen, and the lines that showed between the pieces of some pages and logos are gone. Drawings that repeat themselves many times are sharper.
