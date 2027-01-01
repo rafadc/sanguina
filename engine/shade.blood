@@ -396,7 +396,8 @@ priv fn Paint.nested_row(p: Paint, py: f64, a: f64, x0: u64, x1: u64, mut row: V
     let x = x0
     while x < x1 {
         let n = std.num.min<u64>(x1 - x, AT_A_TIME)
-        for i in 0..AT_A_TIME {
+        // eight or more, as the processor takes them, and for a narrow shape not all
+        for i in 0..std.num.min<u64>((n + 7) & ~7, AT_A_TIME) {
             let px = (x.to_i64() + i.to_i64()).to_f64() + 0.5
             let qx = m.a * px + ux + m.e - p.c[0]
             let qy = m.b * px + uy + m.f - p.c[1]
@@ -1744,6 +1745,12 @@ test "a radial shading with one circle inside the other has in each pixel the co
                 let got = (row[x] & 0xffffff).to_f64()
                 assert got <= want + 1e-4 && got + 1.0 >= want - 1e-4
             }
+            // a narrow shape has the same in its pixels, and nothing beside them
+            for n in [1u64, 7, 8, 9, 63, 64, 65] { for from in [3u64, 50] {
+                let some: Vec<u32> = Vec.filled(150, 1)
+                s.paint_row(0, y, from, from + n, mut some, mut cuts)
+                for x in 0u64..150 { assert some[x] == if x < from || x >= from + n { 1 } else { row[x] } }
+            } }
         }
     }
 }
