@@ -20,7 +20,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | CCITT groups 3 and 4 | yes | |
 | JBIG2 | yes | Generic, refinement, symbol, text and halftone regions, Huffman and arithmetic |
 | DCT (JPEG) | yes | Sequential and progressive, Huffman and arithmetic, 8 and 12 bits; and without loss, which PDF does not ask for. Not hierarchical |
-| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong |
+| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong. `/Decode` counts only in masks |
 | Encryption with a password | yes | RC4 and AES of 128 and 256 bits, revisions 2 to 6, user's or owner's password, `/Crypt` in a stream |
 | Permissions of an encrypted document | no | They are not enforced. The engine only draws |
 | Encryption with certificates | no | The page is partial |
@@ -74,7 +74,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Isolated and knockout groups | yes | |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
 | `/AIS` | no | Alpha is never taken as shape |
-| Blending in the colours of the group (`/CS`) | no | Always in RGB. A page of inks that blends does not look as it would printed |
+| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 
@@ -82,7 +82,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 |---|---|---|
 | Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`. `NoZoom` is not used |
 | Annotations without it | in part | Links, text notes, free text, lines, shapes, ink, highlights and other marks of text, and stamps. Not carets, redactions, files, sounds, films, screens, watermarks, 3D and rich media |
-| Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, and a button without a drawing for its state gets its box. They cannot be filled in |
+| Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, a button without a drawing for its state gets its box, and a field whose drawing paints nothing is drawn again. They cannot be filled in |
 | XFA forms | no | PDF 2.0 advises against them. The page that the file has for others is drawn |
 | Signatures | in part | Their drawing is shown. They are not checked |
 | Outlines, destinations, page labels, links | in part | In the reader. Links go to a place of the same document or to the web, and never to other files or programs |

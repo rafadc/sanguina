@@ -10,7 +10,7 @@ Before trying one of these again, see whether its reason is still true.
 
 | Idea | Why not | Where |
 |---|---|---|
-| Blending in CMYK | The pages that use it take two to three times as long (0.02 → 0.04 s, 0.17 → 0.54 s). The score falls (below). Most of the pages looked at go away from PDFium and Poppler, which never do it | [PR 15](https://github.com/rafadc/sanguina/pull/15), closed. The branch `rafadc/engine-cmyk` stays |
+| Blending in CMYK where the page says so, and not only in small isolated groups of plain colours ([colour](colour.md)) | The pages that use it take two to three times as long (0.02 → 0.04 s, 0.17 → 0.54 s). The score falls (below). Most of the pages looked at go away from PDFium and Poppler, which never do it | [PR 15](https://github.com/rafadc/sanguina/pull/15), closed. The branch `rafadc/engine-cmyk` stays |
 | Overprint | The score falls a little more. No reader of the four shows it on a screen by default | PR 15, a commit of its own |
 | All or nothing for every shape on the finer grid | The same fidelity, and pages of the internet up to 1 level further from the same page drawn eight times larger. It is done only where sides are shared | [results.md](../results.md), [PR 7](https://github.com/rafadc/sanguina/pull/7) |
 | A list of names of fonts that need their glyph programs | Nobody knew where it came from, and it recognises names. Now they are known by what they do, with the same pages | 97800e9 |

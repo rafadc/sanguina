@@ -103,6 +103,11 @@ pub struct Gen {
     veils: Map<(u64, u64), bool> = Map.new()
     /// Elements replace each other: inside a knockout group.
     knock: bool = false
+    /// The space of the isolated group that is being read, if it may blend in four inks, or NONE, and what inks each of its colours is made of: see `ink.blood`.
+    press: u32 = NONE
+    inks: Map<u64, [f32; 4]> = Map.new()
+    /// What `press_of` said of each form with its resources.
+    presses: Map<(u64, u64, u32), u32> = Map.new()
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
     fixed: bool = false
     /// A type 3 glyph begins: it has not said yet whether it has colours.
@@ -203,6 +208,8 @@ pub struct Gen {
     space_name: Vec<u8> = []
     space_res: u64 = 0
     space_id: u32 = 0
+    /// Of four inks with a profile: it begins with none of them. DeviceCMYK begins with black.
+    space_bare: bool = false
     /// Matrix that patterns hang from: the one of the page, or of the form.
     base: Mat = Mat {}
     ticks: u64 = 0
@@ -219,6 +226,8 @@ pub struct Gen {
     later: Vec<Later> = []
     /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
     reads: bool = false
+    /// The edges of its list are those of a page, and not of a picture that is put in one.
+    whole_page: bool = false
     letters: Vec<Glyph> = []
     actual: Actual = Actual {}
     /// Elements of the structure by the marks of the page, and the ones whose text is already said.
@@ -289,7 +298,23 @@ fn Gen.clip_now(mut g: Gen) -> u32 {
     id
 }
 
-fn Gen.clip_box(mut g: Gen, b: Box4) {
+/// How near the edge of the page, in pixels, a side is taken to it.
+const BRINK: f64 = 0.1
+
+/// A box whose sides end almost at the edge of the page, taken to it. Sizes that were rounded leave a hair of paper there, which fades a whole row of pixels.
+fn Gen.to_brink(g: Gen, b: Box4) -> Box4 {
+    if !g.whole_page { return b }
+    let q = b
+    if q.x0 > 0.0 && q.x0 < BRINK { q.x0 = 0.0 }
+    if q.y0 > 0.0 && q.y0 < BRINK { q.y0 = 0.0 }
+    let (w, h) = (g.s.w.to_f64(), g.s.h.to_f64())
+    if q.x1 < w && q.x1 > w - BRINK { q.x1 = w }
+    if q.y1 < h && q.y1 > h - BRINK { q.y1 = h }
+    q
+}
+
+fn Gen.clip_box(mut g: Gen, inside: Box4) {
+    let b = g.to_brink(inside)
     let c = g.s.clips[g.g.clip.to_u64()]
     let q = Clip { parent: g.g.clip, mask: c.mask, box: c.box }
     q.box[0] = max32(q.box[0], b.x0.to_f32())
@@ -1512,14 +1537,28 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     let both: Option<u64> = if rule != 0 && stroke { g.begin_both() } else { .None }
     if rule != 0 { g.fill_path(mut d, rule == 2) }
     if stroke {
-        let a = g.s.edges.len()
-        let dashed = g.g
-        g.blur_dashes()
-        let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
-        g.worked(work)
-        if g.s.edges.len() > MAX_EDGES { g.give_up() }
-        g.fill_edges(mut d, a, b, false, true)
-        g.g = dashed
+        let fine = g.fine_dashes()
+        let least = fine * few_turns((g.g.dash1 - g.g.dash0).to_u64())
+        let few = if least > 0.0 { g.path.parts(least, true) } else { Path {} }
+        if few.verbs.len() == 0 { g.stroke_path(mut d, fine > 0.0) } else {
+            // those that have only some dashes are cut, over the others: in a group if it would show where they cross
+            let all = std.mem.take(mut g.path)
+            let now = g.g
+            g.path = all.parts(least, false)
+            if g.path.verbs.len() > 0 {
+                g.g.fa = g.g.sa
+                let apart = g.begin_both()
+                g.stroke_path(mut d, true)
+                g.path = few
+                g.stroke_path(mut d, false)
+                if apart is .Some(open) { g.end_both(open, now) }
+                g.g = now
+            } else {
+                g.path = few
+                g.stroke_path(mut d, false)
+            }
+            g.path = all
+        }
     }
     if both is .Some(open) { g.end_both(open, save) }
     if g.pend != 0 {
@@ -1530,14 +1569,30 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if long { d.prof.leave() }
 }
 
-/// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter. Their ends must add nothing,
-/// and what is below must not have to go.
-fn Gen.blur_dashes(mut g: Gen) {
+/// Strokes the path, with its dashes as a proportion if `blur` says so.
+fn Gen.stroke_path(mut g: Gen, mut d: Doc, blur: bool) needs { std.tasks.Tasks } {
+    let a = g.s.edges.len()
+    let dashed = g.g
+    if blur { g.blur_dashes() }
+    let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
+    g.worked(work)
+    if g.s.edges.len() > MAX_EDGES { g.give_up() }
+    g.fill_edges(mut d, a, b, false, true)
+    g.g = dashed
+}
+
+/// How much the pattern of dashes measures if it is far smaller than a pixel, and a long line can be painted whole and fainter. Their ends must
+/// add nothing, and what is below must not have to go. If not, 0.
+fn Gen.fine_dashes(mut g: Gen) -> f64 {
+    if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return 0.0 }
     let m = g.g.m
-    let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
-    if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return }
     let c = g.cadence()
-    if !(c.total * most < 0.25) || !(c.total > 0.0) { return }
+    if c.total * (std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)) < 0.25 { c.total } else { 0.0 }
+}
+
+/// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter.
+fn Gen.blur_dashes(mut g: Gen) {
+    let c = g.cadence()
     g.g.dash1 = g.g.dash0
     g.g.sa *= (c.on / c.total).to_f32()
 }
@@ -1551,7 +1606,8 @@ fn Gen.pen(g: Gen) -> Pen {
 }
 
 fn Gen.fill_path(mut g: Gen, mut d: Doc, eo: bool) needs { std.tasks.Tasks } {
-    if g.path.as_box(g.g.m) is .Some(b) {
+    if g.path.as_box(g.g.m) is .Some(own) {
+        let b = g.to_brink(own)
         let clip = g.clip_now()
         let r = b.out().meet(g.s.clips[clip.to_u64()].r)
         if r.empty() || g.hide > 0 { return }
@@ -1574,6 +1630,7 @@ fn Gen.set_rgb(mut g: Gen, id: u32, c: [f64; 32], stroke: bool) {
     let rgb = to_rgb(g.s.spaces, g.s.fns, id, c)
     let v = rgb.pack()
     let none = g.s.spaces[id.to_u64()].nothing
+    if g.press != NONE { g.know_inks(v, rgb.rest(), g.s.inks_of(g.press, id, c)) }
     if stroke {
         g.g.sc = v
         g.g.sc_rest = rgb.rest()
@@ -1639,10 +1696,13 @@ fn Gen.set_space(mut g: Gen, mut d: Doc, t: Store, o: Obj, res: Obj, stroke: boo
     g.space_name = t.bytes(o).to_vec()
     g.space_res = if res.k == DICT { res.b + 1 } else { 0 }
     g.space_id = id
+    let kind = d.at(v, 0)
+    g.space_bare = d.is(kind, "ICCBased") && g.s.spaces[id.to_u64()].n == 4
     g.begin_space(id, stroke)
 }
 
 /// Chooses a space, with the colour that it begins with.
+/// The space is the one of `space_id`.
 priv fn Gen.begin_space(mut g: Gen, id: u32, stroke: bool) {
     if stroke { g.g.scs = id } else { g.g.fcs = id }
     let sp = id.to_u64()
@@ -1652,7 +1712,7 @@ priv fn Gen.begin_space(mut g: Gen, id: u32, stroke: bool) {
         return
     }
     let c: [f64; 32] = [0.0; 32]
-    for i in 0..std.num.min<u64>(32, g.s.spaces[sp].n) { c[i] = g.s.spaces[sp].initial(i) }
+    if !g.space_bare { for i in 0..std.num.min<u64>(32, g.s.spaces[sp].n) { c[i] = g.s.spaces[sp].initial(i) } }
     g.set_rgb(id, c, stroke)
 }
 
@@ -1663,6 +1723,8 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
     let last = a[a.len() - 1]
     let c: [f64; 32] = [0.0; 32]
     if last.k == NAME {
+        // also where nothing of it is seen: a copy of a group that the page cuts goes as the others
+        g.press = NONE
         let p = g.named(mut d, res, "Pattern", t.bytes(last))
         let kind = d.get(p, "PatternType")
         // one that is no pattern leaves the colour as it was
@@ -1699,6 +1761,7 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
 }
 
 fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks } {
+    g.press = NONE
     if g.hide > 0 { return }
     let save = g.g.clip
     let bo = d.get(sh, "BBox")
@@ -1760,6 +1823,8 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
     v = d.get(e, "SMask")
     if v.k == NAME { g.g.soft = 0 } else if v.k == DICT && !g.reads {
         d.prof.enter(P_SOFT)
+        // also if the mask is there already: every copy of a group goes the same way
+        g.press = NONE
         g.g.soft = g.soft(mut d, v, res)
         d.prof.leave()
     }
@@ -1892,9 +1957,15 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.borrows = false
         let before: u64 = 0
         let inner = g.inner
+        let alone = group && d.get(grp, "I").truth()
+        // the group around, if there is one, does not blend in inks
+        if alone { g.press = NONE }
         if group {
             let c = g.clip_now()
-            if d.get(grp, "I").truth() && b.len() >= 4 {
+            let press = NONE
+            if alone && b.len() >= 4 {
+                // with the same condition as the pictures of groups, so that a piece of a content with one is run again in its turn: its spaces have other numbers
+                press = g.press_of(mut d, x, grp, own)
                 key = g.group_key(x, own)
                 there = g.key_there(key)
                 let knocks = d.get(grp, "K").truth()
@@ -1905,7 +1976,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 g.g.clip = save.clip
                 let outer = g.clip_now()
                 g.g.clip = inner
-                let kept = g.group_picture(mut d, x, own, area, key, there, outer, knocks)
+                let kept = g.group_picture(mut d, x, own, area, key, there, outer, knocks, press)
                 d.prof.leave()
                 if kept {
                     g.borrows = borrows || g.is_lent(key)
@@ -1917,7 +1988,8 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 }
                 before = g.s.edges.len() + g.s.ops.len() + g.laid
             }
-            open = g.begin(g.g.fa, g.g.blend, d.get(grp, "I").truth(), c, g.s.clips[c.to_u64()].r)
+            if alone { g.take_inks(press) }
+            open = g.begin(g.g.fa, g.g.blend, alone, c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
             g.g.fa = 1.0
             g.g.sa = 1.0
@@ -1929,6 +2001,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.stream(mut d, x, own)
         let _p = g.busy.try_pop()
         g.knock = knock
+        if alone {
+            g.part_inks(open + 1)
+            g.press = NONE
+        }
         if group { g.end(open) }
         if key != 0 {
             if g.borrows { g.lent.insert(key, true) }
@@ -1939,6 +2015,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
             g.inner = inner + cost
         }
         if borrows { g.borrows = true }
+    } else if g.press != NONE {
+        let grp = d.get(x, "Group")
+        // as if it were seen
+        if d.get(grp, "I").truth() { g.press = NONE }
     }
     g.path = path
     g.pend = 0
@@ -2049,7 +2129,7 @@ priv fn tall(edges: [Edge]) -> u64 {
 /// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
 /// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
 /// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
-fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool) -> bool needs { std.tasks.Tasks } {
+fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool, press: u32) -> bool needs { std.tasks.Tasks } {
     let group = if g.is_lent(own) { there } else { own }
     let (spent, last, shapes) = g.spent.get_cloned(group) ?? (0, 0, 0)
     if spent < DEAR { return false }
@@ -2112,7 +2192,9 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         sub.g.soft = 0
         sub.base = big
         sub.clip_box(big.box(box))
+        sub.take_inks(press)
         sub.stream(mut d, x, res)
+        sub.part_inks(0)
         // the copies before may have been cut where it paints with a pattern from outside
         if sub.borrows && group == own && there != own {
             g.take_back(mut sub)
@@ -2125,14 +2207,14 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
             if work > FINER {
                 g.take_back(mut sub)
                 g.finer = FINER
-                return g.group_picture(mut d, x, res, box, own, there, clip, knock)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock, press)
             }
         }
         if eight {
             for o in sub.s.ops { g.eights += around(o.r).0 + EIGHT_OP + (if o.kind == O_FILL { tall(sub.s.edges[o.a.to_u64()..o.b.to_u64()]) * EIGHT_SIDE } else { 0 }) }
             if g.eights > EIGHT_ROOM {
                 g.take_back(mut sub)
-                return g.group_picture(mut d, x, res, box, own, there, clip, knock)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock, press)
             }
         }
         g.may_fold(mut sub)
@@ -2199,12 +2281,14 @@ priv fn smaller(px: [u16], k: u64, mut sums: Vec<u32>, mut row: u64, mut out: Ve
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
+    // also where it is not seen: a copy of a group that the page cuts goes as the others
+    g.press = NONE
     if g.hide > 0 || g.reads { return }
     // its own soft mask takes the place of the one there is. A stencil has none
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     let clip = if !stencil && d.own_opacity(x) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
-    let b = m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 })
+    let b = g.to_brink(m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }))
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || !(b.x1 - b.x0 < 1e9 && b.y1 - b.y0 < 1e9) { return }
     let under: u32 = 0
@@ -2272,6 +2356,18 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         d.shade_state(pat, mut o)
     }
     g.push(o)
+}
+
+test "a space of four inks with a profile begins with no ink, and DeviceCMYK with black" {
+    provide { std.tasks.PoolTasks } {
+        let icc = "5 0 obj<</N 4/Alternate/DeviceCMYK/Length 0>>stream\n\nendstream endobj\n"
+        let all = "0 0 100 100 re f"
+        for (content, c) in [("/I cs $all", 0xffffffu32), ("0 1 0 rg /I cs $all", 0xffffff), ("/I cs 0 1 0 0 sc /I cs $all", 0xffffff), ("/I CS 200 w 0 50 m 100 50 l S", 0xffffff), ("/DeviceCMYK cs $all", 0x201f23), ("/I cs /DeviceCMYK cs $all", 0x201f23), ("/K cs $all", 0x201f23), ("/I cs /DeviceGray cs $all", 0)] {
+            // over green, to tell white from nothing
+            let px = drawn("/ColorSpace<</I[/ICCBased 5 0 R]/K/DeviceCMYK>>", "0 1 0 rg $all $content", icc)
+            assert px[5050] == 0xff000000 | c
+        }
+    }
 }
 
 test "a shading pattern has a state of its own" {

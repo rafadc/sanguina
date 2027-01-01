@@ -20,12 +20,21 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Smooth shadings of thousands of patches**, as drawing programs make them, are drawn in about half the time. Large meshes in CMYK, which could be missing, are seen.
 - **Pages with the same picture in several places**, as logos and textures, are drawn sooner: it is unpacked once.
 - **Round gradients**, as the shade around a photograph, are painted about twice as fast.
+- **Isolated groups of four inks with plain colours** blend in those inks, as the format says. Cyan in Screen over black is white.
 - **JPEG photographs** are read sooner, above all those with a mark at the end of each row of blocks, as layout programs write them.
 - **Photographs in CMYK** are turned into the colours of the screen sooner.
 - **Pages with a picture without loss of four to eight megabytes**, as a whole page at 150 dpi, are drawn in about two thirds of the time. Their pixels are the same, also enlarged.
 - **A small soft mask with no data, or with data that cannot be read**, hides its picture, and the page says that it is partial, as a large one did. The picture was seen without it, and nothing was said.
 - **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
 - **Pages with a few large transparent groups that blend**, drawn many times over the whole page, take from a third to a twelfth of the time.
+- **Text of only spaces used as a clip** leaves the clip as it was, as the standard says. Since 0.3.1 it hid what came after it.
+- **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
+- **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
+- **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
+- **Lines shorter than a dash that is too fine to be seen** have all their ink, for each line begins its dashes again. They came out as faint as a long one.
+- **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
+- **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
+- **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
 
 ## 0.3.3 (2027-01-01)
 

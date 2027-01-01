@@ -85,6 +85,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     let g = Gen.new(w.to_i32(), h.to_i32(), deadline)
     base_spaces(mut g.s.spaces)
     g.s.view = .Some(View { b, turn, w: fw, h: fh, m })
+    g.whole_page = true
     g.partial = d.st.crypt.locked || p.lost()
     g.exact = exact
     g.g.m = m
@@ -247,12 +248,21 @@ fn Gen.annotation(mut g: Gen, mut d: Doc, a: Obj) needs { std.tasks.Tasks } {
     let sy = (r.y1 - r.y0) / (q.y1 - q.y0)
     g.g.m = Mat { a: sx, d: sy, e: r.x0 - q.x0 * sx, f: r.y0 - q.y0 * sy }.then(g.g.m)
     g.base = g.g.m
+    let before = g.s.edges.len() + g.s.ops.len() + g.laid + g.under
     g.form(mut d, n, Obj {}, false)
-    if d.unwritten(a, n) {
+    // what is only read paints nothing
+    let blank = !g.reads && !g.stop && g.s.edges.len() + g.s.ops.len() + g.laid + g.under == before
+    if d.unwritten(a, n) || (blank && d.has(a, "Subtype", "Widget") && !d.signature(a) && d.wants_drawings()) {
         g.g = had
         g.base = had.m
         g.invent(mut d, a, r)
     }
+}
+
+/// Whether a field is for a signature, which nobody can draw for its author.
+fn Doc.signature(mut d: Doc, a: Obj) -> bool {
+    let kind = d.look_up(a, "FT")
+    d.is(kind, "Sig")
 }
 
 /// Whether the form asks for the drawings of its fields to be made again.
@@ -276,6 +286,18 @@ fn page_of(res: str, content: str, objects: str) -> Vec<u8> {
     file.push_bytes("3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<$res>>/Contents 4 0 R>>endobj\n")
     file.push_bytes("4 0 obj<</Length ${content.len}>>stream\n$content\nendstream endobj\n${objects}trailer<</Root 1 0 R>>\n")
     file
+}
+
+test "what ends almost at the edge of the page covers the pixels there" {
+    let image = "5 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/ASCIIHexDecode/Length 7>>stream\nff0000>\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // a rectangle, a clip and a picture, short of each side by a twentieth of a pixel. By a fifth, the paper is seen
+        for what in ["1 0 0 rg .05 .05 99.9 99.9 re f", ".05 .05 99.9 99.9 re W n 1 0 0 rg 0 0 100 100 re f", "99.9 0 0 99.9 .05 .05 cm /I Do"] {
+            for c in drawn("/XObject<</I 5 0 R>>", what, image) { assert c == 0xff0000ff }
+            let px = drawn("/XObject<</I 5 0 R>>", what.replace(".05", ".2").replace("99.9", "99.6"), image)
+            assert px[50] != 0xff0000ff && px[9950] != 0xff0000ff && px[5000] != 0xff0000ff && px[5099] != 0xff0000ff && px[5050] == 0xff0000ff
+        }
+    }
 }
 
 /// Draws a page that asks for too much, in a second: it has to give up in time, and to say so.
@@ -339,6 +361,18 @@ test "a field whose drawing lacks its value has it written, if the form asks for
             let ink: u64 = 0
             for c in px { if c & 0xff00 < 0x8000 { ink += 1 } }
             assert px[4200 + 85] == 0xff00ffff && (ink > 15) == t.3
+        }
+    }
+}
+
+test "a field whose drawing paints nothing has its box, if the form asks for that" {
+    provide { std.tasks.PoolTasks } {
+        // the field, its drawing, what the form says, and the colour in the middle. What is painted out of its box is not seen
+        for (what, look, asks, c) in [("/FT/Tx/V()", "/Tx BMC BT /F 12 Tf () Tj ET EMC", "true", 0xff00ff00u32), ("/FT/Tx", "1 0 0 rg 200 200 20 20 re f", "true", 0xff00ff00), ("/FT/Btn/AS/On", "", "true", 0xff00ff00),
+            ("/FT/Tx", "", "false", 0xffffffff), ("/FT/Sig", "", "true", 0xffffffff), ("/FT/Tx", "1 0 0 rg 0 0 80 80 re f", "true", 0xff0000ff)] {
+            let more = "5 0 obj<</Subtype/Widget$what/MK<</BG[0 1 0]/CA( )>>/DA(/Helv 12 Tf 0 g)/Rect[10 10 90 90]/AP<</N 6 0 R>>>>endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 80 80]/Length ${look.len}>>stream\n$look\nendstream endobj\n7 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/NeedAppearances $asks>>>>endobj\n"
+            let text = (str.from_utf8(page_of(">>/Annots[5 0 R]/X<<", "", more)) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 7 0 R>>")
+            assert pixels(std.bytes.of_str(text), 4000000)[5050] == c
         }
     }
 }
@@ -897,6 +931,42 @@ test "dashes far below a pixel are a fainter line, the same all along" {
             let px = drawn("", "[${t.0}] 0 d 40 w 0 50 m 100 50 l S", "")
             for y in 30u64..70 { for x in 0u64..100 { assert px[y * 100 + x] == t.1 } }
         }
+    }
+}
+
+test "each line begins the pattern again, also one shorter than a dash far below a pixel" {
+    provide { std.tasks.PoolTasks } {
+        // lines of two hundredths of a pixel, one after another, and how much of each has ink
+        for (dash, phase, want) in [(".03 .03", "0", 255i64), (".03 .03", ".03", 0), (".03 .03", ".02", 128), (".01 .01", "0", 128), (".005 .015", "0", 64), (".02 .001 .02 .001", "0", 255)] {
+            let c = "[$dash] $phase d 200 w "
+            for i in 0..5000 { c.push("${i.to_f64() * 0.02} 50 m ${i.to_f64() * 0.02 + 0.02} 50 l ") }
+            let px = drawn("", "${c}S", "")
+            for x in 20u64..80 { assert (255 - (px[5000 + x] & 255).to_i64() - want).abs() < 6 }
+        }
+    }
+}
+
+test "short lines with fine dashes come out the same whatever else is in their path, and do not have the long ones cut" {
+    provide { std.tasks.PoolTasks } {
+        let comb = ""
+        for i in 0..1000 { comb.push("${20.0 + i.to_f64() * 0.02} 50 m ${20.0 + i.to_f64() * 0.02 + 0.02} 50 l ") }
+        let long = ""
+        for i in 0..450 { long.push("0 ${80.0 + i.to_f64() * 0.01} m 100 ${80.0 + i.to_f64() * 0.01} l ") }
+        // one that crosses the short ones, half as dark as them
+        for (state, ink) in [("", 255i64), ("/A gs ", 128)] {
+            for more in ["", long.clone(), "0 50 m 100 50 l "] {
+                let px = drawn("/ExtGState<</A<</CA .5>>>>", "$state[.03 .03] 0 d 10 w $comb${more}S", "")
+                for x in 22u64..38 { assert (255 - (px[5000 + x] & 255).to_i64() - ink).abs() < 4 }
+                if more.len == 16 { assert (255 - (px[5080] & 255).to_i64() - ink / 2).abs() < 4 }
+            }
+        }
+        let d = Doc.open(page_of("", "", ""))
+        let g = Gen.new(100, 100, 0)
+        base_spaces(mut g.s.spaces)
+        let c = "[.0025 .0025] 0 d .25 w "
+        for _ in 0..50 { c.push("5 5 m 5.005 5 l 0 50 m 100 51 l S ") }
+        g.run(mut d, std.bytes.of_str(c), Obj {})
+        assert g.s.edges.len() < 50 * 16
     }
 }
 

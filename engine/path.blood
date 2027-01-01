@@ -925,6 +925,39 @@ priv fn Stroker.seen(s: Stroker, x0: f64, y0: f64, x1: f64, y1: f64, len: f64, v
     (lo * len, hi * len)
 }
 
+/// Turns of a pattern of `n` lengths in a line from which only its proportion counts: where it begins and ends changes a few hundredths. Each line
+/// has some 16 dashes at least, so there are fewer of a longer pattern, and of a very long one the proportion is enough.
+priv fn few_turns(n: u64) -> f64 { std.num.min<u64>(16 / std.num.max<u64>(n, 1), 8).to_f64() }
+
+/// The parts of a path that are shorter than `least`, or the others. Those of no length count as others.
+fn Path.parts(p: Path, least: f64, short: bool) -> Path {
+    let out = Path {}
+    // where the part begins, and how long it is
+    let v0: u64 = 0
+    let p0: u64 = 0
+    let i: u64 = 0
+    let len: f64 = 0.0
+    for j in 0..p.verbs.len() + 1 {
+        let v = if j < p.verbs.len() { p.verbs[j] } else { P_MOVE }
+        if v == P_MOVE {
+            if (len > 0.0 && len < least) == short {
+                out.verbs.append_copy(p.verbs[v0..j].to_vec())
+                out.pts.append_copy(p.pts[p0..i].to_vec())
+            }
+            v0 = j
+            p0 = i
+            i += 2
+            len = 0.0
+        } else if v == P_CLOSE { len += std.f64.hypot(p.pts[p0] - p.pts[i - 2], p.pts[p0 + 1] - p.pts[i - 1]) } else {
+            for _ in 0..if v == P_LINE { 1u64 } else { 3 } {
+                len += std.f64.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1])
+                i += 2
+            }
+        }
+    }
+    out
+}
+
 /// Cuts a polyline into dashes. The pattern may be very long and the lines many: what is the same for all of them comes in `total`, the sum
 /// of its lengths, and `gap`, the longest that may be a gap.
 priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f64, view: Rect, mut out: Vec<Edge>) {
@@ -948,10 +981,19 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
             s.line(l, mut out)
             return
         }
-        f = 0.5 / main / total
-        cycle *= f
-        s.pen.phase = 0.0
-        s.begun = .None
+        // but never so long that a short line has less than some turns of it: one shorter than its first dash is all ink
+        let turns = few_turns(dash.len())
+        let len: f64 = 0.0
+        for k in 1..n {
+            len += std.f64.hypot(l.x[k] - l.x[k - 1], l.y[k] - l.y[k - 1])
+            if len * main >= 0.5 * turns { break }
+        }
+        f = (if turns > 0.0 { std.f64.min(0.5 / main, len / turns) } else { 0.5 / main }) / total
+        if f > 1.0 {
+            cycle *= f
+            s.pen.phase = 0.0
+            s.begun = .None
+        } else { f = 1.0 }
     }
     let i: u64 = 0
     let left = s.pen.phase

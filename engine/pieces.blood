@@ -967,6 +967,7 @@ priv fn Gen.pieces(mut g: Gen, file: [u8], installed: [u8], mut parts: Parts, s:
 priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
     // what is left behind is run apart, over the clips that there are: if it cannot be done, nothing happened
     let h = g.child(g.s.w, g.s.h)
+    h.whole_page = g.whole_page
     if h.s.spaces.len() == 0 { base_spaces(mut h.s.spaces) }
     let had = (g.s.edges.len(), g.s.clips.len(), g.dashes.len())
     std.mem.swap(mut h.s.edges, mut g.s.edges)
@@ -1132,6 +1133,7 @@ priv fn Gen.arm(g: Gen, mut hands: Vec<Hand>, d: Doc, clips: Vec<Clip>, sides: V
         out[0].g.old_clips = clips.len()
         // where elements replace each other they are not added up
         out[0].g.exact = g.exact || g.knock
+        out[0].g.whole_page = g.whole_page
         out[0].g.knock = g.knock
         out[0].g.apart = true
         out[0].g.s.spaces = g.s.spaces.clone()

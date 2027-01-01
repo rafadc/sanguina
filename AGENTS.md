@@ -49,6 +49,7 @@ The README is for who would use sanguina: keep it short, and put the rest in `do
   flattening and strokes, `shade` shadings and tiles, `image`, `color`, `func`, `font`, `face` (outlines of glyphs),
   `hint` (programs of TrueType glyphs, only for the fonts that cannot do without them),
   `profile` ICC profiles with a table, `batch` calculator functions over many points at once.
+- `ink` makes an isolated group of four inks blend in them, if it has only plain colours: it is painted twice and put together.
 - `annot` draws the annotations and fields that bring no drawing, with `rtl` for Arabic and Hebrew. `system` looks for fonts in the
   folders of the system, and `Doc.draw_whole` there draws the page again with them.
 - `leap` reads a JPEG scan without restart markers in many threads, each from a place in the middle, and joins them where they meet.
