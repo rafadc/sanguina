@@ -25,6 +25,8 @@ pub struct Paint {
     pub e1: bool = false
     /// Colours along t.
     pub lut: Vec<u32> = []
+    /// All the colours of `lut` are the same one.
+    pub flat: bool = false
     pub back: u32 = 0
     pub fun: Vec<u32> = []
     pub space: u32 = 0
@@ -325,6 +327,10 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
     let r0 = p.c[2]
     let dr = p.c[5] - r0
     let a = cx * cx + cy * cy - dr * dr
+    if a < -1e-9 && p.e0 && p.e1 {
+        p.nested_row(py, a, x0, x1, mut row)
+        return
+    }
     for x in x0..x1 {
         let qx = m.x(x.to_f64() + 0.5, py) - p.c[0]
         let qy = m.y(x.to_f64() + 0.5, py) - p.c[1]
@@ -363,6 +369,46 @@ pub fn Scene.paint_row(s: Scene, id: u32, y: i32, x0: u64, x1: u64, mut row: Vec
             break
         }
         row[x] = v
+    }
+}
+
+/// Pixels of a radial shading that are reckoned together.
+const AT_A_TIME: u64 = 64
+
+/// A row of a radial shading with one circle inside the other and no ends, as the shade around a photograph: each point of the plane is on one
+/// circle that has a radius, always the same root of the two, so there is nothing to choose for each pixel and the processor does several at once.
+@overflow(wrap)
+priv fn Paint.nested_row(p: Paint, py: f64, a: f64, x0: u64, x1: u64, mut row: Vec<u32>) {
+    if p.flat {
+        fill(mut row.slice_mut(x0, x1), p.lut[0])
+        return
+    }
+    let m = p.inv
+    let cx = p.c[3] - p.c[0]
+    let cy = p.c[4] - p.c[1]
+    let r0 = p.c[2]
+    let dr = p.c[5] - r0
+    let top = (LUT - 1).to_f64()
+    // `a` is below zero: the larger root takes away the square root if the circles grow
+    let way = if dr > 0.0 { -1.0 } else { 1.0 }
+    let (ux, uy) = (m.c * py, m.d * py)
+    let at: [f64; 64] = [0.0; 64]
+    let x = x0
+    while x < x1 {
+        let n = std.num.min<u64>(x1 - x, AT_A_TIME)
+        for i in 0..AT_A_TIME {
+            let px = (x.to_i64() + i.to_i64()).to_f64() + 0.5
+            let qx = m.a * px + ux + m.e - p.c[0]
+            let qy = m.b * px + uy + m.f - p.c[1]
+            let b = qx * cx + qy * cy + r0 * dr
+            let c = qx * qx + qy * qy - r0 * r0
+            let d = b * b - a * c
+            let t = (b + way * (if d > 0.0 { d } else { 0.0 }).sqrt()) / a
+            let t = if t > 0.0 { t } else { 0.0 }
+            at[i] = (if t < 1.0 { t } else { 1.0 }) * top + 0.5
+        }
+        for i in 0..n { row[x + i] = p.lut[at[i].to_u64()] }
+        x += n
     }
 }
 
@@ -955,6 +1001,8 @@ pub fn Doc.shading(mut d: Doc, mut s: Scene, sh: Obj, res: Obj, m: Mat, r: Rect,
             p.e1 = d.at(e, 1).truth()
         }
         p.lut = s.ramp(p)
+        p.flat = true
+        for v in p.lut { if v != p.lut[0] { p.flat = false } }
         s.paints.push(p)
         if sh.k == DICT { s.ready.insert(id, (if alone { ANY } else { res.b }, (s.paints.len() - 1).to_u32())) }
         return .Some((s.paints.len() - 1).to_u32())
@@ -1662,6 +1710,39 @@ priv fn coons(mut g: [Vert; 16]) {
     for q in at {
         g[q[0]].x = inner(o[q[1]].x, o[q[2]].x, o[q[3]].x, o[q[4]].x, o[q[5]].x, o[q[6]].x, o[q[7]].x, o[q[8]].x)
         g[q[0]].y = inner(o[q[1]].y, o[q[2]].y, o[q[3]].y, o[q[4]].y, o[q[5]].y, o[q[6]].y, o[q[7]].y, o[q[8]].y)
+    }
+}
+
+test "a radial shading with one circle inside the other has in each pixel the colour of its circle" {
+    let cuts = Cuts {}
+    let colours: Vec<u32> = []
+    for i in 0u32..LUT.to_u32() { colours.push(0xff000000 | i) }
+    // growing and shrinking, one around the other or aside, from a point, and seen through a turned matrix
+    for (c, m) in [([50.0f64, 30.0, 10.0, 50.0, 30.0, 40.0], Mat {}), ([50.0, 30.0, 40.0, 55.0, 32.0, 5.0], Mat {}), ([40.0, 30.0, 0.0, 50.0, 25.0, 60.0], Mat { a: 0.7, b: 0.4, c: -0.4, d: 0.7, e: 9.0 }), ([300.0, 30.0, 20.0, 290.0, 30.0, 400.0], Mat { a: 2.0, d: -3.0, f: 90.0 })] {
+        let s = Scene.new(150, 60)
+        for flat in [false, true] { s.paints.push(Paint { kind: PT_RADIAL, inv: m, c, e0: true, e1: true, lut: if flat { Vec.filled(LUT, 9) } else { colours.clone() }, flat, back: 7 }) }
+        let row: Vec<u32> = Vec.filled(150, 1)
+        for y in [0i32, 7, 30, 59] {
+            s.paint_row(1, y, 3, 148, mut row, mut cuts)
+            for x in 0u64..150 { assert row[x] == if x < 3 || x >= 148 { 1 } else { 9 } }
+            s.paint_row(0, y, 3, 148, mut row, mut cuts)
+            assert row[2] == 1 && row[148] == 1
+            for x in 3u64..148 {
+                // the circle that goes through the point, by halves: the larger ones have it inside
+                let qx = m.x(x.to_f64() + 0.5, y.to_f64() + 0.5)
+                let qy = m.y(x.to_f64() + 0.5, y.to_f64() + 0.5)
+                let small: f64 = 0.0
+                let large: f64 = 1.0
+                for _i in 0..50 {
+                    let t = (small + large) / 2.0
+                    let inside = std.f64.hypot(qx - c[0] - t * (c[3] - c[0]), qy - c[1] - t * (c[4] - c[1])) < c[2] + t * (c[5] - c[2])
+                    if inside == (c[5] > c[2]) { large = t } else { small = t }
+                }
+                let want = large * (LUT - 1).to_f64() + 0.5
+                let got = (row[x] & 0xffffff).to_f64()
+                assert got <= want + 1e-4 && got + 1.0 >= want - 1e-4
+            }
+        }
     }
 }
 
