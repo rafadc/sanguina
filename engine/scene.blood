@@ -1547,7 +1547,12 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     // on a finer grid, the row of pixels whose colours are known, and from which to which
     let wide: i32 = -1
     let have: (u64, u64) = (0, 0)
-    let cells = o.paint != 0 && s.paints[(o.paint - 1).to_u64()].kind == PT_TILE
+    // straight cells are read in another way if the row is short, with another rounding, and they are not dear
+    let cells = false
+    if o.paint != 0 {
+        let p = s.paints[(o.paint - 1).to_u64()]
+        cells = p.kind == PT_TILE && !(p.inv.b == 0.0 && p.inv.c == 0.0) && !(p.inv.a == 0.0 && p.inv.d == 0.0)
+    }
     let kind = if o.replace && o.paint != 0 { s.paints[(o.paint - 1).to_u64()].kind } else { PT_WARP }
     let hollow = kind != PT_WARP && kind != PT_GRID && kind != PT_GROW
     let picture = o.replace && o.paint != 0 && !hollow && !s.is_group(o)
