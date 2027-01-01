@@ -46,7 +46,7 @@ The times are of one page of each kind, on a MacBook with an M4 where it is said
 
 ### What gets slower, or is not drawn whole
 
-- Some pages that repeat a group many times, now that the copies are sharper. On the Mac the worst that we have went from 0.11 to 0.19 s, and the others take 5 to 19% more.
+- Some pages that repeat a group many times, now that the copies are sharper. On the Mac, of the two hard pages of the arena that do so, the first page of infinito takes 1.2 to 2 times as long, 0.19 s at most, and its others up to 19% more. fractal takes 5 to 15% more.
 - Pages with hundreds of turned copies of a heavy group may take two to three times as long. On Linux one with 500 copies went from 3.7 to 9.7 s. The most that we have found is 12 s more of processor. A page that 0.3.2 finished just before the limit of 30 s may come out partial, and says so.
 - A soft mask of a million small shapes, now that it covers all that it should: 2.2 s and not 0.8.
 - Pictures with masks of over 16 million samples, turned a little: eleven of them with three photographs took 0.6 s and take 1.4.
@@ -55,7 +55,7 @@ The times are of one page of each kind, on a MacBook with an M4 where it is said
 
 ### In the arena
 
-The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.3, on a MacBook with an M4, with the same two seeds and before its last two corrections, is as in 0.3.1: the 353 tests of conformance, the 177 pages of text, the 288 hostile files and the 150 damaged ones are right with both, and so are the everyday pages, but for one of 408 with the second. [The results](docs/results.md#v033) have the rest.
+The whole score was not measured again. That of 0.3.1 was 0.9977 out of 1 with one seed and 0.9939 with another. What was measured of 0.3.3, on a MacBook with an M4 and with the same two seeds, is as in 0.3.1: the 353 tests of conformance, the 177 pages of text, the 288 hostile files and the 150 damaged ones are right with both, and so were the everyday pages just before the last two corrections, but for one of 408 with the second. fractal and infinito are nearer to the answer than in 0.3.2 in 19 of 20 drawings with five seeds, and the same in the other. [The results](docs/results.md#v033) have the rest.
 
 ## 0.3.2 (2027-01-01)
 

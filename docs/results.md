@@ -13,44 +13,54 @@ Poppler 26.12.0 and PDFKit.
 
 ### v0.3.3
 
-**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 92be842. The version has two corrections more, [192](https://github.com/rafadc/sanguina/pull/192) and [193](https://github.com/rafadc/sanguina/pull/193).
-On Linux they change no pixel of the 1,359 pages of our sample, and 193 gets the same 353 of conformance with both seeds.
+**The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 6c34a1d, which is that of the version but for its number.
+The everyday pages, the surprise PDFs, the real documents and what is compared with 613fbbc are of 92be842, before the last two corrections ([192](https://github.com/rafadc/sanguina/pull/192) and [193](https://github.com/rafadc/sanguina/pull/193)).
 The arena was at 5c64ab2d, with the files of its tests that changed up to 9ac6c22c.
 
 | Suite | 647351059 | 512907364 |
 |---|---|---|
 | Conformance | 353 / 353 | 353 / 353 |
-| Everyday pages | 408 / 408 | 407 / 408 |
+| Everyday pages, with 92be842 | 408 / 408 | 407 / 408 |
 | Text | 177 / 177 | 177 / 177 |
 | Stability, hostile files | 288 / 288 | 288 / 288 |
 | Stability, mutations | 150 / 150 | 150 / 150 |
 
 - The everyday page that fails is 401, as in v0.3.1.
 - Surprise PDFs, judged without Ghostscript, which the arena does use: 1268 / 1268 with seed 792533160 and 1326 / 1326 with 1000001, of the pages on which the other four judges agree. 0111810, the page that failed in the arena with v0.3.1, is good now.
-- The real pages of pdf.js and the internet, interactivity and the other hard pages were not measured.
+- The real pages of pdf.js and the internet were drawn, and none changes from 92be842 to 6c34a1d, but they were not scored. Nor were the hard pages. Interactivity was not measured.
+- No hard page is partial. With seed 904417731, those that are not in the tables below take the same as in v0.3.2, within 5%, but for page 2 of babel: 0.579 → 0.502 s.
 
-**Before is 613fbbc**, the engine just before the last nine changes, and not v0.3.2 nor v0.3.1. Both were run by turns:
+Copies of groups are sharper, and take longer. **From v0.3.2 to this version**, in turns, the distance from the arena's answer in levels of 255:
+
+| | 904417731 | 647351059 | 512907364 | 792533160 | 525608750 |
+|---|---|---|---|---|---|
+| infinito, page 1 | 0.262 → 0.249 | 0.217 → 0.167 | 0.253 → 0.189 | 0.630 → 0.382 | 0.264 → 0.161 |
+| infinito, page 982335 | 0.384 → 0.255 | 0.030 → 0.027 | 0.247 → 0.149 | 0.375 → 0.273 | 0.276 → 0.212 |
+| infinito, page 999999 | 0.230 → 0.175 | 0.018 → 0.018 | 0.534 → 0.346 | 0.257 → 0.153 | 0.245 → 0.218 |
+| fractal | 0.508 → 0.392 | 0.489 → 0.389 | 0.513 → 0.397 | 0.470 → 0.377 | 0.506 → 0.405 |
+
+And the seconds:
+
+| | 904417731 | 647351059 | 512907364 | 792533160 | 525608750 |
+|---|---|---|---|---|---|
+| infinito, page 1 | 0.125 → 0.186 | 0.106 → 0.191 | 0.109 → 0.153 | 0.160 → 0.190 | 0.068 → 0.134 |
+| infinito, page 982335 | 0.439 → 0.523 | 0.375 → 0.409 | 0.379 → 0.440 | 0.468 → 0.453 | 0.422 → 0.470 |
+| infinito, page 999999 | 0.420 → 0.501 | 0.380 → 0.409 | 0.453 → 0.502 | 0.386 → 0.454 | 0.424 → 0.496 |
+| fractal | 0.286 → 0.320 | 0.269 → 0.287 | 0.282 → 0.317 | 0.295 → 0.340 | 0.289 → 0.304 |
+
+- 19 of the 20 are nearer, and one is the same. fractal is some 20% nearer.
+- Page 1 of infinito takes 1.2 to 2 times as long, 0.19 s at most. Its other pages take from 3% less to 19% more, and fractal 5 to 15% more.
+- fractal goes from 250 to 310 MB to some 220. infinito takes up to 110 MB more or less, and 593 MB at most.
+- Two hostile files take longer than in v0.3.2, with both seeds of the first table: `codigos_rangos` 0.016 → 0.021 s, and `funciones_cosidas` 0.0005 → 0.018 s and 11 → 47 MB. They are partial in both versions.
+
+**Against 613fbbc**, the engine just before the last changes, and not v0.3.2. Both were run by turns:
 
 | Time | 647351059, before | Now | 512907364, before | Now |
 |---|---|---|---|---|
 | `ocmd_miles`, about 3 s in other runs of before | 3.56 s | 0.004 s | 3.83 s | 0.004 s |
 | `letras_translucidas` | 2.77 s | 0.60 s | 3.21 s | 0.71 s |
 | `forms_cuartos` | 11.87 s | 11.89 s | 11.82 s | 11.74 s |
-| fractal | 0.261 to 0.265 s | 0.282 to 0.285 s | 0.280 to 0.288 s | 0.319 to 0.323 s |
-| infinito, page 1 | 0.103 to 0.110 s | 0.184 to 0.193 s | 0.103 to 0.109 s | 0.143 to 0.151 s |
-| infinito, page 982335 | 0.374 to 0.379 s | 0.404 to 0.408 s | 0.379 to 0.387 s | 0.444 to 0.457 s |
-| infinito, page 999999 | 0.379 to 0.388 s | 0.408 to 0.410 s | 0.458 to 0.466 s | 0.496 to 0.510 s |
 
-| Distance from the arena's answer, in levels of 255 | 647351059 | 512907364 |
-|---|---|---|
-| fractal | 0.489 → 0.389 to 0.393 | 0.513 → 0.397 to 0.400 |
-| infinito, page 1 | 0.217 → 0.167 | 0.253 → 0.189 |
-| infinito, page 982335 | 0.030 → 0.027 | 0.247 → 0.149 |
-| infinito, page 999999 | 0.018 → 0.018 | 0.534 → 0.346 |
-
-- With seed 904417731, page 1 of infinito is at 0.249 levels from the answer, and was at 0.262 in v0.3.2. That is with 192, and not part of the runs above.
-- With 193 the hostile files `codigos_rangos` and `funciones_cosidas` are drawn as soon as in v0.3.2, or sooner: 0.07 and 0.08 s on Linux with one thread.
-- fractal takes less memory, 284 to 298 → 217 to 219 MB and 247 to 260 → 218 to 223 MB. Page 982335 of infinito takes some 70 MB more with 512907364.
 - Five pages of real documents with JPEG 2000: 92 → 85, 20.2 → 18.1, 41.0 → 30.3, 25.4 → 22.0 and 32.0 → 21.8 ms. The third goes from 114 to 68 MB and the fifth from 53 to 38.
 - 20 real documents take the same, within the noise: 0.7% more in their pages.
 - **Hundreds of turned copies of a heavy group may take two to three times as long.** An isolated group of 300 small rectangles, on Linux with 3 threads at side 1000, against v0.3.2. The most found is 12 s more of processor.
