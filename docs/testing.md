@@ -120,7 +120,7 @@ pieces, crowds of shapes smaller than a pixel, JPEG with arithmetic coding or wi
 ## What GitHub checks
 
 - A pull request waits only for Linux: the unit tests of the engine and of the reader, both builds, `smoke.py`, `compare.py` with false
-  engines, what the gate calls worse, and the figures of the changelog.
+  engines, what the gate calls worse and how it ends, and the figures of the changelog.
 - After each merge, the same on Linux and macOS. For a branch that touches the window or the system, ask for it before:
   `gh workflow run ci.yml --ref BRANCH`.
 - With the tag of a version, the files to download are built and tried on macOS, Linux and Windows. It is the only place where the

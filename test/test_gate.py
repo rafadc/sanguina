@@ -1,5 +1,5 @@
-"""test_gate.py: what test/gate.py calls worse, and its table. Draws nothing."""
-import array, base64, concurrent.futures, time, zlib
+"""test_gate.py: what test/gate.py calls worse, its table and how it ends, with false engines that draw nothing."""
+import argparse, array, base64, concurrent.futures, contextlib, io, json, os, signal, subprocess, sys, tempfile, time, zlib
 import gate
 
 pack = lambda *levels: base64.b64encode(zlib.compress(array.array('H', [round(v * 100) for v in levels]).tobytes())).decode()
@@ -32,23 +32,130 @@ def draws(exe, t, folder, cap, crowded):
     return dict(end='', name=t)
 
 
-gate.measure_once = draws
+real, gate.measure_once = gate.measure_once, draws
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
     assert [r['name'] for r in pool.map(lambda t: gate.measure('', t, '', 0), 'abc')] == list('abc')
 assert len(began) > 3 and began.count(began[0]) == 1 and not gate.RUNNING, began
+gate.measure_once, gate.ROOM = real, 4000
+
+crashed = new(end='stops with -11')
+assert gate.worse(base, gate.least(crashed, base)) == gate.worse(base, gate.least(base, crashed)) == ['stops with -11'], 'a crash that comes only sometimes'
+assert not gate.least(new(end='does not end'), base)['end']
 
 for kind, *w in gate.listed():
     assert kind == 'everyday' and len(w) > 2 or kind == 'internet' and len(w) > 5 and len(w[4]) == 64, w
 
-rows, bad, left = [], [], []
-gate.tell('hostile', 0, '{"kind": "hostile", "name": "a", "why": "", "bad": true, "what": "1.00 -> 9.00 s of processor"}\n'
-          '{"kind": "hostile", "pages": 2, "cpu": [2, 10], "nearer": 0, "farther": 0, "missing": ["b"]}\n', rows, bad, left)
-gate.tell('hard', 143, 'heavy: gate-hard PASSED ITS OWN CAP of 1G\n', rows, bad, left)
-gate.tell('compare', 1, 'x.pdf p1: 3.1% of the pixels, by up to 9 of 255\n80 files, 90 pages, 1 differences\n', rows, bad, left)
-assert [ok for _, ok, _ in rows] == [False, False, True], rows
-gate.tell('compare', 1, 'x.pdf: 0, 3 pages -> 0, 4 pages\ny.pdf page 2 (1_p2): partial -> whole; 3 pixels, by up to 9 of 255\n80 files, 90 pages, 2 differences\n', rows, [], left)
-gate.tell('compare', 1, 'x.pdf: 0, 3 pages -> -11\ny.pdf page 2 (1_p2): whole -> partial\n80 files, 90 pages, 2 differences\n', rows, ends := [], left)
-assert rows.pop()[1] is False and rows.pop()[1] is True and len(ends) == 2, ends
-said = '\n'.join(gate.table(rows, bad, left, 60))
-assert 'DOES NOT PASS' in said and '1.00 -> 9.00 s' in said and 'OWN CAP of 1G' in said and '1 of hostile files without their files: b' in said
+for old, now, bad in (('exit 0, 3 pages', 'exit 0, 4 pages', False), ('exit 0, 3 pages', 'exit 0, 2 pages', True), ('exit 0, 3 pages', 'exit 1, no pages', True),
+                      ('exit 1, not a PDF', 'exit -11', True), ('exit 1, not a PDF', 'more than 200 s', True), ('exit 1, not a PDF', 'exit 0, 1 pages', False),
+                      ('exit -11', 'exit 1, not a PDF', False), ('whole', 'partial', True), ('partial', 'not reached', True), ('partial', 'whole', False)):
+    assert gate.ends_worse(old, now) == bad, (old, now)
+
+
+def told(part, code, said):
+    rows, bad, left = [], [], []
+    gate.tell(part, code, said, rows, bad, left)
+    return rows, bad, left, '\n'.join(gate.table(rows, bad, left, 60))
+
+
+FACT = '{"kind": "%s", "pages": 2, "cpu": [2, 10], "nearer": 0, "farther": 0, "unanswered": %s}\n{"seconds": 1}\n'
+END = '80 files, 90 pages, 2 differences, in 3 s\n'
+rows, _, _, said = told('hostile', 0, '{"kind": "hostile", "name": "a", "why": "", "bad": true, "what": "1.00 -> 9.00 s of processor"}\n' + FACT % ('hostile', '[]'))
+assert not rows[0][1] and 'DOES NOT PASS' in said and '1.00 -> 9.00 s' in said
+rows, _, left, said = told('hard', 0, FACT % ('exact', '["infinito 1"]'))
+assert rows[0][1] and left and 'Passes, but not complete' in said.splitlines()[-1] and 'infinito 1' in said.splitlines()[-1], said
+rows, _, _, said = told('hard', 143, 'heavy: gate-hard PASSED ITS OWN CAP of 1G\n')
+assert not rows[0][1] and 'OWN CAP of 1G' in said
+assert told('compare', 1, '/x/a.pdf page 1 (0_p1): 3 pixels, by up to 9 of 255\n/x/b.pdf: exit 0, 3 pages -> exit 0, 4 pages\n/x/b.pdf page 2 (1_p2): partial -> whole; 3 pixels, by up to 9 of 255\n' + END)[0][0][1]
+rows, bad, _, _ = told('compare', 1, '/x/a.pdf: exit 1, not a PDF -> exit -11\n/x/b.pdf page 2 (1_p2): whole -> partial; 3 pixels, by up to 9 of 255\n' + END)
+assert not rows[0][1] and len([b for b in bad if b[1]]) == 2, bad
+
+with tempfile.TemporaryDirectory() as d:
+    def engine(name, text):
+        with open(os.path.join(d, name), 'w') as f:
+            f.write('#!/bin/sh\n' + text)
+        os.chmod(f.name, 0o755)
+        return f.name
+
+    def look(old, now):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gate.look('hostile', old, now, None)
+        return [f for f in map(json.loads, out.getvalue().splitlines()) if f.get('bad')]
+
+    def files(seed, n):
+        gate.SEED = seed
+        os.makedirs(gate.where('hostile', seed), exist_ok=True)
+        for i in range(n):
+            with open(gate.where('hostile', seed, f'{i}.pdf'), 'w') as f:
+                f.write('x')
+    gate.DATA, gate.KINDS = os.path.join(d, 'data'), {**gate.KINDS, 'hostile': {'hostile': 3}}
+    # of a file that it cannot read, an engine says so
+    good, silent = engine('good', 'echo \'{"paso":"abrir","error":"no pages"}\'; echo x >> %s/drawn; exit 1\n' % d), engine('silent', 'exit 0\n')
+    files(1, 0)
+    assert [f['what'] for f in look(good, good)] == ['3 of 3'], 'no files'
+    files(1, 1)
+    assert [f['what'] for f in look(good, good)] == ['2 of 3'], 'some files'
+    files(1, 3)
+    assert not look(good, good)
+    assert len(look(silent, silent)) == 3 and not os.path.exists(gate.book_of(silent, 'hostile')), 'neither draws, and that is not kept'
+    assert len(look(good, silent)) == 3
+    once = engine('once', f'[ -e $3.was ] || [ -e {d}/was-$(basename $1) ] && exec {good}; touch {d}/was-$(basename $1); kill -SEGV $$\n')
+    assert ['stops with -11' in f['what'] for f in look(good, once)] == [True] * 3, 'it crashes only the first time'
+
+    # files of another seed, of the same name and size, are drawn again with main
+    def times():
+        with open(os.path.join(d, 'drawn')) as f:
+            return len(f.readlines())
+    other = engine('other', good + '\n')
+    look(other, other)
+    before = times()
+    look(other, other)
+    assert times() == before + 3, 'main was kept'
+    files(2, 3)
+    look(other, other)
+    assert times() == before + 9, 'that was another seed'
+
+    # the whole gate, with jobs that only say what they would: how it ends
+    SAID = {'unit': 'passed=3 failed=0', 'smoke': 'ok', 'odd': '3 pages, 0 wrong or worse; 1 s', 'compare': END, 'hostile': FACT % ('hostile', '[]'), 'large': FACT % ('large', '[]'),
+            'hard': FACT % ('exact', '[]') + FACT % ('hard', '[]'), 'cases': FACT % ('conformance', '[]') + FACT % ('case', '[]')}
+    jobs, gate.heavy = gate.heavy, lambda name, *_, **k: subprocess.Popen(['printf', '%s', SAID[name]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def whole(**k):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            code = gate.gate(argparse.Namespace(**{'tree': d, 'old': good, 'new': other, 'base': '', 'only': None, 'name': None, **k}))
+        return code, out.getvalue().splitlines()
+    code, said = whole()
+    assert code == 0 and said[-1].startswith('Passes, in') and 'the engine that was given' in said[0], said
+    for k in ({'only': 'smoke'}, {'name': 'abismo'}):
+        code, said = whole(**k)
+        assert code == 2 and said[-1].startswith('Passes, but not complete') and ('hostile, as it was asked' in said[-1] or 'abismo' in said[-1]), said
+    SAID['smoke'], gate.PATIENCE, gate.heavy = '', 0, lambda name, *_, **k: subprocess.Popen(['sleep', '20'] if name == 'large' else ['true'], stdout=subprocess.PIPE, text=True)
+    code, said = whole(only='large')
+    assert code == 2 and 'did not end' in said[-1], said
+    try:
+        whole(new=good)
+    except SystemExit as e:
+        assert 'same engine' in str(e)
+    else:
+        raise AssertionError('the same engine twice')
+
+# a signal ends its jobs, and it does not wait for them
+CODE = """import concurrent.futures, signal, gate
+gate.HEAVY = ''
+signal.signal(signal.SIGTERM, gate.stop)
+with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    wait = pool.submit(lambda: gate.heavy('x', 1, 1, True, ['sleep', '60']).communicate())
+    while not gate.JOBS: pass
+    print(gate.JOBS[0].pid, flush=True)
+    wait.result()
+"""
+p = subprocess.Popen([sys.executable, '-c', CODE], stdout=subprocess.PIPE, text=True, cwd=gate.HERE)
+job = int(p.stdout.readline())
+p.send_signal(signal.SIGTERM)
+assert p.wait(20) == 143
+try:
+    os.kill(job, 0)
+except ProcessLookupError:
+    pass
+else:
+    raise AssertionError('its job goes on')
 print('gate: ok')

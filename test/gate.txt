@@ -1,7 +1,7 @@
 # The cases of test/gate.py that stopped a version or a review before: one line for each, and docs/gate.md says how to add one.
 #
 # internet ID PAGE OFFSET SIZE SHA256 WHY   a page (or page@side, if it is not drawn at 1000 pixels) of a document of the public collection CC-MAIN-2021-31 (digitalcorpora.org), and where its
-#                                          zip has it: `gate.py --find ID PAGE WHY` writes the line.
+#                                          zip has it: `gate_files.py --find ID PAGE WHY` writes the line.
 #                                          A WHY that begins with `even` is of a page that may not come nearer to its answer only in part
 # everyday SEED NUMBER WHY                  an everyday page of PDF Arena, with its own exact answer
 everyday 512907364 354 edges that lost their colour

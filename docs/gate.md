@@ -1,11 +1,14 @@
 # The quick gate
 
-    python3 test/gate.py --prepare      # once for each computer: it writes and downloads what it needs, 7 GB
+    python3 test/gate_files.py          # once for each computer: it writes and downloads what it needs, 7 GB
     python3 test/gate.py                # this checkout, as it is now, against the commit where it left origin/main
 
 Run it on a change that touches the engine before asking for its review. It is for the faults that used to be found hours later, in the long checks before
 a version. It builds the change, and the engine of main if it is not kept, and ends with a table: what passes, what got worse and by how much, and what was not run.
-It ends with 1 if something got worse. It needs `git`, Python with numpy and, if the computer has it, the queue ([testing.md](testing.md#several-people-on-one-computer)).
+The table begins with the commit, or the engine, that it compared with: fetch origin first if that one is old. It needs `git`, Python with numpy and, if the computer has it, the queue ([testing.md](testing.md#several-people-on-one-computer)).
+
+It ends with 0 if all of it passes, 1 if something got worse or the files are not here, and 2 if nothing got worse but something was not run: with `--only` or `--name`, with no room in the queue,
+or without an answer that the arena computes. The last line says then "Passes, but not complete" and what is missing. Only 0 is a pass.
 
 | Part | What is run | It fails if |
 |---|---|---|
@@ -15,6 +18,8 @@ It ends with 1 if something got worse. It needs `git`, Python with numpy and, if
 | `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
 | `cases` | Conformance with one seed, and the faults of before | The same |
 
+All of them also fail if a file of theirs is missing, or if main itself draws nothing and does not say why.
+
 `--only hostile,hard` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
 `gate.py FOLDER` looks at another checkout.
 
@@ -22,31 +27,33 @@ It ends with 1 if something got worse. It needs `git`, Python with numpy and, if
 
 Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
 What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. A page that the clock stopped has then three times more.
+A crash counts even if it is seen once. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
 
-Two gates may run at once, also from the same folder: each stops only its own jobs, and what they keep of main is joined.
+Two gates may run at once, each in its own folder: each stops only its own jobs, and what they keep of main is joined. In one folder they would empty each other's `compare.noindex`.
+A signal to end (SIGTERM) ends its jobs too.
 
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
 For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 
-`--prepare` works out only the first page of infinito and fractal, ten minutes or more for each. The answers of their other pages, and of babel, enigma and the rest, have to be put by hand in
-`answers/SEED` of `~/.cache/sanguina/gate`, as `medir/referencia.py` of the arena writes them. Without them those pages are looked at only for their time, their memory and being whole, and infinito only on its first page.
+`gate_files.py` works out only the first page of infinito and fractal, ten minutes or more for each. The answers of their other pages, and of babel, enigma and the rest, have to be put by hand in
+`answers/SEED` of `~/.cache/sanguina/gate`, as `medir/referencia.py` of the arena writes them. Without them those pages are looked at only for their time, their memory and being whole, and the table names them. Of pergamino, malla and gigapixel nobody has an answer: the table names them too, and they do not count as missing.
 
 **If a change is meant to be seen**, as another black, the pages whose answer is a drawing of main may fail. Look at them, say it in the pull request and, once it is in main, remove
-`~/.cache/sanguina/gate/larger` and run `--prepare`.
+`~/.cache/sanguina/gate/larger` and run `gate_files.py`.
 
 ## To add a case
 
 A case is a page that stopped a version, or that a reviewer found. One of these:
 
-- A page of a document of the public collection CC-MAIN-2021-31: `python3 test/gate.py --find 3949880 1 'even: QR code, PR 166' >> test/gate.txt`. That is its line, with its place and its sum; the document is never
+- A page of a document of the public collection CC-MAIN-2021-31: `python3 test/gate_files.py --find 3949880 1 'even: QR code, PR 166' >> test/gate.txt`. That is its line, with its place and its sum; the document is never
   in the repository. Write `1@1600` for page 1 drawn at 1600 pixels. If the reason begins with `even`, it also fails when only some of the squares that were far come nearer: a QR code half
   mended is worse than a grey one.
 - An everyday page of the arena, which has its own exact answer: `everyday SEED NUMBER WHY` in `test/gate.txt`.
 - A page made by a script: one line in `MADE` of `test/gate.py`. If its exact answer can be summed, `odd.py` is the better place, and the gate runs it too.
 - Any PDF of your own that cannot be shared: put it in `~/.cache/sanguina/gate/more`. Its first page is drawn, on that computer only.
 
-Then run `--prepare` again, and the gate with an engine that has the fault, to see that it is found.
+Then run `gate_files.py` again, and the gate with an engine that has the fault, to see that it is found.
 
 ## What it was tried with
 
