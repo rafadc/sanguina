@@ -744,6 +744,32 @@ test "large turned cells with patterns inside are drawn as by hand, and the page
     }
 }
 
+test "cells under a turned clip are those that there are without it, also on a finer grid" {
+    provide { std.tasks.PoolTasks } {
+        // hidden marks, enough for a finer grid
+        let crowd = ""
+        for y in 0i32..100 { crowd.push("0 0 m 100 $y l 50 100 l f ") }
+        crowd.push("1 g 0 0 100 100 re f ")
+        let cell = "1 0 0 rg 0 0 3 2 re f 0 0 1 rg 3 2 2 4 re f"
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 7 7]/XStep 7/YStep 7/Matrix[.8 .6 -.6 .8 3 4]/Resources<<>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+        for before in ["", crowd] {
+            let whole = drawn("/Pattern<</P 5 0 R>>", "${before}/Pattern cs /P scn 0 0 100 100 re f", more)
+            // two of its sides go up a pixel in 15, so each row of pixels has more of them at each of its parts
+            let part = drawn("/Pattern<</P 5 0 R>>", "${before}5 20 m 95 26 l 95 80 l 5 74 l h W n /Pattern cs /P scn 0 0 100 100 re f", more)
+            for y in 0u64..100 { for x in 5u64..95 {
+                // how much of the pixel is inside
+                let low = 20.0 + (x.to_f64() - 4.5) / 15.0
+                let from = 99.0 - y.to_f64()
+                let inside = std.f64.max(0.0, std.f64.min(from + 1.0, low + 54.0) - std.f64.max(from, low))
+                for c in [0u32, 8, 16] {
+                    let all = ((whole[y * 100 + x] >> c) & 255).to_f64()
+                    assert std.f64.abs(((part[y * 100 + x] >> c) & 255).to_f64() - 255.0 - (all - 255.0) * inside) < 5.0
+                }
+            } }
+        }
+    }
+}
+
 test "large cells with sides almost parallel, of which hundreds reach a shape, come from one picture" {
     provide { std.tasks.PoolTasks } {
         // of 10000 pixels by 9, in a page of 400

@@ -184,6 +184,9 @@ The page is the first one unless it says another. The last column is of the seed
   for each row is enough, but where the cell is only 4 times finer: there two (0.455 → 0.418 enlarged). Two everywhere take up to twice the time in pages full of
   patterns, for 0.01 levels. A page may have hundreds of patterns: past `FINE_PIXELS` no more are drawn so fine, or one of them took 101 MB where it took 40.
   Compare these pages with one thread (`BLOOD_THREADS=1`): with three, the processor time of the same page goes from one to three times from run to run.
+- **The cells of a pattern are read only where they are seen** (`cells` in `Band.paint`): in each row, between the first and the last point that the clips let through. The box of a turned cell has much more in it, and babel enlarged read
+  some 11 pages to paint less than one. On a finer grid, each row of pixels asks only for what its rows before did not. The pixels are the same. With one thread, babel enlarged goes from 5.98 to 5.00 s at side 1008, 1.69 to 1.41 and 5.55 to 2.95
+  with other two files, and from 26.5 to 7.5 at 3000; ten pages of plain patterns, 17.7 to 13.6 in all.
 - **Large turned cells** (`under` in `Gen.tiling`). In babel enlarged the cells that matter have 1000 x 1000 pixels, just the size from which a cell was not made a picture, so
   rounding decided: in about half of the seeds they came from a picture of 4000 x 4000, and the pictures of the cells inside them were read twice. That blurs
   marks of a pixel (0.92 of the 1.157 levels of the seed 638306376 were there), and took 117 s of processor and 436 MB. Now cells from `LARGE_CELL` to a million pixels that have patterns inside and are

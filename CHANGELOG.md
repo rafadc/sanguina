@@ -26,6 +26,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **JPEG 2000 pictures**, as those of many scanned books and maps, are read in about half to three quarters of the time, and most pages with them take less memory.
 - **Many large translucent letters in one text object** are painted over four times sooner.
 - **Drawings repeated many times one inside another** (copies of a transparent group) are sharper, and their thin outlines are no longer too dark.
+- **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
 
 ## 0.3.2 (2027-01-01)
 
