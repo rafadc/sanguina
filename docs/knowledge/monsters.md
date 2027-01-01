@@ -187,7 +187,7 @@ The page is the first one unless it says another. The last column is of the seed
 - **The cells of a pattern are read only where they are seen** (`cells` in `Band.paint`): in each row, between the first and the last point that the clips let through. The box of a turned cell has much more in it, and babel enlarged read
   some 11 pages to paint less than one. On a finer grid, each row of pixels asks only for what its rows before did not. The pixels are the same.
   Not for straight cells: `Image.tile_row` reads them in another way if the row is short, which rounds differently (5 pixels by 1 level in one file), and they are not dear. With one thread, babel enlarged goes from 5.98 to 5.00 s at side 1008, 1.69 to 1.41 and 5.55 to 2.95
-  with other two files, and from 26.5 to 7.5 at 3000; ten pages of plain patterns, 17.7 to 13.6 in all.
+  with other two files, and from 26.5 to 7.5 at 3000; ten pages of plain patterns, 17.7 to 13.6 in all, when straight cells went this way too.
 - **Large turned cells** (`under` in `Gen.tiling`). In babel enlarged the cells that matter have 1000 x 1000 pixels, just the size from which a cell was not made a picture, so
   rounding decided: in about half of the seeds they came from a picture of 4000 x 4000, and the pictures of the cells inside them were read twice. That blurs
   marks of a pixel (0.92 of the 1.157 levels of the seed 638306376 were there), and took 117 s of processor and 436 MB. Now cells from `LARGE_CELL` to a million pixels that have patterns inside and are
