@@ -23,6 +23,8 @@ pub struct Op {
     pub isolated: bool = true
     /// This element replaces what its group had before.
     pub replace: bool = false
+    /// A picture whose samples are longer one way than the other. If it is thin, it may be a rule: see `Scene.rule`.
+    drawn_out: bool = false
     /// A group with nothing translucent inside: what it covers of a pixel is its alpha there.
     solid: bool = false
     /// It lets something through: by its own opacity, a soft mask, or that of its picture. `finish` says it. What a group
@@ -261,6 +263,7 @@ priv fn split(edges: [Edge], r: Rect, count: Vec<u32>) -> Part {
 
 /// Notes until when each clip is needed and sorts the big fills. Goes before `render`.
 pub fn Scene.finish(mut s: Scene) needs { std.tasks.Tasks } {
+    s.rule()
     // the op, and where its edges begin and end
     let big: Vec<(u64, u64, u64)> = []
     for i in 0..s.ops.len() {
