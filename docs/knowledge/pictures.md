@@ -77,7 +77,7 @@ third of its ink was lost. Until 0.2.1 it was so with any picture in strips. MuP
 
 `Band.tile` (`seam.blood`) paints a picture that comes just before or after another. What it covers whole goes as always. A pixel that it covers in part is noted (`Seam`): how much of
 each of its sixteenths is covered, and the colours by their part. A colour hides what there was where it lies on it, and is added where it lies beside. In a sixteenth that two cover in part they
-are taken to lie side by side, as far as they fit, so strips may be of any height. A shape or a letter closes first the seams that it reaches (`Band.close_within`), and a group or a run of specks closes all. When a letter closed all, the field of a cell and its border, with the text between them, let a row of paper through. A border that is a stroke is a shape, and still does.
+are taken to lie side by side, as far as they fit, so strips may be of any height. A shape or a letter closes first the seams that it reaches (`Band.close_within`), and a group or a run of specks closes all. When a letter closed all, the field of a cell and its border, with the text between them, let a row of paper through. A border that is a filled path with slanted ends, a mitred side, is a shape, and still does (`1112514`).
 
 **A plain rectangle next to a picture, or to another plain one, in the list shares the pixels too** (`Band.flat`), and goes on doing so while there are seams: many programs cut a page in two halves, each with its clip, a picture and a black rectangle over it, and
 the line between them was seen, or write a logo as strips that are a black rectangle with a white stencil over it, and there were grey lines between them. A pixel remembers colours by their sum and not where each one lies, so
