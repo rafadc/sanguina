@@ -41,7 +41,7 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `test/smoke.py` | Whether the command draws at all: a page, a cut file, passwords, `--profile` | Under 1 s |
 | `test/compare.py` | Pages that change, wanted or not | 30 s to 1 minute; with `--all`, 2 to 5, and less once OLD is kept |
 | `test/odd.py ./sanguina` | Odd shapes, patterns, numbers and streams farther from their exact answer than before, or that depend on the threads | 2 minutes, 0.7 GB |
-| `test/gate.py` | All of those, against main, and hostile files and hard pages that take longer, more memory or are farther from their answer: [gate.md](gate.md) | 10 minutes, and the wait for the queue |
+| `test/gate.py` | All of those, against main, and hostile files and hard pages that take longer, more memory or are farther from their answer: [gate.md](gate.md) | 4 to 6 minutes, and the wait for the queue |
 | `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
 | `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |

@@ -45,6 +45,12 @@ A case is a page that stopped a version, or that a reviewer found. One of these:
 
 Then run `--prepare` again, and the gate with an engine that has the fault, to see that it is found.
 
+## What it was tried with
+
+On 1 January 2027, with the commits that reviews or the long checks had stopped: 162 (a hostile file, `codigos_rangos`, a hundred times slower), 164 at its first commit (abismo) and at its second (heat maps),
+166 (a QR code), 171 at 90e5077 (infinito with one seed) and 187 at 8e0e746 (a page fifteen times slower). It stops them all, each for its own fault. Four good ones were run too: 188, 190 and 191 pass, and 186
+does not, for a page that 187 mended later.
+
 ## What it does not see
 
 - Whether it is faster, or a little slower: only `round.py` decides about times.
