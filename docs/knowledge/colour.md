@@ -11,7 +11,10 @@ whole page in inks was written and left out ([ideas left out](left-out.md)).
 
 The exception (`ink.blood`): an isolated group of a form, of four inks, that blends and has only plain colours made of inks or greys. Its elements are listed twice, once
 with what cyan, magenta and yellow leave of the paper as red, green and blue, and once, in a group over them, with what black leaves. When that one closes, both become the colour that
-the inks give. `Gen.inks` remembers what inks each colour was made of. With a picture, a shading, a pattern, a soft mask inside, a knockout or a colour of the screen, the group goes in RGB.
+the inks give. `Gen.inks` remembers what inks each colour was made of. With a picture, a shading, a pattern, a soft mask inside, an isolated group inside, a knockout or a colour of the screen, the group goes in RGB, and so it does if two mixes of inks give the same colour.
+**What decides must be in the group itself**, or its copies differ: its picture is kept by what it paints and not by how it blends. At first a group shared the inks of the one around and lost them when that one went to RGB, so a copy drawn alone had another colour
+if one inside came before; a group inside was elements in the first copies and a picture in the next; and a soft mask was seen only the first time. Now each isolated group is told apart, and `Gen.press` is taken away as soon as one of those comes, also where the page cuts it off. The states of a form are looked at once (`Gen.presses`):
+asked at each of 300,000 copies they took 30 s and the page was partial.
 
 ## CMYK without a profile
 

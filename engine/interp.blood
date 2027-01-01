@@ -103,9 +103,11 @@ pub struct Gen {
     veils: Map<(u64, u64), bool> = Map.new()
     /// Elements replace each other: inside a knockout group.
     knock: bool = false
-    /// The space of the group around that blends in four inks, or NONE, and what inks each of its colours is made of: see `ink.blood`.
+    /// The space of the isolated group that is being read, if it may blend in four inks, or NONE, and what inks each of its colours is made of: see `ink.blood`.
     press: u32 = NONE
     inks: Map<u64, [f32; 4]> = Map.new()
+    /// What `press_of` said of each form with its resources.
+    presses: Map<(u64, u64, u32), u32> = Map.new()
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
     fixed: bool = false
     /// A type 3 glyph begins: it has not said yet whether it has colours.
@@ -1703,6 +1705,7 @@ fn Gen.set_color(mut g: Gen, mut d: Doc, a: Vec<Obj>, t: Store, res: Obj, stroke
 }
 
 fn Gen.shade(mut g: Gen, mut d: Doc, sh: Obj, res: Obj) needs { std.tasks.Tasks } {
+    g.press = NONE
     if g.hide > 0 { return }
     let save = g.g.clip
     let bo = d.get(sh, "BBox")
@@ -1764,6 +1767,8 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
     v = d.get(e, "SMask")
     if v.k == NAME { g.g.soft = 0 } else if v.k == DICT && !g.reads {
         d.prof.enter(P_SOFT)
+        // also if the mask is there already: every copy of a group goes the same way
+        g.press = NONE
         g.g.soft = g.soft(mut d, v, res)
         d.prof.leave()
     }
@@ -1896,16 +1901,15 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.borrows = false
         let before: u64 = 0
         let inner = g.inner
-        // where it blends, and whether that begins here
-        let around = g.press
-        let inked = false
+        let alone = group && d.get(grp, "I").truth()
+        // the group around, if there is one, does not blend in inks
+        if alone { g.press = NONE }
         if group {
             let c = g.clip_now()
-            // with the same condition as the pictures of groups, so that a piece of a content with one is run again in its turn: its spaces have other numbers
-            let press = if d.get(grp, "I").truth() && b.len() >= 4 { g.press_of(mut d, x, grp, own) } else { around }
-            inked = press != around && press != NONE
-            g.take_inks(press)
-            if d.get(grp, "I").truth() && b.len() >= 4 {
+            let press = NONE
+            if alone && b.len() >= 4 {
+                // with the same condition as the pictures of groups, so that a piece of a content with one is run again in its turn: its spaces have other numbers
+                press = g.press_of(mut d, x, grp, own)
                 key = g.group_key(x, own)
                 there = g.key_there(key)
                 let knocks = d.get(grp, "K").truth()
@@ -1916,10 +1920,9 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 g.g.clip = save.clip
                 let outer = g.clip_now()
                 g.g.clip = inner
-                let kept = g.group_picture(mut d, x, own, area, key, there, outer, knocks, inked)
+                let kept = g.group_picture(mut d, x, own, area, key, there, outer, knocks, press)
                 d.prof.leave()
                 if kept {
-                    g.press = around
                     g.borrows = borrows || g.is_lent(key)
                     g.path = path
                     g.pend = 0
@@ -1929,7 +1932,8 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 }
                 before = g.s.edges.len() + g.s.ops.len() + g.laid
             }
-            open = g.begin(g.g.fa, g.g.blend, d.get(grp, "I").truth(), c, g.s.clips[c.to_u64()].r)
+            if alone { g.take_inks(press) }
+            open = g.begin(g.g.fa, g.g.blend, alone, c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
             g.g.fa = 1.0
             g.g.sa = 1.0
@@ -1941,8 +1945,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.stream(mut d, x, own)
         let _p = g.busy.try_pop()
         g.knock = knock
-        if inked { g.part_inks(open + 1) }
-        g.press = around
+        if alone {
+            g.part_inks(open + 1)
+            g.press = NONE
+        }
         if group { g.end(open) }
         if key != 0 {
             if g.borrows { g.lent.insert(key, true) }
@@ -1953,6 +1959,10 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
             g.inner = inner + cost
         }
         if borrows { g.borrows = true }
+    } else if g.press != NONE {
+        let grp = d.get(x, "Group")
+        // as if it were seen
+        if d.get(grp, "I").truth() { g.press = NONE }
     }
     g.path = path
     g.pend = 0
@@ -2063,7 +2073,7 @@ priv fn tall(edges: [Edge]) -> u64 {
 /// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
 /// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
 /// pixel of the page, or two if it is large, and one or more across those of the picture of another group, which has them already.
-fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool, inked: bool) -> bool needs { std.tasks.Tasks } {
+fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u64, there: u64, clip: u32, knock: bool, press: u32) -> bool needs { std.tasks.Tasks } {
     let group = if g.is_lent(own) { there } else { own }
     let (spent, last, shapes) = g.spent.get_cloned(group) ?? (0, 0, 0)
     if spent < DEAR { return false }
@@ -2126,12 +2136,9 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         sub.g.soft = 0
         sub.base = big
         sub.clip_box(big.box(box))
-        if inked {
-            sub.press = g.press
-            sub.inks = g.inks.clone()
-        }
+        sub.take_inks(press)
         sub.stream(mut d, x, res)
-        if inked { sub.part_inks(0) }
+        sub.part_inks(0)
         // the copies before may have been cut where it paints with a pattern from outside
         if sub.borrows && group == own && there != own {
             g.take_back(mut sub)
@@ -2144,14 +2151,14 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
             if work > FINER {
                 g.take_back(mut sub)
                 g.finer = FINER
-                return g.group_picture(mut d, x, res, box, own, there, clip, knock, inked)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock, press)
             }
         }
         if eight {
             for o in sub.s.ops { g.eights += around(o.r).0 + EIGHT_OP + (if o.kind == O_FILL { tall(sub.s.edges[o.a.to_u64()..o.b.to_u64()]) * EIGHT_SIDE } else { 0 }) }
             if g.eights > EIGHT_ROOM {
                 g.take_back(mut sub)
-                return g.group_picture(mut d, x, res, box, own, there, clip, knock, inked)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock, press)
             }
         }
         g.may_fold(mut sub)
@@ -2218,6 +2225,8 @@ priv fn smaller(px: [u16], k: u64, mut sums: Vec<u32>, mut row: u64, mut out: Ve
 }
 
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
+    // also where it is not seen: a copy of a group that the page cuts goes as the others
+    g.press = NONE
     if g.hide > 0 || g.reads { return }
     // its own soft mask takes the place of the one there is. A stencil has none
     let stencil = d.get2(x, "ImageMask", "IM").truth()
