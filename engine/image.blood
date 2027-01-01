@@ -562,6 +562,8 @@ struct Convert {
     tones: Vec<f32> = []
     /// RGB of 8 bits as it is.
     plain: bool = false
+    /// Four inks of 8 bits, straight to the screen: how much of each ink each byte is, 256 for each one.
+    inks: Vec<f32> = []
     lo: [f64; 32] = [0.0; 32]
     step: [f64; 32] = [0.0; 32]
     memo_key: Vec<u64> = []
@@ -615,7 +617,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
             c.lut.push(q)
             for k in 0u32..4 { c.tones.push(((q >> (k * 8)) & 255).to_f32()) }
         }
-    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
+    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else if n == 4 && pic.bits == 8 && s.spaces[sp].kind == CS_CMYK && pic.key.len() < 8 {
+        for i in 0..4 { for v in 0..256 { c.inks.push(unit(c.lo[i] + v.to_f64() * c.step[i]).to_f32()) } }
+    } else {
         // a value that belongs in another place, so that no sample is there to begin with
         c.memo_key = Vec.filled(4096, 0)
         c.memo_key[0] = 1
@@ -652,6 +656,25 @@ priv fn Convert.few_bytes(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out
     }
 }
 
+/// `Convert.row` for four inks, eight samples at a time.
+@overflow(wrap)
+priv fn Convert.four_inks(c: Convert, src: [u8], n: u64, mut out: [u8]) {
+    let ink: [f32; 32] = [0.0; 32]
+    let got: [u32; 8] = [0; 8]
+    let x: u64 = 0
+    while x < n {
+        let some = std.num.min<u64>(n - x, 8)
+        let from = src[x * 4..(x + some) * 4]
+        for k in 0..4 {
+            let table = c.inks[k * 256..k * 256 + 256]
+            for i in 0..some { ink[k * 8 + i] = table[from[i * 4 + k].to_u64()] }
+        }
+        cmyk8(ink, mut got)
+        for i in 0..some { put(mut out, (x + i) * 4, got[i]) }
+        x += some
+    }
+}
+
 @overflow(wrap)
 priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]) {
     let w = pic.w
@@ -666,6 +689,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         }
         return
     }
+    if c.inks.len() > 0 { return c.four_inks(src, w, mut out) }
     if !key && c.lut.len() > 0 && pic.bits == 8 {
         for x in 0..w { put(mut out, x * 4, c.lut[src[x].to_u64()]) }
         return
@@ -1690,6 +1714,32 @@ test "four rows side by side give the same sums as one by one" {
                 r.squeeze(s, pic, src[j * row..(j + 1) * row], mut line, mut one)
                 assert one.line[0..dw * 4] == k.line[j * dw * 4..(j + 1) * dw * 4]
             }
+        }
+    }
+}
+
+test "four inks eight at a time have the colour of each sample" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let none: Vec<f64> = []
+    for decode in [none, [1.0f64, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec(), [-0.5f64, 1.5, 0.2, 0.7, 0.0, 1.0, 2.0, -1.0].to_vec()] {
+        let pic = Pic { w: 20005, h: 1, n: 4, space: 2, decode: decode.clone() }
+        let src: Vec<u8> = []
+        let v: u32 = 1
+        for x in 0..pic.w * 4 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            // the ends of each ink too, where it goes out of what a screen can show
+            src.push(if v >> 30 == 0 { 0 } else if v >> 30 == 1 { 255 } else { (v >> 16).to_u8() })
+        }
+        let out: Vec<u8> = Vec.filled(pic.w * 4, 0)
+        let c = Convert.new(s, pic)
+        assert c.inks.len() == 1024
+        c.row(s, pic, src, mut out)
+        for x in 0..pic.w {
+            let q: [f64; 32] = [0.0; 32]
+            for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
+            let want = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+            for k in 0u64..4 { assert out[x * 4 + k].to_u32() == (want >> (k * 8).to_u32()) & 255 }
         }
     }
 }

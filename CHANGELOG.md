@@ -21,6 +21,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pages with the same picture in several places**, as logos and textures, are drawn sooner: it is unpacked once.
 - **Round gradients**, as the shade around a photograph, are painted about twice as fast.
 - **JPEG photographs** are read sooner, above all those with a mark at the end of each row of blocks, as layout programs write them.
+- **Photographs in CMYK** are turned into the colours of the screen sooner.
 
 ## 0.3.3 (2027-01-01)
 
