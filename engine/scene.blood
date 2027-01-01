@@ -950,7 +950,7 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
         let beside = (i < list.len() && s.joins(s.ops[list[i].to_u64()])) || (i > 1 && s.joins(s.ops[list[i - 2].to_u64()]))
         let near = (i < list.len() && b.flat(s, s.ops[list[i].to_u64()])) || (i > 1 && b.flat(s, s.ops[list[i - 2].to_u64()]))
         // a plain rectangle is upright, and has no side in common with a turned picture, whose sides are more exact by themselves
-        let joins = if s.turned(o) { beside } else { (s.tile(o) || b.flat(s, o)) && (beside || near || b.seams.cells.len() > 0) }
+        let joins = if s.turned(o) { beside } else { (s.tile(o) || b.flat(s, o)) && (beside || near || (b.seams.cells.len() > 0 && (b.k == 1 || b.open_in(r)))) }
         if !joins && b.seams.cells.len() > 0 {
             // what is only a shape leaves the seams that it does not reach: the letters of a cell come before its border
             if o.kind > O_RECT || b.specks.on { b.close_seams() } else if !r.empty() { b.close_within(r) }
