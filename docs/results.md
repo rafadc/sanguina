@@ -35,7 +35,8 @@ How far they are from the arena's answer, in levels of 255:
 
 - `ocmd_miles` and `letras_translucidas` have the same pixels as before. The first was slower in v0.3.2 than in v0.3.1, and the second in both than in v0.3.0.
 - The times of fractal and infinito were taken once each.
-- Conformance, on Linux: 353 / 353 with seeds 647351059 and 512907364, with the engine of [PR 171](https://github.com/rafadc/sanguina/pull/171) and without the other changes of its batch.
+- Conformance, on Linux: 353 / 353 with seeds 647351059 and 512907364, with the engine of 92be842, which is that of the version but for its number.
+- Surprise PDFs, on the Mac with PDFKit and without Ghostscript, which the arena does use: 1268 / 1268 with seed 792533160 and 1326 / 1326 with 1000001, of the pages on which the four judges agree. The page that failed in the arena with v0.3.1, 0111810, is among those of the first.
 
 ### v0.3.2
 
