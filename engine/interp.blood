@@ -86,6 +86,8 @@ pub struct Gen {
     said: u64 = 0
     /// One more than the place of the last element, if it is of small letters: see `Gen.join_small`.
     small: u64 = 0
+    /// Where the last picture is.
+    strip: [f32; 4] = [-1e9; 4]
     sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}
@@ -2098,6 +2100,32 @@ priv fn smaller(px: [u16], k: u64, mut sums: Vec<u32>, mut row: u64, mut out: Ve
     }
 }
 
+/// Whether two rectangles have a side on the same line, one at each side of it, as the strips of a scan.
+fn side_by_side(a: [f32; 4], b: [f32; 4]) -> bool {
+    std.f32.abs(b[0] - a[2]) < SAME_SIDE || std.f32.abs(b[1] - a[3]) < SAME_SIDE || std.f32.abs(b[2] - a[0]) < SAME_SIDE || std.f32.abs(b[3] - a[1]) < SAME_SIDE
+}
+
+/// Pixels up to which a picture is thin, and how many times longer than that it is, and than its samples, if it is a rule.
+const RULE: f32 = 4.0
+const RULE_LONG: f32 = 8.0
+
+/// Many programs write a rule as a picture of one sample, or of a row of them, stretched from side to side. Half a pixel high it came out as
+/// a faint grey over two rows, and MuPDF, PDFium and Poppler paint whole pixels. It is as many as come nearest, and never under one.
+/// `w` and `h` are its samples: those of a scan are about as wide as high, and a strip of it stays where it is.
+fn ruled(mut box: [f32; 4], w: f64, h: f64) {
+    for i in 0u64..2 {
+        let (thin, long) = (box[i + 2] - box[i], box[3 - i] - box[1 - i])
+        let (a, b) = if i == 0 { (w, h) } else { (h, w) }
+        // how much longer than high each sample is
+        let drawn = long.to_f64() * a / (thin.to_f64() * b)
+        if thin > 0.0 && thin <= RULE && long >= thin * RULE_LONG && (drawn > 1.5 || drawn < 0.67) {
+            let wide = max32(1.0, std.f32.floor(thin + 0.5))
+            box[i] = std.f32.floor((box[i] + box[i + 2] - wide) * 0.5 + 0.5)
+            box[i + 2] = box[i] + wide
+        }
+    }
+}
+
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
     if g.hide > 0 || g.reads { return }
     // its own soft mask takes the place of the one there is. A stencil has none
@@ -2153,6 +2181,13 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         return
     }
     let o = Op { kind: O_RECT, r, clip, paint: p + 1, alpha: g.g.fa, blend: g.g.blend, box: [b.x0.to_f32(), b.y0.to_f32(), b.x1.to_f32(), b.y1.to_f32()] }
+    let was = g.strip
+    g.strip = o.box
+    if g.s.paints[p.to_u64()].kind != PT_WARP && !side_by_side(was, o.box) {
+        let (w, h) = (d.get2(x, "Width", "W").num(), d.get2(x, "Height", "H").num())
+        if std.f64.abs(m.b) + std.f64.abs(m.c) > std.f64.abs(m.a) + std.f64.abs(m.d) { std.mem.swap(mut w, mut h) }
+        ruled(mut o.box, w, h)
+    }
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}
         q.rect(0.0, 0.0, 1.0, 1.0)
@@ -2167,6 +2202,36 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
         d.shade_state(pat, mut o)
     }
     g.push(o)
+}
+
+test "a rule that is a stretched picture is whole pixels, and a strip of a scan stays as it is" {
+    provide { std.tasks.PoolTasks } {
+        // one sample, and a row of four, from a tenth of a pixel to two and a half high, wherever it falls, lying and standing
+        for (w, data) in [(1u64, "00"), (4, "00000000")] { for (high, rows) in [(0.1f64, 1u64), (0.5, 1), (1.4, 1), (2.6, 3)] { for at in [50.0f64, 50.3, 50.5, 50.8] { for up in [false, true] {
+            let place = if up { "0 80 $high 0 $at 10" } else { "80 0 0 $high 10 $at" }
+            let px = drawn("", "q $place cm BI/BPC 8/CS/G/W $w/H 1/F/AHx ID $data> EI Q", "")
+            let black: u64 = 0
+            for i in 40u64..60 {
+                let v = px[if up { 5000 + i } else { i * 100 + 50 }] & 255
+                assert v == 0 || v == 255
+                if v == 0 { black += 1 }
+            }
+            assert black == rows
+        } } } }
+        // bars of eight tenths of a pixel with as much between them do not run together
+        let bars = ""
+        for i in 0..20 { bars.push("q 0.8 0 0 40 ${20.0 + i.to_f64() * 1.6} 30 cm BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q ") }
+        let px = drawn("", bars, "")
+        let black: u64 = 0
+        for x in 20u64..52 { if px[5000 + x] & 255 == 0 { black += 1 } }
+        assert black == 20
+        // samples as wide as high, and strips that touch
+        let strip = "BI/BPC 8/CS/G/W 20/H 1/F/AHx ID 0000000000000000000000000000000000000000> EI Q "
+        let px = drawn("", "q 10 0 0 .5 10 50.25 cm $strip", "")
+        assert px[4915] & 255 > 100 && px[4915] & 255 < 150
+        let px = drawn("", "q 80 0 0 .5 10 50.5 cm $strip q 80 0 0 .5 10 50 cm $strip q 80 0 0 .5 10 49.5 cm $strip", "")
+        assert px[4950] & 255 <= 1 && px[5050] & 255 > 100
+    }
 }
 
 test "a shading pattern has a state of its own" {

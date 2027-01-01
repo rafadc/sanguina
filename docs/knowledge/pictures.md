@@ -57,6 +57,15 @@ Left out:
 - Four rows at a time for the tables of colours: from 18% less to 15% more, by kind. The pages 330, 342 and 346 won nothing.
 - Looking first whether a sample is as the one before. It wins a little in flat pictures and loses more in those with grain.
 
+## Rules that are pictures
+
+dvips, Distiller, Skia and others write a rule as a picture of one sample, or of a row of them, stretched over the page. MuPDF, PDFium and Poppler paint every pixel that a picture touches, so the rules are black and up to two
+pixels too thick, and ours were a grey with the exact ink. In six seeds of the surprise set of the arena it was the cause of 11 of the 18 pages that failed, two of them in its published results (`0092021`).
+`ruled` (`interp.blood`) makes such a picture as many whole pixels thick as come nearest, and never under one: up to `RULE` pixels, `RULE_LONG` times longer than that, and with samples that are not about as wide as high. Those of a scan are, so the strips of
+a logo stay as they are, and so does a picture with a side in common with the one before (gradients written in strips).
+
+- To every pixel that it touches, as the others do, was left out: the bars of a bar code run together. So three of the eleven pages may still fail: two with rules of 0.7 to 1.5 pixels that the others make 2 and 3, and a logo in strips (`6791201`), which is a stain in the others.
+
 ## Pictures side by side
 
 A scan or a logo is often written as strips or tiles, and their sides fall inside pixels. **Painted one after another, each fades what the one before left there**:
