@@ -54,7 +54,7 @@ fn Scene.tile(s: Scene, o: Op) -> bool { o.kind == O_RECT && o.paint != 0 && o.b
 @inline
 fn Scene.turned(s: Scene, o: Op) -> bool { o.kind == O_FILL && o.paint != 0 && o.blend == 0 && !o.replace && s.paints[(o.paint - 1).to_u64()].kind == PT_WARP }
 
-/// Whether an element is a plain rectangle, which shares out the pixels where it ends with the pictures next to it. On a finer grid `Band.join_sides` sees to it.
+/// Whether an element is a plain rectangle, which shares out the pixels where it ends with the pictures and the plain ones next to it. On a finer grid `Band.join_sides` sees to it.
 @inline
 fn Band.flat(b: Band, s: Scene, o: Op) -> bool { b.k == 1 && o.kind == O_RECT && o.paint == 0 && o.blend == 0 && !o.replace }
 
@@ -102,10 +102,12 @@ fn Seam.hide(mut c: Seam, color: u32, box: [f32; 4]) {
         let a = std.simd.f32x4.splat((color >> 24).to_f32() / 255.0)
         c.sum = c.sum + (c.old_sum - c.sum) * a
         c.parts = c.old_parts
+    } else {
+        // of a pile on one place, each covers all those before it
+        c.old_sum = c.sum
+        c.old_parts = c.parts
     }
     c.last = box
-    c.old_sum = c.sum
-    c.old_parts = c.parts
 }
 
 /// The same with how much it has of each sixteenth.
@@ -225,7 +227,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
     for y in all.y0..all.y1 {
         let high = overlap(box[1], box[3], y.to_f32())
         if !(high > 0.0) { continue }
-        if o.paint == 0 { fill(mut b.row.slice_mut(x0, x1), o.color) } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if last != y / b.k {
+        // a plain one has its colour
+        if o.paint == 0 { } else if b.k == 1 { b.colours(s, o.paint, y, x0, x1) } else if last != y / b.k {
             last = y / b.k
             b.colours(s, o.paint, last, x0 / n, (x1 + n - 1) / n)
             for x in x0..x1 { b.wide[x] = b.row[x / n] }
@@ -245,7 +248,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
                 x = to
                 continue
             }
-            let q = if alpha == 255 { row[x] } else { mul8(row[x], alpha) }
+            let c = if o.paint == 0 { o.color } else { row[x] }
+            let q = if alpha == 255 { c } else { mul8(c, alpha) }
             if mask is .Some(m) { q = mul8(q, b.masks[m].m[at + x].to_u32()) }
             let i = b.seams.place[at + x].to_u64()
             if i == 0 {
@@ -458,6 +462,16 @@ test "nothing is seen where plain rectangles and pictures end together" {
         for i in 0..12 { text.push("10 ${20.3 + i.to_f64() * 3.7} 80 3.7 re f q 80 0 0 3.7 10 ${20.3 + i.to_f64() * 3.7} $cell ff> EI Q ") }
         let px = drawn("", text, "")
         for y in 38u64..78 { assert px[y * 100 + 50] & 255 >= 254 }
+        // the modules of a code touch, with no picture near, or with one only in some rows, and letters between them
+        let code = ""
+        for i in 0..400 { code.push("${10.0 + (i % 20).to_f64() * 3.3} ${10.0 + (i / 20).to_f64() * 3.3} 3.3 3.3 re f ") }
+        for more in ["", "q 5 0 0 5 90 70 $cell 00> EI Q ", "BT /F 9 Tf 80 10 Td (a) Tj ET "] {
+            let px = drawn("/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>", "$more$code", "")
+            for y in 25u64..89 { for x in 11u64..75 { assert px[y * 100 + x] & 255 <= 1 } }
+        }
+        // three translucent ones on one place, which ends in the middle of a pixel: inside they are 1/8 of white, and there the half of it and of the paper
+        let px = drawn("/ExtGState<</H<</ca .5>>>>", "/H gs ${"10 20 80 30.5 re f ".repeat(3)}", "")
+        assert px[6050] & 255 <= 34 && (px[4950] & 255) + 2 >= 143 && px[4950] & 255 <= 146
         // a translucent one over a red rectangle of its own size, which ends in the middle of a pixel: half of it is paper
         let px = drawn("/ExtGState<</H<</ca .5>>>>", "1 0 0 rg 10 20 80 30.5 re f /H gs q 80 0 0 30.5 10 20 $cell 00> EI Q", "")
         let edge = px[4950]
