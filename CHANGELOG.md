@@ -23,6 +23,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pages that ask thousands of times for the same layers** open sooner: what a layer is, is worked out once in a page.
 - **What is not to be printed** is seen on the screen, as the footer that some archives of papers add to each page. Some documents lost it.
 - **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
+- **JPEG 2000 pictures**, as those of many scanned books and maps, are read in about half to three quarters of the time, and most pages with them take less memory.
 
 ## 0.3.2 (2027-01-01)
 

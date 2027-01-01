@@ -144,6 +144,21 @@ did. So do JPEGs that are the mask of a picture. What is kept is for one stream,
 Not done: a large Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
 It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change. Keeping it as it is, or as it was made smaller, is in [left-out](left-out.md).
 
+## JPEG 2000
+
+- Nearly all the time is in two places: the blocks (`Tier`, with `Mq`) and the wavelet (`unwave`). In real scans they were 76 to 97% of the page.
+- **The flags of a block are one word of 32 bits for each column of a stripe**, four samples with what is known of the samples around them. A pass
+  asks of the whole word if it has something to do there, and most columns have nothing. What a sample says to its neighbours is written when
+  it is found (`Tier.light`), up to eight words, and not asked again for each sample.
+- **A pass works on a copy of the state of `Mq`** (`twin`, `place`, `go`) and gives it back at the end. Behind a reference the compiler writes
+  it to memory at each bit. `Mq` is shared with JBIG2.
+- The table of `Mq` has 128 entries, and not the 94 that are used, so that an index cut to 7 bits needs no check.
+- **The wavelet goes by rows of memory**: a row has its low and high halves apart while it is lifted, and the columns are done in strips of 64, many at
+  once. One column at a time misses the cache at each step.
+- Each tile becomes bytes as soon as it is done (`Slate`), so the numbers of 32 bits are only kept for the tiles that are being read. It is where the memory goes down, in
+  pictures of many tiles; one of a single tile gains little.
+- All of it gives the same samples as before, bit for bit, also with damaged data: two tests hold it to numbers and to a plain version.
+
 ## JPEG
 
 Three ways, in this order (`jpeg.blood`):
