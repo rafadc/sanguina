@@ -209,7 +209,37 @@ def aims():
     return judge, {n: list(p) for n, p in conforme_fallos.PAGINAS.items()}
 
 
+RUNNING, TURN = {}, threading.Condition()       # the MB of each engine that runs, by the order in which they began
+ROOM = int(os.environ.get('HEAVY_MEMORY') or 4 << 30) / (1 << 20) * .95 - 150
+
+
+def crowded(me, hold, mb):
+    """Whether this one has to leave its memory to the others: the last one that began does, so the first always goes on."""
+    with TURN:
+        RUNNING[me] = max(hold, mb)
+        return len(RUNNING) > 1 and sum(RUNNING.values()) > ROOM and me == max(RUNNING)
+
+
 def measure(exe, t, folder, cap):
+    """measure_once, and again when there is room if one that took more than it was thought left none."""
+    hold = 0
+    while True:
+        with TURN:
+            TURN.wait_for(lambda: not hold or not RUNNING or sum(RUNNING.values()) + hold < ROOM)
+            me = measure.begun = getattr(measure, 'begun', 0) + 1
+            RUNNING[me] = hold
+        try:
+            r = measure_once(exe, t, folder, cap, functools.partial(crowded, me, hold))
+        finally:
+            with TURN:
+                had = RUNNING.pop(me)
+                TURN.notify_all()
+        if r['end'] != 'crowded':
+            return r
+        hold = had + 200
+
+
+def measure_once(exe, t, folder, cap, crowded=lambda mb: False):
     """Draws it, and says what it took: {cpu, wall, mb, end, partial, blank, far}. It is stopped past `cap` MB, or late."""
     pages, threads = t.get('pages', [t['page']]), t['threads']
     pre = tempfile.mktemp(dir=folder)
@@ -226,8 +256,9 @@ def measure(exe, t, folder, cap):
                     mb = int(re.search(r'VmHWM:\s+(\d+)', f.read())[1]) >> 10
             except (OSError, TypeError):
                 pass
-            if mb > cap or time.time() - begun > t['limit'] * 1.5 + 15:
-                why = f'over {cap} MB' if mb > cap else 'does not end'
+            full = crowded(mb)
+            if full or mb > cap or time.time() - begun > t['limit'] * 1.5 + 15:
+                why = 'crowded' if full else f'over {cap:.0f} MB' if mb > cap else 'does not end'
                 p.kill()
                 got = os.wait4(p.pid, 0)
                 break
@@ -239,7 +270,7 @@ def measure(exe, t, folder, cap):
     r = dict(cpu=round(got[2].ru_utime + got[2].ru_stime, 2), wall=round(wall, 2), mb=got[2].ru_maxrss >> 20 if sys.platform == 'darwin' else mb, end=end,
              partial='"parcial":true' in said, blank=True, far=None)
     out = f'{pre}_p{pages[-1]}.ppm'
-    if os.path.exists(out):
+    if os.path.exists(out) and not why:       # one that was stopped may be half written
         im = ppm(out)
         r['blank'] = bool((im == 255).all())      # white: one of another colour may be the right answer
         if 'target' in t:
@@ -467,7 +498,7 @@ def tell(name, code, said, rows, bad, left):
                 if f['missing']:
                     left.append(f"{len(f['missing'])} of {TITLES[f['kind']]} without their files: {', '.join(f['missing'][:4])}{'...' if len(f['missing']) > 4 else ''}")
         if code or not facts:
-            rows.append((name, False, f'did not end (code {code}): {last}'))
+            rows.append((name, False, f'did not end (code {code}): ' + next((l[7:] for l in said.splitlines() if l.startswith('heavy: ') and re.search('CAP|quick', l)), last)))
         return
     ok, what = not code, last
     if name == 'unit' and (m := re.search(r'passed=(\d+) failed=(\d+)', said)):
