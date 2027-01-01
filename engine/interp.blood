@@ -88,7 +88,9 @@ pub struct Gen {
     small: u64 = 0
     /// Letters of the string that are to be painted by themselves (`Gen.flush_wild`).
     wild: Vec<(Vec<Edge>, Bounds)> = []
+    /// How many of them the page has had, and the sides of all.
     wilds: u64 = 0
+    wild_sides: u64 = 0
     sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}
@@ -237,7 +239,8 @@ fn Gen.tick(mut g: Gen, n: u64) -> bool {
     if g.ticks >= 2048 {
         g.ticks = 0
         if g.deadline != 0 && (std.perf.now_ns() > g.deadline || std.tasks.scope_cancelled()) { g.give_up() }
-        if g.s.edges.len() > MAX_EDGES || g.s.ops.len() > MAX_OPS || g.s.clips.len() > MAX_OPS { g.give_up() }
+        // those of the letters that wait for a clip or for their string are not in the list yet
+        if g.s.edges.len() + g.tclip.len() + g.wild_sides > MAX_EDGES || g.s.ops.len() > MAX_OPS || g.s.clips.len() > MAX_OPS { g.give_up() }
     }
     !g.stop
 }
