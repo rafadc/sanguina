@@ -2497,15 +2497,16 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     state && r.k == REF && d.real.contains(r.a.to_u64())
 }
 
-/// Counts what a layer says of itself, in the categories that `e` lists. `off` is what it is until now, and `said` if that is what
-/// it has said.
+/// Counts what a layer says of itself, if `View` is among the categories that `e` lists: here pages are only seen. Acrobat also lists `Print` for a footer
+/// that is not to be printed, and it is seen. `off` is what it is until now, and `said` if that is what it has said.
 fn Doc.usage(mut d: Doc, o: Obj, e: Obj, mut off: bool, mut said: bool) {
-    let use = d.get(o, "Usage")
     let cats = d.get(e, "Category")
     for j in 0..(if cats.k == ARR { std.num.min<u64>(cats.a.to_u64(), 10) } else { 0 }) {
         let c = d.at(cats, j)
-        let key = if d.is(c, "View") { "ViewState" } else if d.is(c, "Print") { "PrintState" } else if d.is(c, "Export") { "ExportState" } else { continue }
-        let v = d.get(d.resolve(d.st.raw_name(use, c)), key)
+        if !d.is(c, "View") { continue }
+        let use = d.get(o, "Usage")
+        let view = d.get(use, "View")
+        let v = d.get(view, "ViewState")
         if v.k != NAME { continue }
         // one that says no is enough
         off = (said && off) || d.is(v, "OFF")
@@ -2651,8 +2652,8 @@ test "what a layer is, is worked out once in a page, and not kept if it was cut"
 
 test "a layer that says how it is seen is so when the document lets it" {
     provide { std.tasks.PoolTasks } {
-        for t in [("/Event/View/Category[/View]/OCGs[5 0 R]", "OFF", true), ("/Event/View/Category[/View]/OCGs[5 0 R]", "ON", false), ("/Event/Print/Category[/View]/OCGs[5 0 R]", "OFF", false), ("/Event/View/Category[/View]/OCGs[]", "OFF", false)] {
-            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Usage<</View<</ViewState/${t.1}>>>>>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</AS[<<${t.0}>>]>>>>>>endobj\n")
+        for t in [("/Event/View/Category[/View]/OCGs[5 0 R]", "OFF", true), ("/Event/View/Category[/View]/OCGs[5 0 R]", "ON", false), ("/Event/Print/Category[/View]/OCGs[5 0 R]", "OFF", false), ("/Event/View/Category[/View]/OCGs[]", "OFF", false), ("/Event/View/Category[/View/Print/Export]/OCGs[5 0 R]", "ON", false), ("/Event/View/Category[/Print/View]/OCGs[5 0 R]", "OFF", true)] {
+            let file = page_of("/Properties<</L 5 0 R>>", "/OC /L BDC 0 0 100 100 re f EMC", "5 0 obj<</Type/OCG/Usage<</View<</ViewState/${t.1}>>/Print<</PrintState/OFF>>/Export<</ExportState/OFF>>>>>>endobj\n6 0 obj<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</AS[<<${t.0}>>]>>>>>>endobj\n")
             let text = (str.from_utf8(file) ?? "").replace("trailer<</Root 1 0 R>>", "trailer<</Root 6 0 R>>")
             assert (pixels(std.bytes.of_str(text), 4000000)[5050] == 0xffffffff) == t.2
         }
