@@ -1514,7 +1514,9 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
     if stroke {
         let a = g.s.edges.len()
         let dashed = g.g
-        g.blur_dashes()
+        let p = std.mem.take(mut g.path)
+        g.blur_dashes(p)
+        g.path = p
         let (b, work) = g.outline_path(g.s.clips[g.g.clip.to_u64()].r)
         g.worked(work)
         if g.s.edges.len() > MAX_EDGES { g.give_up() }
@@ -1531,13 +1533,13 @@ fn Gen.paint(mut g: Gen, mut d: Doc, rule: u8, stroke: bool) needs { std.tasks.T
 }
 
 /// Dashes far smaller than a pixel only show as a proportion: a whole line, that much fainter. Their ends must add nothing,
-/// and what is below must not have to go.
-fn Gen.blur_dashes(mut g: Gen) {
+/// what is below must not have to go, and no line of `p` may be so short that it has only some of them, unless to cut them all is dear.
+fn Gen.blur_dashes(mut g: Gen, p: Path) {
     let m = g.g.m
     let most = std.f64.abs(m.a) + std.f64.abs(m.b) + std.f64.abs(m.c) + std.f64.abs(m.d)
     if g.g.dash1 == g.g.dash0 || g.g.pen.cap != 0 || g.knock { return }
     let c = g.cadence()
-    if !(c.total * most < 0.25) || !(c.total > 0.0) { return }
+    if !(c.total * most < 0.25) || !(c.total > 0.0) || p.short_lines(c.total, (g.g.dash1 - g.g.dash0).to_u64(), most) { return }
     g.g.dash1 = g.g.dash0
     g.g.sa *= (c.on / c.total).to_f32()
 }
