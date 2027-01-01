@@ -49,6 +49,11 @@ description: What each thread copies, what is shared, and what is forgotten when
   are at most half as many as the threads (`Doc.share`).
 - A lattice (ShadingType 5): each thread draws some rows on a canvas of its own as large as they are (`Slab`), and they are put one over another in
   their order (`Canvas.lattice`).
+- Patches (ShadingType 6 and 7) go the same way, `PATCHES` or more at a time, if none takes a side from the one before: then each has the same bytes and a thread may begin anywhere.
+  Their limit of cells is for all of them in order, so when those of a round may pass it, nothing of that round is kept and one thread goes on from there.
+  A real page with 13,068 patches: 39 → 17 ms with 8 threads, 39 → 20 to 23 with 4, with the same pixels and 3% more processor time in its document. The stream of a mesh is inflated by many threads too.
+- **With inks or other amounts that are colours only at the end, the marks of what was painted have to go on with the pixels** (`Canvas.on`). They did not, and a lattice of over
+  40,000 vertices in CMYK came out blank with more than one thread.
 - **The streams of a content share one buffer** (`Long`), that takes room once: what is out for what was read, times what is left to read of all of them. Up to
   0.3.0 each long stream guessed alone, and counted as its own what the ones before had given: from the second on it asked for much more than all the content, up to the
   limit, and moved everything again. On Linux, 4 threads on 2 processors, only unpacking a writing of helipuerto in 40 streams, 0.8 GB:

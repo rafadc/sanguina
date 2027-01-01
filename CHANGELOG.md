@@ -17,6 +17,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Scanned pages in JBIG2** are drawn in about half the time.
 - **Soft masks made of tens of thousands of white shapes**, one over another, are drawn about three times sooner.
 - **Pages with a drawing repeated at many sizes and proportions** are drawn several times sooner, with less memory and a little nearer to what they should be.
+- **Smooth shadings of thousands of patches**, as drawing programs make them, are drawn in about half the time. Large meshes in CMYK, which could be missing, are seen.
 
 ## 0.3.3 (2027-01-01)
 
