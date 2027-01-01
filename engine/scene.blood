@@ -710,6 +710,15 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
     // blends of copies that lie on each other are only right point by point
     if copy { return (s.copies, 0, 0) }
     if sides < area * CROWD { return (1, 0, 0) }
+    // where that would take long, the boxes are not enough: the sides that they have above and below the band are not in it
+    if work * 16 > DEAR_BAND {
+        let real = sides
+        for id in list {
+            let o = s.ops[id.to_u64()]
+            if (o.kind == O_FILL || o.kind == O_RECT) && !s.speck(o) && (o.r.y0 < band.y0 || o.r.y1 > band.y1) { real -= s.not_here(o, band) }
+        }
+        if real < area * CROWD { return (1, 0, 0) }
+    }
     let room = area * most
     // with those apart, there may be nothing that asks for more
     let calm = if plain && sides - long < area * CROWD { end } else { 0 }
@@ -717,6 +726,32 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
     if dense >= end { return (k, 0, calm) }
     // specks at random come out better on the finest grid too, and those side by side, or on a coarser one, do not
     if k == 4 && !tiled { (4, 0, 0) } else { (k, from, calm) }
+}
+
+/// Work on the finer grid of a band from which its sides are counted again, one by one, and the sides of a shape up to which it is done.
+const DEAR_BAND: u64 = 128000000
+const FEW_SIDES: u32 = 64
+
+/// How many of the sides that the box of an element has in a band, which ends above or below it, are not there.
+priv fn Scene.not_here(s: Scene, o: Op, band: Rect) -> u64 {
+    let n = around(o.r.meet(band)).1
+    if n == 0 || (o.kind == O_FILL && o.b - o.a > FEW_SIDES) { return 0 }
+    let (top, end) = (band.y0.to_f32(), band.y1.to_f32())
+    let some: f32 = 0.0
+    if o.kind == O_RECT {
+        let wide = (o.r.x1 - o.r.x0).to_f32()
+        some = (min32(o.box[3], end) - max32(o.box[1], top)) * 2.0
+        if o.box[1] > top { some += wide }
+        if o.box[3] < end { some += wide }
+    } else {
+        for e in s.edges.view_of()[o.a.to_u64()..o.b.to_u64()] {
+            let (a, b) = (min32(e.y0, e.y1), max32(e.y0, e.y1))
+            let high = min32(b, end) - max32(a, top)
+            // as much of its width as of its height
+            if high > 0.0 { some += high + std.f32.abs(e.x1 - e.x0) * min32(high / (b - a), 1.0) } else if a == b && a > top && a < end { some += std.f32.abs(e.x1 - e.x0) }
+        }
+    }
+    n - std.num.min<u64>(n, max32(some, 0.0).ceil().to_u64())
 }
 
 /// Rows of the page to paint at once in a band with a deep layer and much over it: a deep layer has to fit in the cache of a processor, as
@@ -2681,5 +2716,34 @@ test "black over black and white over white are left out, and nothing else" {
         b.layers.push(Layer { px: Vec.filled(1280, 0xffffffff), r, op: NONE })
         b.paint(s, 0, r)
         assert (b.layers[0].deep.len() > 0) == sheer
+    }
+}
+
+test "large shapes do not crowd the bands where they have no sides" {
+    provide { std.tasks.PoolTasks } {
+        // how many shapes as large as the page blend, what they are, and whether the band in the middle of it is painted on a finer grid
+        for (n, shape, fine) in [
+            (60i32, "0 0 1000 1000 re f", false),
+            (60, "0 0 m 1000 0 l 1000 1000 l 0 990 l f", false),
+            // hairlines that all cross the band from side to side, upright and not
+            (200, "0 500 1000 .3 re f", true),
+            (60, "0 490 m 1000 500 l 1000 501 l f", true),
+            // and so many that go down through it
+            (3000, "500 0 .3 1000 re f", true)
+        ] {
+            let g = Gen.new(1000, 1000, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", "5 0 obj<</ExtGState<</S<</BM/Screen>>>>>>endobj\n"))
+            let res = d.load(5)
+            let text = "/S gs "
+            // what makes the band dear in all of them, and has no side in it
+            for _i in 0..60 { text.push("0 0 1000 1000 re f ") }
+            for _i in 0..n { text.push("$shape ") }
+            g.run(mut d, std.bytes.of_str(text), res)
+            let list: Vec<u32> = []
+            for i in 0..g.s.ops.len() { list.push(i.to_u32()) }
+            let (k, _from, _n) = g.s.detail(list, Rect { y0: 480, x1: 1000, y1: 512 })
+            assert (k > 1) == fine
+        }
     }
 }

@@ -104,6 +104,10 @@ With another seed the same page may take longer: with 759649128 cebolla took 7.4
 - helipuerto took 8.1 GB before the batches of b09dbf2. gigapixel takes up to 2.5 GB, the pages of the file included.
 - Crowded bands are painted on a finer grid (`Scene.detail`, which explains why). That is what costs time in ovillo and
   babel: the seconds are in [results.md](../results.md).
+- **The sides of a band are told from the boxes of its elements, and a box has sides above and below where the element only goes through.** So eight copies of a group with six shapes as large as the page crowded every band,
+  and all their blends went 16 times over: ten copies at 800 pixels took 11 s of processor, and 0.9 now. Where a band would take long (`DEAR_BAND`) the sides of rectangles and of shapes with up to `FEW_SIDES` are counted one by one (`Scene.not_here`).
+  Only there, so that no other page changes: of 1,359 public pages and eight hard ones none does. What it costs: where the sides of many such copies lie within a few pixels of each other, those pixels are as on a page with fewer copies, 34 levels off on average and not 0.5
+  in the edges of ten copies that are each 0.3% smaller. Sixty copies still take 27 s of processor (82 before): the bands at their top and bottom are crowded, and a blend takes some 30 ns for each point.
 - What an opaque rectangle over a whole band hides is not painted (`tops`, in `Scene.render`), but it still counts for the grid. Without it a band
   went to the coarse one, and rectangles that touch over such a rectangle let the paper be seen between them (a test of `scene.blood` fails).
 - **What makes a band crowded are sides that are in it.** The box of a soft mask is not one, nor are those of a rectangle that covers the whole band: counted, 600 masks over

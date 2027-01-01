@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pages with a picture without loss of four to eight megabytes**, as a whole page at 150 dpi, are drawn in about two thirds of the time. Their pixels are the same, also enlarged.
 - **A small soft mask with no data, or with data that cannot be read**, hides its picture, and the page says that it is partial, as a large one did. The picture was seen without it, and nothing was said.
 - **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
+- **Pages with a few large transparent groups that blend**, drawn many times over the whole page, take from a third to a twelfth of the time.
 
 ## 0.3.3 (2027-01-01)
 
