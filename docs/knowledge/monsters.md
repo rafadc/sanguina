@@ -203,18 +203,26 @@ The page is the first one unless it says another. The last column is of the seed
   Each shape reads its cells again, where the finer picture was read once for all: 50 bars across the page, with 5000 marks in the cell, take 92 s of processor and not 38, and with 500 bars the clock stops both, with 419 MB and not 88.
   Only the cells of one level go this way (`Gen.in_large`). With all of them, six levels of cells one inside another took 49 s of processor instead of 5. As it is, ten levels take twice what they took.
   Without patterns inside, the finer picture is nearer to the exact page, and nothing changes ([left out](left-out.md)).
-- **Cells with patterns inside** (`NESTED_PAGES` in `Gen.tiling`) have pictures up to 20 times finer than the page if they are small, and up to 12 if not, where others have 12 and 6. What is in the cells
-  inside them has its sides blurred in the picture and again on the page, and babel is all of it such sides. A picture may have 1.5 pages of pixels, and all of them together 4 (or half of `CELLS_ROOM`): past that
-  they are as the others. How fine one is, is kept (`Gen.finest`), so that all the shapes with it look the same. The page of babel takes 1.95 times the instructions (4.19 → 8.16 thousand million, seed 647351059, one thread; with 16 times and not 20 it is 1.44, and 0.347 levels and not 0.338). Enlarged it takes
-  little more than before (19.7 → 21 s, seed 792533160, one thread, x86-64), because `Band.paint` now asks for the colours of a pattern
-  only between the first and the last point of a row that its clip lets through: the box of a turned cell has many others, and babel enlarged read some 11 pages to paint less than one. The pixels are the same.
+- **Cells with patterns inside** (`NESTED_PAGES` in `Gen.tiling`) have pictures up to 20 times finer than the page if they are small, and up to 10 if not, where others have 12 and 6. What is in the cells
+  inside them has its sides blurred in the picture and again on the page, and babel is all of it such sides. The cells inside one so fine have only 3 (`in_fine`): with 4 or 6 the page is the same but for 0.005 levels, and takes more.
+  How fine one is, is kept (`Gen.finest`), so that the shapes with it look the same while there is room to read them.
+  - **Four limits**, for all the cells of a page: a picture has at most 1.5 pages of pixels, and all together 4 (or half of `CELLS_ROOM`); painting them is the work of 60 pages of one colour (`NESTED_WORK`), and the page reads
+    300 million of their pixels more than it would of others (`NESTED_READ`, about a second; `Scene.seen` counts them by what the clips let through). Past that, cells are as the others. Babel needs over 40 of the third. Counting only the pixels was not enough: 5 cells with 2,200 fills in each made a page partial that was whole before.
+  - **The work is known once the content is run** (`Gen.weigh`): each cell is run first as the others are, and again only if the finer one fits, so a dear cell takes nothing more. What has soft masks, blends, pictures or
+    gradients is never finer.
+  - **A pattern without colour is never finer**: each colour needs a picture of its own, and 60 colours took 898 MB and not 218.
+  - What it costs, with one thread and seed 792533160: the page of babel takes 1.94 times the instructions at 1008 (4.23 → 8.20 thousand million), and a review saw about 3 times the processor at 1000. Enlarged, 1.21 times (36.3 → 43.8).
+    At side 3000 the enlarged page took a review 15.8 s, and it was partial at 30 s without this, for `Band.paint` reads less. At 1008 on a busy computer it was the other way once: an earlier version
+    of this was partial in three runs of three, and the engine without it ended in 27 to 30 s.
+  - Only what is between the first and the last point of a row that its clip lets through is asked for (`Band.paint`): the box of a turned cell has much more, and babel enlarged read some 11 pages to paint less than one.
+    The pixels are the same.
 - **How near babel can get.** Against 4093 points in each pixel, in one row of five and only where there is pattern, levels; 16 is the whole page in the arena:
 
   | Seed | answer from the truth, page and enlarged | ours from the truth | ours from the answer, whole page |
   |---|---|---|---|
-  | 792533160 | 0.420, 0.306 | 0.203, 0.312 → 0.157, 0.170 | 0.377, 0.344 → 0.361, 0.283 |
-  | 512907364 | 0.463, 0.332 | 0.286, 0.385 → 0.232, 0.202 | 0.404, 0.413 → 0.388, 0.317 |
-  | 647351059 | 0.384, 0.290 | 0.242, 0.277 → 0.180, 0.145 | 0.365, 0.330 → 0.338, 0.264 |
+  | 792533160 | 0.420, 0.306 | 0.203, 0.312 → 0.148, 0.254 | 0.377, 0.344 → 0.358, 0.321 |
+  | 512907364 | 0.463, 0.332 | 0.286, 0.385 → 0.220, 0.216 | 0.404, 0.413 → 0.372, 0.324 |
+  | 647351059 | 0.384, 0.290 | 0.242, 0.277 → 0.189, 0.163 | 0.365, 0.330 → 0.342, 0.272 |
 
   So the page is now nearer to the truth than the answer is. With the first seed a perfect one would still be some 0.35 and 0.23 from the answer: less than that is only had with its own 16 x 16 points ([left out](left-out.md)).
 - `Path.alike`, which turns parts of a path that touch, has a card of its own: [edges](edges.md).

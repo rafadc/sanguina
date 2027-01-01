@@ -407,9 +407,10 @@ const SMALL_CELL: f64 = 400.0
 /// How many pages may be in the picture of a cell with patterns inside for it to be finer still, and in all of them together.
 const NESTED_PAGES: f64 = 1.5
 const NESTED_ALL: f64 = 4.0
-/// And the work of painting all of them, and the pixels of theirs that the page reads, for each pixel of the page. See `Gen.weigh`.
+/// And the work of painting all of them, for each pixel of the page. See `Gen.weigh`.
 const NESTED_WORK: f64 = 60.0
-const NESTED_READ: f64 = 1000.0
+/// Pixels of theirs that the page reads, beyond those that it would read of others: about a second.
+const NESTED_READ: f64 = 300e6
 /// The work of what is not painted finer, whatever room there is.
 const TOO_HEAVY: f64 = 1e18
 /// Pixels of the page in a cell from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
@@ -553,8 +554,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             // the same cell inside others, or in another of them, has the same size but for the rounding
             size = Mat { a: std.f64.round(sx * 64.0), d: std.f64.round(sy * 64.0) }.key(pat.b)
             if g.finest.get_cloned(size) is .Some(k) {
-                let read = seen_area * (k * k - fine * fine)
-                if k > fine && g.nested[2] + read <= page * NESTED_READ {
+                let read = g.s.seen(o) * (k * k - fine * fine)
+                if k > fine && g.nested[2] + read <= NESTED_READ {
                     g.nested[2] += read
                     fine = k
                     finer = true

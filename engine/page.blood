@@ -765,21 +765,23 @@ test "stripes in the cells of a turned cell are as wide as they are, and the sam
     }
 }
 
-/// Pixels of the largest picture of a page of 400 filled with `page`, where P has the pattern Q inside and its cells have 50 pixels.
-fn largest_cell(cell: str, page: str, colour: str) -> u64 needs { std.tasks.Tasks } {
+/// Pixels of the largest picture of a page of 400 filled with `page`, where P has the pattern Q inside and its cells have 50 pixels. And how many shapes have one of over 200,000.
+fn largest_cell(cell: str, page: str, colour: str) -> (u64, i32) needs { std.tasks.Tasks } {
     let inner = "0 0 .625 1.25 re f"
     let veil = "0 0 6 12.5 re f"
     let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType $colour/TilingType 1/BBox[0 0 1.25 1.25]/XStep 1.25/YStep 1.25/Matrix[.8 .6 -.6 .8 0 0]/Resources<<>>/Length ${inner.len}>>stream\n$inner\nendstream endobj\n6 0 obj<</Type/Pattern/PatternType 1/PaintType $colour/TilingType 1/BBox[0 0 12.5 12.5]/XStep 12.5/YStep 12.5/Matrix[.96 .28 -.28 .96 0 0]/Resources<</Pattern<</Q 5 0 R>>/ExtGState<</G<</SMask<</S/Luminosity/G 7 0 R>>>>>>>>/Length ${cell.len}>>stream\n$cell\nendstream endobj\n7 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 13 13]/Group<</S/Transparency/CS/DeviceGray>>/Resources<<>>/Length ${veil.len}>>stream\n$veil\nendstream endobj\n"
     let d = Doc.open(page_of("/ColorSpace<</C[/Pattern/DeviceRGB]>>/Pattern<</P 6 0 R>>", "", more))
     let most: u64 = 0
+    let shapes: i32 = 0
     if d.page(0) is .Some(q) {
         let g = Gen.new(400, 400, 0)
         g.base = Mat { a: 4.0, d: 4.0 }
         base_spaces(mut g.s.spaces)
         g.run(mut d, std.bytes.of_str(page), q.res)
         for i in 0..g.pics.len() { most = std.num.max<u64>(most, g.pics[i].px.len()) }
+        for o in g.s.ops { if o.paint != 0 && g.s.images[g.s.paints[(o.paint - 1).to_u64()].image.to_u64()].px.len() > 200000 { shapes += 1 } }
     }
-    most
+    (most, shapes)
 }
 
 test "a cell with a pattern inside comes from a finer picture, but not if it has much to paint" {
@@ -787,12 +789,28 @@ test "a cell with a pattern inside comes from a finer picture, but not if it has
         let fill = "/Pattern cs /Q scn 0 0 12.5 12.5 re f"
         let page = "/Pattern cs /P scn 0 0 400 400 re f"
         // six times finer than the page is 300 by 300
-        assert largest_cell(fill, page, "1") > 200000
+        assert largest_cell(fill, page, "1").0 > 200000
         let much = fill.clone()
         for i in 0i32..300 { much.push(" 0 .${100 + i} 1 rg 0 0 m 12 .${100 + i} l 3 12 l f") }
-        assert largest_cell(much, page, "1") <= 100000
+        assert largest_cell(much, page, "1").0 <= 100000
         // what is under a soft mask may be any work
-        assert largest_cell("$fill /G gs 1 0 0 rg 1 1 9 9 re f", page, "1") <= 100000
+        assert largest_cell("$fill /G gs 1 0 0 rg 1 1 9 9 re f", page, "1").0 <= 100000
+    }
+}
+
+test "finer pictures of cells are for the first shapes of a page, until there is too much to read, and a turned shape counts as what is seen of it" {
+    provide { std.tasks.PoolTasks } {
+        let fill = "/Pattern cs /Q scn 0 0 12.5 12.5 re f"
+        let square = "/Pattern cs /P scn"
+        let turned = "/Pattern cs /P scn"
+        for _ in 0i32..70 {
+            square.push(" 0 0 400 400 re f")
+            turned.push(" 200 0 m 400 200 l 200 400 l 0 200 l f")
+        }
+        let (_, few) = largest_cell(fill, square, "1")
+        let (_, more) = largest_cell(fill, turned, "1")
+        assert few > 20 && few < 40
+        assert more > few * 2 - 4 && more < few * 2 + 4
     }
 }
 
@@ -800,7 +818,7 @@ test "the pictures of a cell without colour, one for each that it is given, are 
     provide { std.tasks.PoolTasks } {
         let page = "/C cs"
         for i in 0i32..8 { page.push(" .$i 0 0 /P scn 0 0 400 400 re f") }
-        let most = largest_cell("0 0 5 12.5 re f", page, "2")
+        let (most, _) = largest_cell("0 0 5 12.5 re f", page, "2")
         assert most > 0 && most <= 100000
     }
 }

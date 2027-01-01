@@ -631,6 +631,48 @@ const FINE_VEILS: u64 = 16000000
 /// Pixels of a picture from which the grid is only twice as fine: enlarged, there is less in each, and it takes longer.
 const FINE_PAGE: i64 = 2000000
 
+/// About how many pixels of an element are read: in each row, those from the first to the last that its sides and those of its clips let through.
+/// It looks at 32 rows, and only at shapes of few sides: of the others it takes the box.
+fn Scene.seen(s: Scene, o: Op) -> f64 {
+    let all: f64 = 0.0
+    let high = (o.r.y1 - o.r.y0).to_f64() / 32.0
+    for i in 0i32..32 {
+        let y = o.r.y0.to_f64() + (i.to_f64() + 0.5) * high
+        let x0 = o.r.x0.to_f64()
+        let x1 = o.r.x1.to_f64()
+        let (a, b) = if o.kind == O_FILL { (o.a, o.b) } else { (0u32, 0u32) }
+        let clip = o.clip
+        for _ in 0i32..8 {
+            if b > a && b - a <= 32 {
+                let lo = x1
+                let hi = x0
+                let odd = false
+                for j in a.to_u64()..b.to_u64() {
+                    let e = s.edges[j]
+                    let (p, q) = (e.y0.to_f64(), e.y1.to_f64())
+                    if (p <= y) == (q <= y) { continue }
+                    let x = e.x0.to_f64() + (e.x1 - e.x0).to_f64() * (y - p) / (q - p)
+                    lo = std.f64.min(lo, x)
+                    hi = std.f64.max(hi, x)
+                    odd = !odd
+                }
+                // a side beyond the page may have been left out
+                if !odd {
+                    x0 = std.f64.max(x0, lo)
+                    x1 = std.f64.min(x1, hi)
+                }
+            }
+            clip = s.clips[clip.to_u64()].mask
+            if clip == 0 { break }
+            a = s.clips[clip.to_u64()].a
+            b = s.clips[clip.to_u64()].b
+            clip = s.clips[clip.to_u64()].parent
+        }
+        all += std.f64.max(0.0, x1 - x0) * high
+    }
+    all
+}
+
 /// How many times finer than the page the grid of a band has to be. The coverage of each element is exact, but where
 /// the sides of several meet in a pixel nobody knows which part of it each one covers, and multiplying coverages is
 /// only right on average. That does not show where sides are few. Where more of them pass than there are pixels, it does.
