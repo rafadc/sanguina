@@ -150,6 +150,12 @@ pub struct Gen {
     grouped: u64 = 0
     /// Pixels drawn to make small ones of them. See `EXTRA`.
     enlarged: u64 = 0
+    /// Work of the large copies that were drawn again. See `AGAIN_TIMES`.
+    redrawn: u64 = 0
+    /// Pixels painted in the pictures with eight points across. See `EIGHT`.
+    eights: u64 = 0
+    /// Pixels of pictures under strokes whose folds were looked for. See `FOLD_ROOM`.
+    folded: u64 = 0
     /// Work spent on the largest of those, and points read between sixteen. See `FINER` and `SHARP`.
     finer: u64 = 0
     sharp: u64 = 0
@@ -1978,11 +1984,29 @@ const PAINTED: u64 = 8
 const SHARP: u64 = 32000000
 /// Pixels of the page across a copy from which laying it may take longer than drawing the group again, which is more exact.
 const SMALL: f64 = 160.0
+/// Up to so many its picture has eight points across each of them, and not four, until so many pixels are painted in such pictures: one of
+/// a crowded group may take seconds.
+const EIGHT: f64 = 256.0
+const EIGHT_ROOM: u64 = 64000000
+/// Drawing it again is worth up to this many times the pixels of the copy, until that has taken so much work.
+const AGAIN_TIMES: f64 = 4.0
+const AGAIN_WORK: u64 = 4000000
+/// Pixels under the strokes of pictures, in all of the page, up to which the ink of their folds is counted once: it takes points, and not areas.
+const FOLD_ROOM: u64 = 4000000
 /// Pixels in these pictures, four times, from which the next are small, `MODEST` pixels across; and from which there are no more, and the
 /// copies are drawn one by one: 1 GB.
 const GROUP_ROOM: u64 = 32000000
 const GROUP_MOST: u64 = 256000000
 const MODEST: f64 = 512.0
+
+/// Lets the strokes of a picture count the ink of their folds once, if there is room for all of them.
+priv fn Gen.may_fold(mut g: Gen, mut sub: Gen) {
+    let n: u64 = 0
+    for o in sub.s.ops { if o.stroke && (o.b - o.a).to_u64() >= FOLDED { n += around(o.r).0 } }
+    if g.folded + n > FOLD_ROOM { return }
+    g.folded += n
+    sub.s.folds = true
+}
 
 /// Paints a copy of an isolated group from a picture of it, if drawing the copies one by one is getting expensive.
 /// Such a group does not depend on what is below, so the picture is all there is to know. It has four points or more across each
@@ -1995,13 +2019,17 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let lx = std.f64.hypot(m.a, m.b) * (box.x1 - box.x0)
     let ly = std.f64.hypot(m.c, m.d) * (box.y1 - box.y0)
     let long = std.f64.max(lx, ly)
-    let points = if g.s.fine { 1.0 } else { 4.0 }
+    let eight = !g.s.fine && long <= EIGHT && g.eights <= EIGHT_ROOM
+    let points = if g.s.fine { 1.0 } else if eight { 8.0 } else { 4.0 }
     let most = if g.grouped < GROUP_ROOM { LARGEST } else { MODEST }
     if !(long * std.f64.min(points, 2.0) <= most) { return false }
     let inv = m.inverse() ?? return false
     let r = m.box(box).out().meet(g.s.clips[clip.to_u64()].r)
     if r.empty() || g.hide > 0 { return true }
-    if !g.s.fine && long > SMALL && last.to_f64() < lx * ly { return false }
+    if !g.s.fine && long > SMALL && last.to_f64() < lx * ly * (if long > EIGHT && g.redrawn < AGAIN_WORK { AGAIN_TIMES } else { 1.0 }) {
+        g.redrawn += last
+        return false
+    }
     // sizes go by powers of two, and there is an empty cell all around
     let side = 1.0
     while side < long * points * 0.999 && side < most { side *= 2.0 }
@@ -2053,6 +2081,14 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
                 return g.group_picture(mut d, x, res, box, own, there, clip, knock)
             }
         }
+        if eight {
+            for o in sub.s.ops { g.eights += around(o.r).0 }
+            if g.eights > EIGHT_ROOM {
+                g.take_back(mut sub)
+                return g.group_picture(mut d, x, res, box, own, there, clip, knock)
+            }
+        }
+        g.may_fold(mut sub)
         if side <= 256.0 { let _px = serial(mut sub.s, mut d.prof) } else { let _px = sub.s.paint(false, mut d.prof) }
         let k = more.to_u64()
         let deep: Vec<u16> = Vec.with_capacity(((w + 2.0) * (h + 2.0)).to_u64() * 8)

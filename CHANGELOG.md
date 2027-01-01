@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pages and logos cut in pieces, each with a plain rectangle and a picture**, show no line where the pieces meet.
 - **JPEG 2000 pictures**, as those of many scanned books and maps, are read in about half to three quarters of the time, and most pages with them take less memory.
 - **Many large translucent letters in one text object** are painted over four times sooner.
+- **Drawings repeated many times one inside another** (copies of a transparent group) are sharper, and their thin outlines are no longer too dark.
 
 ## 0.3.2 (2027-01-01)
 

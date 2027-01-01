@@ -123,6 +123,8 @@ pub struct Scene {
     piled: bool = false
     /// On a page with copies of groups, whether something is blended.
     blends: bool = false
+    /// In the picture of a group, whether strokes that fold over themselves count their ink once. See `Gen.may_fold`.
+    folds: bool = false
     /// The pictures of groups, that go from one list to another as the functions do. `Paint.image` of a `PT_COPY` is one of them.
     pub groups: Vec<Image> = []
     /// The picture of a group: it gives `fine_rows`, eight numbers for each pixel as in `Image.deep`.
@@ -1518,13 +1520,15 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     // the steps of a small shape are shorter than the clock
     let big = edges.len() >= 256 || (r.x1 - r.x0).to_i64() * (r.y1 - r.y0).to_i64() >= 4096
     b.prof.turn(if !big { T_SMALL } else if o.kind == O_FILL { T_EDGES } else { T_PLAIN })
-    let deep = o.kind == O_FILL && piled(edges, r, k)
-    if o.kind == O_FILL && (!deep || o.stroke) {
+    // the picture of a group is drawn once for many copies, so there is time to count once the ink of a stroke that folds over itself
+    let folds = o.stroke && s.folds && piled(edges, r, k, true)
+    let deep = folds || (o.kind == O_FILL && piled(edges, r, k))
+    if o.kind == O_FILL && !folds && (!deep || o.stroke) {
         b.acc.begin(r)
         b.acc.add(edges, k)
         if deep && b.acc.faint() { deep = false }
     }
-    if deep { b.dense.begin(edges, r, k) }
+    if deep { b.dense.begin(edges, r, k, folds) }
     if big { b.prof.turn(if o.blend != 0 { T_BLEND } else if o.paint != 0 { T_IMAGE } else { T_PLAIN }) }
     let snap = b.k > 1 && !deep && loose == 0 && b.touches(s, id) && (if o.kind == O_FILL { thick(edges, k) } else { whole[2] - whole[0] >= 1.0 && whole[3] - whole[1] >= 1.0 })
     // its own sides go to a line of the grid, and those of the clip stay where they are
