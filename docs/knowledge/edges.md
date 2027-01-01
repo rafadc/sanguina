@@ -87,7 +87,8 @@ Other shapes are still multiplied by the clip. Groups side by side still fade ea
 ## Many turns
 
 - `Dense` counts the turns in 16 bits, and 65,536 shapes in one place came out as none. Where a band has more than `MOST_TURNS` sides one way, those that are the same are joined into one with
-  the turns of all (`Dense.join_same`), and if there are still too many it counts in 32 bits (`wide`). Only counting in 32 bits was right too, and took over 30 s for a square as large as the page
-  written 65,536 times. Every other band goes as before.
+  the turns of all (`Dense.join_same`), and the rows of pixels that still have too many are counted in 32 bits (`wide`). Only counting in 32 bits was right too, and took over 30 s for a square as large as the page
+  written 65,536 times. Every other row goes as before: a wide line of very many short pieces has more sides than that in a band, and not in any row.
+- A pixel that no side goes through (`busy`) is as the last point before it: wholly in or out, without looking at its points.
 
 **Change this card when** `curve_point`, `Stroker` or `Path.alike` changes.
