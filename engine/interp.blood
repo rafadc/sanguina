@@ -2075,13 +2075,16 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let k = side / long
     let w = std.f64.max(1.0, std.f64.ceil(lx * k - 1e-6))
     let h = std.f64.max(1.0, std.f64.ceil(ly * k - 1e-6))
-    // copies stretched each in its own way would have a picture each: after many, both sides go by powers of two
-    if g.s.groups.len() >= STRETCHED {
-        w = doubled(w)
-        h = doubled(h)
-    }
     let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
     let key = cm.key(group)
+    // copies stretched each in its own way would have a picture each: after many, both sides go by powers of two
+    // unless there is already one just for it, or equal copies before and after would differ
+    if g.s.groups.len() >= STRETCHED && !(g.group_ids.get_cloned(key) is .Some(_)) {
+        w = doubled(w)
+        h = doubled(h)
+        cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
+        key = cm.key(group)
+    }
     let made: u32 = NONE
     if g.group_ids.get_cloned(key) is .Some(n) { made = n }
     if made == NONE {
