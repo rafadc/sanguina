@@ -261,12 +261,17 @@ def measure_once(exe, t, folder, cap, crowded=lambda mb: False):
         begun = time.time()
         p = subprocess.Popen([exe, t['pdf'], str(side), pre, *map(str, pages)], stdout=log, stderr=subprocess.STDOUT,
                              env={**os.environ, 'BLOOD_THREADS': str(threads), 'SANGUINA_LIMIT': str(t['limit'])})
-        why, mb = '', 0
+        why, mb, own, file = '', 0, 0, 0
         while not (got := os.wait4(p.pid, os.WNOHANG))[0]:
             try:
                 # the last one that is read: what the system says at the end also counts what this program had when it started the engine
                 with open(f'/proc/{p.pid}/status') as f:
-                    mb = int(re.search(r'VmHWM:\s+(\d+)', f.read())[1]) >> 10
+                    said = f.read()
+                top, now, mapped = (int(re.search(k + r':\s+(\d+)', said)[1]) >> 10 for k in ('VmHWM', 'RssAnon', 'RssFile'))
+                # without the pages of the PDF, which is mapped: near the cap of the job the system takes them back, and gigapixel, with 40 MB of its own, was
+                # of 1773 MB or of 2689. What is between two looks is in the most that there was
+                own, file = max(own, now), max(file, mapped)
+                mb = max(own, top - file)
             except (OSError, TypeError):
                 pass
             full = crowded(mb)
@@ -306,8 +311,8 @@ NOT_DRAWN = 'draws nothing and does not say why'
 
 
 def least(a, b, mb=min):
-    """The best of two measures of the same page. But a crash stays: a busy computer makes none. `mb` is max for main: what a page takes depends on
-    how its threads fall, by a third in gigapixel, and one lucky measure of main would stop every change from then on."""
+    """The best of two measures of the same page. But a crash stays: a busy computer makes none. `mb` is max for main: one
+    lucky measure of its memory would stop every change from then on."""
     if a is NOTHING:
         return b
     return dict(a, cpu=min(a['cpu'], b['cpu']), wall=min(a['wall'], b['wall']), mb=mb(a['mb'], b['mb']), end=next((x['end'] for x in (a, b) if x['end'].startswith('stops')), a['end'] and b['end']), partial=a['partial'] and b['partial'],
@@ -365,7 +370,8 @@ def enlarge(exe, t, folder):
 
 
 def book_of(exe, part):
-    return where('old', None, f'{kept.engine(exe)[:16]}-{part}.json')
+    # `own`: the gates of before counted the pages of the PDF too, and their figures are not for this one
+    return where('old', None, f'{kept.engine(exe)[:16]}-{part}-own.json')
 
 
 def look(part, old, new, only):
@@ -417,7 +423,7 @@ def look(part, old, new, only):
         known = {t['name']: had.get(key(t)) for t in todo}
         # what another engine took says which fit together, until this one is measured
         others = {}
-        for f in sorted(glob.glob(where('old', None, f'*-{part}.json')), key=os.path.getmtime):
+        for f in sorted(glob.glob(where('old', None, f'*-{part}-own.json')), key=os.path.getmtime):
             others.update(json.load(open(f)))
         about = {t['name']: known[t['name']] or others.get(key(t)) or {'wall': 9, 'mb': 9999} for t in todo}
 
