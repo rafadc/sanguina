@@ -392,8 +392,8 @@ def look(part, old, new, only):
     key = lambda t: ' '.join(map(str, [t['kind'], t['name'], t['side'], t['threads'], os.path.relpath(t['pdf'], DATA), os.path.getsize(t['pdf']), t['answer'] and int(os.path.getmtime(t['answer']))]))
 
     def note(t, r):
-        if r['end'] == NOT_DRAWN:
-            return r        # a full disk, or an engine that is none: it says nothing of the page
+        if r['end'] in (NOT_DRAWN, 'stops with -9', 'stops with -15'):
+            return r        # a full disk, an engine that is none, or somebody who stopped it: it says nothing of the page
         with lock:          # written each time: what was measured is not lost if the job is stopped
             had[key(t)] = r
             # another gate may have measured the same engine meanwhile
@@ -559,10 +559,11 @@ def tell(name, code, said, rows, bad, left):
             bad += [(name, True, l) for l in said.splitlines() if re.match(r'\S.*: ', l) and not l.startswith('heavy')][:12]
     elif name == 'compare' and (m := re.search(r'^\d+ files, .* differences', said, re.M)):
         # other pixels may be what the change wants. Another end is not
-        ends = [l for l in said.splitlines() if (e := CHANGED.search(l)) and ends_worse(e[1], e[2])]
+        ends = [l for l in said.splitlines() if (e := CHANGED.search(l)) and ends_worse(e[1], e[2]) or l.endswith('): only drawn by one')]
         ok, what = not ends, m[0]
         bad += [(name, True, re.sub(r'\S*/', '', l)) for l in ends[:12]]
-        bad += [(name, False, re.sub(r'\S*/', '', l)) for l in said.splitlines() if re.search(r'by up to \d+ of 255', l) and l not in ends][:5]
+        # those of another size come first there, and then the farthest
+        bad += [(name, False, re.sub(r'\S*/', '', l)) for l in said.splitlines() if re.search(r'by up to \d+ of 255|another size$', l) and l not in ends][:5]
     elif not ok:
         bad.append((name, True, said[-1500:]))
     rows.append((name, ok, what))
@@ -584,7 +585,7 @@ def gate(a):
                 old, new = old.result(), new.result()
             except RuntimeError as e:
                 sys.exit(str(e))
-        against = f'the engine that was given, {kept.engine(old)[:12]}' if a.old else f'the commit {base[:10]}, where it left {a.base}'
+        against = ('the engine that was given' if a.old else f'the commit {base[:10]}, where it left {a.base}') + f'. Engines: {kept.engine(old)[:12]} -> {kept.engine(new)[:12]}'
         rows.append(('build', True, f'in {time.time() - begun:.0f} s'))
         running, ended, asked = {}, [], time.time()
 

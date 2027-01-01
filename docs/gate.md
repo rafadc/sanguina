@@ -13,7 +13,7 @@ or without an answer that the arena computes. The last line says then "Passes, b
 | Part | What is run | It fails if |
 |---|---|---|
 | `unit`, `smoke`, `odd` | The three checks, as they are in the checkout | They fail |
-| `compare` | `compare.py --all` | A file stops, or a page that was whole is not. Other pixels are only told |
+| `compare` | `compare.py --all` | A file stops, a page that was whole is not, or only one of the two draws it. Another size and other pixels are only told |
 | `hostile`, `large` | The 288 hostile files of PDF Arena, with one seed. The three that take over 1.9 GB are in a job of their own | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
 | `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
 | `cases` | Conformance with one seed, and the faults of before | The same |

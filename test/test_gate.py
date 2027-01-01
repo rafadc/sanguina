@@ -68,6 +68,9 @@ assert not rows[0][1] and 'OWN CAP of 1G' in said
 assert told('compare', 1, '/x/a.pdf page 1 (0_p1): 3 pixels, by up to 9 of 255\n/x/b.pdf: exit 0, 3 pages -> exit 0, 4 pages\n/x/b.pdf page 2 (1_p2): partial -> whole; 3 pixels, by up to 9 of 255\n' + END)[0][0][1]
 rows, bad, _, _ = told('compare', 1, '/x/a.pdf: exit 1, not a PDF -> exit -11\n/x/b.pdf page 2 (1_p2): whole -> partial; 3 pixels, by up to 9 of 255\n' + END)
 assert not rows[0][1] and len([b for b in bad if b[1]]) == 2, bad
+rows, bad, _, _ = told('compare', 1, '/x/a.pdf page 1 (0_p1): another size\n/x/a.pdf page 2 (0_p2): partial -> whole; only drawn by one\n' + END)
+assert rows[0][1] and [b[1:] for b in bad] == [(False, 'a.pdf page 1 (0_p1): another size')], bad
+assert not told('compare', 1, '/x/a.pdf page 1 (0_p1): only drawn by one\n' + END)[0][0][1]
 
 with tempfile.TemporaryDirectory() as d:
     def engine(name, text):
@@ -100,6 +103,10 @@ with tempfile.TemporaryDirectory() as d:
     assert len(look(good, silent)) == 3
     once = engine('once', f'[ -e $3.was ] || [ -e {d}/was-$(basename $1) ] && exec {good}; touch {d}/was-$(basename $1); kill -SEGV $$\n')
     assert ['stops with -11' in f['what'] for f in look(good, once)] == [True] * 3, 'it crashes only the first time'
+
+    ended = engine('ended', 'kill -TERM $$\n')
+    look(ended, good)
+    assert not os.path.exists(gate.book_of(ended, 'hostile')), 'somebody stopped it, and that is not kept'
 
     # files of another seed, of the same name and size, are drawn again with main
     def times():
