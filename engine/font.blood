@@ -1446,6 +1446,7 @@ fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
     d.prof.enter(P_TEXT)
     g.text(mut d, s, mut b)
     g.flush_text(mut d, a, b)
+    g.flush_wild(mut d)
     d.prof.leave()
 }
 
@@ -1462,6 +1463,7 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
         } else if v.k == STR { g.text(mut d, t.bytes(v), mut b) }
     }
     g.flush_text(mut d, a, b)
+    g.flush_wild(mut d)
     d.prof.leave()
 }
 
@@ -1503,6 +1505,24 @@ fn Gen.flush_text(mut g: Gen, mut d: Doc, a: u64, b: Bounds) needs { std.tasks.T
             if g.join_small(from) { return }
             g.small = from + 1
         }
+        g.spoken(from, false)
+    }
+}
+
+/// How far, in ems, a letter of a sound font may be from its place, and letters that may be painted by themselves: past that they go with their string.
+const WILD: f64 = 3.0
+const MAX_WILD: u64 = 4096
+
+/// The letters that are left apart from their string: those of a damaged font, which cross themselves and lie on the others. In one shape
+/// what turns one way takes away from what turns the other.
+fn Gen.flush_wild(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    if g.wild.len() == 0 { return }
+    // a pattern may bring text of its own
+    for w in std.mem.take(mut g.wild) {
+        let from = g.s.ops.len()
+        let a = g.s.edges.len()
+        for e in w.0 { g.s.edges.push(e) }
+        g.fill_edges(mut d, a, w.1, false, false)
         g.spoken(from, false)
     }
 }
@@ -1813,6 +1833,14 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     let from = g.s.ops.len()
     let both: Option<u64> = if mode & 3 == 2 { g.begin_both() } else { .None }
     if mode & 3 == 0 || mode & 3 == 2 {
+        let z = q.boxes[k]
+        if mode == 0 && (z.x0 < -WILD || z.y0 < -WILD || z.x1 > WILD || z.y1 > WILD) && g.wilds < MAX_WILD && g.g.fa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 {
+            let e: Vec<Edge> = []
+            let c = g.fonts.straight(mut q, k, m, flip, mut e)
+            g.wild.push((e, c))
+            g.wilds += 1
+            return
+        }
         let a = g.s.edges.len()
         let c = g.fonts.straight(mut q, k, m, flip, mut g.s.edges)
         if mode & 3 == 2 || g.g.one_by_one() { g.fill_letter(mut d, mut q, home, a, c, false) } else {
@@ -2045,6 +2073,21 @@ test "letters that are drawn the other way round do not make a hole where they l
                 }
                 assert (px[5010] >> 8) & 255 == 255
             }
+        }
+    }
+}
+
+test "a letter that reaches far from its place makes no hole in the others" {
+    // a is a bar of 4 ems and a square that turns the other way, and b is the square alone
+    let tt = "78da63606460606067706060623048ce4d2c60e061d8cac00012643049cfa94c4b28bad40be4db00f91619a9892909cb6c4f01d935406c96011460fcfaef1f90bd05885532724b2a18dc405a197e0031474e7e72228320830c50bf09889f9b5851c0c0c6c00564df006205b03540ec7361ea82787e9baf0ccc0c290c5800e304863c20c50c7423540088212a81b6fddb06946744d702166166e080ea61c230d40dce6202ab64601001928c609a05e8360620c902e627fdff0f2413ffffffbf00c91e90bf98e0ae6306862183a1a9a2a8aaa9b228e3847fdbdc444434dcdcc0ea358076815430989a1a8bba014501426d30a4>"
+    let font = "/Font<</F<</Type/Font/Subtype/TrueType/BaseFont/X/Encoding/WinAnsiEncoding/FirstChar 97/LastChar 98/Widths[700 700]/FontDescriptor<</Type/FontDescriptor/FontName/X/Flags 32/FontFile2 5 0 R>>>>>>"
+    let file = "5 0 obj<</Filter[/ASCIIHexDecode/FlateDecode]/Length ${tt.len}>>stream\n$tt\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        // one over the other, in both orders, in a string and in a list
+        for text in ["(ab) Tj", "(ba) Tj", "[(a)(b)] TJ"] {
+            let px = drawn(font, "BT /F 20 Tf -14 Tc 10 30 Td $text ET", file)
+            // the square, the bar, and what is beside them
+            assert px[5517] == 0xff000000 && px[6880] == 0xff000000 && px[5540] == 0xffffffff
         }
     }
 }
