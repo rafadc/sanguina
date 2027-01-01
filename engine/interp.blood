@@ -151,9 +151,14 @@ pub struct Gen {
     /// Work spent on the largest of those, and points read between sixteen. See `FINER` and `SHARP`.
     finer: u64 = 0
     sharp: u64 = 0
-    /// How fine the picture of each cell with patterns inside is, if it is finer than others, and the pixels in all of them. See `NESTED_PAGES`.
+    /// How fine the picture of each cell with patterns inside is, once it is known if there is room for it to be finer than others: see `Gen.finer_cell`.
     finest: Map<u64, f64> = Map.new()
-    nested: f64 = 0.0
+    /// What those that are finer take: their pixels, the work of painting them, and what of them is read on the page.
+    nested: [f64; 3] = [0.0; 3]
+    /// The work of painting each shared picture of a cell, with those inside it.
+    weights: Map<u32, f64> = Map.new()
+    /// In the picture of a cell that is finer than others.
+    in_fine: bool = false
     used_pics: Map<u64, u32> = Map.new()
     /// Shapes filled with cells one by one that took more than `DEAR`: see `Gen.cells_again`.
     dear: Map<u64, bool> = Map.new()
@@ -402,6 +407,11 @@ const SMALL_CELL: f64 = 400.0
 /// How many pages may be in the picture of a cell with patterns inside for it to be finer still, and in all of them together.
 const NESTED_PAGES: f64 = 1.5
 const NESTED_ALL: f64 = 4.0
+/// And the work of painting all of them, and the pixels of theirs that the page reads, for each pixel of the page. See `Gen.weigh`.
+const NESTED_WORK: f64 = 60.0
+const NESTED_READ: f64 = 1000.0
+/// The work of what is not painted finer, whatever room there is.
+const TOO_HEAVY: f64 = 1e18
 /// Pixels of the page in a cell from which a picture of one is dear: straight ones are painted one by one, whatever their joints are.
 const LARGE_CELL: f64 = 40000.0
 /// Large turned cells in a shape past which they come from a picture all the same: each one runs its content.
@@ -531,19 +541,30 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         // small ones cost little: each side is seen better the finer they are. One inside another would not get smaller
         let tiny = area < SMALL_CELL && !g.in_cell && g.few_pics()
         let fine = if under { 1.0 } else if tiny { 12.0 } else if area < LARGE_CELL { 6.0 } else { 4.0 }
-        // the sides of what is in the cells of a cell are blurred in its picture, and again on the page. The finer the picture, the less, but it has as many pixels as it takes
-        if !under && !g.in_cell && area < LARGE_CELL && nested {
+        // the picture is read on the page with more detail than it has to have inside one that is finer already
+        if g.in_fine { fine = std.f64.min(fine, 3.0) }
+        // the sides of what is in the cells of a cell are blurred in its picture, and again on the page. The finer the picture, the less, but it has as many pixels as
+        // it takes. Without colour there may be one for each colour
+        let size: u64 = 0
+        let more: f64 = 0.0
+        let finer = false
+        if !under && !plain && !g.in_cell && area < LARGE_CELL && nested {
             let page = g.s.w.to_f64() * g.s.h.to_f64()
-            let more = std.f64.min(if tiny { 20.0 } else { 12.0 }, std.f64.sqrt(page * NESTED_PAGES / area))
             // the same cell inside others, or in another of them, has the same size but for the rounding
-            let size = Mat { a: std.f64.round(sx * 64.0), d: std.f64.round(sy * 64.0) }.key(pat.b)
-            // as fine in all the shapes, also when there is no more room
-            if g.finest.get_cloned(size) is .Some(k) { fine = k } else if more > fine && g.nested + area * more * more <= std.f64.min(page * NESTED_ALL, CELLS_ROOM.to_f64() / 2.0) {
-                fine = more
-                g.finest.insert(size, fine)
-                g.nested += area * fine * fine
+            size = Mat { a: std.f64.round(sx * 64.0), d: std.f64.round(sy * 64.0) }.key(pat.b)
+            if g.finest.get_cloned(size) is .Some(k) {
+                let read = seen_area * (k * k - fine * fine)
+                if k > fine && g.nested[2] + read <= page * NESTED_READ {
+                    g.nested[2] += read
+                    fine = k
+                    finer = true
+                }
+            } else {
+                more = std.f64.min(if area < SMALL_CELL { 20.0 } else { 10.0 }, std.f64.sqrt(page * NESTED_PAGES / area))
+                if more <= fine { more = 0.0 }
             }
         }
+        let coarse = fine
         // a page has few cells of the size of a page: past that, they are less fine, so as not to fill the memory
         let held: u64 = 0
         if std.f64.max(sx, sy) * fine > 2000.0 { for i in 0..g.pics.len() { held += g.pics[i].px.len() } }
@@ -587,6 +608,8 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
         if made == NONE && !whole && !g.joint_room() { made = APART }
+        // one that was made for another shape, or inside a cell, says what a finer one would take
+        if more > 0.0 && made < APART && g.finer_cell(size, g.weights.get_cloned(made) ?? TOO_HEAVY, area, coarse, more, g.s.w.to_f64() * g.s.h.to_f64()) { return g.tiling(mut d, pat, o, stroke, direct) }
         if made == NONE {
         // each one takes a while
         if !g.tick(2048) { return }
@@ -594,6 +617,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         sub.busy.push(pat.b)
         sub.in_cell = true
         if under { sub.in_large = true }
+        if finer { sub.in_fine = true }
         sub.depth += HEAVIER
         sub.base = cm
         sub.g.m = cm
@@ -620,10 +644,16 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             sub.clip_box(sub.g.m.box(cell))
             sub.stream(mut d, pat, ro)
         }
+        let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
+        let weight = sub.weigh()
+        if more > 0.0 && (whole || seen) && !sub.partial && !sub.stop && sub.finer_cell(size, weight, area, coarse, more, g.s.w.to_f64() * g.s.h.to_f64()) {
+            // it is made again, and of this one only the pictures inside it were painted
+            g.take_back(mut sub)
+            return g.tiling(mut d, pat, o, stroke, direct)
+        }
         let blends = missing && sub.s.blends()
         let px: Vec<u32> = []
         // the threads are worth it for a large one
-        let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         let blend = sub.s.one_blend()
         g.take_back(mut sub)
@@ -643,6 +673,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             if iw * ih < px.len() { px = flatten(px, w.to_u64(), iw, ih) }
             made = g.pics.len().to_u32()
             g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px, blend })
+            g.weights.insert(made, weight)
         }
         g.pic_ids.insert(key, made)
         }
@@ -741,6 +772,42 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         // whoever paints with it is dear only by what is left
         g.saved += cost
     }
+}
+
+/// The work of painting the list of a cell, in pixels of one colour, with that of the pictures inside it. Masks, blends and what is not a shape of one colour
+/// or a pattern may be any work.
+priv fn Gen.weigh(g: Gen) -> f64 {
+    if g.s.softs.len() > 0 || g.s.below.len() > 0 || g.s.blends() { return TOO_HEAVY }
+    let all: f64 = g.s.edges.len().to_f64()
+    let list: Vec<u32> = []
+    for i in 0..g.s.ops.len() {
+        let o = g.s.ops[i]
+        if o.kind >= O_ALL || (o.paint != 0 && s_kind(g.s, o) != PT_TILE) { return TOO_HEAVY }
+        // an element takes something, however small it is, and a clip with sides as much as a picture
+        all += around(o.r).0.to_f64() * (if o.paint != 0 || o.kind == O_BEGIN || g.s.clips[o.clip.to_u64()].mask != 0 { 16.0 } else { 1.0 }) + 64.0
+        list.push(i.to_u32())
+    }
+    let (k, _, _) = g.s.detail(list, Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h })
+    all *= (k * k).to_f64()
+    // those inside are two for each one in some files, at each level: one of them stands for two, or the sum would be without end
+    let most: f64 = 0.0
+    for id in g.used_pics.keys() { most = std.f64.max(most, g.weights.get_cloned(id.to_u32()) ?? TOO_HEAVY) }
+    all + most * ((g.used_pics.len() + 1) / 2).to_f64()
+}
+
+priv fn s_kind(s: Scene, o: Op) -> u8 { s.paints[(o.paint - 1).to_u64()].kind }
+
+/// Whether the picture of a cell of that size may be `more` times finer than the page, and not `fine`, where it is `weight` of work. It is asked once for each size, and counted.
+priv fn Gen.finer_cell(mut g: Gen, size: u64, weight: f64, area: f64, fine: f64, more: f64, page: f64) -> bool {
+    let px = area * more * more
+    let work = weight * more * more / (fine * fine)
+    let yes = g.nested[0] + px <= std.f64.min(page * NESTED_ALL, CELLS_ROOM.to_f64() / 2.0) && g.nested[1] + work <= page * NESTED_WORK
+    if yes {
+        g.nested[0] += px
+        g.nested[1] += work
+    }
+    g.finest.insert(size, if yes { more } else { fine })
+    yes
 }
 
 /// Pixels of a picture of cells that count as one cell.
@@ -918,6 +985,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.sharp = g.sharp
     c.finest = std.mem.replace(mut g.finest, Map.new())
     c.nested = g.nested
+    c.weights = std.mem.replace(mut g.weights, Map.new())
+    c.in_fine = g.in_fine
     c
 }
 /// After painting the list: what it needs goes away.
@@ -945,6 +1014,7 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.sharp = c.sharp
     g.finest = std.mem.replace(mut c.finest, Map.new())
     g.nested = c.nested
+    g.weights = std.mem.replace(mut c.weights, Map.new())
 }
 
 /// Opens a group and returns its op, or 0 plus nothing if it cannot be seen.
