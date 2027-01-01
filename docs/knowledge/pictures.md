@@ -103,6 +103,9 @@ Plain ones with no picture let the page through in MuPDF. Sharing is nearer to t
   Until 0.2.1 the paper seen between the two made up for it, there only.
 - **Known:** a picture with a clip of its own size and a frame painted on that same side shows a little more under the frame than until 0.2.1: 191 where it was 223 and white is right. Without the clip it was always 191. In
   `perf_patterns_tiling_images`, all of such cells, those pixels went from 2.3 to 4.6 levels from the page drawn 4 times larger.
+- **A pixel that is full begins anew** (`Band.seam_at`): what comes next lies over all of it, so it is closed, and the new ones share it out among themselves. The sum does not say where each colour lies, and until then
+  each strip of a second pile, 0.05 points high over as many of another colour, faded its own neighbours as much as what was below: a third of the colour below was left, 15 to 22 levels. It is exact now, and no strip has more ink than before.
+  Only if it is covered whole (`ALL_PARTS`, half a level): closed with a hole that the next strip fills, the paper would be seen in it. And not if the new one covers just the last one, whose place it takes. In 1,359 public pages 47 pixels change.
 - Its limit: pictures that lie on each other and end in the same sixteenth are added there, and not hidden, so the side of one drawn twice is up to a quarter of a pixel too dark.
 
 What it costs, in processor time over that of before: 200,000 small pictures 31 to 55% more (and 381 MB of memory where it took 229, with 3 threads), 3,000 thin columns 45 to 55% (205 MB where it took 72),

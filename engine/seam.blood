@@ -250,11 +250,17 @@ fn Seam.add(mut c: Seam, color: u32, cols: simd<f32, 4>, rows: [f32; 4], part: f
     c.lay(color, p, part)
 }
 
+/// Whether one with these sides in the pixel covers the last one.
+@inline
+fn Seam.under(c: Seam, box: [f32; 4]) -> bool {
+    let was = c.last
+    box[0] < was[0] + SAME_SIDE && box[1] < was[1] + SAME_SIDE && box[2] > was[2] - SAME_SIDE && box[3] > was[3] - SAME_SIDE
+}
+
 /// Before one with these sides in the pixel is added. If it covers the last one, it takes its place, and lets through what its colour does.
 @inline
 fn Seam.hide(mut c: Seam, color: u32, box: [f32; 4]) {
-    let was = c.last
-    if box[0] < was[0] + SAME_SIDE && box[1] < was[1] + SAME_SIDE && box[2] > was[2] - SAME_SIDE && box[3] > was[3] - SAME_SIDE {
+    if c.under(box) {
         let a = std.simd.f32x4.splat((color >> 24).to_f32() / 255.0)
         c.sum = c.sum + (c.old_sum - c.sum) * a
         c.parts = c.old_parts
@@ -326,6 +332,28 @@ priv fn Band.close_seam(mut b: Band, i: u64) {
         full |= min32(v[j] * 255.0 / a + 0.5, 255.0).to_u32() << by
     }
     b.layers[top].set(at, out, full, a)
+}
+
+/// How much of the sixteenths of a pixel must be covered for it to be full. What is lacking may be seen for half a level.
+const ALL_PARTS: f32 = 15.97
+
+/// The place in the list of what pictures left in a pixel, before one with these sides in it is added. If the pixel is full, all that comes lies over it, and
+/// that begins anew: a sum does not say where each colour lies, and the strips of a pile over another would each fade the ones beside it, and leave a third of what is below.
+@inline
+fn Band.seam_at(mut b: Band, at: u64, box: [f32; 4]) -> u64 {
+    let i = b.seams.place[at].to_u64()
+    if i == 0 {
+        b.seams.some = true
+        b.seams.cells.push(Seam { at: at.to_u32() })
+        b.seams.place[at] = b.seams.cells.len().to_u32()
+        return b.seams.cells.len() - 1
+    }
+    let p = b.seams.cells[i - 1].parts
+    if four_sum(p[0] + p[1] + p[2] + p[3]) > ALL_PARTS && !b.seams.cells[i - 1].under(box) {
+        b.close_seam(i - 1)
+        b.seams.cells[i - 1] = Seam { at: at.to_u32() }
+    }
+    i - 1
 }
 
 fn Band.close_seams(mut b: Band) {
@@ -443,17 +471,12 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             let c = if o.paint == 0 { o.color } else { row[x] }
             let q = if alpha == 255 { c } else { mul8(c, alpha) }
             if mask is .Some(m) { q = mul8(q, b.masks[m].m[at + x].to_u32()) }
-            let i = b.seams.place[at + x].to_u64()
-            if i == 0 {
-                b.seams.some = true
-                b.seams.cells.push(Seam { at: (at + x).to_u32() })
-                i = b.seams.cells.len()
-                b.seams.place[at + x] = i.to_u32()
-            }
             let whole = x >= from && x < to
             let (u, v) = (x.to_f32(), y.to_f32())
-            b.seams.cells[i - 1].hide(q, [max32(box[0], u), max32(box[1], v), min32(box[2], u + 1.0), min32(box[3], v + 1.0)])
-            b.seams.cells[i - 1].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
+            let here = [max32(box[0], u), max32(box[1], v), min32(box[2], u + 1.0), min32(box[3], v + 1.0)]
+            let i = b.seam_at(at + x, here)
+            b.seams.cells[i].hide(q, here)
+            b.seams.cells[i].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
             x += 1
         }
         if high >= 1.0 && from < to {
@@ -563,15 +586,9 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
             b.cov[here] = 0
             if !(part > 0.0) || c == 0 { continue }
             let q = mul8(if alpha == 255 { row[here] } else { mul8(row[here], alpha) }, c)
-            let i = b.seams.place[at + here].to_u64()
-            if i == 0 {
-                b.seams.some = true
-                b.seams.cells.push(Seam { at: (at + here).to_u32() })
-                i = b.seams.cells.len()
-                b.seams.place[at + here] = i.to_u32()
-            }
-            b.seams.cells[i - 1].last = UNTOUCHED
-            b.seams.cells[i - 1].lay(q, p, part)
+            let i = b.seam_at(at + here, UNTOUCHED)
+            b.seams.cells[i].last = UNTOUCHED
+            b.seams.cells[i].lay(q, p, part)
             first = std.num.min<u64>(first, here)
             end = x
         }
@@ -608,6 +625,28 @@ test "nothing is seen between turned pictures that lie side by side" {
                 let u = dx * cos + dy * sin
                 let v = dy * cos - dx * sin
                 if u > 1.5 && u < 34.0 && v > 1.5 && v < 21.0 { assert px[y * 100 + x] & 255 <= 2 }
+            } }
+        } } }
+    }
+}
+
+test "thin strips that lie over as many others hide them" {
+    provide { std.tasks.PoolTasks } {
+        // along the page, down it and turned, each pile from its first to its last or the other way
+        for axes in ["1 0 0 1 20 20", "0 1 -1 0 80 20", "0.99863 0.052336 -0.052336 0.99863 20 20"] { for high in [0.05f64, 0.12, 0.3, 0.77] { for back in [false, true] {
+            let text = "q $axes cm "
+            for color in ["ff0000", "00ff00", "0000ff"] {
+                let n = (50.0 / high).to_i32()
+                for i in 0..n {
+                    let at = if back { n - 1 - i } else { i }
+                    text.push("q 60 0 0 $high 0 ${at.to_f64() * high} cm BI/BPC 8/CS/RGB/W 1/H 1/F/AHx ID $color> EI Q ")
+                }
+            }
+            text.push("Q")
+            let px = drawn("", text, "")
+            for y in 40..70 { for x in 40..70 {
+                let c = px[y * 100 + x]
+                assert c & 255 <= 3 && (c >> 8) & 255 <= 3 && (c >> 16) & 255 >= 252
             } }
         } } }
     }
