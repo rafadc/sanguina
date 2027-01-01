@@ -399,6 +399,38 @@ pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> Rgb {
     Rgb { r: out[0], g: out[1], b: out[2] }
 }
 
+/// `cmyk` and `pack` of eight colours at once, from eight values of each ink, in order, already between 0 and 1. The same sums in the same order.
+@overflow(wrap)
+fn cmyk8(ink: [f32; 32], mut out: [u32; 8]) {
+    let one = eight(1.0)
+    for x in 0..8 { out[x] = 0xff000000 }
+    for i in 0..3 {
+        let a = spread8(ink, 3, SPREAD[i][3])
+        let p = [one; 8]
+        for q in 0..8 { p[q] = eight(INKS[i][q]) + eight(INKS[i][q + 8] - INKS[i][q]) * a }
+        a = spread8(ink, 2, SPREAD[i][2])
+        for q in 0..4 { p[q] = p[q] + (p[q + 4] - p[q]) * a }
+        a = spread8(ink, 1, SPREAD[i][1])
+        for q in 0..2 { p[q] = p[q] + (p[q + 2] - p[q]) * a }
+        a = spread8(ink, 0, SPREAD[i][0])
+        let v = std.simd.f32x8.to_array((p[0] + (p[1] - p[0]) * a) / eight(255.0))
+        for x in 0..8 {
+            let t = if v[x] > 0.0 { v[x] } else { 0.0 }
+            let t = (if t < 1.0 { t } else { 1.0 }) * 255.0 + 0.5
+            // a float of this size has no fraction: the nearest number, which may be over it
+            let near = t + 8388608.0
+            out[x] |= ((near.to_bits() - if near - 8388608.0 > t { 1 } else { 0 }) & 255) << (i.to_u32() * 8)
+        }
+    }
+}
+@inline(always)
+priv fn eight(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
+@inline(always)
+priv fn spread8(ink: [f32; 32], j: u64, by: f32) -> simd<f32, 8> {
+    let x = std.simd.f32x8.load_slice(ink, j * 8)
+    x + eight(by) * x * (eight(1.0) - x)
+}
+
 fn srgb(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
 
 pub fn to_rgb(all: Vec<Space>, fns: Vec<Func>, id: u32, c: [f64; 32]) -> Rgb { to_rgb_as(all, fns, id, c, false) }

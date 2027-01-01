@@ -798,7 +798,8 @@ fn Doc.unfilter_upto(mut d: Doc, dict: Obj, move raw: Vec<u8>, most: u64) -> Dec
 /// Undoes the predictor that the parameters of a filter name, if any.
 priv fn Doc.unpredict(mut d: Doc, pm: Obj, move out: Vec<u8>) -> Vec<u8> {
     let pr = if pm.k == DICT { d.get(pm, "Predictor").int() } else { 0 }
-    if pr <= 1 { return out }
+    // from 3 to 9 there is none: as if it said nothing, as by rows
+    if pr <= 1 || (pr > 2 && pr < 10) { return out }
     let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
     d.prof.enter(P_PREDICT)
     let done = q.undo(out)

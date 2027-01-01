@@ -10,6 +10,8 @@ struct Rows {
     row: u64 = 0
     at: u64 = 0
     flow: bool = false
+    /// Whole, but made on the grid of the page also where it grows, as those that come by rows.
+    grid: bool = false
     pred: i64 = 1
     bpp: u64 = 1
     prev: Vec<u8> = []
@@ -418,6 +420,32 @@ priv fn Doc.smask_in_data(mut d: Doc, o: Obj) -> i64 {
 /// Whether a picture has a soft mask, which rules over its /Mask and over the soft mask of the graphics state.
 fn Doc.own_opacity(mut d: Doc, o: Obj) -> bool { d.get(o, "SMask").k == STREAM || d.smask_in_data(o) != 0 }
 
+/// Bytes of samples up to which a Flate picture is unpacked whole, as one thread does while others unpack other pictures. By rows the page waits for it
+/// alone, and it takes as long again; from here on, memory rules.
+const WHOLE_FLATE: u64 = 8000000
+/// And up to which it is stretched while it is painted, if it grows. That rounds three times, and the grid of the page once.
+const STRETCHED_FLATE: u64 = 4000000
+
+/// Bytes to inflate at most of a picture whose last filter is Flate: what its rows need, and a little more. A small stream may have a thousand
+/// times as many, and nothing is lost without them. The other filters say what is damaged after the rows too.
+priv fn Doc.needed(mut d: Doc, o: Obj, pic: Pic, mask: bool) -> u64 {
+    let f = d.get2(o, "Filter", "F")
+    let n: u64 = if f.k == ARR { f.a.to_u64() } else { 1 }
+    if n == 0 || n > 16 { return d.most }
+    if f.k == ARR { f = d.at(f, n - 1) }
+    if f.k != NAME || d.filter_tag(f) != 10 { return d.most }
+    // without a colour space there are as many components as there are bytes for, up to four
+    let all = (pic.w * (if pic.space == NONE && !mask { 4 } else { pic.n }) * pic.bits + 7) / 8 * pic.h
+    let pm = d.parms(o, n - 1)
+    let pr = if pm.k == DICT { d.get(pm, "Predictor").int() } else { 0 }
+    if pr > 1 {
+        // whole rows of the predictor, that may not be those of the picture, and the byte before each
+        let q = Predictor.new(pr, d.get(pm, "Colors"), d.get(pm, "BitsPerComponent"), d.get(pm, "Columns"))
+        all = (all + q.row - 1) / q.row * (q.row + if pr == 2 { 0 } else { 1 })
+    }
+    std.num.min<u64>(d.most, all + HELP)
+}
+
 /// Loads the samples of a picture. JPEG, JPEG 2000, JBIG2 and CCITT come whole; Flate comes in rows.
 fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Option<Vec<u8>>, mut pic: Pic, mut rows: Rows, want: u64) -> bool needs { std.tasks.Tasks } {
     let w = d.get2(o, "Width", "W").int()
@@ -445,7 +473,8 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     let flat = d.space(Obj {}, res, mut s.spaces, mut s.fns, 0)
     let size = pic.w * pic.h * pic.n * pic.bits / 8
     // by rows if it is large, or if the stream is so long that it has much more than the picture needs
-    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > 4000000 || d.raw_stream(o).len() > size * 2 + HELP) && d.plain_flate(o) {
+    let by_rows = size > WHOLE_FLATE || (own is .None && d.raw_stream(o).len() > size * 2 + HELP)
+    if own is .None && pic.w > 0 && pic.h > 0 && (pic.space != NONE || mask) && !odd && (size > STRETCHED_FLATE || by_rows) && d.plain_flate(o) {
         let pm = d.parms(o, 0)
         rows.flow = true
         rows.row = (pic.w * pic.n * pic.bits + 7) / 8
@@ -459,9 +488,12 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
             rows.bpp = q.bpp
             if pr == 2 || q.row != rows.row { rows.flow = false }
         }
-        if rows.flow { return true }
+        if rows.flow && by_rows { return true }
+        rows.grid = rows.flow
+        rows.flow = false
     }
-    let got = if own is .Some(raw) { d.unfilter(o, raw.clone()) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o, d.most) } else { d.decode(o) }
+    let most = d.needed(o, pic, mask)
+    let got = if own is .Some(raw) { d.unfilter_upto(o, raw.clone(), most) } else if d.share * 2 <= std.tasks.Tasks.width() { d.decode_together(o, most) } else { d.decode_upto(o, most) }
     if odd && (got.rest == F_RAW || (got.rest == F_DCT && bo.int() > 16)) {
         // of a mask nobody else says it. No bits at all: what it covers is not drawn either
         d.short = true
@@ -546,7 +578,8 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
     }
     if pic.w == 0 || pic.h == 0 { return false }
     rows.row = (pic.w * pic.n * pic.bits + 7) / 8
-    rows.data.len() > 0 || rows.planes.n > 0
+    // by rows, one that gives nothing is all missing, and says so
+    rows.data.len() > 0 || rows.planes.n > 0 || rows.grid
 }
 
 fn Doc.ccitt_columns(mut d: Doc, p: Obj) -> u64 {
@@ -562,6 +595,8 @@ struct Convert {
     tones: Vec<f32> = []
     /// RGB of 8 bits as it is.
     plain: bool = false
+    /// Four inks of 8 bits, straight to the screen: how much of each ink each byte is, 256 for each one.
+    inks: Vec<f32> = []
     lo: [f64; 32] = [0.0; 32]
     step: [f64; 32] = [0.0; 32]
     memo_key: Vec<u64> = []
@@ -615,7 +650,9 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
             c.lut.push(q)
             for k in 0u32..4 { c.tones.push(((q >> (k * 8)) & 255).to_f32()) }
         }
-    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else {
+    } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else if n == 4 && pic.bits == 8 && s.spaces[sp].kind == CS_CMYK && pic.key.len() < 8 {
+        for i in 0..4 { for v in 0..256 { c.inks.push(unit(c.lo[i] + v.to_f64() * c.step[i]).to_f32()) } }
+    } else {
         // a value that belongs in another place, so that no sample is there to begin with
         c.memo_key = Vec.filled(4096, 0)
         c.memo_key[0] = 1
@@ -652,6 +689,28 @@ priv fn Convert.few_bytes(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out
     }
 }
 
+/// `Convert.row` for four inks, eight samples at a time.
+@overflow(wrap)
+priv fn Convert.four_inks(c: Convert, src: [u8], n: u64, mut out: [u8]) {
+    let ink: [f32; 32] = [0.0; 32]
+    let got: [u32; 8] = [0; 8]
+    let x: u64 = 0
+    while x < n {
+        let some = std.num.min<u64>(n - x, 8)
+        let from = src[x * 4..(x + some) * 4]
+        // a flat colour has the same eight again and again
+        if x == 0 || some < 8 || from != src[(x - 8) * 4..x * 4] {
+            for k in 0..4 {
+                let table = c.inks[k * 256..k * 256 + 256]
+                for i in 0..some { ink[k * 8 + i] = table[from[i * 4 + k].to_u64()] }
+            }
+            cmyk8(ink, mut got)
+        }
+        for i in 0..some { put(mut out, (x + i) * 4, got[i]) }
+        x += some
+    }
+}
+
 @overflow(wrap)
 priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]) {
     let w = pic.w
@@ -666,6 +725,7 @@ priv fn Convert.row(mut c: Convert, s: Scene, pic: Pic, src: [u8], mut out: [u8]
         }
         return
     }
+    if c.inks.len() > 0 { return c.four_inks(src, w, mut out) }
     if !key && c.lut.len() > 0 && pic.bits == 8 {
         for x in 0..w { put(mut out, x * 4, c.lut[src[x].to_u64()]) }
         return
@@ -1492,7 +1552,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     // next are the colours and the mask, each apart, and not their product.
     let veil = if sm.k == STREAM { sm } else { mk }
     let fits = veil.k != STREAM || (d.get(veil, "Width").int() == pic.w.to_i64() && d.get(veil, "Height").int() == pic.h.to_i64() && !p.smooth && !d.smooth(veil))
-    let grow = fits && p.grows() && !rows.flow && under == 0
+    let grow = fits && p.grows() && !rows.flow && !rows.grid && under == 0
     let real = p
     let whole = pic.w * pic.h <= MAX_WHOLE
     if grow { p = if whole { Place { grid: true, own: true, dw: pic.w, dh: pic.h, sx: 1.0, sy: 1.0 } } else { real.seen(pic.w, pic.h) } }
@@ -1584,7 +1644,8 @@ fn Doc.veil(mut d: Doc, mut s: Scene, o: Obj, invert: bool, w: u64, h: u64, p: P
     let rows = Rows {}
     // without /ImageMask it is a picture of the opacity, whatever key it hangs from
     let hard = invert && d.get(o, "ImageMask").truth()
-    if !d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || pic.n != 1 { return if pic.bits == 0 { .None } else { .Some([]) } }
+    // one that is a picture in all but its samples, that are not there, hides as the rows that one lacks, and says so
+    if !(d.unpacked(o, Obj {}, mut s, hard, .None, mut pic, mut rows, 100000) || rows.row > 0) || pic.n != 1 { return if pic.bits == 0 { .None } else { .Some([]) } }
     let lut: Vec<u8> = []
     let bits = std.num.min<u64>(pic.bits, 8)
     let top = ((1u64 << bits.to_u32()) - 1).to_f64()
@@ -1694,6 +1755,35 @@ test "four rows side by side give the same sums as one by one" {
     }
 }
 
+test "four inks eight at a time have the colour of each sample" {
+    let s = Scene.new(8, 8)
+    base_spaces(mut s.spaces)
+    let none: Vec<f64> = []
+    for decode in [none, [1.0f64, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec(), [-0.5f64, 1.5, 0.2, 0.7, 0.0, 1.0, 2.0, -1.0].to_vec()] {
+        let pic = Pic { w: 20005, h: 1, n: 4, space: 2, decode: decode.clone() }
+        let src: Vec<u8> = []
+        let v: u32 = 1
+        for x in 0..pic.w * 4 {
+            v = v.wrapping_mul(1103515245).wrapping_add(12345)
+            // the ends of each ink too, where it goes out of what a screen can show
+            src.push(if v >> 30 == 0 { 0 } else if v >> 30 == 1 { 255 } else { (v >> 16).to_u8() })
+        }
+        // some of one flat colour, and eight that are others only in the last byte
+        for x in 1000u64..1100 { for k in 0u64..4 { src[x * 4 + k] = (k * 60 + 9).to_u8() } }
+        src[1063 * 4 + 3] = 0
+        let out: Vec<u8> = Vec.filled(pic.w * 4, 0)
+        let c = Convert.new(s, pic)
+        assert c.inks.len() == 1024
+        c.row(s, pic, src, mut out)
+        for x in 0..pic.w {
+            let q: [f64; 32] = [0.0; 32]
+            for i in 0..4 { q[i] = c.lo[i] + src[x * 4 + i].to_f64() * c.step[i] }
+            let want = to_rgb(s.spaces, s.fns, pic.space, q).pack()
+            for k in 0u64..4 { assert out[x * 4 + k].to_u32() == (want >> (k * 8).to_u32()) & 255 }
+        }
+    }
+}
+
 test "three components that are not plain RGB have the colour of each sample" {
     let s = Scene.new(8, 8)
     base_spaces(mut s.spaces)
@@ -1793,12 +1883,136 @@ test "a long picture read by many threads is the same, its rows predicted every 
 test "a long picture read by many threads is the same, its rows predicted from the one above" { provide { std.tasks.PoolTasks } { same_by_many(2) } }
 test "a long picture read by many threads is the same, its rows predicted from the one above but for a few" { provide { std.tasks.PoolTasks } { same_by_many(3) } }
 
+test "a large picture is the same unpacked whole or by rows, and whole only once" {
+    let file = page_of("", "", "")
+    for (n, side) in [(5u64, 1630u64), (6, 1640)] {
+        // the first one fits just below the limit, and the other does not. The same with one more filter, which is never by rows
+        assert (side * side * 3 > WHOLE_FLATE) == (n == 6)
+        let raw: Vec<u8> = Vec.with_capacity(side * side * 3)
+        for y in 0..side { for x in 0..side * 3 { raw.push_byte((x * 7 / 30 + y * (x % 3 + 1) / 9).to_u8()) } }
+        let z = std.compress.gzip.compress(raw)
+        let hex = "7801"
+        for b in z[10..z.len()] {
+            hex.push_byte("0123456789abcdef".byte((b >> 4).to_u64()))
+            hex.push_byte("0123456789abcdef".byte((b & 15).to_u64()))
+        }
+        let kind = "<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width $side/Height $side"
+        file.push_bytes("$n 0 obj$kind/Filter/FlateDecode/Length ${z.len() - 8}>>stream\n")
+        file.append_copy([0x78u8, 1].to_vec())
+        file.append_copy(z[10..z.len()].to_vec())
+        file.push_bytes("\nendstream endobj\n${n + 2} 0 obj$kind/Filter[/ASCIIHexDecode/FlateDecode]/Length ${hex.len()}>>stream\n$hex\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        for n in [5u32, 6] {
+            let seen: Vec<Vec<u32>> = []
+            for k in [n, n + 2] {
+                let d = Doc.open(file.clone())
+                let g = Gen.new(100, 100, 0)
+                base_spaces(mut g.s.spaces)
+                let o = d.load(k)
+                assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+                assert g.s.packed.len() == if k == 6 { 0 } else { 1 }
+                seen.push(g.s.images[0].px.clone())
+            }
+            assert seen[0] == seen[1]
+        }
+    }
+}
+
+test "a large picture drawn larger than it is has of each sample what it covers" {
+    // of the smaller one, that is stretched while painting, only the way is looked at
+    let file = page_of("", "", "")
+    for (n, side) in [(5u64, 1100u64), (6, 1200)] {
+        assert (side * side * 3 > STRETCHED_FLATE) == (n == 6)
+        let raw: Vec<u8> = Vec.with_capacity(side * side * 3)
+        for y in 0..side { for x in 0..side { for c in 0u64..3 { raw.push_byte(speckle(x, y, c).to_u8()) } } }
+        let z = std.compress.gzip.compress(raw)
+        file.push_bytes("$n 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width $side/Height $side/Filter/FlateDecode/Length ${z.len() - 8}>>stream\n")
+        file.append_copy([0x78u8, 1].to_vec())
+        file.append_copy(z[10..z.len()].to_vec())
+        file.push_bytes("\nendstream endobj\n")
+    }
+    provide { std.tasks.PoolTasks } {
+        for (n, side) in [(5u32, 1100.0f64), (6, 1200.0)] {
+            let d = Doc.open(file.clone())
+            let g = Gen.new(100, 100, 0)
+            base_spaces(mut g.s.spaces)
+            let o = d.load(n)
+            let k = d.picture(mut g.s, o, Obj {}, Mat { a: 1800.0, d: -1800.0, e: -300.25, f: 1500.5 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) ?? 0xffff
+            assert g.s.paints[k.to_u64()].kind == if n == 5 { PT_GROW } else { PT_GRID }
+            if n == 5 { continue }
+            let step = side / 1800.0
+            let px = g.s.images[0].px.clone()
+            assert px.len() == 10000
+            let far = 0.0
+            for i in 0u64..100 { for j in 0u64..100 {
+                let u = (i.to_f64() + 300.25) * step
+                let v = (j.to_f64() + 299.5) * step
+                for c in 0u64..3 {
+                    let sum = 0.0
+                    for y in v.to_u64()..v.to_u64() + 2 { for x in u.to_u64()..u.to_u64() + 2 {
+                        let wide = std.f64.max(0.0, std.f64.min(u + step, x.to_f64() + 1.0) - std.f64.max(u, x.to_f64()))
+                        let high = std.f64.max(0.0, std.f64.min(v + step, y.to_f64() + 1.0) - std.f64.max(v, y.to_f64()))
+                        sum += wide * high * speckle(x, y, c).to_f64()
+                    } }
+                    far = std.f64.max(far, std.f64.abs(sum / (step * step) - ((px[j * 100 + i] >> (c * 8).to_u32()) & 255).to_f64()))
+                }
+            } }
+            // half a level is what there is in a byte; stretched it was over two
+            assert far < 0.51
+        }
+    }
+}
+
+/// A sample of the test above: nothing like its neighbours.
+priv fn speckle(x: u64, y: u64, c: u64) -> u64 { (x * 7919 + y * 104729 + c * 31 + x * y * 13) % 251 }
+
+test "of a picture only what its rows need is inflated, and it is whole" {
+    provide { std.tasks.PoolTasks } {
+        // below 4 MB and over it. The rows of the last predictor are not those of the picture
+        for (side, parms, exact) in [(300u64, "", 270000u64), (1630, "", 7970700), (300, "/Predictor 2/Colors 3/Columns 300", 270000), (300, "/Predictor 12/Colors 3/Columns 300", 270300), (1500, "/Predictor 15/Colors 3/Columns 1500", 6751500), (300, "/Predictor 12/Columns 70001", 280008)] {
+            let raw: Vec<u8> = Vec.with_capacity(exact + 2000000)
+            for i in 0..exact { raw.push_byte((i * 7 / 30 + i / 901).to_u8() | 1) }
+            for hex in [false, true] {
+                let seen: Vec<Vec<u32>> = []
+                for more in [0u64, 2000000] {
+                    raw.truncate(exact)
+                    raw.resize_u8(exact + more, 0)
+                    let z = std.compress.gzip.compress(raw)
+                    let data: Vec<u8> = [0x78, 1]
+                    data.push_bytes(z[10..z.len()])
+                    // what the first filter gives counts too
+                    let first = if hex { data.len() } else { 0 }
+                    if hex {
+                        let text: Vec<u8> = []
+                        for b in data { for v in [b >> 4, b & 15] { text.push("0123456789abcdef".byte(v.to_u64())) } }
+                        data = text
+                    }
+                    let file = page_of("", "", "")
+                    file.push_bytes("5 0 obj<</Type/XObject/Subtype/Image/BitsPerComponent 8/ColorSpace/DeviceRGB/Width $side/Height $side/Filter[${if hex { "/ASCIIHexDecode" } else { "" }}/FlateDecode]/DecodeParms[${if hex { "null" } else { "" }}<<$parms>>]/Length ${data.len()}>>stream\n")
+                    file.append_copy(data)
+                    file.push_bytes("\nendstream endobj\n")
+                    let d = Doc.open(file)
+                    let g = Gen.new(100, 100, 0)
+                    base_spaces(mut g.s.spaces)
+                    let o = d.load(5)
+                    let before = d.inflated
+                    assert d.picture(mut g.s, o, Obj {}, Mat { a: 100.0, d: 100.0 }, Rect { x0: 0, y0: 0, x1: 100, y1: 100 }, 0, 0, .None) is .Some(_)
+                    assert !d.short && g.s.packed.len() == 1 && d.inflated - before == first + exact + std.num.min<u64>(more, HELP)
+                    seen.push(g.s.images[0].px.clone())
+                }
+                assert seen[0] == seen[1]
+            }
+        }
+    }
+}
+
 test "the rows that a picture lacks are samples of zero, and a stencil does not paint there" {
     provide { std.tasks.PoolTasks } {
         // half of the samples are there. What is seen of the others, the same at any size and with a filter or without it
         for (kind, n, seen) in [("/ColorSpace/DeviceRGB/BitsPerComponent 8", 3u64, 0u32), ("/ColorSpace/DeviceGray/BitsPerComponent 8/Decode[1 0]", 1, 0xffffff), ("/ColorSpace[/Indexed/DeviceRGB 1<ff000000ff00>]/BitsPerComponent 8", 1, 0x0000ff), ("/ImageMask true", 0, 0x00ff00)] {
             // the largest one is read little by little
-            for side in [8u64, 400, 1200] { for packed in [false, true] {
+            for side in [8u64, 400, 1200, 1664] { for packed in [false, true] {
                 let raw: Vec<u8> = Vec.filled((if n == 0 { side / 8 } else { side * n }) * side / 2, 1)
                 let z = std.compress.gzip.compress(raw)
                 let data: Vec<u8> = [0x78, 1]
@@ -1932,6 +2146,41 @@ test "a soft mask with a number of bits that no picture has is left out, and the
                 let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "$m cm /I Do", more))
                 assert px[5050] == (if seen { 0xff000000 } else { 0xffffffff }) && partial == lost
             }
+        }
+    }
+}
+
+test "a soft mask that gives no samples hides its picture, and the page says so" {
+    provide { std.tasks.PoolTasks } {
+        // small, and of over 4 MB. Empty, and with what cannot be inflated. And a large picture that gives none itself
+        for (side, size, data, veil) in [(300u64, 0u64, "", true), (300, 4, "abcd", true), (2300, 0, "", true), (2300, 4, "abcd", true), (2300, 0, "", false)] {
+            let lost = "<</Subtype/Image/Width $side/Height $side/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/Length $size>>stream\n$data\nendstream endobj\n"
+            let more = if veil { "5 0 obj<</Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n6 0 obj$lost" } else { "5 0 obj$lost" }
+            let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", more))
+            assert partial && px[5050] == if veil { 0xffffffff } else { 0xff000000 }
+        }
+    }
+}
+
+test "a predictor that does not exist is none, at any size" {
+    provide { std.tasks.PoolTasks } {
+        // whole, whole and on the grid, and by rows
+        for side in [50u64, 2100, 2900] {
+            let raw: Vec<u8> = Vec.with_capacity(side * side)
+            for y in 0..side { for x in 0..side { raw.push_byte(((x * 3 + y * 5) * 50 / side).to_u8()) } }
+            let z = std.compress.gzip.compress(raw)
+            let seen: Vec<Vec<u32>> = []
+            for pr in [1u64, 3, 9] {
+                let file = page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", "")
+                file.push_bytes("5 0 obj<</Subtype/Image/Width $side/Height $side/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor $pr/Columns $side>>/Length ${z.len() - 8}>>stream\n")
+                file.append_copy([0x78u8, 1].to_vec())
+                file.append_copy(z[10..z.len()].to_vec())
+                file.push_bytes("\nendstream endobj\n")
+                let (px, partial) = told(file)
+                assert !partial && px[5050] != px[5099]
+                seen.push(px)
+            }
+            assert seen[0] == seen[1] && seen[0] == seen[2]
         }
     }
 }

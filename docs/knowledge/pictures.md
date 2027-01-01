@@ -41,7 +41,7 @@ other floats, and other pixels (`Reader.squeeze`):
 
 - A sample of 1, 2, 4 or 8 bits that is a place in a table (one ink, Indexed) is added from a table of its colours as floats (`Shrink.tones`), with no row of
   colours in between. Not in a picture of 4,096 samples or fewer: a page may have thousands of them, and filling the table costs more than it saves.
-- All the rest is a row of colours first (`Convert.row`). Three or four components of a byte (Lab, ICC, /Decode, CMYK) look in a memo of colours. 16 bits, a
+- All the rest is a row of colours first (`Convert.row`). Three or four components of a byte (Lab, ICC, /Decode) look in a memo of colours. Four inks without a profile are not looked for: `cmyk8` makes eight of them at once, with the sums of `cmyk` in the same order, sooner than a photograph finds them in the memo. Eight that are the same as the eight before are not made again: a flat colour was always found in the memo, and took longer without it. 16 bits, a
   colour key and more components go through the slow loop, that reads bit by bit.
 
 In the arena's huge pages this was 85 to 97% of the time, most of it in `Convert.row`; they take 39 to 68% less processor time since.
@@ -160,9 +160,22 @@ did. So do JPEGs that are the mask of a picture. What is kept is for one stream,
   `Gen.take_back`): with a list for each, 16 patterns one inside another kept 16 times the limit.
 - One that the clock or a cancelled drawing cut short is not kept (`Doc.short`).
 
-What is unpacked whole goes the same way, with the same limit: Flate up to 4 MB, and what comes with no compression, in CCITT, JBIG2 or JPEG 2000 without an
+What is unpacked whole goes the same way, with the same limit: Flate up to 8 MB (`WHOLE_FLATE`), and what comes with no compression, in CCITT, JBIG2 or JPEG 2000 without an
 opacity of its own. A page with two pictures of 635 x 635 drawn five times in all unpacked them five times, two thirds of its instructions: 19.8 → 8.8 ms
 with 4 threads and 29.9 → 17.6 with one, with the same pixels.
+
+The limit was 4 MB. By rows, one thread inflates a batch while the page waits, and the samples go through a list of floats four times as large; whole, the thread that has it goes on
+by itself and the others unpack the rest. Pictures of 5 to 7.6 MB, with 6 threads and with one: 26 → 14 and 34 → 18 ms, 30 → 20 and 40 → 26. One of them alone takes less memory (43 → 32 MB) and six
+in the same page more (49 → 79 MB, with 4 threads). With 16 MB, one of 15 MB goes from 34 to 32 ms, and takes 15 MB more: not worth it. Smaller batches by rows gain nothing.
+
+Only the unpacking changed: where one of 4 to 8 MB is drawn larger than it is, it goes on the grid of the page, as by rows (`Rows.grid`, `STRETCHED_FLATE`). Stretched while
+painting, as the smaller ones are, it rounds three times. Levels from the samples by what they cover, in made pages of 1300 x 1500 enlarged 1.1 and 1.7 times: 0.16 and 0.11 on the grid, never more than
+0.5; 0.22 and 0.16 stretched, up to 2. MuPDF, PDFium and Poppler are nearer to the grid too, by 0.01 to 0.03 (a page of noise, the same). With a mask the two ways mean different things: stretched, a sample has its colour and its
+opacity together, which is what the standard says of squares (0.007 levels and not 0.044 in one page); on the grid the two are added up apart, as those three do, and it is 0.01 to 0.02 nearer to them.
+
+Whole does not mean all the stream: of the last filter, if it is Flate, only what the rows need is inflated, and `HELP` more (`Doc.needed`), with the rows of the predictor whole. A picture of
+7.7 MB whose 875 KB unpack to 900 MB took 912 MB, and eight of under 4 MB 950. What is left out is not missing, so the page is not partial. LZW and ASCII85 go to the end, for they say
+what is damaged after the rows too.
 
 Not done: a larger Flate picture drawn many times is still inflated each time. It goes by rows and is never whole. Whole, one of 3200 x 3200 in RGB is 31 MB, twice the limit.
 It would need the picture kept already reduced, by halves as a JPEG is, and then its pixels change. Keeping it as it is, or as it was made smaller, is in [left-out](left-out.md).
@@ -189,9 +202,15 @@ It would need the picture kept already reduced, by halves as a JPEG is, and then
 
 Three ways, in this order (`jpeg.blood`):
 
-1. With all its restart markers: each thread takes a stretch.
+1. With all its restart markers: each thread takes a stretch. If they fall at the end of rows of units, as layout programs write them, it takes those
+   rows and turns each block into pixels as soon as it has read it (`Jpeg.bands`): the coefficients never leave the nearest memory. Otherwise
+   a turn of them is read first and then turned into pixels.
 2. Without them: `Jpeg.leap`, from places in the middle. The header of `leap.blood` tells why that works.
 3. One thread reads, while others turn the rows already read into pixels.
+
+In a scan of more than 4,000 blocks a table of 1,024 entries gives the code and its number in one step (`Huff.quick`); in a small one, filling it takes longer than what it
+saves. `idct` turns its floats into bytes several at once (`bytes_px`): the processor has no such step for bytes, but adding 2^23 leaves the number in the low bits.
+Pages with one large photograph in CMYK or RGB, with 6 threads: 29.3 → 24.8 and 33.4 → 25.9 ms, the same pixels.
 
 **The trap of the second.** Two threads meet when both begin a unit in the same bit, so `Jpeg.place` must give the same place
 however many bytes each one has read ahead. It did not with bytes of 255 used as filling, and the threads met where they
