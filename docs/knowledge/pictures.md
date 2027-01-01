@@ -71,6 +71,7 @@ are taken to lie side by side, as far as they fit, so strips may be of any heigh
 the line between them was seen, or write a logo as strips that are a black rectangle with a white stencil over it, and there were grey lines between them. A pixel remembers colours by their sum and not where each one lies, so
 a picture over a rectangle of its own size hid only a part of it: one that covers the one just before it takes its place, and leaves of it what it lets through (`Seam.hide`); in a pile of them, each takes the place of all. Only on the grid of the page: on a finer one `Band.join_sides` sees to it.
 When only those beside a picture shared, a code of squares with a logo had lines between some of its squares and not between others.
+A turned picture does not share with a plain rectangle, which has no side in common with it: alone, its sides are exact, and shared out they are told by sixteenths (up to 4 levels off, in a quarter of the everyday pages).
 Plain ones with no picture let the page through in MuPDF. Sharing is nearer to the drawing made large, and takes the same time. Where a frame lies over a part of a pixel of its field it is a little farther, as the sum does not say which was above (`160F-2019`, 16 levels in one row).
 
 - A corner that is looked for, as `Band.join_sides` does for plain rectangles on a finer grid, was not enough: the strips of a logo have each its own width, and share no corner.

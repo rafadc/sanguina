@@ -462,6 +462,13 @@ test "nothing is seen where plain rectangles and pictures end together" {
         for i in 0..12 { text.push("10 ${20.3 + i.to_f64() * 3.7} 80 3.7 re f q 80 0 0 3.7 10 ${20.3 + i.to_f64() * 3.7} $cell ff> EI Q ") }
         let px = drawn("", text, "")
         for y in 38u64..78 { assert px[y * 100 + 50] & 255 >= 254 }
+        // a turned picture is as exact with a plain rectangle before or after it as with a triangle between them
+        let turned = "q 40 23 -23 40 45 20 cm BI/BPC 8/CS/G/W 2/H 1/F/AHx ID 40a0> EI Q "
+        let sep = "3 3 m 5 3 l 5 5 l f "
+        let apart = drawn("", ".8 g 0 0 100 100 re f $sep$turned$sep 5 90 9 5 re f", "")
+        let next = drawn("", ".8 g 0 0 100 100 re f $sep$turned 5 90 9 5 re f", "")
+        let over = drawn("", "$sep.8 g 0 0 100 100 re f $turned$sep 5 90 9 5 re f", "")
+        for i in 0u64..9400 { assert next[i] == apart[i] && over[i] == apart[i] }
         // the modules of a code touch, with no picture near, or with one only in some rows, and letters between them
         let code = ""
         for i in 0..400 { code.push("${10.0 + (i % 20).to_f64() * 3.3} ${10.0 + (i / 20).to_f64() * 3.3} 3.3 3.3 re f ") }

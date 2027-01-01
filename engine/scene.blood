@@ -946,7 +946,8 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
         // `i` is that of the next one
         let beside = (i < list.len() && s.joins(s.ops[list[i].to_u64()])) || (i > 1 && s.joins(s.ops[list[i - 2].to_u64()]))
         let near = (i < list.len() && b.flat(s, s.ops[list[i].to_u64()])) || (i > 1 && b.flat(s, s.ops[list[i - 2].to_u64()]))
-        let joins = s.joins(o) || (b.flat(s, o) && (beside || near || b.seams.cells.len() > 0))
+        // a plain rectangle is upright, and has no side in common with a turned picture, whose sides are more exact by themselves
+        let joins = if s.turned(o) { beside } else { (s.tile(o) || b.flat(s, o)) && (beside || near || b.seams.cells.len() > 0) }
         if !joins && b.seams.cells.len() > 0 { b.close_seams() }
         // those of a run may be pending
         if o.kind != O_DOTS && !b.specks.on && b.specks.touched.len() > 0 {
@@ -987,7 +988,7 @@ fn Band.run(mut b: Band, s: Scene, list: [u32]) -> bool {
             }
             b.settle_all()
         }
-        if joins && (beside || near || b.seams.cells.len() > 0) {
+        if joins {
             if o.kind == O_FILL { b.turned(s, id, r) } else { b.tile(s, id, r) }
         } else { b.paint(s, id, r) }
     }
