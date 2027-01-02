@@ -33,7 +33,22 @@ struct Seams {
     /// In each row of the band, two stretches where there may be some, from and to: a pile of large pictures leaves them at its two sides, and
     /// the next one need not look at all that it covers.
     rows: Vec<[u32; 4]> = []
+    /// In each row of the band, the long stretches that plain rectangles cover in part. Most pixels of the rules and the cells of a table are as those beside them.
+    runs: Vec<Vec<LongSeam>> = []
 }
+
+/// Pixels in a row that plain rectangles cover from side to side, and all in the same way: what one of them would have, as if it were the first of the row.
+/// They have no place of their own until something else comes to one.
+@derive(Copy)
+struct LongSeam {
+    from: u64 = 0
+    to: u64 = 0
+    cell: Seam = Seam {}
+}
+
+/// Pixels from which it is worth it, and how many there may be in a row: with more, looking at them would take longer than what they save.
+const LONG_RUN: u64 = 16
+const MOST_RUNS: u64 = 16
 
 const NO_STRETCH: [u32; 4] = [0xffffffff, 0, 0xffffffff, 0]
 
@@ -356,7 +371,128 @@ fn Band.seam_at(mut b: Band, at: u64, box: [f32; 4]) -> u64 {
     i - 1
 }
 
+/// Gives each pixel of a run between two columns its place, as something comes to them.
+fn Band.part_run(mut b: Band, line: u64, q: LongSeam, from: u64, to: u64) {
+    b.seams.some = true
+    for x in from..to {
+        let c = q.cell
+        c.at = (line * b.w + x).to_u32()
+        c.last[0] = x.to_f32()
+        c.last[2] = x.to_f32() + 1.0
+        b.seams.cells.push(c)
+        b.seams.place[line * b.w + x] = b.seams.cells.len().to_u32()
+    }
+}
+
+/// Takes a run out of its row, and leaves there what of it is not between two columns.
+fn Band.take_run(mut b: Band, line: u64, i: u64, from: u64, to: u64) {
+    let q = b.seams.runs[line][i]
+    let n = b.seams.runs[line].len() - 1
+    b.seams.runs[line][i] = b.seams.runs[line][n]
+    b.seams.runs[line].truncate(n)
+    for (a, z) in [(q.from, from), (to, q.to)] {
+        if a + LONG_RUN <= z && b.seams.runs[line].len() < MOST_RUNS { b.seams.runs[line].push(LongSeam { from: a, to: z, cell: q.cell }) } else { b.part_run(line, q, a, z) }
+    }
+}
+
+/// What lies between two columns is no more in the runs of a row: it is closed, or its pixels have a place each.
+fn Band.cut_runs(mut b: Band, line: u64, from: u64, to: u64, close: bool) {
+    let i: u64 = 0
+    while i < b.seams.runs[line].len() {
+        let q = b.seams.runs[line][i]
+        let (a, z) = (std.num.max<u64>(q.from, from), std.num.min<u64>(q.to, to))
+        if a >= z {
+            i += 1
+            continue
+        }
+        b.take_run(line, i, a, z)
+        if close { b.close_run(line, q, a, z) } else { b.part_run(line, q, a, z) }
+    }
+}
+
+/// A plain colour over a row from one column on, where all is as in the first: it goes on what a run has, or begins one. It says up to where, which is the
+/// first column if its pixels have to go one by one.
+fn Band.lay_run(mut b: Band, line: u64, from: u64, to: u64, color: u32, here: [f32; 4], rows: [f32; 4], part: f32) -> u64 {
+    let end = to
+    let q = LongSeam {}
+    for i in 0..b.seams.runs[line].len() {
+        let was = b.seams.runs[line][i]
+        if was.from > from { end = std.num.min<u64>(end, was.from) } else if was.to > from {
+            q = was
+            end = std.num.min<u64>(to, was.to)
+            b.take_run(line, i, from, end)
+            break
+        }
+    }
+    if q.to == 0 {
+        if from + LONG_RUN > end || b.seams.runs[line].len() >= MOST_RUNS { return from }
+        end = b.clear_to(line, from, end)
+        if from + LONG_RUN > end { return from }
+    }
+    let box: [f32; 4] = [0.0, here[1], 1.0, here[3]]
+    let p = q.cell.parts
+    // as in `Band.seam_at`
+    if four_sum(p[0] + p[1] + p[2] + p[3]) > ALL_PARTS && !q.cell.under(box) {
+        b.close_run(line, q, from, end)
+        q.cell = Seam {}
+    }
+    q.cell.hide(color, box)
+    q.cell.add(color, std.simd.f32x4.splat(1.0), rows, part)
+    b.seams.some = true
+    if b.seams.runs[line].len() < MOST_RUNS { b.seams.runs[line].push(LongSeam { from, to: end, cell: q.cell }) } else { b.part_run(line, q, from, end) }
+    end
+}
+
+/// Up to where nothing is open in a row, from a column to another.
+fn Band.clear_to(b: Band, line: u64, from: u64, to: u64) -> u64 {
+    let none = std.simd.u32x8.splat(0)
+    let at = line * b.w
+    let x = from
+    while x + 8 <= to && (std.simd.u32x8.load_slice(b.seams.place, at + x) == none).bitmask() == 255 { x += 8 }
+    while x < to && b.seams.place[at + x] == 0 { x += 1 }
+    x
+}
+
+/// Closes what of a run is between two columns, where nothing came to it, as `Band.close_seam` would each of its pixels.
+fn Band.close_run(mut b: Band, line: u64, q: LongSeam, from: u64, to: u64) {
+    let top = b.layers.len() - 1
+    if b.layers[top].deep.len() > 0 {
+        b.part_run(line, q, from, to)
+        b.close_row(line * b.w, from, to)
+        return
+    }
+    let v = std.simd.f32x4.to_array(q.cell.sum)
+    let a = min32(v[3], 255.0)
+    if !(a > 0.0) { return }
+    let rest = 1.0 - a / 255.0
+    // most often what is below is the same all along
+    let (was, out) = (0u32, 0u32)
+    let some = false
+    let row = b.layers[top].px.slice_mut(line * b.w + from, line * b.w + to)
+    for d in mut row {
+        if !some || d != was {
+            some = true
+            was = d
+            out = 0
+            for j in 0u64..4 { out |= min32(((was >> (j * 8).to_u32()) & 255).to_f32() * rest + v[j] + 0.5, 255.0).to_u32() << (j * 8).to_u32() }
+        }
+        d = out
+    }
+}
+
+/// The first colour in a pixel: what `Seam.hide` and `Seam.add` leave in one with nothing.
+@inline
+fn Band.first_seam(mut b: Band, at: u64, color: u32, box: [f32; 4], cols: simd<f32, 4>, rows: [f32; 4], part: f32) {
+    let p: [simd<f32, 4>; 4] = [cols; 4]
+    for i in 0u64..4 { p[i] = cols * std.simd.f32x4.splat(rows[i]) }
+    let v = std.simd.f32x4.from_array([(color & 255).to_f32(), ((color >> 8) & 255).to_f32(), ((color >> 16) & 255).to_f32(), (color >> 24).to_f32()])
+    b.seams.some = true
+    b.seams.cells.push(Seam { at: at.to_u32(), sum: v * std.simd.f32x4.splat(part), parts: p, last: box })
+    b.seams.place[at] = b.seams.cells.len().to_u32()
+}
+
 fn Band.close_seams(mut b: Band) {
+    for line in 0..b.seams.runs.len() { if b.seams.runs[line].len() > 0 { b.cut_runs(line, 0, b.w, true) } }
     for i in 0..b.seams.cells.len() {
         b.close_seam(i)
         b.seams.place[b.seams.cells[i].at.to_u64()] = 0
@@ -394,6 +530,7 @@ fn Band.close_row(mut b: Band, at: u64, from: u64, to: u64) {
 
 /// The same where there are seams in a row of the band, which are no more there.
 fn Band.close_part(mut b: Band, line: u64, from: u64, to: u64) {
+    if b.seams.runs[line].len() > 0 { b.cut_runs(line, from, to, true) }
     for i in 0u64..2 {
         let (p, q) = (b.seams.rows[line][i * 2].to_u64(), b.seams.rows[line][i * 2 + 1].to_u64())
         let (a, z) = (std.num.max<u64>(from, p), std.num.min<u64>(to, q))
@@ -443,6 +580,9 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
     let alpha = Rgb.byte(o.alpha)
     let n = b.k.to_u64()
     let last: i32 = -1
+    let plain = o.paint == 0 && !(mask is .Some(_))
+    let top = b.layers.len() - 1
+    let deep = b.layers[top].deep.len() > 0
     for y in all.y0..all.y1 {
         let high = overlap(box[1], box[3], y.to_f32())
         if !(high > 0.0) { continue }
@@ -454,19 +594,35 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
         }
         let row = if b.k == 1 { std.mem.take(mut b.row) } else { std.mem.take(mut b.wide) }
         let at = (y - b.y0).to_u64() * b.w
-        let rows = in_quarters(box[1], box[3], y.to_f32())
+        let rows: [f32; 4] = if high >= 1.0 { [1.0; 4] } else { in_quarters(box[1], box[3], y.to_f32()) }
         let line = (y - b.y0).to_u64()
         // what others left in part goes below
         if high >= 1.0 && from < to { b.close_part(line, from, to) }
+        let inside = high >= 1.0 && from < to
         if high < 1.0 { stretch(mut b.seams.rows[line], x0, x1) } else {
             stretch(mut b.seams.rows[line], x0, from)
             stretch(mut b.seams.rows[line], to, x1)
         }
+        if b.seams.runs[line].len() > 0 {
+            // on a plain one those inside stay as they are
+            if inside || plain {
+                b.cut_runs(line, x0, from, false)
+                b.cut_runs(line, to, x1, false)
+            } else { b.cut_runs(line, x0, x1, false) }
+        }
         let x = x0
         while x < x1 {
-            if high >= 1.0 && x == from && from < to {
+            if inside && x == from {
                 x = to
                 continue
+            }
+            if plain && x >= from && x < to {
+                let color = if alpha == 255 { o.color } else { mul8(o.color, alpha) }
+                let end = b.lay_run(line, x, to, color, [x.to_f32(), max32(box[1], y.to_f32()), x.to_f32() + 1.0, min32(box[3], y.to_f32() + 1.0)], rows, high)
+                if end > x {
+                    x = end
+                    continue
+                }
             }
             let c = if o.paint == 0 { o.color } else { row[x] }
             let q = if alpha == 255 { c } else { mul8(c, alpha) }
@@ -474,12 +630,18 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
             let whole = x >= from && x < to
             let (u, v) = (x.to_f32(), y.to_f32())
             let here = [max32(box[0], u), max32(box[1], v), min32(box[2], u + 1.0), min32(box[3], v + 1.0)]
-            let i = b.seam_at(at + x, here)
-            b.seams.cells[i].hide(q, here)
-            b.seams.cells[i].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
+            let cols = if whole { one } else if x == x0 { left } else { right }
+            let part = if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) }
+            if b.seams.place[at + x] == 0 { b.first_seam(at + x, q, here, cols, rows, part) } else {
+                let i = b.seam_at(at + x, here)
+                b.seams.cells[i].hide(q, here)
+                b.seams.cells[i].add(q, cols, rows, part)
+            }
             x += 1
         }
-        if high >= 1.0 && from < to {
+        if inside && plain && (o.color >> 24) == 255 && alpha == 255 && !deep {
+            fill(mut b.layers[top].px.slice_mut(at + from, at + to), o.color)
+        } else if inside {
             fill(mut b.cov.slice_mut(from, to), 255)
             if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
             if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, false, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
@@ -561,6 +723,7 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
         let at = (y - b.y0).to_u64() * b.w
         let line = (y - b.y0).to_u64()
         let (first, end) = (x1, x0)
+        if b.seams.runs[line].len() > 0 { b.cut_runs(line, x0, x1, false) }
         let x = x0
         while x < x1 {
             if x == from && from < to {
@@ -604,7 +767,10 @@ fn Band.turned(mut b: Band, s: Scene, id: u32, all: Rect) {
 fn Band.room_for_seams(mut b: Band) {
     let tall = (b.y1 - b.y0).to_u64()
     if b.seams.place.len() < b.w * tall { b.seams.place = Vec.filled(b.w * tall, 0) }
-    if b.seams.rows.len() < tall { b.seams.rows = Vec.filled(tall, NO_STRETCH) }
+    if b.seams.rows.len() < tall {
+        b.seams.rows = Vec.filled(tall, NO_STRETCH)
+        b.seams.runs = Vec.filled(tall, [])
+    }
 }
 
 test "nothing is seen between turned pictures that lie side by side" {
@@ -888,5 +1054,32 @@ test "rules between large rectangles, each pair a little above the last, leave n
             if two { boxes.push(([2.5, y + 10.0, 95.5, y + 10.06], true)) }
         }
         assert banded(4, boxes).seams.looked < most
+    }
+}
+
+test "long stretches of a row are painted as pixels one by one are" {
+    provide { std.tasks.PoolTasks } {
+        let seed: u32 = 11
+        for _round in 0..40 {
+            let text = ""
+            for _i in 0..30 {
+                let n: [u32; 6] = [0; 6]
+                for j in 0u64..6 {
+                    seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                    n[j] = seed >> 16
+                }
+                // heights and places that meet often, as those of a table
+                let (y, high) = ((n[0] % 160).to_f64() * 0.55, 0.11 * (n[1] % 40 + 1).to_f64())
+                text.push("${(n[2] % 5).to_f64() / 4.0} ${(n[3] % 3).to_f64() / 2.0} ${(n[3] % 7).to_f64() / 6.0} rg /${if n[4] % 4 == 0 { "H" } else { "O" }} gs ")
+                let x = 5.0 + (n[4] % 9).to_f64() * 2.3
+                let what = n[5] % 8
+                // wide ones, some that end before, rules down through them, and a shape that is no rectangle
+                if what < 6 { text.push("$x $y ${if what < 4 { 70.4f64 } else { 31.0 }} $high re f ") } else if what == 6 { text.push("${x + 9.3} $y 1.4 ${high * 5.0} re f ") } else { text.push("13 $y m 37 $y l 37 ${y + high} l 13.5 ${y + high} l f ") }
+            }
+            let more = "/ExtGState<</H<</ca .5>>/O<</ca 1>>>>"
+            // with a mask, though it lets all through, no stretch is kept as one
+            let (a, b) = (drawn(more, text, ""), drawn(more, "-300 -300 m 400 -300 l 50 900 l h W n $text", ""))
+            for i in 0..a.len() { assert a[i] == b[i] }
+        }
     }
 }

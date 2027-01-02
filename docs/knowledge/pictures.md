@@ -90,6 +90,11 @@ When only those beside a picture shared, a code of squares with a logo had lines
 A turned picture does not share with a plain rectangle, which has no side in common with it: alone, its sides are exact, and shared out they are told by sixteenths (up to 4 levels off, in a quarter of the everyday pages).
 Plain ones with no picture let the page through in MuPDF. Sharing is nearer to the drawing made large, and takes the same time. Where a frame lies over a part of a pixel of its field it is a little farther, as the sum does not say which was above (`160F-2019`, 16 levels in one row).
 
+**In a row that a plain rectangle covers in part, most pixels are as those beside them**, and a `Seam` has more than 200 bytes. With one for each, the table of `5944742` p14 took 31% more instructions than before plain ones shared. So a stretch of 16 pixels or more is one
+`Seam` for all of them (`LongSeam`), up to 16 in a row: what covers it from side to side goes on it at once, and what reaches a part of it, as a rule that crosses or a letter, splits it, and only the pixels that it reaches have a place each (`Band.take_run`).
+It was not enough to keep a stretch only where nothing else was open in the row: the rules down a table cross all its rows. Now that page takes 6% more than before, and the sums are the same, one by one. Under a clip with a mask each pixel goes alone, and a test compares both.
+What is left is in rules thinner than two pixels that go down, whose pixels differ. Of the instructions some 2.4 million for each page are only the count: `callgrind` counts each byte that `rep stosb` clears (`Seams.place`).
+
 - A corner that is looked for, as `Band.join_sides` does for plain rectangles on a finer grid, was not enough: the strips of a logo have each its own width, and share no corner.
 - The rectangle of the clip cuts the picture and does not fade it. A strip often has a clip of its own size, and with both its sides were faded twice.
 - Only in runs of pictures, by the list of the band. One that is alone in it goes through `Band.paint`, and **is cut by its clip there too**: when it was not, a side with a clip of its own changed from 128 to 191 where the picture beside it ended. Quarter turns count as upright.
