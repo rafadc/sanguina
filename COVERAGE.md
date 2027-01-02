@@ -74,7 +74,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Isolated and knockout groups | in part | In a knockout group the soft mask of the graphics state counts as shape, as if `/AIS` were true |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
 | `/AIS` | in part | Only for the soft mask of a picture in a knockout group. The opacity of the graphics state is never taken as shape |
-| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page: a page of inks that blends does not look as it would printed |
+| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page, and a group of inks with a picture, a shading or an isolated group inside. So magenta over cyan in Screen is white in MuPDF, and here (237, 174, 248), as in PDFium and Poppler: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 
