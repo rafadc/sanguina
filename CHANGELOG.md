@@ -18,6 +18,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pictures with a soft mask in a group that replaces what is below** (knockout) leave a hole where the mask hides them, as the standard asks unless the page says `/AIS true`. Since 0.3.2 what was below stayed there, as in most readers.
 - **Fonts whose own table of codes is built on another** (`usecmap`) show all their letters. Of one built on `Identity-H` only the letters that it gives itself were seen, and none of the others if only the program of the table says what it is built on.
 - **Patterns whose cell has more than one blend mode** blend each mark with the page, as the standard says, also when their cells are many or turned. They were painted as if nothing blended.
+- **Pages made for a press** (their group is in CMYK) blend in the inks, as the standard says, if all that they have is plain colours in CMYK or greys. They blended in the colours of the screen, as in PDFium and Poppler: cyan over black in Screen came out blue and not white.
 
 ## 0.3.4 (2027-01-02)
 

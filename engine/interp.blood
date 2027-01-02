@@ -112,6 +112,8 @@ pub struct Gen {
     /// The space of the isolated group that is being read, if it may blend in four inks, or NONE, and what inks each of its colours is made of: see `ink.blood`.
     press: u32 = NONE
     inks: Map<u64, [f32; 4]> = Map.new()
+    /// And whether it is the page.
+    page_press: bool = false
     /// What `press_of` said of each form with its resources.
     presses: Map<(u64, u64, u32), u32> = Map.new()
     /// A type 3 glyph or a pattern without colours: colour operators do nothing.
@@ -1090,6 +1092,7 @@ fn Gen.may_forget(g: Gen) -> bool {
 
 /// Paints the list and forgets it, if `may_forget`.
 fn Gen.forget(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    g.press = NONE
     g.fetch(mut d)
     g.words = GONE
     g.small = 0
@@ -1184,7 +1187,8 @@ pub fn Gen.run(mut g: Gen, mut d: Doc, data: [u8], res: Obj) needs { std.tasks.T
     let hide = g.hide
     let near = g.near
     g.near = res
-    if !g.run_pieces(mut d, data, res) { g.steps(mut d, data, res, floor) }
+    // the pieces do not say what inks their colours are made of
+    if g.run_pieces(mut d, data, res) { g.press = NONE } else { g.steps(mut d, data, res, floor) }
     g.near = near
     while g.stack.len() > floor { g.g = g.stack.try_pop() ?? g.g }
     g.marks.truncate(marks)
@@ -2058,8 +2062,13 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         let before: u64 = 0
         let inner = g.inner
         let alone = group && d.get(grp, "I").truth()
-        // the group around, if there is one, does not blend in inks
-        if alone { g.press = NONE }
+        // the group around, if there is one, does not blend in inks, unless it is the page and this one only adds to it
+        let joins = alone && g.press != NONE && g.page_press && g.joins_page(mut d, x, grp, own)
+        if alone && !joins {
+            g.press = NONE
+            // from here on, what blends in inks is this one, and not the page
+            g.page_press = false
+        }
         if group {
             let c = g.clip_now()
             let press = NONE
@@ -2088,7 +2097,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
                 }
                 before = g.s.edges.len() + g.s.ops.len() + g.laid
             }
-            if alone { g.take_inks(press) }
+            if alone && !joins { g.take_inks(press) }
             open = g.begin(g.g.fa, g.g.blend, alone, c, g.s.clips[c.to_u64()].r)
             g.knock = d.get(grp, "K").truth()
             g.g.fa = 1.0
@@ -2101,8 +2110,8 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
         g.stream(mut d, x, own)
         let _p = g.busy.try_pop()
         g.knock = knock
-        if alone {
-            g.part_inks(open + 1)
+        if alone && !joins {
+            let _done = g.part_inks(open + 1)
             g.press = NONE
         }
         if group { g.end(open) }
@@ -2295,7 +2304,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         sub.clip_box(big.box(box))
         sub.take_inks(press)
         sub.stream(mut d, x, res)
-        sub.part_inks(0)
+        let _done = sub.part_inks(0)
         // the copies before may have been cut where it paints with a pattern from outside
         if sub.borrows && group == own && there != own {
             g.take_back(mut sub)

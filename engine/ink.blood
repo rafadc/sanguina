@@ -2,7 +2,7 @@
 /// other colours: first how much of the paper cyan, magenta and yellow leave to be seen, in the place of red, green and blue, and over it, in
 /// a group of its own, how much black leaves, in the three. Each ink blends apart from the others, and in the end the two are put together.
 ///
-/// Only isolated groups that blend and have nothing but plain colours made of inks or greys. The rest goes in the colours of the screen, as in
+/// Only isolated groups that blend and have nothing but plain colours made of inks or greys, and pages whose group is so. The rest goes in the colours of the screen, as in
 /// PDFium and Poppler: see `left-out.md`.
 ///
 /// A group is told by its own content, never by what is around it nor by what was drawn before: all its copies go the same way. What sends it to the
@@ -16,6 +16,64 @@ const INKED: u8 = 16
 const INKED_OPS: u64 = 100000
 const INKED_BYTES: u64 = 65536
 const INKED_STATES: u64 = 256
+
+/// Bytes of the content of a page that may blend in inks: it is all listed twice.
+const INKED_PAGE: u64 = 4000000
+
+/// Runs the content of a page. If its group is of four inks it is as one of the forms above: see `press_of`.
+fn Gen.run_page(mut g: Gen, mut d: Doc, p: Page, data: [u8]) needs { std.tasks.Tasks } {
+    let grp = d.get(p.dict, "Group")
+    let cs = d.get(grp, "CS")
+    let id = if cs.k == NULL || d.get(grp, "K").truth() || data.len() > INKED_PAGE { NONE } else { d.space_in(cs, p.res, mut g.s) }
+    g.take_inks(if id != NONE && g.s.of_press(id) { id } else { NONE })
+    g.page_press = true
+    g.run(mut d, data, p.res)
+    if g.part_inks(0) { g.enclose() }
+    g.press = NONE
+    g.page_press = false
+}
+
+/// Whether the element `i` is over another of those from `from` on. `looked` is how many have been looked at: past `INKED_OPS`, it is taken to be.
+priv fn Scene.falls(s: Scene, from: u64, i: u64, mut looked: u64) -> bool {
+    let r = s.ops[i].r
+    if r.empty() { return false }
+    for k in from..i {
+        looked += 1
+        let o = s.ops[k]
+        if looked > INKED_OPS || (o.kind != O_BEGIN && o.kind != O_END && !o.r.meet(r).empty()) { return true }
+    }
+    false
+}
+
+/// Puts all that is listed in an isolated group.
+priv fn Gen.enclose(mut g: Gen) {
+    let n = g.s.ops.len().to_u32()
+    let all = Rect { x0: 0, y0: 0, x1: g.s.w, y1: g.s.h }
+    let out: Vec<Op> = Vec.with_capacity(g.s.ops.len() + 2)
+    out.push(Op { kind: O_BEGIN, isolated: true, level: g.level, r: all, b: n + 1 })
+    for o in g.s.ops {
+        let q = o
+        if q.kind == O_BEGIN && !q.r.empty() { q.b += 1 }
+        if q.kind == O_END { q.a += 1 }
+        out.push(q)
+    }
+    out.push(Op { kind: O_END, r: all, a: 0, level: g.level })
+    g.s.ops = out
+}
+
+/// Whether an isolated group of a page that may blend in inks is as if it were of the page: it blends nothing by itself, and its space is the same.
+/// One that blends goes by itself, for all its copies have to be alike.
+fn Gen.joins_page(mut g: Gen, mut d: Doc, x: Obj, grp: Obj, res: Obj) -> bool {
+    let cs = d.get(grp, "CS")
+    if x.k != STREAM || d.get(grp, "K").truth() || g.press_of(mut d, x, grp, res) != NONE { return false }
+    cs.k == NULL || g.press == d.space_in(cs, res, mut g.s)
+}
+
+/// Whether a space is of four inks.
+priv fn Scene.of_press(s: Scene, id: u32) -> bool {
+    let sp = s.spaces[id.to_u64()]
+    sp.kind == CS_CMYK || (sp.kind == CS_TABLE && sp.n == 4)
+}
 
 /// The colour space where the isolated group `grp` of the form `x` blends, if it is of four inks and something in it may blend; or NONE.
 fn Gen.press_of(mut g: Gen, mut d: Doc, x: Obj, grp: Obj, res: Obj) -> u32 {
@@ -42,8 +100,7 @@ priv fn Gen.press_new(mut g: Gen, mut d: Doc, x: Obj, grp: Obj, res: Obj) -> u32
         if (d.blending(m) ?? 0) != 0 { any = true }
     }
     if !any { return NONE }
-    let sp = g.s.spaces[id.to_u64()]
-    if sp.kind == CS_CMYK || (sp.kind == CS_TABLE && sp.n == 4) { id } else { NONE }
+    if g.s.of_press(id) { id } else { NONE }
 }
 
 /// Begins to keep what inks each colour is made of.
@@ -89,29 +146,31 @@ fn Scene.inks_of(s: Scene, press: u32, space: u32, c: [f64; 32]) -> Option<[f32;
 }
 
 /// Makes the two paintings of the group whose elements are those from `from` on, if it blends and all its colours are of known inks.
-fn Gen.part_inks(mut g: Gen, from: u64) {
-    if g.press == NONE { return }
+fn Gen.part_inks(mut g: Gen, from: u64) -> bool {
+    if g.press == NONE { return false }
     g.end_run()
     let n = g.s.ops.len()
-    if n <= from || n - from > INKED_OPS || !g.tick(n - from) { return }
+    if n <= from || n - from > INKED_OPS || !g.tick(n - from) { return false }
     let blends = false
+    let looked: u64 = 0
     let all = Bounds {}
     let inks: Vec<[f32; 4]> = []
     for i in from..n {
         let o = g.s.ops[i]
         let v: [f32; 4] = [0.0; 4]
-        if o.blend != 0 { blends = true }
+        // what falls on nothing is painted as it is, and then a second painting is for nobody
+        if o.blend != 0 && !blends { blends = g.s.falls(from, i, mut looked) }
         if !o.r.empty() {
-            if o.level != g.level || o.paint != 0 || o.blend == INKED || o.kind > O_ALL { return }
+            if o.level != g.level || o.paint != 0 || o.blend == INKED || o.kind > O_ALL { return false }
             if o.kind != O_BEGIN && o.kind != O_END {
-                v = g.inks.get_cloned(o.color.to_u64() | (o.rest.to_u64() << 32)) ?? return
+                v = g.inks.get_cloned(o.color.to_u64() | (o.rest.to_u64() << 32)) ?? return false
             }
             all.add(o.r.x0.to_f32(), o.r.y0.to_f32())
             all.add(o.r.x1.to_f32(), o.r.y1.to_f32())
         }
         inks.push(v)
     }
-    if !blends { return }
+    if !blends { return false }
     let more = (n + 1 - from).to_u32()
     let black = Op { kind: O_BEGIN, blend: INKED, level: g.level, r: all.rect(), a: g.press, b: n.to_u32() + more }
     g.s.ops.push(black)
@@ -129,6 +188,7 @@ fn Gen.part_inks(mut g: Gen, from: u64) {
         g.s.ops.push(o)
     }
     g.s.ops.push(Op { kind: O_END, r: black.r, a: n.to_u32(), level: g.level })
+    true
 }
 
 /// Puts the layer of the black, `l`, together with that of the other inks, which is on top now.
@@ -276,5 +336,39 @@ test "a copy of a group that the page cuts has the colours of the others" {
             let px = drawn("/XObject<</A 5 0 R>>", "q .5 0 0 .5 0 0 cm /A Do Q q .5 0 0 .5 60 50 cm /A Do Q", form)
             assert !close(px[7520], 0xffffffff, 90) && px[7520] == px[2580]
         }
+    }
+}
+
+test "a page whose group is of four inks blends in them, if it has nothing but plain colours" {
+    let states = "/ExtGState<</S<</BM/Screen>>/M<</BM/Multiply>>/H<</ca .5>>/N<</BM/Normal>>>>"
+    let all = "0 0 100 100 re f"
+    let form = "/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<<$states>>/Group<</S/Transparency"
+    let black = "0 0 0 1 k $all"
+    let screen = "0 0 0 1 k $all /S gs 1 0 0 0 k $all"
+    let red = "1 0 0 rg 0 0 1 1 re f"
+    let more = "5 0 obj<<${form.replace(states, "/Font<<>>")}/I true/CS/DeviceCMYK>>/Length ${black.len}>>stream\n$black\nendstream endobj\n6 0 obj<<$form>>/Length ${black.len}>>stream\n$black\nendstream endobj\n7 0 obj<<$form/I true/CS/DeviceCMYK>>/Length ${screen.len}>>stream\n$screen\nendstream endobj\n8 0 obj<<$form/I true/CS/DeviceRGB>>/Length ${black.len}>>stream\n$black\nendstream endobj\n"
+    more.push("9 0 obj<</Type/Annot/Subtype/Square/Rect[0 0 40 40]/C[1 0 0]/IC[1 0 0]>>endobj\n")
+    let res = "$states/XObject<</A 5 0 R/B 6 0 R/C 7 0 R/D 8 0 R>>"
+    provide { std.tasks.PoolTasks } {
+        let same = drawn(res, "$screen", more)[5050]
+        for (content, white) in [
+            ("$screen", true),
+            // a group inside that blends nothing, isolated or not, is as the rest of the page; one of another space, or that blends by itself, is not
+            ("/A Do /S gs 1 0 0 0 k $all", true),
+            ("/B Do /S gs 1 0 0 0 k $all", true),
+            ("/D Do /S gs 1 0 0 0 k $all", false),
+            ("/C Do /N gs $black /S gs 1 0 0 0 k $all", false),
+            // one colour of the screen, and all goes as always
+            ("$red $screen", false),
+            ("$screen $red", false)
+        ] {
+            let px = drawn("$res>>/Annots[9 0 R]/Group<</S/Transparency/CS/DeviceCMYK>>/X<<", "$content", more)
+            assert close(px[5050], if white { 0xffffffffu32 } else { same }, 1)
+            // what is over the page is not of its group
+            assert px[8020] == 0xff0000ff
+        }
+        // where nothing is painted the paper shows, and it does not blend
+        let px = drawn("$res>>/Group<</S/Transparency/CS/DeviceCMYK>>/X<<", "1 0 0 0 k 0 0 50 100 re f /M gs 0 1 0 0 k $all", more)
+        assert close(px[5020], drawn("", "1 1 0 0 k $all", "")[5050], 1) && close(px[5080], drawn("", "0 1 0 0 k $all", "")[5050], 1)
     }
 }

@@ -98,7 +98,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     let data = d.contents(c, mut g)
     // a page that is only read has no pictures: nothing waits there
     g.waits = true
-    g.run(mut d, data, p.res)
+    g.run_page(mut d, p, data)
     g.annotations(mut d, p, m)
     g.fetch(mut d)
     g.s.packed = []

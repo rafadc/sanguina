@@ -9,12 +9,16 @@ description: Why CMYK has a formula of its own, what is done with ICC profiles, 
 Every colour becomes RGB of the screen as soon as it is read, and blending is in RGB, with one exception. Blending the
 whole page in inks was written and left out ([ideas left out](left-out.md)).
 
-The exception (`ink.blood`): an isolated group of a form, of four inks, that blends and has only plain colours made of inks or greys. Its elements are listed twice, once
+The exception (`ink.blood`): an isolated group of a form, or the group of a page, of four inks, that blends and has only plain colours made of inks or greys. Its elements are listed twice, once
 with what cyan, magenta and yellow leave of the paper as red, green and blue, and once, in a group over them, with what black leaves. When that one closes, both become the colour that
 the inks give. `Gen.inks` remembers what inks each colour was made of. With a picture, a shading, a pattern, a soft mask inside, an isolated group inside, a knockout or a colour of the screen, the group goes in RGB, and so it does if two mixes of inks give the same colour.
 **What decides must be in the group itself**, or its copies differ: its picture is kept by what it paints and not by how it blends. At first a group shared the inks of the one around and lost them when that one went to RGB, so a copy drawn alone had another colour
 if one inside came before; a group inside was elements in the first copies and a picture in the next; and a soft mask was seen only the first time. Now each isolated group is told apart, and `Gen.press` is taken away as soon as one of those comes, also where the page cuts it off. The states of a form are looked at once (`Gen.presses`):
 asked at each of 300,000 copies they took 30 s and the page was partial.
+
+A page is known to be so only at the end of its content (`Gen.run_page`): then all that is listed goes in an isolated group, and if anything of the above came, the list stays as it was. An isolated group inside that
+blends nothing and has the same space is as the rest of the page; one whose states have a mode goes by itself, and the page in RGB, for its copies have to be alike. Annotations are over it, in RGB.
+Few real pages qualify: of 270 pages with such a group, of 50 files, one changes, because the others have pictures, shadings, colours of the screen or nothing that blends over something. That one comes nearer to MuPDF (2.31 to 2.24 levels) and goes farther from PDFium (4.35 to 4.47) and Poppler (5.18 to 5.37).
 
 ## CMYK without a profile
 
