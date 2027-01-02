@@ -29,6 +29,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Faxes whose rows are filled up to a byte and have marks between them** (`/EncodedByteAlign` with end-of-line marks) are read also when it is the mark that ends with the byte, and in group 4, as in MuPDF and PDFium. They came out as noise.
 - **Pages with large pictures and much else** are drawn sooner with several threads: the pictures are unpacked while the rest of the page is read. On a Linux server with 8 threads those that gain most take up to 30% less.
 - **Fonts with enormous letters take much less memory**, damaged or not: 1,500 letters of 50,000 points each took 1.8 GB and take 0.6, and a small font whose letters repeat themselves without end took over 4 GB and takes 2.2.
+- **Dashed lines with a pen of an absurd width**, as in a damaged file, no longer take 1.4 GB and 20 seconds: only the dashes that are seen are made.
 
 ## 0.3.4 (2027-01-02)
 
