@@ -12,6 +12,9 @@ description: What each thread copies, what is shared, and what is forgotten when
 - Reading a huge content: `Gen.run_pieces`, that of the page or of a form alike, for it is `Gen.run` that calls it. The header of
   `pieces.blood` tells the three steps. A piece is not cut again (`Doc.piece` is out of reach meanwhile), nor is what is `Gen.apart`: cells,
   letters and soft masks. So a form inside another, or drawn a hundred times, never has more threads than one.
+- **What a form goes on with from outside is not in its content, so `Piece.scan` does not see it.** The graphics state goes to each piece in its `Snap`, but what `Gen` keeps besides does not, unless `Gen.arm` copies it.
+  A form is not cut inside a text mode that clips (4 to 7), a text object that is open, or a group that blends in inks (`Gen.press`): up to 0.3.4 it was, and gave other pixels with several threads.
+  Known and not mended: strings of letters under a pixel are joined in one shape (`Gen.join_small`), but not over a cut, of a page or of a form: some 24 samples of a page of 200 by 200, by up to 65 levels.
 - **There are no rounds in `pieces.blood`.** The threads take pieces from a channel and give them back by another, and the main thread joins them
   in order. At most `AT_ONCE` wait to be joined, so that the memory has a limit. The main thread lends its place while it waits in `recv`:
   it comes back only when some thread stops. Making pieces itself meanwhile gained nothing ([ideas left out](left-out.md)).
