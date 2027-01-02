@@ -2003,7 +2003,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
     if q.paths[k].verbs.len() == 0 { return }
     let m = place.then(g.g.m)
     let r = m.box(q.boxes[k])
-    let pad = g.g.pen.width * g.g.m.scale() + 2.0
+    let pad = (if g.g.pen.width == 0.0 { g.across } else { g.g.pen.width * g.g.m.scale() }) + 2.0
     if mode < 4 && (r.x1 + pad < clip.x0.to_f64() || r.y1 + pad < clip.y0.to_f64() || r.x0 - pad > clip.x1.to_f64() || r.y0 - pad > clip.y1.to_f64()) { return }
     // one of a hostile font may have as many sides as a whole page
     if !g.tick(1 + q.paths[k].verbs.len() / 16) { return }

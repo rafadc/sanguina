@@ -14,6 +14,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
 - **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
+- **Lines of width 0**, which ask for the thinnest line there is, are as thick inside a pattern or a group that repeats as on the page. They came out some ten times fainter.
 
 ## 0.3.4 (2027-01-02)
 
