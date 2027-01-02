@@ -401,7 +401,7 @@ Seen on 2 January 2027 on a shared Linux server, with c7b1479, the engine of the
 - **Conformance**: 489 of 489 with seeds 222333, 905061207 and 148513242, with the arena at 0489c056.
 - **Hostile files**: two writings of those of seed 512907364, 606 files in all, with one thread and with three. None stops the engine by a fault.
 - **Hard pages**: all of them with two seeds, in the writings that each has: 106 files and 130 pages. None is blank, partial or late, and all were looked at. 118 have the same pixels as in v0.3.3, and in the other 12 (gigapixel, helipuerto and pergamino) the mean changes by 0.002 levels of 255 at most, and the worst of their pixels by 13.
-- **With the address and the thread sanitizers**: the same hostile files, the pages of conformance with one seed, the faults of earlier versions and the 308 odd pages. Neither says anything.
+- **With the address and the thread sanitizers**: the same hostile files, the pages of conformance with one seed, the faults of earlier versions and the 308 odd pages. Neither finds a fault. The one of threads did not get to the end of 19 of the hostile files, which were stopped when they took 3.7 GB with it.
 - The everyday pages, the real documents, text and interactivity were not scored.
 
 ### v0.3.1 on Linux
