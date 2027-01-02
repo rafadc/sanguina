@@ -54,6 +54,8 @@ pub struct Face {
     // Type 1: pieces already deciphered
     t1chars: Vec<Vec<u8>> = []
     t1subs: Vec<Vec<u8>> = []
+    /// Where in `t1subs` each number is: a font of a few bytes may say that it has only the last one.
+    t1at: Map<u64, u32> = Map.new()
 }
 
 pub impl std.Default for Face { fn default() -> Face { Face {} } }
@@ -1325,8 +1327,8 @@ fn Face.t1_private(mut f: Face, s: [u8]) -> bool {
             let len = read_number(s, mut p).int().to_u64()
             let a = after_token(s, p)
             if len > n || a + len > n || k > 65535 { continue }
-            while f.t1subs.len() <= k { f.t1subs.push([]) }
-            f.t1subs[k] = if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) }
+            f.t1at.insert(k, f.t1subs.len().to_u32())
+            f.t1subs.push(if skip == 1000 { s[a..a + len].to_vec() } else { decipher(s[a..a + len], 4330, skip) })
             p = a + len
         }
     }
@@ -1458,7 +1460,7 @@ fn Face.type1_run(f: Face, s: [u8], mut q: Pencil, mut p: Path, deep: u32, seac:
             10 => {
                 if n == 0 { return }
                 q.n -= 1
-                if a >= 0.0 && a.to_u64() < f.t1subs.len() && deep < 12 { f.type1_run(f.t1subs[a.to_u64()], mut q, mut p, deep + 1, seac) }
+                if a >= 0.0 && deep < 12 && f.t1at.get_cloned(a.to_u64()) is .Some(k) { f.type1_run(f.t1subs[k.to_u64()], mut q, mut p, deep + 1, seac) }
             }
             11 => { return }
             14 => { q.done = true }
@@ -1650,6 +1652,13 @@ test "the encoding of a Type 1 font may be a list, have its codes in octal, or b
         f.type1(std.bytes.of_str("%!FontName ${t.0} /lenIV -1 def /CharStrings 3 dict begin /.notdef 1 RD a ND /A 1 RD b ND /B 1 RD c ND end"))
         assert f.enc[65] == t.1
     }
+}
+
+test "the pieces of a Type 1 font are as many as it brings, whatever their numbers" {
+    let f = Face {}
+    // number 65535 comes twice: the last one counts
+    f.type1(std.bytes.of_str("%!FontName /lenIV -1 def /Subrs 9 array dup 65535 1 RD a NP dup 7 2 RD bc NP dup 65535 3 RD def NP /CharStrings 2 dict begin /A 1 RD b ND end"))
+    assert f.t1subs.len() == 3 && f.t1at.get_cloned(7) == .Some(1u32) && f.t1at.get_cloned(65535) == .Some(2u32) && f.t1at.get_cloned(0) == .None
 }
 
 test "the ciphered part of a Type 1 font may begin with a zero or a form feed" {
