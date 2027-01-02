@@ -1834,13 +1834,14 @@ test "a copy inside a knockout group sees all of each pixel of its picture" {
     }
 }
 
-test "what a picture hides does not take the place of others in a knockout group" {
-    // a blue pixel over red, in a group over green: hidden by a soft mask, half hidden, by a mask, by its colour, seen, and with no opacity
-    let cases: [(str, str, u32); 7] = [("/SMask 7 0 R", "", 0x0000ff), ("/SMask 8 0 R", "", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x00ff00), ("/SMask 8 0 R", "/H gs ", 0x3f4080)]
+test "what a mask or a colour hides of a picture does not take the place of others in a knockout group, and its soft mask is opacity" {
+    // a blue pixel over red, in a group over green: hidden by a soft mask, half hidden, the same with the mask as shape, hidden by a mask, by its
+    // colour, seen, and with no opacity
+    let cases: [(str, str, u32); 9] = [("/SMask 7 0 R", "", 0x00ff00), ("/SMask 8 0 R", "", 0x807f00), ("/SMask 7 0 R", "/A gs ", 0x0000ff), ("/SMask 8 0 R", "/A gs ", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x00ff00), ("/SMask 8 0 R", "/H gs ", 0x40bf00)]
     provide { std.tasks.PoolTasks } {
         for (masks, state, seen) in cases { for turned in [false, true] {
             let w = "1 0 0 rg 0 0 100 100 re f ${state}${if turned { "0 100 -100 0 100 0" } else { "100 0 0 100 0 0" }} cm /I Do"
-            let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</I 6 0 R>>/ExtGState<</G<</ca 0>>/H<</ca .5>>>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
+            let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/K true>>/Resources<</XObject<</I 6 0 R>>/ExtGState<</G<</ca 0>>/H<</ca .5>>/A<</AIS true>>>>>>/Length ${w.len}>>stream\n$w\nendstream endobj\n"
             more.push("6 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/ASCIIHexDecode$masks/Length 7>>stream\n0000ff>\nendstream endobj\n")
             for (i, x) in [(7u32, "00"), (8, "80")] { more.push("$i 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 3>>stream\n$x>\nendstream endobj\n") }
             more.push("9 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/ImageMask true/Filter/ASCIIHexDecode/Length 3>>stream\n80>\nendstream endobj\n")

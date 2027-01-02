@@ -39,6 +39,8 @@ struct Gs {
     sa: f32 = 1.0
     blend: u8 = 0
     soft: u32 = 0
+    /// What is given as alpha is shape, and not opacity (`/AIS`). It only counts for the soft mask of a picture.
+    ais: bool = false
 }
 
 /// Whether each letter is filled by itself, and it can be seen that it is. A pattern alone does not count: a fine one is read as its mean, with the paper
@@ -1818,6 +1820,8 @@ fn Gen.state(mut g: Gen, mut d: Doc, e: Obj, res: Obj) needs { std.tasks.Tasks }
         g.g.font = d.font(f, mut g.fonts) + 1
         g.g.size = z.num()
     }
+    v = d.get(e, "AIS")
+    if v.k == BOOL { g.g.ais = v.truth() }
     v = d.get(e, "BM")
     if d.blending(v) is .Some(k) { g.g.blend = k }
     v = d.get(e, "SMask")
@@ -2033,7 +2037,7 @@ fn Gen.form(mut g: Gen, mut d: Doc, x: Obj, res: Obj, bare: bool) needs { std.ta
 fn Gen.group_key(g: Gen, x: Obj, res: Obj) -> u64 {
     let s = g.g
     let h = x.b + 1
-    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64(), if s.tk { 1u64 } else { 0 }] {
+    for v in [s.fcs.to_u64(), s.scs.to_u64(), s.fc.to_u64(), s.sc.to_u64(), s.fc_rest.to_u64(), s.sc_rest.to_u64(), s.fp.b, s.sp.b, s.pen.width.to_bits(), s.pen.cap.to_u64(), s.pen.join.to_u64(), s.pen.miter.to_bits(), s.pen.phase.to_bits(), s.font.to_u64(), s.size.to_bits(), s.tc.to_bits(), s.tw.to_bits(), s.tz.to_bits(), s.ts.to_bits(), s.tr.to_u64(), if s.tk { 1u64 } else { 0 }, if s.ais { 1u64 } else { 0 }] {
         h = (h ^ v) * 0x9e3779b97f4a7c15
         h ^= h >> 29
     }
@@ -2286,7 +2290,8 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if g.hide > 0 || g.reads { return }
     // its own soft mask takes the place of the one there is. A stencil has none
     let stencil = d.get2(x, "ImageMask", "IM").truth()
-    let clip = if !stencil && d.own_opacity(x) { g.g.clip } else { g.clip_now() }
+    let veiled = !stencil && d.own_opacity(x)
+    let clip = if veiled { g.g.clip } else { g.clip_now() }
     let m = g.g.m
     let b = g.to_brink(m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }))
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
@@ -2341,6 +2346,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if std.f64.abs(m.b) + std.f64.abs(m.c) > std.f64.abs(m.a) + std.f64.abs(m.d) { std.mem.swap(mut w, mut h) }
     // how much longer than high each sample is
     let drawn = (b.x1 - b.x0) * h / ((b.y1 - b.y0) * w)
+    o.veiled = veiled && !g.g.ais
     o.drawn_out = drawn > 1.5 || drawn < 0.67
     if g.s.paints[p.to_u64()].kind == PT_WARP {
         let q = Path {}
