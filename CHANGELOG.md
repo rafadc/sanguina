@@ -27,6 +27,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A damaged JPEG 2000 picture no longer stops the engine**: one whose palette has no columns, names one that is not there or says that it has more bits than it can. It is left out, and the page says that it is not whole.
 - **The command writes its drawings with less work**, above all large ones, and pages with very many thin strips of pictures are drawn sooner.
 - **Faxes whose rows are filled up to a byte and have marks between them** (`/EncodedByteAlign` with end-of-line marks) are read also when it is the mark that ends with the byte, and in group 4, as in MuPDF and PDFium. They came out as noise.
+- **Fonts with enormous letters take much less memory**, damaged or not: 1,500 letters of 50,000 points each took 1.8 GB and take 0.3, and a font of 17 KB whose letters repeat themselves without end stopped the engine.
 
 ## 0.3.4 (2027-01-02)
 

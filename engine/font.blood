@@ -85,6 +85,8 @@ pub struct Font {
     /// And the Unicode of each code; for composite fonts, of each glyph that only has its number.
     chars: Vec<u32> = []
     slant: bool = false
+    /// Numbers in `paths`: see `MAX_OUTLINED`.
+    held: u64 = 0
     paths: Vec<Path> = []
     boxes: Vec<Box4> = []
     wides: Vec<f64> = []
@@ -1202,6 +1204,49 @@ test "a letter of a font that is not there is that of its CID, whatever its map 
     }
 }
 
+test "a string with too many sides is painted in parts, and left by a thread to who joins the pieces" {
+    provide { std.tasks.PoolTasks } {
+        let d = Doc.open(b"")
+        for (hand, alpha) in [(false, 1.0f32), (false, 0.5), (true, 1.0)] {
+            let g = Gen.new(10, 10, 0)
+            g.hand = hand
+            g.g.fa = alpha
+            side(mut g.s.edges, 0.0, 0.0, 0.0, 9.0)
+            side(mut g.s.edges, 9.0, 9.0, 9.0, 0.0)
+            let b = Bounds {}
+            b.add(0.0, 0.0)
+            b.add(9.0, 9.0)
+            g.part_string(mut d, mut b)
+            assert g.heavy == hand && g.stop == hand && !g.partial
+            // what was there is painted, and the next part begins after it
+            let parted = !hand && alpha == 1.0
+            assert b.x0 == (if parted { Bounds {} } else { Bounds { x0: 0.0, ..b } }).x0 && g.string == (if parted { g.s.edges.len() } else { 0 })
+        }
+    }
+}
+
+test "outlines that hold too much are forgotten, and made again" {
+    let f = Face {}
+    f.type1(std.bytes.of_str("%!FontName /lenIV -1 def /CharStrings 3 dict begin /.notdef 1 RD a ND /A 5 RD \u{15}aaaa ND /B 5 RD \u{15}aaaa ND end"))
+    let q = Font { face: f }
+    let d = Doc.open(b"")
+    let first = q.paths[d.outline(mut q, 1)].verbs.len()
+    assert first > 0 && q.held > 0 && d.held == q.held
+    q.held = MAX_OUTLINED + 1
+    d.held = q.held + 5
+    // the other one leaves only itself
+    assert d.outline(mut q, 2) == 0 && q.paths.len() == 1 && q.wides.len() == 1 && d.held == q.held + 5
+    assert q.paths[d.outline(mut q, 1)].verbs.len() == first && q.paths.len() == 2
+    // and those of all the fonts go together
+    let g = Gen.new(10, 10, 0)
+    g.fonts.list = [[q], []]
+    g.room_for_outlines(mut d)
+    assert g.fonts.list[0][0].paths.len() == 2
+    d.held = MAX_OUTLINED + 1
+    g.room_for_outlines(mut d)
+    assert g.fonts.list[0][0].paths.len() == 0 && d.held == 0
+}
+
 test "the predefined maps of Asian fonts" {
     let d = Doc.open(b"")
     for v in [("90ms-RKSJ-H", 0x82a0u32, 843u32), ("EUC-H", 0xa4a2, 843), ("H", 0x2422, 843), ("GBK-EUC-H", 0xced2, 3809), ("ETen-B5-H", 0xa7da, 1186), ("KSC-EUC-H", 0xb0a1, 1086), ("UniJIS-UCS2-H", 0x3042, 843), ("UniJIS-UTF16-V", 0x3001, 7887)] {
@@ -1647,12 +1692,41 @@ priv fn extent(p: Path) -> Box4 {
     b
 }
 
-/// Where in `paths` the outline of a glyph is.
+/// Numbers that the outlines of all the fonts may hold, 64 MB, and those of one font. Past it they are forgotten, and made again for who asks for them.
+const MAX_OUTLINED: u64 = 8000000
+
+fn Font.forget_outlines(mut q: Font) {
+    q.have = Map.new()
+    q.paths = []
+    q.boxes = []
+    q.wides = []
+    q.inks = []
+    q.back = []
+    q.shapes = []
+    q.held = 0
+}
+
+/// Forgets the outlines of the fonts that are in their place, if all together hold too much.
+fn Gen.room_for_outlines(mut g: Gen, mut d: Doc) {
+    if d.held <= MAX_OUTLINED { return }
+    d.held = 0
+    for i in 0..g.fonts.list.len() { if g.fonts.has(i) { g.fonts.list[i][0].forget_outlines() } }
+    for i in 0..g.fonts.others.len() { g.fonts.others[i].forget_outlines() }
+}
+
+/// Where in `paths` the outline of a glyph is. It is only good until another one is asked for.
 @inline
 fn Doc.outline(mut d: Doc, mut q: Font, gid: u32) -> u64 {
     if q.have.get_cloned(gid.to_u64()) is .Some(i) { return i.to_u64() }
     d.prof.enter(P_GLYPH)
+    if q.held > MAX_OUTLINED {
+        d.held = d.held.saturating_sub(q.held)
+        q.forget_outlines()
+    }
     let k = q.new_path(gid)
+    let n = q.paths[k].pts.len() + q.paths[k].verbs.len() / 8
+    q.held += n
+    d.held += n
     d.prof.leave()
     k
 }
@@ -1695,18 +1769,19 @@ fn Gen.next_line(mut g: Gen, x: f64, y: f64) {
 }
 
 fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
-    let a = g.s.edges.len()
+    let outer = g.string
+    g.string = g.s.edges.len()
     let b = Bounds {}
     d.prof.enter(P_TEXT)
     g.text(mut d, s, mut b)
-    g.ink_letters(mut d)
-    g.flush_text(mut d, a, b)
-    g.flush_wild(mut d)
+    g.end_string(mut d, b)
+    g.string = outer
     d.prof.leave()
 }
 
 fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tasks } {
-    let a = g.s.edges.len()
+    let outer = g.string
+    g.string = g.s.edges.len()
     let b = Bounds {}
     let vert = g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].cmap.vertical
     d.prof.enter(P_TEXT)
@@ -1717,10 +1792,32 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
             g.tm = (if vert { Mat { f: k } } else { Mat { e: k * g.g.tz } }).then(g.tm)
         } else if v.k == STR { g.text(mut d, t.bytes(v), mut b) }
     }
-    g.ink_letters(mut d)
-    g.flush_text(mut d, a, b)
-    g.flush_wild(mut d)
+    g.end_string(mut d, b)
+    g.string = outer
     d.prof.leave()
+}
+
+fn Gen.end_string(mut g: Gen, mut d: Doc, b: Bounds) needs { std.tasks.Tasks } {
+    g.ink_letters(mut d)
+    g.flush_text(mut d, g.string, b)
+    g.flush_wild(mut d)
+}
+
+/// Sides of a string, 64 MB, from which it is painted in parts. In a thread that makes a piece of the content it is left to who joins them.
+const LONG_STRING: u64 = 4000000
+
+/// Paints what there is of a string that has too many sides, if it is the same as painting it whole.
+fn Gen.part_string(mut g: Gen, mut d: Doc, mut b: Bounds) needs { std.tasks.Tasks } {
+    if g.hand {
+        g.heavy = true
+        g.stop = true
+        return
+    }
+    if g.g.tr != 0 || g.g.fa < 1.0 || g.g.blend != 0 || g.g.soft != 0 || g.g.fp.k != NULL || g.knock { return }
+    g.end_string(mut d, b)
+    if g.may_forget() { g.forget(mut d) }
+    g.string = g.s.edges.len()
+    b = Bounds {}
 }
 
 /// A string whose letters are far smaller than a pixel is only a faint smear: a bar with the same ink.
@@ -1873,6 +1970,7 @@ fn Gen.text(mut g: Gen, mut d: Doc, s: [u8], mut b: Bounds) needs { std.tasks.Ta
         return
     }
     let id = (g.g.font - 1).to_u64()
+    g.room_for_outlines(mut d)
     // the font of a type 3 glyph that is being drawn is away
     if !g.fonts.has(id) {
         if shown { g.lost() }
@@ -2042,6 +2140,7 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, (id, other), gid, place, mode, clip, mut b) }
         // the program of a letter may have two million steps
         if q.paths.len() != had { let _t = g.tick(256) }
+        if g.s.edges.len() > g.string + LONG_STRING { g.part_string(mut d, mut b) }
         if other != 0 {
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }
@@ -2185,6 +2284,8 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         }
     }
     if mode & 3 == 1 || mode & 3 == 2 {
+        // the cells of a pattern may have asked for others
+        let k = d.outline(mut q, gid)
         let p = q.paths[k].placed(place)
         let a = g.s.edges.len()
         let dashed = g.g
