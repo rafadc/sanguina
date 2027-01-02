@@ -1179,7 +1179,7 @@ test "the name of a map may have anything, and is looked for only where it can b
 }
 
 test "a code of more than four bytes changes nothing of a map of Unicode" {
-    let map = "1 begincidchar <aa00003042> 7 endcidchar 1 begincidrange <aa00003040> <aa00003050> 9 endcidrange"
+    let map = "1 begincidchar <aa30420000> 7 endcidchar 1 begincidrange <aa30400000> <aa30500000> 9 endcidrange"
     for parent in ["UniJIS-UCS2-H", "UniJIS-UTF16-H"] {
         let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap/UseCMap/$parent/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
         let o = d.load(5)
