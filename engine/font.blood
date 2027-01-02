@@ -1202,6 +1202,21 @@ test "a letter of a font that is not there is that of its CID, whatever its map 
     }
 }
 
+test "the outlines of letters hold so much at most, and the next page begins afresh" {
+    let f = Face {}
+    f.type1(std.bytes.of_str("%!FontName /lenIV -1 def /CharStrings 3 dict begin /.notdef 1 RD a ND /A 5 RD \u{15}aaaa ND /B 5 RD \u{15}aaaa ND end"))
+    let q = Font { face: f }
+    let d = Doc.open(b"")
+    d.short = false
+    assert q.paths.len() == 0 && q.paths[d.outline(mut q, 1)].verbs.len() > 0 && d.held > 0 && !d.short
+    d.held = MAX_OUTLINED + 1
+    assert q.paths[d.outline(mut q, 2)].verbs.len() == 0 && d.short
+    // the letter that was there is still seen
+    assert q.paths[d.outline(mut q, 1)].verbs.len() > 0
+    d.fonts.list.push([q])
+    assert d.take_fonts().list.len() == 0 && d.held == 0
+}
+
 test "the predefined maps of Asian fonts" {
     let d = Doc.open(b"")
     for v in [("90ms-RKSJ-H", 0x82a0u32, 843u32), ("EUC-H", 0xa4a2, 843), ("H", 0x2422, 843), ("GBK-EUC-H", 0xced2, 3809), ("ETen-B5-H", 0xa7da, 1186), ("KSC-EUC-H", 0xb0a1, 1086), ("UniJIS-UCS2-H", 0x3042, 843), ("UniJIS-UTF16-V", 0x3001, 7887)] {
@@ -1647,22 +1662,36 @@ priv fn extent(p: Path) -> Box4 {
     b
 }
 
-/// Where in `paths` the outline of a glyph is.
+/// Numbers that the outlines of all the fonts may hold, 64 MB, besides the last one. The program of a letter has two million steps, which are up to 32 MB:
+/// 255 letters in 17 KB took all the memory there is.
+const MAX_OUTLINED: u64 = 8000000
+
+/// The fonts kept from other pages, if they are not too many nor too large.
+fn Doc.take_fonts(mut d: Doc) -> Fonts {
+    let all = std.mem.take(mut d.fonts)
+    if all.list.len() <= MAX_FONTS && d.held <= MAX_OUTLINED / 2 { return all }
+    d.held = 0
+    Fonts {}
+}
+
+/// Where in `paths` the outline of a glyph is. Past `MAX_OUTLINED` it is an empty one, and the page is not whole.
 @inline
 fn Doc.outline(mut d: Doc, mut q: Font, gid: u32) -> u64 {
     if q.have.get_cloned(gid.to_u64()) is .Some(i) { return i.to_u64() }
     d.prof.enter(P_GLYPH)
-    let k = q.new_path(gid)
+    let k = q.new_path(gid, d.held > MAX_OUTLINED)
+    if d.held > MAX_OUTLINED { d.short = true }
+    d.held += q.paths[k].pts.len() + q.paths[k].verbs.len() / 8
     d.prof.leave()
     k
 }
 
 @inline(never)
-fn Font.new_path(mut q: Font, gid: u32) -> u64 {
-    let (p, w) = q.face.outline(if q.stand_in && !q.composite { gid & 0xffff } else { gid })
+fn Font.new_path(mut q: Font, gid: u32, full: bool) -> u64 {
+    let (p, w) = if full { (Path {}, 0.0f64) } else { q.face.outline(if q.stand_in && !q.composite { gid & 0xffff } else { gid }) }
     q.wides.push(w * 1000.0)
     let b = extent(p)
-    if q.stand_in && !q.composite && gid >= 65536 {
+    if q.stand_in && !q.composite && gid >= 65536 && !full {
         let (mark, _) = q.face.outline(gid >> 16)
         let k = extent(mark)
         // a mark above goes over the middle of the letter, higher on a capital; one below hangs from its right end

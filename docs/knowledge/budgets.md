@@ -42,6 +42,11 @@ A dictionary with more than `MANY_KEYS` has the order of its keys after it (`Sto
 went through the list: 64,000 fonts used once each took 9.7 s of processor and take 3.2, and a form with 8,000 fonts drawn 4,000 times, up to 6 s and now 0.9. Who goes over the
 keys in order still finds them as they were written, also those that are there twice. Two million keys take 0.6 s more to read.
 
+The outlines of letters are kept for the whole document, and all of them together have a limit (`MAX_OUTLINED`, `font.blood`): 8 million numbers, 64 MB. The program of a letter has two million
+steps, up to 32 MB of outline, and 255 letters that call themselves took all the memory before the clock said anything. Past it letters are left out and the page is partial, and a page that begins
+with more than half of it drops the fonts of those before (`Doc.take_fonts`), as it does with more than `MAX_FONTS`. The pieces of a Type 1 font (`/Subrs`) are kept by their number in a map, not in a
+list with holes: one with the number 65535 alone made 1.5 MB of a few bytes, for each font.
+
 A mesh of patches has a limit of its own besides the clock: 60 million cells (`Canvas.fuel`, `shade.blood`). A patch that does not fit in what is left of them is
 not drawn, and the page is partial. `Canvas.patch` counts the cells of each way by the length of that way. A way that bends, or four colours
 out of one plane, ask for more, up to the count of the longest way: by the length alone, thin patches with curved short sides left ten times more seams

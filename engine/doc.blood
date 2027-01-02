@@ -62,6 +62,8 @@ pub struct Doc {
     share: u64 = 1
     /// Fonts in use, kept from one page to the next.
     pub fonts: Fonts = Fonts {}
+    /// Numbers in the outlines of their letters: see `MAX_OUTLINED`.
+    held: u64 = 0
     /// Files of fonts of the system, by the key of their names: see `bring_fonts`.
     shelf: Map<u64, Vec<u8>> = Map.new()
     /// More folders of fonts to look in, besides those of the system: see `own_folders`.
@@ -146,6 +148,7 @@ struct Parts {
     alone: bool = true
     share: u64 = 1
     fonts: Fonts = Fonts {}
+    held: u64 = 0
     shelf: Map<u64, Vec<u8>> = Map.new()
     folders: Vec<str> = []
     files: Vec<str> = []
@@ -198,6 +201,7 @@ fn Doc.trade(mut d: Doc, mut b: Parts) {
     std.mem.swap(mut d.alone, mut b.alone)
     std.mem.swap(mut d.share, mut b.share)
     std.mem.swap(mut d.fonts, mut b.fonts)
+    std.mem.swap(mut d.held, mut b.held)
     std.mem.swap(mut d.shelf, mut b.shelf)
     std.mem.swap(mut d.folders, mut b.folders)
     std.mem.swap(mut d.files, mut b.files)
