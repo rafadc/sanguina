@@ -948,7 +948,8 @@ priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
             }
             if !chained { seen.push(o.r) }
         }
-        if o.kind == O_BEGIN { deep += 1 }
+        // one that made no difference was left empty, and without its end (`Gen.end`)
+        if o.kind == O_BEGIN && !o.r.empty() { deep += 1 }
     }
     out
 }
