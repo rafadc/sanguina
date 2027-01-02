@@ -32,6 +32,8 @@ struct CMap {
     /// In the order of `tidy`. `cid` is 1 for those with holes.
     spaces: Vec<CRange> = []
     ranges: Vec<CRange> = []
+    /// Of a map of Unicode that another changes, the characters that the other gives: in order, and without overlaps.
+    changed: Vec<CRange> = []
     /// What is shown for the codes that `ranges` does not have: all of each row, the same CID. The last ones win.
     bare: Vec<CRange> = []
     /// `ranges` go by the length of the codes and then by where they begin. This says that they are in order whatever the length.
@@ -773,7 +775,7 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
     let desc = d.get(df, "FontDescriptor")
     q.face = d.program(desc)
     let enc = d.get(f, "Encoding")
-    q.cmap = d.cmap(enc)
+    if enc.k == NAME { d.named_cmap(mut q.cmap, d.st.bytes(enc).to_vec()) } else { q.cmap = d.cmap(enc) }
     q.said = d.get(f, "ToUnicode")
     let info = d.get(df, "CIDSystemInfo")
     let ordering = d.get(info, "Ordering")
@@ -868,15 +870,33 @@ fn Doc.load_composite(mut d: Doc, f: Obj, mut q: Font, mut all: Fonts) needs { s
 /// The Unicode of a code of a composite font, as far as the font tells; 0 if it does not.
 fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
     if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said) } else { CMap { sorted: true } }) }
-    let u: u32 = 0
-    if q.cmap.form != 0 { u = q.cmap.next(s, 0).0 } else if q.uni is .Some(t) {
+    if q.uni is .Some(t) { if t.short { d.short = true } }
+    q.said_char(s, q.cmap.next(s, 0).0, cid)
+}
+
+/// The Unicode of the code at the start of `s`, by what the font says and then by its collection. 0 if nobody knows.
+fn Font.said_char(q: Font, s: [u8], code: u32, cid: u32) -> u32 {
+    if q.cmap.is_char(code) { return code }
+    let (u, guess) = (0u32, 0u32)
+    if q.uni is .Some(t) {
         let (v, n, own) = t.next(s, 0)
         u = if t.plain { t.find(v, n) } else { own }
-        if t.short { d.short = true }
-        if u == 0 && t.plain && q.order is .None { u = own }
+        guess = own
     }
-    if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
+    if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } else { u = guess } }
+    if u == 0 && q.cmap.form != 0 { u = code }
     u
+}
+
+/// Whether the codes are characters, and nothing says that this one stands for another thing.
+fn CMap.is_char(c: CMap, u: u32) -> bool {
+    if c.form == 0 { return false }
+    let (lo, hi) = (0u64, c.changed.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c.changed[mid].hi < u { lo = mid + 1 } else { hi = mid }
+    }
+    lo == c.changed.len() || c.changed[lo].lo > u
 }
 
 /// How many maps may be built one on another.
@@ -897,7 +917,7 @@ fn Doc.cmap(mut d: Doc, o: Obj) -> CMap {
     let first: Option<Vec<u8>> = .None
     if from.k == NULL && all.len() > 0 && d.spare_time() {
         let data = d.decode(all[all.len() - 1]).data
-        let name = used(data)
+        let name = used(data[0..std.num.min<u64>(data.len(), PROLOGUE)])
         if name.len() > 0 {
             let b = CMap {}
             d.parent(mut b, name)
@@ -927,6 +947,9 @@ fn Doc.cmap(mut d: Doc, o: Obj) -> CMap {
     c
 }
 
+/// Where a program says what it is built on: before its codes, and after some lines of comments.
+const PROLOGUE: u64 = 65536
+
 /// The map that the program of another says that it is built on, or nothing.
 priv fn used(data: [u8]) -> Vec<u8> {
     let p: u64 = 0
@@ -947,7 +970,7 @@ priv fn used(data: [u8]) -> Vec<u8> {
 
 /// The predefined map that another is built on. A ToUnicode may be built on those that go from the CIDs of a collection to characters.
 fn Doc.parent(mut d: Doc, mut c: CMap, name: [u8]) {
-    if std.bytes.starts_with(name, b"Adobe-") && std.bytes.ends_with(name, b"-UCS2") {
+    if std.bytes.starts_with(name, b"Adobe-") && name.len() > 11 && std.bytes.ends_with(name, b"-UCS2") {
         let of = collection(name[6..name.len() - 5])
         if of < COLLECTIONS && d.table(mut c, of, b"unicode", 0) { return }
     }
@@ -1141,6 +1164,35 @@ test "a map has the codes of the one that it is built on, whoever says which one
     } } }
 }
 
+test "the name of a map may have anything, and is looked for only where it can be" {
+    for name in ["Adobe-UCS2", "Adobe--UCS2", "Adobe-", "-UCS2", "Adobe-Nobody-UCS2", "Uni", "Uni-", "V", "-", "Identity"] { for program in [true, false] {
+        let map = "${if program { "/$name usecmap " } else { "" }}1 begincidchar <0041> 7 endcidchar"
+        let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap${if program { "" } else { "/UseCMap/$name" }}/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
+        let o = d.load(5)
+        assert d.cmap(o).next([0u8, 0x41], 0).2 == 7
+    } }
+    let d = Doc.open(page_of("/X 5 0 R/Y/Adobe-UCS2", "", ""))
+    let c = CMap {}
+    d.parent(mut c, b"Adobe-UCS2")
+    assert c.unknown
+    assert used("${"usecmap ".repeat(3)}/H usecmap").view_of().eq(b"H")
+}
+
+test "a letter of a font that is not there is that of its CID, whatever its map or its table is built on" {
+    provide { std.tasks.PoolTasks } {
+        let own = "1 begincodespacerange <0000> <ffff> endcodespacerange 1 begincidchar <3042> 34 endcidchar"
+        // the encoding, the rest of the font, what is in the stream and the code of an `a` or an `A` of Japan1, with the same letter by its CID alone
+        for t in [("/Identity-H", "/ToUnicode 6 0 R", "", "/Identity-H usecmap 1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0041> <0058> endbfchar", "0042", "0042"), ("6 0 R", "", "", "/UniJIS-UCS2-H usecmap $own", "3042", "0022"), ("6 0 R", "", "/UseCMap/UniJIS-UCS2-H", "$own", "3042", "0022"), ("6 0 R", "", "/UseCMap/UniJIS-UCS2-H", "$own", "0041", "0022")] {
+            let px: Vec<Vec<u32>> = []
+            for (enc, rest, code) in [(t.0, t.1, t.4), ("/Identity-H", "", t.5)] {
+                let more = "5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding $enc$rest/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/DW 700/CIDSystemInfo<</Registry(Adobe)/Ordering(Japan1)/Supplement 2>>>>]>>endobj\n6 0 obj<<${t.2}/Length ${t.3.len}>>stream\n${t.3}\nendstream endobj\n"
+                px.push(drawn("/Font<</F 5 0 R>>", "BT /F 60 Tf 20 20 Td <$code> Tj ET", more))
+            }
+            assert px[0] == px[1] && px[0].contains(0xff000000)
+        }
+    }
+}
+
 test "the predefined maps of Asian fonts" {
     let d = Doc.open(b"")
     for v in [("90ms-RKSJ-H", 0x82a0u32, 843u32), ("EUC-H", 0xa4a2, 843), ("H", 0x2422, 843), ("GBK-EUC-H", 0xced2, 3809), ("ETen-B5-H", 0xa7da, 1186), ("KSC-EUC-H", 0xb0a1, 1086), ("UniJIS-UCS2-H", 0x3042, 843), ("UniJIS-UTF16-V", 0x3001, 7887)] {
@@ -1204,11 +1256,13 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     c.list(list, st, args)
     if st.full { c.short = true }
     c.identity = c.ranges.len() == 0 && (had || c.spaces.len() == 0)
-    if c.form != 0 { for i in above..c.ranges.len() {
+    if c.form != 0 && c.ranges.len() > above { for i in above..c.ranges.len() {
         // what it is built on goes by characters, in four bytes, and its own codes are in the form of the strings
         let r = c.ranges[i]
         c.ranges[i] = CRange { len: 4, lo: c.encoded(r.lo, r.len), hi: c.encoded(r.hi, r.len), cid: r.cid }
-    } }
+        if c.ranges[i].lo <= c.ranges[i].hi { c.changed.push(c.ranges[i]) }
+    }
+    c.changed = last_wins(c.changed) }
     if c.plain && c.spaces.len() > 0 { c.space(2, 0, 0xffff) }
     c.tidy()
     // a code that is given twice is what the last one says; codes of another length are others
@@ -1827,14 +1881,11 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         let other: u64 = 0
         let lying = false
         if q.spare {
-            if q.cmap.form != 0 { u = code } else {
-                if q.uni is .Some(t) { u = t.next(s, i - n).2 }
-                if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
-                if u == 0 && cid.to_u64() < q.chars.len() {
-                    u = q.chars[cid.to_u64()]
-                    // very likely, but a guess
-                    if seen && mode != 3 && u > 32 { g.partial = true }
-                }
+            u = q.said_char(s[i - n..s.len()], code, cid)
+            if u == 0 && q.cmap.form == 0 && cid.to_u64() < q.chars.len() {
+                u = q.chars[cid.to_u64()]
+                // very likely, but a guess
+                if seen && mode != 3 && u > 32 { g.partial = true }
             }
             missing = missing || !blank(u)
             if missing && q.face.kind != FACE_NONE && !q.cmap.vertical {

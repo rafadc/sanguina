@@ -155,7 +155,9 @@ fn Doc.meaning(mut d: Doc, mut q: Font, mut all: Fonts, id: u64, code: [u8], cid
         }
     }
     if u < 32 && q.composite {
-        if q.cmap.form != 0 { u = q.cmap.next(code, 0).0 } else if q.order is .Some(t) { u = t.find(cid, 0) }
+        let c = q.cmap.next(code, 0).0
+        if q.cmap.is_char(c) { u = c } else if q.order is .Some(t) { u = t.find(cid, 0) }
+        if u == 0 && q.cmap.form != 0 { u = c }
     }
     if u < 32 && gid != 0 && !q.stand_in {
         if !q.sense.looked {
