@@ -22,6 +22,8 @@ const MAX_HOLED: u64 = 1000
 struct CMap {
     /// Two bytes, code = CID.
     identity: bool = false
+    /// It is built on one of those, and gives some codes itself: the others of two bytes are still their own CIDs.
+    plain: bool = false
     /// The codes are Unicode in units of so many bits; 0 if they are not.
     form: u8 = 0
     /// A name that nobody knows: what the codes mean is a guess.
@@ -868,8 +870,10 @@ fn Doc.char_of(mut d: Doc, mut q: Font, s: [u8], cid: u32) -> u32 {
     if q.uni is .None { q.uni = .Some(if q.said.k == STREAM || q.said.k == NAME { d.cmap(q.said) } else { CMap { sorted: true } }) }
     let u: u32 = 0
     if q.cmap.form != 0 { u = q.cmap.next(s, 0).0 } else if q.uni is .Some(t) {
-        u = t.next(s, 0).2
+        let (v, n, own) = t.next(s, 0)
+        u = if t.plain { t.find(v, n) } else { own }
         if t.short { d.short = true }
+        if u == 0 && t.plain && q.order is .None { u = own }
     }
     if u == 0 { if q.order is .Some(t) { u = t.find(cid, 0) } }
     u
@@ -889,7 +893,19 @@ fn Doc.cmap(mut d: Doc, o: Obj) -> CMap {
         from = d.get(from, "UseCMap")
         for m in all { if from.k == STREAM && m.b == from.b { again = true } }
     }
-    if from.k == NAME { d.named_cmap(mut c, d.st.bytes(from).to_vec()) } else if from.k != NULL || all.len() == 0 { c.identity = true }
+    // some only say it in the program
+    let first: Option<Vec<u8>> = .None
+    if from.k == NULL && all.len() > 0 && d.spare_time() {
+        let data = d.decode(all[all.len() - 1]).data
+        let name = used(data)
+        if name.len() > 0 {
+            let b = CMap {}
+            d.parent(mut b, name)
+            if !b.unknown { c = CMap { identity: b.identity, form: b.form, spaces: b.spaces, ranges: b.ranges, sorted: b.sorted, room: c.room } }
+        }
+        first = .Some(data)
+    }
+    if from.k == NAME { d.parent(mut c, d.st.bytes(from).to_vec()) } else if from.k != NULL || all.len() == 0 { c.identity = true }
     if from.k == STREAM && !again { d.short = true }
     while all.try_pop() is .Some(m) {
         // each one may take long
@@ -901,13 +917,41 @@ fn Doc.cmap(mut d: Doc, o: Obj) -> CMap {
         c.vertical = false
         let wm = d.get(m, "WMode")
         if wm.is_num() { c.vertical = wm.int() == 1 }
-        let data = d.decode(m).data
+        let data = if first is .Some(b) { b } else { d.decode(m).data }
+        first = .None
         // whoever only reads the page cannot wait for more than any true one has
         if d.reads { data.truncate(std.num.min<u64>(data.len(), MAX_MAP)) }
         c.read(data)
         if c.short { d.short = true }
     }
     c
+}
+
+/// The map that the program of another says that it is built on, or nothing.
+priv fn used(data: [u8]) -> Vec<u8> {
+    let p: u64 = 0
+    while true {
+        let at = std.bytes.find(data, p, data.len(), b"usecmap")
+        if at >= data.len() { return [] }
+        // a word elsewhere, as in a comment, has no name just before it
+        let from = at
+        while from > 0 && at - from < 128 && data[from] != '/' { from -= 1 }
+        let name = std.bytes.trim_ascii(data[from..at])
+        let whole = name.len() > 1 && name[0] == '/'
+        for c in name { if c <= 32 { whole = false } }
+        if whole { return name[1..].to_vec() }
+        p = at + 7
+    }
+    []
+}
+
+/// The predefined map that another is built on. A ToUnicode may be built on those that go from the CIDs of a collection to characters.
+fn Doc.parent(mut d: Doc, mut c: CMap, name: [u8]) {
+    if std.bytes.starts_with(name, b"Adobe-") && std.bytes.ends_with(name, b"-UCS2") {
+        let of = collection(name[6..name.len() - 5])
+        if of < COLLECTIONS && d.table(mut c, of, b"unicode", 0) { return }
+    }
+    d.named_cmap(mut c, name)
 }
 
 /// Whether, as a ToUnicode, it says nothing: no codes, or a long row of them that are each their own character.
@@ -1079,6 +1123,24 @@ test "ranges laid over others" {
     for v in [(5u32, 1u32), (9, 0), (10, 100), (12, 2), (13, 3), (14, 104), (17, 107), (18, 3), (25, 10), (31, 16), (32, 202), (39, 209), (50, 4), (52, 0)] { assert c.find(v.0, 2) == v.1 }
 }
 
+test "a map has the codes of the one that it is built on, whoever says which one it is" {
+    let space = "1 begincodespacerange <0000> <ffff> endcodespacerange "
+    for key in [true, false] { for program in [true, false] { if key || program {
+        // the parent, a code of it and its CID, the code that the map gives as 7, and whether it has spaces of codes
+        for t in [("Identity-H", "0042", 0x42u32, "0041", true), ("Identity-V", "0042", 0x42, "0041", false), ("UniJIS-UCS2-H", "3042", 843, "3044", false), ("UniJIS-UTF16-H", "3042", 843, "3044", true), ("UniJIS-UTF16-H", "3042", 843, "d840dc0b", false), ("UniJIS-UTF8-H", "e38182", 843, "e38184", false), ("UniJIS-UTF32-H", "00003042", 843, "00003044", false), ("90ms-RKSJ-H", "82a0", 843, "82a2", false), ("Adobe-Japan1-UCS2", "034b", 0x3042, "034c", true)] {
+            let map = "% not /this one usecmap\n${if program { "/${t.0} usecmap " } else { "" }}${t.4}1 begincidchar <${t.3}> 7 endcidchar"
+            let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap${if key { "/UseCMap/${t.0}" } else { "" }}/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
+            let o = d.load(5)
+            let c = d.cmap(o)
+            for (code, cid) in [(t.1, t.2), (t.3, 7u32)] {
+                let s = ascii_hex(code)
+                let (_, n, got) = c.next(s, 0)
+                assert n == s.len() && got == cid
+            }
+        }
+    } } }
+}
+
 test "the predefined maps of Asian fonts" {
     let d = Doc.open(b"")
     for v in [("90ms-RKSJ-H", 0x82a0u32, 843u32), ("EUC-H", 0xa4a2, 843), ("H", 0x2422, 843), ("GBK-EUC-H", 0xced2, 3809), ("ETen-B5-H", 0xa7da, 1186), ("KSC-EUC-H", 0xb0a1, 1086), ("UniJIS-UCS2-H", 0x3042, 843), ("UniJIS-UTF16-V", 0x3001, 7887)] {
@@ -1115,6 +1177,8 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     let args: Vec<Obj> = []
     let p: u64 = 0
     let had = c.identity
+    if had && !c.unknown { c.plain = true }
+    let above = c.ranges.len()
     let list: [u8] = b""
     while p < data.len() {
         let at = p
@@ -1140,6 +1204,12 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     c.list(list, st, args)
     if st.full { c.short = true }
     c.identity = c.ranges.len() == 0 && (had || c.spaces.len() == 0)
+    if c.form != 0 { for i in above..c.ranges.len() {
+        // what it is built on goes by characters, in four bytes, and its own codes are in the form of the strings
+        let r = c.ranges[i]
+        c.ranges[i] = CRange { len: 4, lo: c.encoded(r.lo, r.len), hi: c.encoded(r.hi, r.len), cid: r.cid }
+    } }
+    if c.plain && c.spaces.len() > 0 { c.space(2, 0, 0xffff) }
     c.tidy()
     // a code that is given twice is what the last one says; codes of another length are others
     let all: Vec<CRange> = []
@@ -1427,13 +1497,13 @@ fn CMap.next(c: CMap, s: [u8], at: u64) -> (u32, u64, u32) {
     }
     n = std.num.min<u64>(n, left)
     let v = code_of(s[at..at + n])
-    (v, n, if c.identity { v } else { c.find(v, n) })
+    (v, n, if c.identity { v } else if c.plain && n == 2 { c.place(v, n) ?? v } else { c.find(v, n) })
 }
 
 /// The CID to show for a code of `n` bytes that has none (ISO 32000-2, 9.7.6.3), and nothing if it has one. 0 if the map says nothing. It is
 /// for the map of a font only: in a ToUnicode table there are characters, and none is lacking.
 priv fn CMap.instead(c: CMap, v: u32, n: u64) -> Option<u32> {
-    if c.identity || c.place(v, n) is .Some(_) { return .None }
+    if c.identity || (c.plain && n == 2) || c.place(v, n) is .Some(_) { return .None }
     let i = c.bare.len()
     while i > 0 {
         i -= 1
@@ -1462,6 +1532,12 @@ priv fn CMap.character(c: CMap, s: [u8]) -> (u32, u64) {
         for i in 1..n { u = u << 6 | (u8at(s, i) & 63) }
     }
     (u.to_u32(), std.num.min<u64>(n, s.len()))
+}
+
+/// The character of a code of `len` bytes.
+priv fn CMap.encoded(c: CMap, v: u32, len: u8) -> u32 {
+    let b = [(v >> 24).to_u8(), ((v >> 16) & 255).to_u8(), ((v >> 8) & 255).to_u8(), (v & 255).to_u8()]
+    c.character(b[4 - std.num.min<u64>(len.to_u64(), 4)..4]).0
 }
 
 /// What the ranges give for a code of `n` bytes, or for one of any length if `n` is 0. 0 if nothing.

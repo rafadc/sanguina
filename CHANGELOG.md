@@ -13,6 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
 - **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
+- **Fonts whose own table of codes is built on another** (`usecmap`) show all their letters. Of one built on `Identity-H` only the letters that it gives itself were seen, and none of the others if only the program of the table says what it is built on.
 
 ## 0.3.4 (2027-01-02)
 
