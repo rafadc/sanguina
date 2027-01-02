@@ -394,6 +394,16 @@ What these numbers do not say:
 
 ## Linux
 
+### v0.3.4 on Linux
+
+Seen on 2 January 2027 on a shared Linux server, with c7b1479, the engine of the version but for its number. **It is not a score**, and no time of it is to be compared with the others here: the server was busy.
+
+- **Conformance**: 489 of 489 with seeds 222333, 905061207 and 148513242, with the arena at 0489c056.
+- **Hostile files**: two writings of those of seed 512907364, 606 files in all, with one thread and with three. None stops the engine by a fault.
+- **Hard pages**: all of them with two seeds, in the writings that each has: 106 files and 130 pages. None is blank, partial or late, and all were looked at. 118 have the same pixels as in v0.3.3, and in the other 12 (gigapixel, helipuerto and pergamino) the mean changes by 0.002 levels of 255 at most, and the worst of their pixels by 13.
+- **With the address and the thread sanitizers**: the same hostile files, the pages of conformance with one seed, the faults of earlier versions and the 308 odd pages. Neither says anything.
+- The everyday pages, the real documents, text and interactivity were not scored.
+
 ### v0.3.1 on Linux
 
 Seen on 31 December 2026 on a shared Linux server, against v0.3.0 on the same one, with the arena at 3fb6027f. **Neither engine tried is that of the version.** 13e4b8b and
