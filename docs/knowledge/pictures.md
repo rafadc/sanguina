@@ -227,6 +227,8 @@ Three ways, in this order (`jpeg.blood`):
    rows and turns each block into pixels as soon as it has read it (`Jpeg.bands`): the coefficients never leave the nearest memory. Otherwise
    a turn of them is read first and then turned into pixels.
 2. Without them: `Jpeg.leap`, from places in the middle. The header of `leap.blood` tells why that works.
+   What the threads read waits until it is known how they meet, so a blank block is kept as its level alone (`Blocks`), not as 64 numbers: in a
+   scanned page nearly all are so, and touching that memory took more than reading. With 4 threads, a white page of 2544 x 3360: 17.7 → 8.4 ms of the JPEG.
 3. One thread reads, while others turn the rows already read into pixels.
 
 In a scan of more than 4,000 blocks a table of 1,024 entries gives the code and its number in one step (`Huff.quick`); in a small one, filling it takes longer than what it

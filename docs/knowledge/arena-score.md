@@ -37,7 +37,7 @@ everyday pages 266 and 314 had a seam that depended on the seed: its cells now o
 
 ## The notes for time
 
-- **Internet:** 1 up to 8 ms, or up to half the time of the fastest mature reader if that is longer. Zero at 20 times that,
+- **Internet** (arena at 0489c056): 1 up to 16 ms to turn a page, 100 to open and 50 to enlarge to 4000 pixels. Zero at 20 times that,
   and by logarithm in between. **Half of the note is the mean of the worst tenth**, so a slow page counts far more than many
   that are fast already.
 - **Fixed tests:** from 1 to 0, by logarithm. Scroll 2 to 50 ms, jump 10 to 300, zoom 15 to 500, giant page 300 to 15000.
