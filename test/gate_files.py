@@ -4,9 +4,8 @@ of gate.txt and the answers. Once for each computer, and it is long.
   gate_files.py                       all that is missing
   gate_files.py --find ID PAGE WHY    the line of gate.txt for a document of the public collection"""
 import argparse, concurrent.futures, glob, hashlib, io, os, shutil, signal, subprocess, sys, tempfile, urllib.request, zipfile, zlib
-from gate import DATA, HARD, HEAVY, HERE, KINDS, MADE, SCRIPTS, SEED, SEEDS, WRITINGS, answer, engine_of, enlarge, hard, heavy, listed, put, side_of, slug, stop, tasks, where
+from gate import ARENA, DATA, HARD, HEAVY, HERE, KINDS, MADE, SCRIPTS, SEED, SEEDS, WRITINGS, WRITTEN, answer, engine_of, enlarge, hard, heavy, listed, put, side_of, slug, stop, tasks, where
 
-ARENA = '654f6170a84176336a4cf964265ffc0d0a61a9c3'      # the commit of the arena whose scripts write the files
 FROM = 'https://github.com/devruso-php-caca/pdf-arena'
 NOT = ('/docs', '/functions', '/medir/adaptadores', '/medir/contrincantes')       # never brought: the programs of other readers, and the web page
 COLLECTION = 'https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/'
@@ -113,8 +112,8 @@ def prepare():
         if kind == 'internet' and not os.path.exists(f := where('docs', None, w[0] + '.pdf')):
             put(f, document(w[0], int(w[2]), int(w[3]), w[4]))
     jobs = [('small', 1500, 1, [sys.executable if not os.path.exists(HEAVY) else 'python3', os.path.join(HERE, 'gate_files.py'), '--small'], None)]
-    for kind, script, many in (('hostile', 'hostil.py', KINDS['hostile']['hostile'] + KINDS['large']['large']), ('conforme', 'conforme.py', KINDS['cases']['conformance'])):
-        if len(glob.glob(os.path.join(d := where(kind, SEED), '*.pdf'))) < many:
+    for kind, script, many in (('hostile', 'hostil.py', KINDS['hostile']['hostile'] + KINDS['large']['large']), ('conforme', 'conforme.py', KINDS['cases']['conformance'] + KINDS['large']['conformance'])):
+        if len(glob.glob(os.path.join(d := where(kind, WRITTEN), '*.pdf'))) < many:
             jobs.append((kind, 2500, 1, ['python3', script, 'todos', '--semilla', str(SEED), '--out', d + '.part'], (d + '.part', d)))
     for seed, name, w in dict.fromkeys([(s, n, 0) for s in SEEDS for n in ('infinito', 'fractal')] + [(SEED, n, w) for n in HARD for w in WRITINGS.get(n, (0,))]):
         if not os.path.exists(f := hard(seed, name, w)):

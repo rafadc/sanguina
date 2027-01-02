@@ -15,6 +15,7 @@ machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.mem
     python3 conforme.py todos --semilla $S
     python3 hostil.py todos --semilla $S
     python3 corrientes.py --semilla $S
+    python3 letras.py --semilla $S                       # the pages of text
     python3 medir/referencia.py                          # the exact answers of the monsters; more than an hour of CPU
     python3 medir/versiones.py generar                   # each monster in three other writings
     python3 medir/arena.py compilar                      # the judges, MuPDF, PDFium and Poppler
@@ -22,7 +23,7 @@ machine with macOS's `sysctl`; on Linux put one in the PATH that answers `hw.mem
     python3 medir/reales.py consenso && python3 medir/internet.py consenso
 
     cp /path/to/sanguina lectores/bin/                   # the arena has sanguina among its readers: this takes its place
-    for suite in arena versiones conformidad paginas_corrientes estabilidad reales internet interactividad; do
+    for suite in arena versiones conformidad paginas_corrientes texto estabilidad reales internet interactividad; do
         python3 medir/$suite.py medir --lectores sanguina
     done
 

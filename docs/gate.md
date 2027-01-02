@@ -14,9 +14,9 @@ or without an answer that the arena computes. The last line says then "Passes, b
 |---|---|---|
 | `unit`, `smoke`, `odd` | The three checks, as they are in the checkout | They fail |
 | `compare` | `compare.py --all` | A file stops, a page that was whole is not, or only one of the two draws it. Another size and other pixels are only told |
-| `hostile`, `large` | The 288 hostile files of PDF Arena, with one seed. The three that take over 1.9 GB are in a job of their own | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
+| `hostile`, `large` | The 318 hostile files of PDF Arena, with one seed. The four that take over 1.9 GB are in a job of their own, with a page of conformance that takes as much | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
 | `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
-| `cases` | Conformance with one seed, and the faults of before | The same |
+| `cases` | The 489 pages of conformance with one seed, and the faults of before | The same. The table names those that are wrong in main too, and they stop nothing |
 
 All of them also fail if a file of theirs is missing, or if main itself draws nothing and does not say why.
 
@@ -26,7 +26,7 @@ All of them also fail if a file of theirs is missing, or if main itself draws no
 ## How it decides
 
 Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
-What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. A page that the clock stopped has then three times more.
+What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. The memory is that of the engine without the pages of the PDF, which it maps: the system takes them back when a job is near its cap, and the same engine was of 1773 MB in gigapixel once and of 2689 the next time, with 40 of its own. Of main it is the most seen that counts. A page that the clock stopped has then three times more.
 A crash counts even if it is seen once. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
 
 Two gates may run at once, each in its own folder: each stops only its own jobs, and what they keep of main is joined. In one folder they would empty each other's `compare.noindex`.
@@ -55,6 +55,13 @@ A case is a page that stopped a version, or that a reviewer found. One of these:
 
 Then run `gate_files.py` again, and the gate with an engine that has the fault, to see that it is found.
 
+## When the arena changes its files
+
+Put its commit in `ARENA` of `test/gate.py`, and how many pages there are now in `KINDS`, and run `gate_files.py`. The scripts, the hostile files and conformance go in folders with the name of the commit,
+so a gate of before goes on working beside the new one. Draw the new files before with the engine of main: what takes over 1.9 GB goes in `LARGE`. Merge only when the files are on the computer that checks the
+pull requests, or all of them will fail for lack of files. Infinito, fractal, the hard pages and the answers stay, unless `generar.py`, `figuras.py` or `medir/referencia.py` have changed: then
+`hard` and `answers` have to go too. Once no gate of before is in use, its folders can be removed.
+
 ## What it was tried with
 
 On 1 January 2027, with the commits that reviews or the long checks had stopped: 162 (a hostile file, `codigos_rangos`, a hundred times slower), 164 at its first commit (abismo) and at its second (heat maps),
@@ -65,8 +72,8 @@ does not, for a page that 187 mended later.
 
 - Whether it is faster, or a little slower: only `round.py` decides about times.
 - A fault that main has too, or a page that is as far from its answer as before but in another way.
-- A hostile file that main leaves at 30 seconds (seven of them) is given only 8, with both engines: it sees there whether it ends and the memory, and nothing else.
-- The three hostile files of over 1.9 GB, if the queue has no room for them in 10 minutes. The table says it.
+- A hostile file that main leaves at 30 seconds (ten of them) is given only 8, with both engines: it sees there whether it ends and the memory, and nothing else.
+- The four hostile files of over 1.9 GB and `cinco_forms_blancos`, if the queue has no room for them in 10 minutes. The table says it.
 - Other seeds of the hostile files and of conformance, `mix.py`, `extremes.py`, the thread sanitizer and the reader. Before a release all of that is run as always.
 
 The files of the arena are for these checks only. The engine must never recognise any of them.

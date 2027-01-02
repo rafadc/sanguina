@@ -7,4 +7,8 @@ sys.path[:0]=[R, R+'/medir']
 import arena, paginas_corrientes as pc
 u=arena.ultimos; arena.ultimos=lambda: {k:r for k,r in u().items() if k[0]=='sanguina'}
 c=pc.cargar; pc.cargar=lambda: {k:r for k,r in c().items() if k=='sanguina'}
+if os.path.exists(R+'/medir/texto.jsonl'):
+    import argparse, texto
+    t=texto.cargar; texto.cargar=lambda: {k:r for k,r in t().items() if k=='sanguina'}
+    texto.web(argparse.Namespace(corpus=texto.CORPUS))
 pc.web(None); arena.web(None)

@@ -18,6 +18,9 @@ assert gate.worse(new(far=(0, '')), new(far=(255, ''))) == ['wrong']
 assert gate.partly(base, new(far=(.2, pack(2, 2, 3, 30)))) and not gate.partly(base, new(far=(.2, pack(2, 2, 3, 3)))) and not gate.partly(base, base)
 assert gate.least(base, new(cpu=.5, partial=True))['cpu'] == .5 and not gate.least(base, new(partial=True))['partial']
 
+assert gate.least(base, new(mb=300), max)['mb'] == 300 and gate.least(base, new(mb=300))['mb'] == 100, 'of main, the most memory'
+assert gate.TITLES['large'] == 'hostile files of over 1.9 GB', 'the service that runs the gate for each pull request looks for these words'
+
 # three that do not fit together: the last one waits and is drawn again, and the first one is never stopped
 began, gate.ROOM = [], 1000
 
@@ -57,10 +60,12 @@ def told(part, code, said):
     return rows, bad, left, '\n'.join(gate.table(rows, bad, left, 60))
 
 
-FACT = '{"kind": "%s", "pages": 2, "cpu": [2, 10], "nearer": 0, "farther": 0, "unanswered": %s}\n{"seconds": 1}\n'
+FACT = '{"kind": "%s", "pages": 2, "cpu": [2, 10], "nearer": 0, "farther": 0, "main_too": [], "unanswered": %s}\n{"seconds": 1}\n'
 END = '80 files, 90 pages, 2 differences, in 3 s\n'
 rows, _, _, said = told('hostile', 0, '{"kind": "hostile", "name": "a", "why": "", "bad": true, "what": "1.00 -> 9.00 s of processor"}\n' + FACT % ('hostile', '[]'))
 assert not rows[0][1] and 'DOES NOT PASS' in said and '1.00 -> 9.00 s' in said
+rows, _, _, said = told('cases', 0, (FACT % ('conformance', '[]')).replace('"main_too": []', '"main_too": ["a", "b"]'))
+assert rows[0][1] and 'wrong in main too, 2: a, b |' in said and 'Passes, in' in said, said
 rows, _, left, said = told('hard', 0, FACT % ('exact', '["infinito 1"]'))
 assert rows[0][1] and left and 'Passes, but not complete' in said.splitlines()[-1] and 'infinito 1' in said.splitlines()[-1], said
 rows, _, _, said = told('hard', 143, 'heavy: gate-hard PASSED ITS OWN CAP of 1G\n')
@@ -72,7 +77,7 @@ rows, bad, _, _ = told('compare', 1, '/x/a.pdf page 1 (0_p1): another size\n/x/a
 assert rows[0][1] and [b[1:] for b in bad] == [(False, 'a.pdf page 1 (0_p1): another size')], bad
 assert not told('compare', 1, '/x/a.pdf page 1 (0_p1): only drawn by one\n' + END)[0][0][1]
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the PDFs are: what is mapped of one in memory counts as another thing
     def engine(name, text):
         with open(os.path.join(d, name), 'w') as f:
             f.write('#!/bin/sh\n' + text)
@@ -85,7 +90,7 @@ with tempfile.TemporaryDirectory() as d:
         return [f for f in map(json.loads, out.getvalue().splitlines()) if f.get('bad')]
 
     def files(seed, n):
-        gate.SEED = seed
+        gate.SEED = gate.WRITTEN = seed
         os.makedirs(gate.where('hostile', seed), exist_ok=True)
         for i in range(n):
             with open(gate.where('hostile', seed, f'{i}.pdf'), 'w') as f:
@@ -107,6 +112,16 @@ with tempfile.TemporaryDirectory() as d:
     ended = engine('ended', 'kill -TERM $$\n')
     look(ended, good)
     assert not os.path.exists(gate.book_of(ended, 'hostile')), 'somebody stopped it, and that is not kept'
+
+    if sys.platform == 'linux':
+        # the pages of a PDF that is mapped are not memory of the engine, and what it takes is
+        with open(os.path.join(d, 'big'), 'wb') as f:
+            f.truncate(200 << 20)
+        reads = 'import mmap, sys, time; f = open(sys.argv[1], "rb"); m = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ); x = %s; time.sleep(.3); print(chr(34) + "error" + chr(34))'
+        mapped, takes = (engine(n, f"exec {sys.executable} -c '{reads % x}' $1\n") for n, x in (('mapped', 'sum(m[i] for i in range(0, len(m), 4096))'), ('takes', 'm[:]')))
+        t = dict(pdf=os.path.join(d, 'big'), page=1, side=9, threads=1, limit=30, answer=None)
+        got = [gate.measure(e, t, d, 4000) for e in (mapped, takes)]
+        assert got[0]['end'] == got[1]['end'] == '' and got[0]['mb'] < 100 < 200 <= got[1]['mb'] < 300, got
 
     # files of another seed, of the same name and size, are drawn again with main
     def times():

@@ -59,10 +59,14 @@ The times were measured on a busy Linux computer, with pages of each kind, real 
 
 - Lines with a dash too fine to be seen, where short and long ones are mixed, now that the short ones have all their ink. In pages made to find it, 5,000 translucent ones went from 0.7 to 3.1 s of processor, and 3,000 wide ones that cross the page from 8 to 15. 300,000 short lines in one drawing take 267 MB and not 76.
 - **Pictures of several million samples of side in RGB or CMYK**, that were left out before, take about half a minute on a busy computer. The page may come out partial, and says so. In greys they take 3 to 10 s.
+- Coloured cells with a real gap between them keep it, however thin. For that, one of the surprise pages of the arena, 3248349, with gaps of 0.24 points, was right in 0.3.3 and is not now.
+- One of the hostile files of the arena, `copias_colores`, takes 16% longer on the Mac. We have not found why.
 
 ### In the arena
 
-The score was not measured again. The last whole score is that of 0.3.1, 0.9977 out of 1 with one seed and 0.9939 with another. The engine of this version passes the 489 tests of conformance that the arena has now, with three seeds, on Linux. It had 353 when 0.3.3 was measured. [The results](docs/results.md#v034-on-linux) say what was looked at.
+With a new seed, on a MacBook with an M4, this version gets 99.609 out of 100 and 0.3.3 gets 99.285. If all took 1.45 times longer they would get 99.584 and 99.235. We measured it, not the arena. The arena's own figure for 0.3.3, 99.448, is of another seed and another computer.
+
+All the pages are right in conformance (489, and 482 in 0.3.3), everyday pages (408), text (177) and the documents of pdf.js (792), and so are the 318 hostile files and the 150 damaged ones. Of the 1263 surprise pages 1260 are right, and 1261 were in 0.3.3. The hard pages are as near to their answer as before, and turning pages takes 0.0041 points off the total, where it took 0.0255. [The results](docs/results.md#v034) have the rest.
 
 ## 0.3.3 (2027-01-01)
 

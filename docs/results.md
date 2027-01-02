@@ -11,6 +11,33 @@ Measured with the arena's own scripts, unchanged, on a MacBook with an Apple M4 
 could take more than 8 GB of real memory, watched from outside. All four judges ran here: MuPDF 1.28.7, PDFium 8206,
 Poppler 26.12.0 and PDFKit.
 
+### v0.3.4
+
+One whole round, on 2 January 2027, with the arena at 1b47b15 and a new seed, 123107003. The engine is c7b1479, that of the version but for its number, and v0.3.3 was measured with the same seed and the same files.
+**It was measured here, not by the arena.** The arena's own figure for v0.3.3 is 99.448, with another seed and another computer: it does not compare with these.
+
+| | v0.3.3 | v0.3.4 |
+|---|---|---|
+| **Overall, out of 100, by the arena's sums** | **99.285** | **99.609** |
+| The same, as if all took 1.45 times longer | 99.235 | 99.584 |
+| Conformance | 482 / 489 | 489 / 489 |
+| Everyday pages | | 408 / 408 |
+| Text | | 177 / 177 |
+| Real PDFs of pdf.js | | 792 / 792 |
+| Surprise PDFs | 1261 / 1263 | 1260 / 1263 |
+| Hard pages, out of 100 | 99.027 | 99.027 |
+| Interactivity, out of 100 | 99.93 | 99.99 |
+| Stability, hostile files | 318 / 318 | 318 / 318 |
+| Stability, mutations | 150 / 150 | 150 / 150 |
+| What turning pages takes off the overall, in points of 100 | 0.0255 | 0.0041 |
+| The same, as if all took 1.45 times longer | 0.0932 | 0.0431 |
+
+- **Page 1 of 3248349, a surprise PDF, passes with v0.3.3 and not with this version.** Between its coloured cells there is a real gap of 0.24 points, and it is kept.
+- Two hostile files, `forms_casi_iguales` and `forms_diez_veces`, take up to 33 s of the 45 that they are allowed there, in both versions.
+- `copias_colores` takes 16% longer than in v0.3.3. The cause was not found.
+- The 490 unit tests pass on macOS.
+- What was seen on Linux is [further down](#v034-on-linux).
+
 ### v0.3.3
 
 **The whole score was not measured again**, so there is no total here: the last one is of [v0.3.1](#v031). These parts were, on 1 January 2027, on mains power, with the engine of 6c34a1d, which is that of the version but for its number.
@@ -143,7 +170,7 @@ and 288 hostile files.
 - Slower than v0.3.0, and all accepted: the hostile files `blancos_dobles`, 0.84 → 1.11 s, `flate_dos_veces`, 0.43 → 0.57 s, and `bomba_flate`, 0.37 → 0.42 s. `flujo_repetido` uses 4.2 GB, and used 3.5.
 - Thousands of very large translucent letters in one text object take 3 to 5 times longer since ddac831, in line with their number: `letras_translucidas`, 0.55 → 2.74 s. [v0.3.3](#v033) paints them sooner.
 - With seed 512907364 the arena's own generator fails at `jbig2_dobles`. That file was made by hand, with the largest size that it allows.
-- `results.jsonl` does not have these rounds: `round.py` lacks the text and the sums of now.
+- `results.jsonl` does not have these rounds: `round.py` lacked the text and the sums of now until 1 January 2027.
 - What was seen on Linux, with earlier engines, is [further down](#v031-on-linux).
 
 ### v0.3.0
@@ -396,13 +423,13 @@ What these numbers do not say:
 
 ### v0.3.4 on Linux
 
-Seen on 2 January 2027 on a shared Linux server, with c7b1479, the engine of the version but for its number. **It is not a score**, and no time of it is to be compared with the others here: the server was busy.
+Seen on 2 January 2027 on a shared Linux server, with c7b1479, the engine of the version but for its number. **It is not a score**, which is [above](#v034), and no time of it is to be compared with the others here: the server was busy.
 
 - **Conformance**: 489 of 489 with seeds 222333, 905061207 and 148513242, with the arena at 0489c056.
 - **Hostile files**: two writings of those of seed 512907364, 606 files in all, with one thread and with three. None stops the engine by a fault.
 - **Hard pages**: all of them with two seeds, in the writings that each has: 106 files and 130 pages. None is blank, partial or late, and all were looked at. 118 have the same pixels as in v0.3.3, and in the other 12 (gigapixel, helipuerto and pergamino) the mean changes by 0.002 levels of 255 at most, and the worst of their pixels by 13.
 - **With the address and the thread sanitizers**: the same hostile files, the pages of conformance with one seed, the faults of earlier versions and the 308 odd pages. Neither finds a fault. The one of threads did not get to the end of 19 of the hostile files, which were stopped when they took 3.7 GB with it.
-- The everyday pages, the real documents, text and interactivity were not scored.
+- The everyday pages, the real documents, text and interactivity were not scored on Linux.
 
 ### v0.3.1 on Linux
 

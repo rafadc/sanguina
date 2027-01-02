@@ -169,10 +169,10 @@ def main():
                     notes.setdefault(s[0], {})[(s[1], p)] = note(v[0] * slower[KINDS[s[0]][0]], s[4][p])
         lost = {k: losses(n) for k, n in notes.items()}
         for r in rows:
-            # a fifth of the overall is interactivity: a quarter of it for each kind, and a sixteenth for the giant page
-            r['loss'] = lost.get(r['kind'], {}).get((r['pdf'], r['page']), 0) / 20
+            # a quarter of the overall is interactivity: a quarter of it for each kind, and a sixteenth for the giant page
+            r['loss'] = lost.get(r['kind'], {}).get((r['pdf'], r['page']), 0) / 16
             if r['kind'] == 'hard' and 'abismo' in r['pdf']:
-                r['loss'] = (1 - giant_note(r['ms'] * slower['gigante'])) / 80
+                r['loss'] = (1 - giant_note(r['ms'] * slower['gigante'])) / 64
         rows.sort(key=lambda r: (-round(r['loss'], 6), -r['ms']))
         print('%8s %9s %9s %8s %7s %6s  %-34s %s' % ('loss', 'ms', 'cpu ms', 'outside', 'threads', 'alone', 'page', 'what holds it up'))
         for r in rows[:a.top]:
@@ -194,7 +194,7 @@ def main():
     if missing:
         print('%d documents are not there' % missing)
     for k, n in lost.items():
-        print('%s: %d pages take %.5f from the overall score' % (k, len(n), sum(n.values()) / 20))
+        print('%s: %d pages take %.5f from the overall score' % (k, len(n), sum(n.values()) / 16))
     if a.json:
         with open(a.json, 'w') as f:
             for r in rows[:a.top]:

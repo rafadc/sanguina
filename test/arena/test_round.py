@@ -54,6 +54,13 @@ last = dict(one, scores=four, suites={**one['suites'], 'surprise': [1273, 1275]}
 assert '| Hard pages, by how near they are | 0.800 |' in T.table([last]) and '| Real pages, surprise | 1273 / 1275 |' in T.table([last])
 assert 'Fidelity' not in T.table([last]) and '| Fidelity |' in T.table([one])
 
+# Since 112527f3 text is an axis of its own, and the basic ones multiply one by one. The last are those that the arena published of 0.3.3 at 0489c056.
+text = {**four, 'everyday': 0.5, 'text': 0.8}
+assert abs(T.overall(text) - 0.9 * 0.5 * 0.8 * 0.5) < 1e-9
+published = {'conformance': 483 / 489, 'performance': 0.99100390625, 'stability': 1, 'interactivity': 0.9992, 'everyday': 1, 'text': 1, 'real': 1}
+assert abs(T.overall(published) - 0.9944834918999234) < 1e-12
+assert '| Text | 176 / 177 |' in T.table([dict(one, scores=text, suites={**one['suites'], 'text': [176, 177]})]) and '| Text |' not in T.table([one])
+
 # An old estimate, with one number for everything, says so, and is not put beside a new one.
 new = dict(one, strict=dict(one['strict'], slower=T.SLOWER))
 older = dict(one, strict={k: v for k, v in one['strict'].items() if k != 'slower'})
