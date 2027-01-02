@@ -63,8 +63,9 @@ pub struct Image {
     pub stencil: bool = false
     /// A picture with a soft mask.
     sheer: bool = false
-    /// How a cell of a pattern goes over the page: see `Scene.one_blend`.
+    /// How a cell of a pattern goes over the page: see `Scene.runs`. If it is cut in several pictures, how many more come after this one.
     blend: u8 = 0
+    more: u32 = 0
 }
 
 const LUT: u64 = 1024

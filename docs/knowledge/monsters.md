@@ -234,6 +234,9 @@ The page is the first one unless it says another. The last column is of the seed
   on average, over a coloured page). Nor once the pictures hold `JOINT_PIXELS`: 3000 patterns of 25.3 pixels took 524 MB, and 20 MB one by one. From `LARGE_CELL` on they are still painted one
   by one, with their joints: the picture of a cell of 333 pixels full of a shading took 8 times the instructions of its page. The price is that the edges inside a cell are
   as in any picture, some 5 to 14 levels off at worst where they were exact.
+- **A cell with several blend modes is several pictures** (`Scene.runs`), painted one after another, each with its mode: the marks of a cell blend with the page (11.6.7, and MuPDF; PDFium and Poppler blend them only with each other).
+  The list is cut where the mode changes, and where a mark falls on another of a mode that is not the same done twice as done once with both, as Difference. Up to `MOST_MODES`, while there is room (`Gen.room_for`), and past them the cell is one picture that does not blend.
+  Of cells smaller than a pixel only the means are known, and what two modes do side by side in the same pixel is then near, and not exact. A shape that is translucent, or blends itself, has the cell as one thing, as before.
 - **Cells painted one by one that are the same again** (`Gen.cells_again`). Patterns whose cell is as large as the page, and that each paint twice with the next one, are 2 to the number of patterns: 40 of
   them ended partial at the clock. Once the cells under a shape have cost `DEAR`, the next shape with the same box over the same place of the pattern takes them from a picture of the box, made pixel by pixel by
   `Gen.tiling` itself in a list of its own. It goes by work and never by the clock. What a cell cost is taken away from those around it (`Gen.saved`), or each level would have a picture. Laying one counts too
