@@ -842,7 +842,7 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
     // a letter with a group: whether that comes from a picture depends on what was spent on it before this piece
     if g.spent.len() > 0 { m.odd = true }
-    // nor is a string too long for a list kept: who joins them makes it again, and paints it as it goes
+    // nor is a string too long for a list kept: who joins them makes it again
     if g.heavy {
         m.odd = true
         m.edges = []

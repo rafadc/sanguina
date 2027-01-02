@@ -155,7 +155,7 @@ pub struct Gen {
     extra: u64 = 0
     /// Where the sides of the string that is being shown begin.
     string: u64 = 0
-    /// It makes a piece of a content for another, which gets it all: a string with too many sides is left to that one (`heavy`).
+    /// It makes a piece of a content for another, and leaves to that one a string with too many sides (`heavy`): see `LONG_STRING`.
     hand: bool = false
     heavy: bool = false
     streams: Map<u64, u64> = Map.new()

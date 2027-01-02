@@ -1204,23 +1204,23 @@ test "a letter of a font that is not there is that of its CID, whatever its map 
     }
 }
 
-test "a string with too many sides is painted in parts, and left by a thread to who joins the pieces" {
+test "a string with too many sides is left by a thread to who joins the pieces" {
     provide { std.tasks.PoolTasks } {
-        let d = Doc.open(b"")
-        for (hand, alpha) in [(false, 1.0f32), (false, 0.5), (true, 1.0)] {
+        for hand in [false, true] {
+            let d = Doc.open(page_of("", "", "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"))
             let g = Gen.new(10, 10, 0)
             g.hand = hand
-            g.g.fa = alpha
-            side(mut g.s.edges, 0.0, 0.0, 0.0, 9.0)
-            side(mut g.s.edges, 9.0, 9.0, 9.0, 0.0)
+            let q = Font {}
+            let f = d.load(5)
+            d.load_font(f, mut q, mut g.fonts)
+            g.fonts.list = [[q]]
+            g.g.font = 1
+            g.g.size = 5.0
+            // it is already too long
+            for _i in 0..LONG_STRING + 1 { g.s.edges.push(Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }) }
             let b = Bounds {}
-            b.add(0.0, 0.0)
-            b.add(9.0, 9.0)
-            g.part_string(mut d, mut b)
-            assert g.heavy == hand && g.stop == hand && !g.partial
-            // what was there is painted, and the next part begins after it
-            let parted = !hand && alpha == 1.0
-            assert b.x0 == (if parted { Bounds {} } else { Bounds { x0: 0.0, ..b } }).x0 && g.string == (if parted { g.s.edges.len() } else { 0 })
+            g.text(mut d, std.bytes.of_str("AAA"), mut b)
+            assert g.heavy == hand && g.stop == hand && !g.partial && g.s.edges.len() > LONG_STRING + 1
         }
     }
 }
@@ -1769,19 +1769,20 @@ fn Gen.next_line(mut g: Gen, x: f64, y: f64) {
 }
 
 fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
-    let outer = g.string
-    g.string = g.s.edges.len()
+    let a = g.s.edges.len()
+    g.string = a
     let b = Bounds {}
     d.prof.enter(P_TEXT)
     g.text(mut d, s, mut b)
-    g.end_string(mut d, b)
-    g.string = outer
+    g.ink_letters(mut d)
+    g.flush_text(mut d, a, b)
+    g.flush_wild(mut d)
     d.prof.leave()
 }
 
 fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tasks } {
-    let outer = g.string
-    g.string = g.s.edges.len()
+    let a = g.s.edges.len()
+    g.string = a
     let b = Bounds {}
     let vert = g.g.font > 0 && g.fonts.has((g.g.font - 1).to_u64()) && g.fonts.list[(g.g.font - 1).to_u64()][0].cmap.vertical
     d.prof.enter(P_TEXT)
@@ -1792,33 +1793,14 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
             g.tm = (if vert { Mat { f: k } } else { Mat { e: k * g.g.tz } }).then(g.tm)
         } else if v.k == STR { g.text(mut d, t.bytes(v), mut b) }
     }
-    g.end_string(mut d, b)
-    g.string = outer
+    g.ink_letters(mut d)
+    g.flush_text(mut d, a, b)
+    g.flush_wild(mut d)
     d.prof.leave()
 }
 
-fn Gen.end_string(mut g: Gen, mut d: Doc, b: Bounds) needs { std.tasks.Tasks } {
-    g.ink_letters(mut d)
-    g.flush_text(mut d, g.string, b)
-    g.flush_wild(mut d)
-}
-
-/// Sides of a string, 64 MB, from which it is painted in parts. In a thread that makes a piece of the content it is left to who joins them.
+/// Sides of a string, 64 MB, past which a thread that makes a piece of the content leaves it to who joins them: each would hold as much as a whole page may.
 const LONG_STRING: u64 = 4000000
-
-/// Paints what there is of a string that has too many sides, if it is the same as painting it whole.
-fn Gen.part_string(mut g: Gen, mut d: Doc, mut b: Bounds) needs { std.tasks.Tasks } {
-    if g.hand {
-        g.heavy = true
-        g.stop = true
-        return
-    }
-    if g.g.tr != 0 || g.g.fa < 1.0 || g.g.blend != 0 || g.g.soft != 0 || g.g.fp.k != NULL || g.knock { return }
-    g.end_string(mut d, b)
-    if g.may_forget() { g.forget(mut d) }
-    g.string = g.s.edges.len()
-    b = Bounds {}
-}
 
 /// A string whose letters are far smaller than a pixel is only a faint smear: a bar with the same ink.
 fn Gen.smear(mut g: Gen, x0: f64, y0: f64, ink: f64, mut b: Bounds) {
@@ -2140,7 +2122,10 @@ fn Gen.text_in(mut g: Gen, mut d: Doc, mut q: Font, s: [u8], mut b: Bounds) need
         } else if seen && q.face.kind != FACE_NONE && (gid != 0 || !q.stand_in) && std.f64.is_finite(place.e + place.f + place.a + place.b + place.c + place.d) { g.glyph(mut d, mut q, (id, other), gid, place, mode, clip, mut b) }
         // the program of a letter may have two million steps
         if q.paths.len() != had { let _t = g.tick(256) }
-        if g.s.edges.len() > g.string + LONG_STRING { g.part_string(mut d, mut b) }
+        if g.hand && g.s.edges.len() > g.string + LONG_STRING {
+            g.heavy = true
+            g.stop = true
+        }
         if other != 0 {
             std.mem.swap(mut q, mut g.fonts.others[other - 1])
         }
