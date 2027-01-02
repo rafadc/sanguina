@@ -173,6 +173,11 @@ pub struct Gen {
     /// Work spent on the largest of those, and points read between sixteen. See `FINER` and `SHARP`.
     finer: u64 = 0
     sharp: u64 = 0
+    /// Points of this list across a pixel of the page: more than one in the picture of a cell or of a group.
+    across: f64 = 1.0
+    /// Whether something had the thinnest line of the device, and the groups and patterns that do: their pictures depend on `across`.
+    thin: bool = false
+    thins: Map<u64, bool> = Map.new()
     used_pics: Map<u64, u32> = Map.new()
     /// Shapes filled with cells one by one that took more than `DEAR`: see `Gen.cells_again`.
     dear: Map<u64, bool> = Map.new()
@@ -483,6 +488,7 @@ fn Gen.reach(mut g: Gen, mut d: Doc, pat: Obj, res: Obj, cell: Box4, xs: f64, ys
     sub.depth = g.depth
     sub.base = Mat { a: REACH / w, d: REACH / h, e: -cell.x0 * REACH / w, f: -cell.y0 * REACH / h }
     sub.g.m = sub.base
+    sub.across *= sub.base.scale() / g.g.m.scale()
     sub.stream(mut d, pat, res)
     let seen: Set<(i64, i64)> = Set.new()
     let ok = true
@@ -607,6 +613,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         if split[0] { key ^= 8 }
         if split[1] { key ^= 16 }
         if under { key ^= 32 }
+        if g.across != 1.0 { key ^= 64 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
         if made == NONE && !whole && !g.joint_room() { made = APART }
@@ -620,6 +627,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         sub.depth += HEAVIER
         sub.base = cm
         sub.g.m = cm
+        sub.across *= cm.scale() / m.scale()
         if plain {
             sub.g.fc = color
             sub.g.sc = color
@@ -649,6 +657,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
         let blend = sub.s.one_blend()
+        if sub.thin { sub.thins.insert(pat.b, true) }
         g.take_back(mut sub)
         // the copies left out go below the others: nothing of them is seen if these cover it all and do not blend with them
         if missing && blends { g.lost() } else if missing { for c in px { if c >> 24 != 255 {
@@ -671,6 +680,7 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         }
         if under && made == APART { return g.tiling(mut d, pat, o, stroke, false) }
         if made != APART {
+            if g.thins.contains(pat.b) { g.thin = true }
             let q = o
             // the marks blend with what is behind the shape, which was not there when the picture was made
             if q.blend == 0 { q.blend = g.pics[made.to_u64()].blend }
@@ -934,6 +944,8 @@ fn Gen.child(mut g: Gen, w: i32, h: i32) -> Gen {
     c.depth = g.depth + 1
     c.hide = 0
     c.apart = true
+    c.across = g.across
+    c.thins = std.mem.replace(mut g.thins, Map.new())
     c.page_res = g.page_res
     c.near = g.near
     c.grouped = g.grouped
@@ -963,6 +975,8 @@ fn Gen.take_back(mut g: Gen, mut c: Gen) {
     g.dear = std.mem.replace(mut c.dear, Map.new())
     if c.partial || c.s.late { g.partial = true }
     if c.stop { g.stop = true }
+    if c.thin { g.thin = true }
+    g.thins = std.mem.replace(mut c.thins, Map.new())
     g.grouped = c.grouped
     g.finest = c.finest
     g.enlarged = c.enlarged
@@ -1598,10 +1612,14 @@ fn Gen.blur_dashes(mut g: Gen) {
 }
 
 /// The current pen. A width of 0 asks for the thinnest line of the device; the others get the ink they have.
-fn Gen.pen(g: Gen) -> Pen {
+fn Gen.pen(mut g: Gen) -> Pen {
     let p = g.g.pen
     let k = g.g.m.scale()
-    if k > 0.0 && p.width == 0.0 { p.width = 1.0 / k }
+    if k > 0.0 && p.width == 0.0 {
+        // a pixel of the page, and not a point of the picture that is being made
+        p.width = g.across / k
+        g.thin = true
+    }
     p
 }
 
@@ -2156,14 +2174,14 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     let w = std.f64.max(1.0, std.f64.ceil(lx * k - 1e-6))
     let h = std.f64.max(1.0, std.f64.ceil(ly * k - 1e-6))
     let cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
-    let key = cm.key(group)
+    let key = g.copy_key(cm, group)
     // copies stretched each in its own way would have a picture each: after many, both sides go by powers of two
     // unless there is already one just for it, or equal copies before and after would differ
     if g.s.groups.len() >= STRETCHED && !(g.group_ids.get_cloned(key) is .Some(_)) {
         w = doubled(w)
         h = doubled(h)
         cm = Mat { a: w / (box.x1 - box.x0), d: h / (box.y1 - box.y0), e: 1.0 - box.x0 * w / (box.x1 - box.x0), f: 1.0 - box.y0 * h / (box.y1 - box.y0) }
-        key = cm.key(group)
+        key = g.copy_key(cm, group)
     }
     let made: u32 = NONE
     if g.group_ids.get_cloned(key) is .Some(n) { made = n }
@@ -2191,6 +2209,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         sub.g.blend = 0
         sub.g.soft = 0
         sub.base = big
+        sub.across *= big.scale() / m.scale()
         sub.clip_box(big.box(box))
         sub.take_inks(press)
         sub.stream(mut d, x, res)
@@ -2224,7 +2243,12 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         let sums: Vec<u32> = Vec.filled((w.to_u64() + 2) * 8, 0)
         let row: u64 = 0
         for px in sub.s.fine_rows { if k == 1 { deep.append_copy(px) } else { smaller(px, k, mut sums, mut row, mut deep) } }
+        let thin = sub.thin
         g.take_back(mut sub)
+        if thin && !g.thins.contains(group) {
+            g.thins.insert(group, true)
+            key = g.copy_key(cm, group)
+        }
         made = g.s.groups.len().to_u32()
         g.grouped += deep.len() / 2
         if whole { g.finest += deep.len() / 8 * 3 }
@@ -2235,6 +2259,7 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
         g.s.groups.push(Image { w: w.to_i32() + 2, h: h.to_i32() + 2, deep })
         g.group_ids.insert(key, made)
     }
+    if g.thins.contains(group) { g.thin = true }
     g.laid += around(r).0
     if whole { g.read += around(r).0 }
     g.inner += around(r).0
@@ -2245,6 +2270,12 @@ fn Gen.group_picture(mut g: Gen, mut d: Doc, x: Obj, res: Obj, box: Box4, own: u
     g.s.paints.push(Paint { kind: PT_COPY, inv: to, image: made, sharp })
     g.push(Op { kind: O_ALL, r, clip, paint: g.s.paints.len().to_u32(), alpha: g.g.fa, blend: g.g.blend })
     true
+}
+
+/// A number for the picture of a group. If it has lines of a pixel, for copies of about the same size: their width is not that of the picture.
+priv fn Gen.copy_key(g: Gen, cm: Mat, group: u64) -> u64 {
+    let key = cm.key(group)
+    if g.thins.contains(group) { key ^ Mat { a: std.f64.round(4.0 * std.f64.log2(g.across * cm.scale() / g.g.m.scale())) }.key(group) } else { key }
 }
 
 /// Pictures of groups in a page from which those of copies with different proportions are shared. The more there are, the fewer pages change.

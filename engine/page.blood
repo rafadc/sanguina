@@ -1834,6 +1834,26 @@ test "a copy inside a knockout group sees all of each pixel of its picture" {
     }
 }
 
+test "the thinnest line has the ink of a pixel also in the picture of a cell or of a group" {
+    provide { std.tasks.PoolTasks } {
+        let form = "/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/I true>>"
+        let much = "1 g ${"0 0 1 1 re f ".repeat(3000)}"
+        let cell = "0 w 5.3 0 m 5.3 10 l S"
+        // the page, the matrix and the steps of a pattern, and the row of pixels where the lines are, with how many of them it crosses
+        for t in [("/Pattern cs /P scn 0 0 100 100 re f", "", "10", 10.0f64), ("/Pattern cs /P scn 0 0 100 100 re f", "/Matrix[.1 0 0 .1 0 0]", "10", 5.0), ("/Pattern cs /P scn 0 0 100 100 re f", "", "9.7", 10.0), ("q .1 0 0 .1 0 0 cm ${"/F Do ".repeat(60)}Q /F Do 1 0 0 1 10 0 cm /F Do", "", "10", 2.0)] {
+            let small = t.1 != ""
+            let own = if small { "0 w 103 0 m 103 200 l S" } else { cell }
+            let box = if small { "200" } else { t.2 }
+            let lines = "$much 0 w 50.3 20 m 50.3 100 l S"
+            let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 $box $box]/XStep $box/YStep $box/Resources<<>>${t.1}/Length ${own.len}>>stream\n$own\nendstream endobj\n6 0 obj<<$form/Length ${lines.len}>>stream\n$lines\nendstream endobj\n"
+            let px = drawn("/Pattern<</P 5 0 R>>/XObject<</F 6 0 R>>", t.0, more)
+            let ink: f64 = 0.0
+            for x in 0u64..100 { ink += (255 - (px[5000 + x] & 255)).to_f64() / 255.0 }
+            assert std.f64.abs(ink - t.3) < 0.12 * t.3
+        }
+    }
+}
+
 test "what a picture hides does not take the place of others in a knockout group" {
     // a blue pixel over red, in a group over green: hidden by a soft mask, half hidden, by a mask, by its colour, seen, and with no opacity
     let cases: [(str, str, u32); 7] = [("/SMask 7 0 R", "", 0x0000ff), ("/SMask 8 0 R", "", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x00ff00), ("/SMask 8 0 R", "/H gs ", 0x3f4080)]
