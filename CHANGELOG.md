@@ -7,6 +7,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
+- **Letters that are filled and stroked**, as the false bold of office programs, are drawn sooner with several threads, above all enlarged.
 - **Pages with a few large transparent groups that blend**, drawn some ten times over the whole page, take up to fifteen times less.
 - **Photographs squeezed in one direction**, as a cover kept with more rows to the inch than columns, are as sharp in the other as they should be. They were read at the detail of the direction that loses most.
 - **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.

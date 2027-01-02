@@ -91,6 +91,10 @@ pub struct Gen {
     /// How many of them the page has had, and the sides of all.
     wilds: u64 = 0
     wild_sides: u64 = 0
+    /// Letters with a stroke that wait for the rest of their string, the sides of those that are also filled, and how many parts they all have.
+    inked: Vec<Inked> = []
+    inked_sides: Vec<Edge> = []
+    inked_parts: u64 = 0
     sheer: bool = false
     tclip: Vec<Edge> = []
     tbox: Bounds = Bounds {}
