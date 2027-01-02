@@ -495,7 +495,7 @@ fn eval_as(fns: Vec<Func>, id: u32, input: [f64], mut out: [f64], few: bool) {
     let n = std.num.min<u64>(f.nout, out.len())
     if f.kind == 2 {
         let t = if f.n == 1.0 { x[0] } else if x[0] == 0.0 && f.n <= 0.0 { if f.n == 0.0 { 1.0 } else { 0.0 } } else { std.f64.pow(x[0], f.n) }
-        for i in 0..n { out[i] = f.c0[i] + t * (f.c1[i] - f.c0[i]) }
+        for i in 0..n { out[i] = if f.c0[i] == f.c1[i] { f.c0[i] } else { f.c0[i] + t * (f.c1[i] - f.c0[i]) } }
     } else if f.kind == 3 {
         let last = f.subs.len() - 1
         let k = f.piece(x[0])
@@ -904,4 +904,11 @@ test "a page that loses a colour for a calculator that is too long, or makes no 
             assert got is .Some(p) && p.partial == t.1
         }
     }
+}
+
+test "a type 2 function with equal endpoints does not turn into NaN when pow overflows" {
+    let f = Func { kind: 2, domain: [0.0, 1000.0], c0: [0.5], c1: [0.5], n: 1000.0 }
+    let out: [f64; 1] = [0.0]
+    eval([f], 0, [1000.0], mut out)
+    assert out[0] == 0.5
 }
