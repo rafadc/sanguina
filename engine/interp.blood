@@ -620,6 +620,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         if split[1] { key ^= 16 }
         if under { key ^= 32 }
         if g.across != 1.0 { key ^= 64 }
+        // one picture may do for two sizes of the cell, with another number of points for each pixel: not if it has lines of a pixel
+        let wide = Mat { a: std.f64.round(4.0 * std.f64.log2(g.across * cm.scale() / m.scale())) }.key(pat.b)
+        if g.thins.contains(pat.b) { key ^= wide }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
         // a shape that is translucent or blends is filled with the cell as one thing: one cut by its modes is not for it
@@ -678,7 +681,10 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             px = over[0].0.clone()
         } else if made != APART { px = if w * h < 1e6 { serial(mut sub.s, mut d.prof) } else { in_one(sub.s.paint(false, mut d.prof)) } }
         let blend: u8 = if runs.len() == 1 { runs[0].2 } else { 0 }
-        if sub.thin { sub.thins.insert(pat.b, true) }
+        if sub.thin && !sub.thins.contains(pat.b) {
+            sub.thins.insert(pat.b, true)
+            key ^= wide
+        }
         g.take_back(mut sub)
         // the copies left out go below the others: nothing of them is seen if these cover it all and do not blend with them
         if missing && blends { g.lost() } else if missing { for c in px { if c >> 24 != 255 {
