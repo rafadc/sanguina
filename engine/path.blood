@@ -1053,7 +1053,8 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
             // With others so wide that they close the gaps, it is a line
             if s.pen.cap == 0 {
                 let (a, b) = s.across(x0, y0, dx, dy, view)
-                seen = std.f64.max(seen, a)
+                // this side may end before the page begins: the next one goes on from its end
+                seen = std.f64.min(len, std.f64.max(seen, a))
                 gone = std.f64.max(seen, std.f64.min(gone, b))
             } else if s.h * 2.0 >= gap && gap * gap * s.m.scale() < s.h * 0.1 {
                 out.truncate(before)
@@ -1664,5 +1665,22 @@ test "the dashes of a pen wider than any page are only those that are seen" {
             for e in out { if (e.y0 <= 50.0) != (e.y1 <= 50.0) && e.x0 > x { turns += if e.y1 > e.y0 { 1 } else { -1 } } }
             assert (turns != 0) == (x != 12.5)
         } }
+    }
+}
+
+test "a side that ends before the page begins does not lose the dashes of the next one" {
+    // sides of 1,499,950, a whole number of turns: the dashes of the second one begin at its corner
+    let p = Path {}
+    p.move_to(-1500000.0, 150.0)
+    p.line_to(-50.0, 150.0)
+    p.line_to(-50.0, 1500000.0)
+    let out: Vec<Edge> = []
+    let (_b, work) = p.stroke(Mat {}, Pen { width: 2000000.0, join: 2 }, [6.0, 4.0], Rect { x0: 0, y0: 0, x1: 300, y1: 300 }, mut out)
+    assert work < 1000
+    for y in 151..299 {
+        let at = y.to_f32() + 0.5
+        let turns: i32 = 0
+        for e in out { if (e.y0 <= at) != (e.y1 <= at) && e.x0 + (e.x1 - e.x0) * (at - e.y0) / (e.y1 - e.y0) > 100.0 { turns += if e.y1 > e.y0 { 1 } else { -1 } } }
+        assert (turns != 0) == ((y - 150) % 10 < 6)
     }
 }
