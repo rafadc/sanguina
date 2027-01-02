@@ -127,6 +127,53 @@ rows, bad, _, _ = told('compare', 1, '/x/a.pdf page 1 (0_p1): another size\n/x/a
 assert rows[0][1] and [b[1:] for b in bad] == [(False, 'a.pdf page 1 (0_p1): another size')], bad
 assert not told('compare', 1, '/x/a.pdf page 1 (0_p1): only drawn by one\n' + END)[0][0][1]
 
+# instructions: of two pages of 1000 pixels, with 30 for each pixel in the writing and 1000 for anything else
+def count(text=1e6, strips=1e6, each=30, lost=None):
+    main = {'text': [1030000, 1000], 'strips': [1030000, 1000], 'empty': [31000, 1000], 'smaller': [16000, 500]}
+    now = {'text': [text + each * 1000, 1000], 'strips': [strips + each * 1000, 1000], 'empty': [1000 + each * 1000, 1000], 'smaller': [1000 + each * 500, 500]}
+    got = list(gate.counted({n: (main[n], None if n == lost else now[n]) for n in main}))
+    return got[0]['row'], [f['what'] for f in got[1:]]
+
+
+assert count() == ('2 light pages, 2.1 -> 2.1 million (+0.0%); +0.0% without the writing of the drawings, which is 30.0 -> 30.0 for each pixel', [])
+assert not count(text=1.03e6)[1] and not count(text=.5e6)[1], 'within the limits, and less'
+assert [w.split(':')[0] for w in count(strips=1.06e6)[1]] == ['all the pages together', 'strips']
+assert [w.split(':')[0] for w in count(each=80)[1]] == ['all the pages together', 'the writing of the drawings'], 'not each page'
+assert count(lost='strips')[1] == ['could not be counted: strips'] and 'not counted' in count(lost='empty')[0]
+rows, bad, left, said = told('count', 0, '{"kind": "count", "row": "2 light pages"}\n{"kind": "count", "what": "strips: more"}\n{"seconds": 1}\n')
+assert rows == [('count', True, '2 light pages')] and 'it stops nothing:\n- instructions: strips: more' in said and 'Passes, in' in said, said
+assert told('count', 1, 'Traceback\nOSError: no network\n')[0] == [('count', True, 'not counted: it did not end (code 1): OSError: no network')], 'it stops nothing either'
+
+# a line that was cut: nobody knows what it said
+assert told('count', 1, '{"kind": "count", "ro')[0][0][1] and told('count', 0, '{"kind": "count", "row": "2 light pages"}\n{"kind": "cou')[0] == [('count', True, '2 light pages')]
+rows, _, _, said = told('hostile', 0, FACT % ('hostile', '[]') + '{"kind": "hostile", "na')
+assert rows[0][1] and not rows[1][1] and 'did not end' in said and 'DOES NOT PASS' in said, said
+
+if sys.platform == 'linux':
+    with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
+        # a valgrind that hangs, and how its part ends: late in a page, late in all, or stopped. None waits for the other pages, nor leaves a folder
+        os.mkdir(f'{d}/bin')
+        with open(f'{d}/bin/valgrind', 'w') as f:
+            f.write(f'#!/bin/sh\n[ "$1" = --version ] && exec echo valgrind-1\necho x >> {d}/calls; exec sleep 30\n')
+        os.chmod(f.name, 0o755)
+        code = f"""import sys, types
+sys.modules['odd'] = types.SimpleNamespace(write=lambda path, page: open(path, 'w').close())      # the true one needs numpy
+import gate, tempfile
+gate.DATA, gate.ONE, gate.COUNTING, gate.COUNTED = {d!r}, %s, %s, {{n: gate.COUNTED[n] for n in ('strips', 'empty')}}
+make = tempfile.TemporaryDirectory
+tempfile.TemporaryDirectory = lambda dir: make(dir={d!r})
+gate.count({sys.executable!r}, {sys.executable!r})"""
+        for one, all_of, ends, calls in ((.3, 60, 0, 1), (60, 1, 0, 2), (60, 60, 143, 3)):
+            p = subprocess.Popen([sys.executable, '-c', code % (one, all_of)], cwd=os.path.dirname(os.path.abspath(__file__)), stdout=subprocess.PIPE, text=True,
+                                 env={**os.environ, 'PATH': f'{d}/bin:{os.environ["PATH"]}'})
+            if ends:
+                while not os.path.exists(f'{d}/calls') or len(open(f'{d}/calls').readlines()) < calls:
+                    time.sleep(.02)
+                p.terminate()
+            said = p.communicate(timeout=20)[0]
+            assert p.returncode == ends and ('late after 0 of 3' in said) == (not ends) and len(open(f'{d}/calls').readlines()) == calls, (said, p.returncode)
+            assert sorted(os.listdir(d)) == ['bin', 'calls', 'old'], os.listdir(d)
+
 with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the PDFs are: what is mapped of one in memory counts as another thing
     def engine(name, text):
         with open(os.path.join(d, name), 'w') as f:
@@ -231,7 +278,7 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the 
 
     # the whole gate, with jobs that only say what they would: how it ends
     SAID = {'unit': 'passed=3 failed=0', 'smoke': 'ok', 'odd': '3 pages, 0 wrong or worse; 1 s', 'compare': END, 'hostile': FACT % ('hostile', '[]'), 'large': FACT % ('large', '[]'),
-            'hard': FACT % ('exact', '[]') + FACT % ('hard', '[]'), 'cases': FACT % ('conformance', '[]') + FACT % ('case', '[]')}
+            'hard': FACT % ('exact', '[]') + FACT % ('hard', '[]'), 'cases': FACT % ('conformance', '[]') + FACT % ('case', '[]'), 'count': '{"kind": "count", "row": "2 light pages"}\n'}
     jobs, gate.heavy = gate.heavy, lambda name, *_, **k: subprocess.Popen(['printf', '%s', SAID[name]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def whole(**k):
