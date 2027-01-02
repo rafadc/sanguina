@@ -1131,7 +1131,9 @@ priv fn Jpx.tile(j: Jpx, id: u64, near: [u8], share: u64, until: u64, laid: std.
     out
 }
 
-const SEEN_CHANNELS: u64 = 6
+/// Channels that are kept: the colours, and one more for the opacity.
+const SEEN_CHANNELS: u64 = SEEN_COLOURS + 1
+const SEEN_COLOURS: u64 = 6
 
 /// Puts some tiles in the planes of the components.
 priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Slate>>) needs { std.tasks.Tasks } {
@@ -1165,6 +1167,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
     let from: u64 = 0
     let to = data.len()
     let space: u64 = 0
+    let named = colours > 0
     let pal: (u64, u64) = (0, 0)
     let cmap: (u64, u64) = (0, 0)
     let cdef: (u64, u64) = (0, 0)
@@ -1187,6 +1190,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
                 continue
             }
             if kind == 0x636f6c72 && space == 0 && be(data, body, 1) == 1 { space = be(data, body + 3, 4) }
+            if kind == 0x636f6c72 { named = true }
             if kind == 0x70636c72 { pal = (body, end) }
             if kind == 0x636d6170 { cmap = (body, end) }
             if kind == 0x63646566 { cdef = (body, end) }
@@ -1288,8 +1292,10 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
             let source = if cmap.1 > 0 { be(data, cmap.0 + c * 4, 2) } else { 0 }
             let col = if cmap.1 > 0 { be(data, cmap.0 + c * 4 + 3, 1) } else { c }
             let mapped = cmap.1 == 0 || be(data, cmap.0 + c * 4 + 2, 1) == 1
-            if source >= std.num.min<u64>(n, 6) || size == 0 { return out }
-            let wide = up((be(data, pal.0 + 3 + col, 1) & 127) + 1, 8)
+            // a column that is not there, or wider than the standard lets it be: nobody knows the colours
+            let bits = (be(data, pal.0 + 3 + col, 1) & 127) + 1
+            if source >= std.num.min<u64>(n, SEEN_CHANNELS) || size == 0 || (mapped && (col >= cols || bits > 38)) { return out }
+            let wide = up(bits, 8)
             let row: u64 = 0
             let skip: u64 = 0
             for i in 0..cols {
@@ -1297,7 +1303,6 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
                 row += b
                 if i < col { skip += b }
             }
-            let bits = (be(data, pal.0 + 3 + col, 1) & 127) + 1
             let p = planes[source].clone()
             if mapped { for i in 0..p.len() {
                 let v = be(data, pal.0 + 3 + cols + std.num.min<u64>(p[i].to_u64(), size - 1) * row + skip, wide)
@@ -1307,6 +1312,7 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
         }
         planes = real
         n = planes.len()
+        if n == 0 { return out }
     }
     // which channel is opacity
     let alpha = n
@@ -1328,9 +1334,10 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool
     if n > 4 {
         // the colours are the first ones
         let said = if colours > 0 { colours } else if space == 17 { 1 } else if space == 16 || space == 18 { 3 } else if space == 12 { 4 } else { 0 }
-        if said > 0 && said <= std.num.min<u64>(n, SEEN_CHANNELS) { n = said } else {
+        if said > 0 && said <= std.num.min<u64>(n, SEEN_COLOURS) { n = said } else {
             n = 4
-            short = true
+            // where nobody says what the colours are, nobody can say that they are others
+            if named { short = true }
         }
     }
     out.w = w
@@ -1370,17 +1377,19 @@ test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
 test "a JPEG 2000 picture of five or six channels has the colours that the page says, and one of more says that it is not whole" {
     // channels of 1, 2, 3, 4 and 5 bits and one with sign, with nothing in them: each is the middle of what it can be
     let depths = [0u8, 1, 2, 3, 4, 0x87, 7, 7]
-    let tones = [255u32, 170, 146, 136, 132, 0]
+    let tones = [255u32, 170, 146, 136, 132, 0, 128]
     provide { std.tasks.PoolTasks } {
         // channels, the components of the space of the page (0 if it has none), what is shown of them, the one that is opacity, the space that the
         // picture says, whether the page uses the opacity, the grey that is seen (or 1 for the first three as red, green and blue), and whether the page is whole
         for (n, colours, shown, alpha, space, inside, seen, whole) in [(4u64, 4u64, 3u64, 9u64, 0u64, false, 136u32, true), (5, 5, 0, 9, 0, false, 255, true), (5, 5, 4, 9, 0, false, 132, true), (6, 6, 5, 9, 0, false, 0, true), (6, 6, 1, 9, 16, false, 170, true), (6, 5, 4, 9, 0, false, 132, true), (7, 6, 1, 9, 0, false, 170, true),
             // the opacity first, last or in the middle, as one more colour or as what it is
             (5, 5, 0, 0, 0, false, 255, true), (5, 5, 4, 4, 0, false, 132, true), (6, 6, 1, 1, 0, false, 170, true), (6, 5, 4, 5, 0, false, 132, true), (6, 5, 0, 0, 0, true, 170, true), (6, 5, 0, 5, 0, true, 255, true),
+            // six colours and the opacity, which is half where it is the last one
+            (7, 6, 5, 0, 0, false, 128, true), (7, 6, 5, 0, 0, true, 128, true), (7, 6, 5, 3, 0, false, 128, true), (7, 6, 5, 6, 0, false, 0, true), (7, 6, 5, 6, 0, true, 127, true),
             // fewer colours than channels, as the page says or as the picture does
             (5, 3, 1, 9, 16, false, 170, true), (6, 1, 0, 9, 17, false, 255, true), (5, 0, 0, 9, 16, false, 1, true),
             // what is not known, or not kept
-            (5, 0, 0, 9, 0, false, 2, false), (7, 7, 0, 9, 0, false, 2, false), (8, 8, 0, 9, 16, false, 2, false)] {
+            (5, 0, 0, 9, 0, false, 2, true), (8, 0, 0, 9, 0, false, 2, true), (5, 0, 0, 9, 14, false, 2, false), (7, 7, 0, 9, 0, false, 2, false), (8, 8, 0, 9, 16, false, 2, false)] {
             for palette in [false, true] {
                 if palette && (n > 6 || alpha != 9) { continue }
                 let b: Vec<u8> = []
@@ -1429,6 +1438,33 @@ endstream endobj
                 let grey = if inside && alpha == 5 { 255 } else { seen }
                 if grey != 2 { assert px[5050] == (if grey == 1 { 0xff92aaffu32 } else { 0xff000000 | (grey * 0x010101) }) }
             }
+        }
+    }
+}
+
+test "a JPEG 2000 picture with a damaged palette is not drawn, and does not stop the engine" {
+    provide { std.tasks.PoolTasks } {
+        // the box of the palette (rows, columns, the bits of each less one, and the rows), the one that says which column each channel takes, and the channels that come out
+        let cases: Vec<(Vec<u8>, Vec<u8>, u64)> = [
+            ([0, 1, 1, 7, 90], [0, 0, 1, 0], 1), ([0, 1, 1, 7, 90], [], 1), ([0, 1, 1, 37, 1, 2, 3, 4, 5], [0, 0, 1, 0], 1),
+            // no rows, no columns, no channels
+            ([0, 0, 1, 7, 90], [0, 0, 1, 0], 0), ([0, 1, 0, 7, 90], [], 0), ([0, 1, 0, 7, 90], [0, 0, 1, 0], 0), ([0, 1, 1, 7, 90], [0, 0], 0),
+            // a column, or a channel, that is not there
+            ([0, 1, 1, 7, 90], [0, 0, 1, 1], 0), ([0, 1, 1, 7, 0xff], [0, 0, 1, 255], 0), ([0, 1, 1, 7, 90], [0, 1, 1, 0], 0),
+            // more bits than there can be
+            ([0, 1, 1, 38, 1, 2, 3, 4, 5], [0, 0, 1, 0], 0), ([0, 1, 1, 63, 1, 2, 3, 4, 5, 6, 7, 8], [], 0), ([0, 1, 1, 127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255], [0, 0, 1, 0], 0),
+            // nothing at all
+            ([], [0, 0, 1, 0], 0)]
+        for t in cases {
+            let b: Vec<u8> = [0, 0, 0, 8 + t.0.len().to_u8(), 'p', 'c', 'l', 'r']
+            b.append_copy(t.0)
+            if t.1.len() > 0 { b.append_copy([0, 0, 0, 8 + t.1.len().to_u8(), 'c', 'm', 'a', 'p']) }
+            b.append_copy(t.1)
+            b.append_copy([0, 0, 0, 0, 'j', 'p', '2', 'c', 0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 1, 1,
+                0xff, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1, 0xff, 0x5c, 0, 4, 0x40, 64, 0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 15, 0, 1, 0xff, 0x93, 0, 0xff, 0xd9])
+            let short = false
+            let had: u64 = 0
+            assert jpx(b, JP_MAX, 0, false, 0, false, 1, 0, mut had, mut short).n == t.2
         }
     }
 }
