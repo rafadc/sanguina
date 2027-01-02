@@ -385,6 +385,9 @@ What is left of fractal is a little too dark, all of it alike (0.28 and 0.23). A
   `Band.spare_mask`). It is only seen in pages over some 3000 pixels high, where a thread has several bands one after another.
 - A plain colour that takes the place of what there is (`Op.replace`, the letters of a text object) goes through `Band.solid`, as the one that mixes does, and `lay`
   fades 32 pixels at a time where the cover is the same. Going through a row of colours, `letras_translucidas` took four times longer, with the same pixels.
+- **Flat shapes that blend go eight pixels at a time** (`Band.mix_over`, `mix8`), in the modes that take each colour by itself and need no root or division: the same sums in the same order as `mix`, so the same pixels, and a test compares them in all modes.
+  Sixty copies of a group that blends 84 → 28 s of processor; of 19 pages with blends, one in Multiply takes 39% fewer instructions, three from 21 to 24% fewer and the rest up to 9%. Groups of eight with nothing to paint are left out first,
+  without writing on them: a page of thin shapes took 9% longer. Nothing of this is in fractal and infinito, where blends are 69% and 32% of the time: their points go through `Band.join`, which already takes the colours of a point four at a time.
 - A soft mask is made again for each part of a band: one of 60,000 shapes under 30 faint layers takes 2.1 s at 5000 pixels, and 0.7 before.
 - `Paint.point` must stay out of line. Inlined, the loops of every other paint took 10% more processor time.
 

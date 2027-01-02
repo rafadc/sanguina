@@ -1949,12 +1949,7 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
             return
         }
         if mode != 0 {
-            if b.mixed.len() < b.w { b.mixed = Vec.filled(b.w, 0) }
-            for x in x0..x1 {
-                // nothing here, and it does not replace what there is
-                if src[x] >> 24 == 0 { b.cov[x] = 0 }
-                if b.cov[x] != 0 { b.mixed[x] = mix(mode, src[x], b.backdrop(s, top, at + x, replace)) }
-            }
+            b.mix_over(s, at, x0, x1, src, mode, 255, replace)
         }
         if own { b.layers[top].spreads(at + x0, b.cov.view_of()[x0..x1], src[x0..x1], 0, opacity, replace, !replace && s.clips[clip.to_u64()].sheer) }
         lay(mut b.layers[top].deep.slice_mut((at + x0) * 4, (at + x1) * 4), b.cov.view_of()[x0..x1], if mode != 0 { b.mixed.view_of()[x0..x1] } else { src[x0..x1] }, 0, opacity, replace)
@@ -1962,25 +1957,11 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
     }
     let alpha = Rgb.byte(opacity)
     if mode != 0 {
-        for x in x0..x1 {
-            let k = mul255(b.cov[x], alpha.to_u8()).to_u32()
-            if k == 0 || src[x] >> 24 == 0 { continue }
-            let back = b.backdrop(s, top, at + x, replace)
-            let q = mix(mode, src[x], back)
-            let d = b.layers[top].px[at + x]
-            if replace {
-                let c = b.cov[x].to_u32()
-                b.layers[top].px[at + x] = mul8(mul8(q, alpha), c) + mul8(d, 255 - c)
-            } else {
-                let p = mul8(q, k)
-                b.layers[top].px[at + x] = p + mul8(d, 255 - (p >> 24))
-            }
-        }
-        return
+        b.mix_over(s, at, x0, x1, src, mode, alpha.to_u8(), replace)
     }
     let dst = b.layers[top].px.slice_mut(at + x0, at + x1)
     let cov = b.cov.view_of()[x0..x1]
-    let from = src[x0..x1]
+    let from = if mode != 0 { b.mixed.view_of()[x0..x1] } else { src[x0..x1] }
     let n = std.num.min<u64>(dst.len(), std.num.min<u64>(cov.len(), from.len()))
     if replace {
         for x in 0..n {
@@ -1992,6 +1973,30 @@ fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode:
     for x in 0..n {
         let p = mul8(from[x], mul255(cov[x], alpha.to_u8()).to_u32())
         dst[x] = p + mul8(dst[x], 255 - (p >> 24))
+    }
+}
+
+/// Leaves in `b.mixed` a row of colours blended with what there is below, and covers nothing where there is nothing to lay.
+fn Band.mix_over(mut b: Band, s: Scene, at: u64, x0: u64, x1: u64, src: [u32], mode: u8, alpha: u8, replace: bool) {
+    let top = b.layers.len() - 1
+    if b.mixed.len() < b.w { b.mixed = Vec.filled(b.w, 0) }
+    // most often nothing shows from under the layer
+    let group = b.layers[top].op
+    let own = !replace && (group == NONE || s.ops[group.to_u64()].isolated)
+    let x = x0
+    while x < x1 {
+        let from = x
+        x = std.num.min<u64>(x + 8, x1)
+        let some = false
+        for i in from..x {
+            if b.cov[i] == 0 { continue }
+            // nothing here, and it does not replace what there is
+            if src[i] >> 24 == 0 || mul255(b.cov[i], alpha) == 0 { b.cov[i] = 0 } else { some = true }
+        }
+        // a thin shape leaves most of its rows empty
+        if !some { continue }
+        for i in from..x { b.mixed[i] = if b.cov[i] == 0 { 0 } else if own { b.layers[top].get(at + i) } else { b.backdrop(s, top, at + i, replace) } }
+        mix_row(mode, src[from..x], mut b.mixed.slice_mut(from, x))
     }
 }
 
@@ -2311,6 +2316,60 @@ priv fn mix(mode: u8, s: u32, d: u32) -> u32 {
         out |= (std.f32.clamp(v, 0.0, 1.0) * sa + 0.5).to_u32() << (i * 8)
     }
     out
+}
+
+/// `mix` for a row: what is below in `d`, and then the colours. The simple modes go eight pixels at a time, with the same sums in the same order.
+priv fn mix_row(mode: u8, s: [u32], mut d: [u32]) {
+    let i: u64 = 0
+    if mode < 6 || mode == 8 || mode == 10 || mode == 11 {
+        while i + 8 <= d.len() {
+            mix8(mode, s[i..i + 8], mut d[i..i + 8])
+            i += 8
+        }
+    }
+    while i < d.len() {
+        d[i] = mix(mode, s[i], d[i])
+        i += 1
+    }
+}
+
+@inline(always)
+priv fn min8(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.select(a < b, a, b) }
+@inline(always)
+priv fn max8(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.select(a > b, a, b) }
+
+/// A byte of each of eight colours.
+@inline(always)
+priv fn bytes8(c: [u32], at: u32) -> simd<f32, 8> {
+    let v: [f32; 8] = [0.0; 8]
+    for i in 0u64..8 { v[i] = ((c[i] >> at) & 255).to_i32().to_f32() }
+    std.simd.f32x8.from_array(v)
+}
+
+@inline(always)
+priv fn mix8(mode: u8, s: [u32], mut d: [u32]) {
+    let (zero, half, one, two) = (all8(0.0), all8(0.5), all8(1.0), all8(2.0))
+    let sa = bytes8(s, 24)
+    let da = bytes8(d, 24) / all8(255.0)
+    // where one of the two is nothing nobody divides by it
+    let by = max8(sa, one)
+    let under = std.simd.f32x8.select(da == zero, one, da)
+    let out: [u32; 8] = [0; 8]
+    for i in 0u32..3 {
+        let c = bytes8(s, i * 8)
+        let cs = min8(c / by, one)
+        let cb = min8(bytes8(d, i * 8) / all8(255.0) / under, one)
+        let (x, y) = if mode == 3 { (cs, cb) } else { (cb, cs) }
+        let r = if mode == 1 { cb * cs } else if mode == 2 { cb + cs - cb * cs } else if mode == 4 { min8(cb, cs) } else if mode == 5 { max8(cb, cs) } else if mode == 10 { max8(cb - cs, cs - cb) } else if mode == 11 { cb + cs - two * cb * cs } else {
+            let z = two * y - one
+            std.simd.f32x8.select(y <= half, x * two * y, x + z - x * z)
+        }
+        let v = min8(max8(cs + da * (r - cs), zero), one) * sa + half
+        // over nothing the colour stays as it is
+        let w = std.simd.f32x8.to_array(std.simd.f32x8.select(da == zero, c, v))
+        for j in 0u64..8 { out[j] |= w[j].to_i32().to_u32() << (i * 8) }
+    }
+    for j in 0u64..8 { d[j] = out[j] | (s[j] & 0xff000000) }
 }
 
 /// The colour that a blend gives, where both are whole.
@@ -2850,5 +2909,37 @@ test "shapes with their sides close together keep the finer grid" {
             let (k, _from, _n) = g.s.detail(list, Rect { y0: 480, x1: 1000, y1: 512 })
             assert (k > 1) == fine
         }
+    }
+}
+
+test "eight pixels blended at once are as one by one, in all modes" {
+    let seed: u32 = 7
+    let s: Vec<u32> = []
+    let d: Vec<u32> = []
+    // pairs of 16 levels of colour with some alphas, and then any colours. They are premultiplied, and some pass their alpha by one
+    for a in [1u32, 2, 127, 254, 255] { for b in [0u32, 1, 3, 128, 254, 255] { for i in 0u32..16 { for j in 0u32..16 {
+        let (x, y) = (i * 17 * a / 255, j * 17 * b / 255)
+        s.push((a << 24) | (x << 16) | ((a - x) << 8) | x)
+        d.push((b << 24) | (y << 16) | (y << 8) | (b - y))
+    } } } }
+    for i in 0u32..100003 {
+        let c: [u32; 2] = [0; 2]
+        for j in 0u64..2 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+            let a = if (i >> j.to_u32()) & 1 == 0 { 255 } else { std.num.max<u32>(seed >> 24, 1) }
+            c[j] = a << 24
+            for k in 0u32..3 {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                let over: u32 = if (seed >> 12) & 15 == 0 { 1 } else { 0 }
+                c[j] |= std.num.min<u32>((seed >> 16) % (a + 1) + over, 255) << (k * 8)
+            }
+        }
+        s.push(c[0])
+        d.push(c[1])
+    }
+    for mode in 1u8..16 {
+        let out = d.clone()
+        mix_row(mode, s, mut out.slice_mut(0, out.len()))
+        for i in 0..s.len() { assert out[i] == mix(mode, s[i], d[i]) }
     }
 }
