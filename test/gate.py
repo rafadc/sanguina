@@ -49,9 +49,19 @@ PARTS = {'unit': (1300, 2, True, ['blood', 'test', '--release', '--timeout', '90
          'hostile': (2000, 4, False, None),
          'large': (2500, 3, False, None),
          'hard': (1800, 3, True, None),
-         'cases': (1000, 3, True, None)}
+         'cases': (1000, 3, True, None),
+         'count': (600, 1, True, None)}
 TITLES = {'build': 'build', 'unit': 'unit tests', 'smoke': 'smoke.py', 'odd': 'odd.py', 'compare': 'compare.py --all', 'hostile': 'hostile files', 'large': 'hostile files of over 1.9 GB',
-          'conformance': 'conformance', 'exact': 'infinito and fractal', 'hard': 'other hard pages', 'case': 'faults of before'}
+          'conformance': 'conformance', 'exact': 'infinito and fractal', 'hard': 'other hard pages', 'case': 'faults of before', 'count': 'instructions'}
+# light pages whose instructions are counted, one of each kind: files of corpus.txt, and two made here. In `strips` most of the work is in what joins them
+COUNTED = {'text': 'TAMReview', 'table': 'issue6127', 'JPEG': 'cmykjpeg', 'JPEG 2000': 'jpx_subsampling', 'shading': 'perf_shadings_axial_radial', 'blends': 'blendmode',
+           'pattern': 'tiling_patterns_variations', 'form': 'prefilled_f1040', 'clips': 'perf_paths_clips',
+           'strips': lambda: dict(side=100, text='\n'.join(f'q 90 0 0 .45 5 {5 + i * .45:.2f} cm /I{i % 4} Do Q' for i in range(200)), res='/XObject<<%s>>' % ''.join(f'/I{i} {i + 5} 0 R' for i in range(4)),
+                                  more=[('/Subtype/Image/Width 4/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray', bytes(33 + (x * 7 + i * 11) % 90 for x in range(8))) for i in range(4)]),
+           'empty': lambda: dict(side=100, text='')}
+SMALL = 400             # pixels of their longest side
+ONE, COUNTING = 60, 90  # seconds for one of them, and for all: they take 1 and 20
+ALL_MORE, PAGE_MORE = .02, .05  # what is told: all of them together, and a page or the writing of the drawings
 
 
 # ---------------------------------------------------------------- pages made here, for the cases that need no document
@@ -594,6 +604,97 @@ def look(part, old, new, only):
         os.remove(f)
 
 
+# ---------------------------------------------------------------- the instructions
+
+class Late(Exception):
+    pass
+
+
+def late(*_):
+    raise Late
+
+
+def tools():
+    """What decides the count besides the engine and the page: another libc may copy memory in another way."""
+    with open('/proc/self/maps') as f:
+        libc = re.search(r'/\S*/libc\.so\S*', f.read())
+    return subprocess.run(['valgrind', '--version'], capture_output=True, text=True).stdout.strip() + ' ' + (kept.total(libc[0]) if libc else '')
+
+
+def count_page(exe, pdf, side):
+    """[instructions, pixels] of its first page with one thread, or None. The same engine gives the same again, however busy the computer is.
+    One that passes its time ends the part, for the others would too."""
+    with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
+        try:
+            r = subprocess.run(['valgrind', '--tool=cachegrind', '--cache-sim=no', '--cachegrind-out-file=/dev/null', exe, pdf, str(side), os.path.join(d, 'p'), '1'], capture_output=True, text=True,
+                               errors='replace', timeout=ONE, env={**os.environ, 'BLOOD_THREADS': '1', 'SANGUINA_LIMIT': '900'})
+        except subprocess.TimeoutExpired:
+            raise Late
+    n, px = re.search(r'I +refs: +([\d,]+)', r.stderr), re.search(r'"px":\[(\d+),(\d+)\]', r.stdout)
+    return [int(n[1].replace(',', '')), int(px[1]) * int(px[2])] if n and px and not r.returncode else None
+
+
+def count(old, new):
+    """The instructions of the pages of COUNTED with both engines. Those of main are kept."""
+    import compare, odd
+    started = time.time()
+    if not shutil.which('valgrind'):
+        return print(json.dumps({'kind': 'count', 'row': 'not counted: there is no valgrind here'}))
+    book, files = book_of(old, 'count'), {os.path.basename(f[0]): f for f in compare.corpus(True)}
+    had = json.load(open(book)) if os.path.exists(book) else {}
+    got = {}
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that its folders go with it
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(COUNTING)
+    try:
+        with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
+            here = f'{kept.fonts()} {tools()}'
+            for name, what in COUNTED.items():
+                if callable(what):
+                    odd.write(pdf := os.path.join(d, name + '.pdf'), what())
+                else:
+                    pdf = compare.bring(files[what + '.pdf'])
+                for side in (SMALL, SMALL // 2) if name == 'empty' else (SMALL,):
+                    key = ' '.join([name, str(side), kept.total(pdf), here])
+                    if not had.get(key):
+                        had[key] = count_page(old, pdf, side)
+                    got[name if side == SMALL else 'smaller'] = had[key], count_page(new, pdf, side)
+        facts = list(counted(got))
+    except Late:
+        facts = [{'row': f'not counted: it was late after {len(got)} of {len(COUNTED) + 1} drawings'}]
+    finally:
+        signal.alarm(0)
+        put(book, json.dumps(had).encode())
+    for f in facts:
+        print(json.dumps({'kind': 'count', **f}))
+    print(json.dumps({'seconds': round(time.time() - started)}))
+
+
+def counted(got):
+    """What is said of {page: (of main, of the change)}. The writing of a drawing is so many instructions for each pixel, whatever is in it: two empty pages
+    of another size say how many. A page is compared without them, or a change in the writing would be one in all the pages."""
+    lost = [n for n, two in got.items() if None in two]
+    if 'empty' in lost or 'smaller' in lost:
+        yield {'row': 'not counted: an empty page could not be'}
+        return
+    each = [(a[0] - b[0]) / (a[1] - b[1]) for a, b in zip(got['empty'], got['smaller'])]
+    pages = {n: two for n, two in got.items() if n not in lost and n not in ('empty', 'smaller')}
+    bare = {n: [x[0] - e * x[1] for x, e in zip(two, each)] for n, two in pages.items()}
+    whole, rest = ([sum(x[i][0] if of is pages else x[i] for x in of.values()) for i in (0, 1)] for of in (pages, bare))
+    up = lambda two: two[1] / two[0] - 1
+    both = f'{whole[0] / 1e6:.1f} -> {whole[1] / 1e6:.1f} million ({up(whole):+.1%}); {up(rest):+.1%} without the writing of the drawings'
+    yield {'row': f'{len(pages)} light pages, {both}, which is {each[0]:.1f} -> {each[1]:.1f} for each pixel'}
+    if up(whole) > ALL_MORE or up(rest) > ALL_MORE:
+        yield {'what': f'all the pages together: {both}'}
+    if up(each) > PAGE_MORE:
+        yield {'what': f'the writing of the drawings: {each[0]:.1f} -> {each[1]:.1f} for each pixel ({up(each):+.1%})'}
+    for n, two in bare.items():
+        if up(two) > PAGE_MORE:
+            yield {'what': f'{n}: {two[0] / 1e6:.1f} -> {two[1] / 1e6:.1f} million ({up(two):+.1%}), without the writing'}
+    if lost:
+        yield {'what': 'could not be counted: ' + ', '.join(lost)}
+
+
 # ---------------------------------------------------------------- the jobs
 
 JOBS, STOPPED = [], []
@@ -655,11 +756,28 @@ def ends_worse(old, new):
     return good(new) < good(old)
 
 
+def facts_of(said):
+    """The lines of JSON of a part, and whether one is cut."""
+    facts, cut = [], False
+    for l in said.splitlines():
+        if l.startswith('{'):
+            try:
+                facts.append(json.loads(l))
+            except ValueError:
+                cut = True
+    return [f for f in facts if 'kind' in f], cut
+
+
 def tell(name, code, said, rows, bad, left):
     """Reads what a part said: rows of the table, what got worse, and what was not run."""
     last = ' '.join([l for l in said.splitlines() if l.strip() and not l.startswith('heavy: ')][-1:])[:200]
+    if name == 'count':         # it stops nothing, also if it does not end
+        facts, _ = facts_of(said)
+        bad += [(name, False, f['what']) for f in facts if 'what' in f]
+        rows.append((name, True, next((f['row'] for f in facts if 'row' in f), f'not counted: it did not end (code {code}): {last}')))
+        return
     if PARTS[name][3] is None:
-        facts = [f for l in said.splitlines() if l.startswith('{') and 'kind' in (f := json.loads(l))]
+        facts, cut = facts_of(said)
         for f in facts:
             if 'pages' not in f:
                 bad.append((f['kind'], f['bad'], f"{f['name']}: {f['what']}" + f" ({f['why']})" * bool(f['why'])))
@@ -674,7 +792,7 @@ def tell(name, code, said, rows, bad, left):
                              + (f"; wrong in main too, {len(f['main_too'])}: {', '.join(f['main_too'])}" if f['main_too'] else '')))
                 if f['unanswered']:
                     left.append(f"the distance of {len(f['unanswered'])} of {TITLES[f['kind']]}, whose answers are not on this computer: {', '.join(f['unanswered'][:12])}{'...' if len(f['unanswered']) > 12 else ''}")
-        if code or not facts:
+        if code or cut or not facts:
             rows.append((name, False, f'did not end (code {code}): ' + next((l[7:] for l in said.splitlines() if l.startswith('heavy: ') and re.search('CAP|quick', l)), last)))
         return
     ok, what = not code, last
@@ -778,6 +896,8 @@ def main():
     p.add_argument('--look', help=argparse.SUPPRESS)
     p.error = lambda said: sys.exit(f'{said}\n{p.format_usage()}')      # 1: 2 is for what is not complete
     a = p.parse_args()
+    if a.look == 'count':
+        return count(a.old, a.new)
     if a.look:
         return look(a.look, a.old, a.new, a.name and a.name.split(','))
     if a.only and set(a.only.split(',')) - set(PARTS):
