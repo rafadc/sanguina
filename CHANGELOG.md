@@ -7,39 +7,72 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 
 ## Unreleased
 
-- **Damaged fonts whose letters reach far from their place** are painted letter by letter. Where a letter turned the other way it made holes in those of the same line.
-- **Rules that are written as a stretched picture**, as many programs do in tables and fractions, are sharp and as dark as they should be. They came out as a faint grey over two rows of pixels.
-- **Plain rectangles that touch**, as the squares of a QR code, the cells of a table or the steps of a gradient, show no line where they meet, also with text between them, as the field of a cell and its border.
-- **Black ink** (`0 0 0 1 k`) is the black of other readers, (35, 31, 32), and no longer a little darker.
-- **The tracks of printed circuits**, and other lines written as going and coming back by the same points, have their own width. Thin ones came out too dark.
-- **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
-- **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
-- **Scanned pages in JBIG2** are drawn in about half the time.
-- **Soft masks made of tens of thousands of white shapes**, one over another, are drawn about three times sooner.
-- **Pages with a drawing repeated at many sizes and proportions** are drawn several times sooner, with less memory and a little nearer to what they should be.
-- **Smooth shadings of thousands of patches**, as drawing programs make them, are drawn in about half the time. Large meshes in CMYK, which could be missing, are seen.
-- **Pages with the same picture in several places**, as logos and textures, are drawn sooner: it is unpacked once.
-- **Round gradients**, as the shade around a photograph, are painted about twice as fast.
-- **Isolated groups of four inks with plain colours** blend in those inks, as the format says. Cyan in Screen over black is white.
-- **JPEG photographs** are read sooner, above all those with a mark at the end of each row of blocks, as layout programs write them.
-- **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
-- **Photographs in CMYK** are turned into the colours of the screen sooner.
-- **Pages with a picture without loss of four to eight megabytes**, as a whole page at 150 dpi, are drawn in about two thirds of the time. Their pixels are the same, also enlarged.
-- **A small soft mask with no data, or with data that cannot be read**, hides its picture, and the page says that it is partial, as a large one did. The picture was seen without it, and nothing was said.
-- **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
 - **Pages with a few large transparent groups that blend**, drawn some ten times over the whole page, take up to fifteen times less.
-- **Text of only spaces used as a clip** leaves the clip as it was, as the standard says. Since 0.3.1 it hid what came after it.
-- **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
-- **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
-- **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
-- **Lines shorter than a dash that is too fine to be seen** have all their ink, for each line begins its dashes again. They came out as faint as a long one.
-- **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
-- **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
-- **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
 - **Photographs squeezed in one direction**, as a cover kept with more rows to the inch than columns, are as sharp in the other as they should be. They were read at the detail of the direction that loses most.
 - **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.
 - **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
+- **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
+
+## 0.3.4 (2027-01-02)
+
+The rules of tables and fractions are sharp, black ink is the black of other readers, and the squares of a QR code or of a table no longer show lines between them. Scanned pages, maps, charts and pages with photographs open sooner.
+
+### What is drawn better
+
+Pages and text:
+
+- **Rules that are written as a stretched picture**, as many programs do in tables and fractions, are sharp and as dark as they should be. They came out as a faint grey over two rows of pixels.
+- **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
+- **Fields of forms whose own drawing is empty**, in a form that asks for them to be drawn again, have their border, background and value. Nothing was seen of them.
+- **Text of only spaces used as a clip** leaves the clip as it was, as the standard says. Since 0.3.1 it hid what came after it.
+- **Damaged fonts whose letters reach far from their place** are painted letter by letter. Where a letter turned the other way it made holes in those of the same line.
+
+Lines and shapes:
+
+- **Plain rectangles that touch**, as the squares of a QR code, the cells of a table or the steps of a gradient, show no line where they meet, also with text between them, as the field of a cell and its border.
+- **The tracks of printed circuits**, and other lines written as going and coming back by the same points, have their own width. Thin ones came out too dark.
+- **Lines shorter than a dash that is too fine to be seen** have all their ink, for each line begins its dashes again. They came out as faint as a long one.
+
+Pictures and colours:
+
+- **Black ink** (`0 0 0 1 k`) is the black of other readers, (35, 31, 32), and no longer a little darker.
+- **A small soft mask with no data, or with data that cannot be read**, hides its picture, and the page says that it is partial, as a large one did. The picture was seen without it, and nothing was said.
+- **Pictures of more than a million samples of side** are drawn, up to four million. They were left out.
+- **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
+- **Colours of four inks with a profile** begin with no ink, as the format says, and not with black.
+- **Large meshes of colours in CMYK**, as those of drawing programs, are seen. They could be missing.
+- **Isolated groups of four inks with plain colours** blend in those inks, as the format says. Cyan in Screen over black is white.
+- **JPEG 2000 pictures** do not listen to `/Decode`, as the format says, unless they are a mask.
+- **A `/Predictor` from 3 to 9**, which does not exist, is taken as none at any size. Only large pictures did.
+
+### What gets quicker or lighter
+
+The times were measured on a busy Linux computer, with pages of each kind, real or made for it.
+
+- **Scanned pages in JBIG2** are drawn in about half the time.
+- **JPEG photographs** are read sooner, above all those with a mark at the end of each row of blocks, as layout programs write them.
+- **Photographs in CMYK** are turned into the colours of the screen sooner.
+- **Pages with a picture without loss of four to eight megabytes**, as a whole page at 150 dpi, are drawn in about two thirds of the time. Their pixels are the same, also enlarged.
+- **Pages with the same picture in several places**, as logos and textures, are drawn sooner: it is unpacked once.
+- **Wide lines of very many short pieces**, as the curves of a chart or the coasts of a map, are drawn several times sooner.
+- **Round gradients**, as the shade around a photograph, are painted about twice as fast.
+- **Smooth shadings of thousands of patches**, as drawing programs make them, are drawn in about half the time.
+- **Pages with turned patterns inside others** are drawn sooner, above all enlarged: only what is seen of each cell is read.
+- **Pages with a drawing repeated at many sizes and proportions** are drawn several times sooner, with less memory and a little nearer to what they should be.
+- **Soft masks made of tens of thousands of white shapes**, one over another, are drawn about three times sooner.
+
+### What gets slower, or is not drawn whole
+
+- Lines with a dash too fine to be seen, where short and long ones are mixed, now that the short ones have all their ink. In pages made to find it, 5,000 translucent ones went from 0.7 to 3.1 s of processor, and 3,000 wide ones that cross the page from 8 to 15. 300,000 short lines in one drawing take 267 MB and not 76.
+- **Pictures of several million samples of side in RGB or CMYK**, that were left out before, take about half a minute on a busy computer. The page may come out partial, and says so. In greys they take 3 to 10 s.
+- Coloured cells with a real gap between them keep it, however thin. For that, one of the surprise pages of the arena, 3248349, with gaps of 0.24 points, was right in 0.3.3 and is not now.
+
+### In the arena
+
+With a new seed, on a MacBook with an M4, this version gets 99.609 out of 100 and 0.3.3 gets 99.285. If all took 1.45 times longer they would get 99.584 and 99.235. We measured it, not the arena. The arena's own figure for 0.3.3, 99.448, is of another seed and another computer.
+
+All the pages are right in conformance (489, and 482 in 0.3.3), everyday pages (408), text (177) and the documents of pdf.js (792), and so are the 318 hostile files and the 150 damaged ones. Of the 1263 surprise pages 1260 are right, and 1261 were in 0.3.3. The hard pages are as near to their answer as before, and turning pages takes 0.0041 points off the total, where it took 0.0255. [The results](docs/results.md#v034) have the rest.
 
 ## 0.3.3 (2027-01-01)
 
