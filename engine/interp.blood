@@ -609,6 +609,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         if under { key ^= 32 }
         let made: u32 = NONE
         if g.pic_ids.get_cloned(key) is .Some(k) { made = k }
+        // a shape that is translucent or blends is filled with the cell as one thing: one cut by its modes is not for it
+        let alone = o.alpha < 1.0 || o.blend != 0 || g.g.soft != 0 || g.knock
+        if alone && (made == NONE || (made != APART && g.pics[made.to_u64()].more > 0)) { made = g.pic_ids.get_cloned(key ^ 128) ?? NONE }
         if made == NONE && !whole && !g.joint_room() { made = APART }
         if made == NONE {
         // each one takes a while
@@ -647,8 +650,20 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         let px: Vec<u32> = []
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
-        if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART } else if w * h < 1e6 { px = serial(mut sub.s, mut d.prof) } else { for p in sub.s.paint(false, mut d.prof) { px.append_copy(p) } }
-        let blend = sub.s.one_blend()
+        if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART }
+        let runs = sub.s.runs()
+        let cut = runs.len() > 1 && runs.len() <= MOST_MODES && made != APART && sub.room_for(w * h * runs.len().to_f64())
+        if cut && alone { key ^= 128 }
+        let over: Vec<(Vec<u32>, u8)> = []
+        if cut && !alone {
+            let all = sub.s.ops.clone()
+            for t in runs {
+                sub.s.only(all, t.0, t.1)
+                over.push((if w * h < 1e6 { serial(mut sub.s, mut d.prof) } else { in_one(sub.s.paint(false, mut d.prof)) }, t.2))
+            }
+            px = over[0].0.clone()
+        } else if made != APART { px = if w * h < 1e6 { serial(mut sub.s, mut d.prof) } else { in_one(sub.s.paint(false, mut d.prof)) } }
+        let blend: u8 = if runs.len() == 1 { runs[0].2 } else { 0 }
         g.take_back(mut sub)
         // the copies left out go below the others: nothing of them is seen if these cover it all and do not blend with them
         if missing && blends { g.lost() } else if missing { for c in px { if c >> 24 != 255 {
@@ -663,29 +678,35 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
             // of a cell smaller than a pixel only its mean is seen
             let iw = if small || flat_x { 1u64 } else { w.to_u64() }
             let ih = if small || flat_y { 1u64 } else { h.to_u64() }
-            if iw * ih < px.len() { px = flatten(px, w.to_u64(), iw, ih) }
+            if over.len() == 0 { over.push((px, blend)) }
             made = g.pics.len().to_u32()
-            g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px, blend })
+            let more = over.len().to_u32() - 1
+            for t in over {
+                let p = if iw * ih < t.0.len() { flatten(t.0, w.to_u64(), iw, ih) } else { t.0.clone() }
+                g.pics.push(Image { w: iw.to_i32(), h: ih.to_i32(), px: p, blend: t.1, more })
+                more = more.saturating_sub(1)
+            }
         }
         g.pic_ids.insert(key, made)
         }
         if under && made == APART { return g.tiling(mut d, pat, o, stroke, false) }
         if made != APART {
-            let q = o
-            // the marks blend with what is behind the shape, which was not there when the picture was made
-            if q.blend == 0 { q.blend = g.pics[made.to_u64()].blend }
-            let image = g.pic(made)
             if flat_x { cm.a = rw / xs
                 cm.e = 0.0 }
             if flat_y { cm.d = rh / ys
                 cm.f = 0.0 }
-            g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
-            q.paint = g.s.paints.len().to_u32()
-            if !under {
+            for k in made..made + g.pics[made.to_u64()].more + 1 {
+                let image = g.pic(k)
+                g.s.paints.push(Paint { kind: PT_TILE, inv: inv.then(cm), image })
+                below = g.s.paints.len().to_u32()
+                if under { break }
+                let q = o
+                // the marks blend with what is behind the shape, which was not there when the picture was made
+                if q.blend == 0 { q.blend = g.pics[k.to_u64()].blend }
+                q.paint = below
                 g.push(q)
-                return
             }
-            below = q.paint
+            if !under { return }
         }
     }
     // what is painted over a picture of its own is not repeated so often
@@ -870,24 +891,70 @@ priv fn Scene.blends(s: Scene) -> bool {
     false
 }
 
-/// The blend mode of all that is painted, if it is the same, or 0. Those inside a group blend with the group.
-priv fn Scene.one_blend(s: Scene) -> u8 {
-    let mode: u8 = 0
+/// The most pictures that one cell is cut in, and the points of all of them.
+const MOST_MODES: u64 = 8
+const MODES_ROOM: f64 = 16000000.0
+
+/// Whether there is room for so many points more, as the pictures of a cell that is cut by its modes.
+priv fn Gen.room_for(g: Gen, points: f64) -> bool {
+    let held: u64 = 0
+    for i in 0..g.pics.len() { held += g.pics[i].px.len() }
+    points <= MODES_ROOM && held.to_f64() + points <= CELLS_ROOM.to_f64()
+}
+
+/// Stretches of the list that are one picture each, which blends with what is below as its marks would one by one: where they begin and end, and the
+/// mode. What is inside a group blends with the group. It may stop after `MOST_MODES` and one more.
+priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
+    let out: Vec<(u64, u64, u8)> = []
     let deep: u64 = 0
-    let first = true
-    for o in s.ops {
+    let seen: Vec<Rect> = []
+    for i in 0..s.ops.len() {
+        let o = s.ops[i]
+        if o.level != 0 { continue }
         if o.kind == O_END {
-            if deep > 0 { deep -= 1 }
+            deep = deep.saturating_sub(1)
             continue
         }
-        if deep == 0 {
-            if !first && o.blend != mode { return 0 }
-            mode = o.blend
-            first = false
+        if deep == 0 && !o.r.empty() {
+            let n = out.len()
+            let fresh = n == 0 || out[n - 1].2 != o.blend
+            // two that multiply, screen, darken or lighten do the same one after another as both together. The others do not
+            let chained = o.blend <= 2 || o.blend == 4 || o.blend == 5
+            if !fresh && !chained {
+                fresh = seen.len() == 64
+                for r in seen { if !r.meet(o.r).empty() { fresh = true } }
+            }
+            if fresh {
+                if n > MOST_MODES { return out }
+                if n > 0 { out[n - 1].1 = i }
+                out.push((i, s.ops.len(), o.blend))
+                seen.clear()
+            }
+            if !chained { seen.push(o.r) }
         }
         if o.kind == O_BEGIN { deep += 1 }
     }
-    mode
+    out
+}
+
+/// Leaves of the whole list `all` what goes from `a` to `b`, to be painted as if nothing had been before. The others keep their places.
+priv fn Scene.only(mut s: Scene, all: Vec<Op>, a: u64, b: u64) {
+    s.ops = all.clone()
+    for i in 0..s.ops.len() { if (i < a || i >= b) && s.ops[i].level == 0 { s.ops[i].r = Rect {} } }
+    for i in 0..s.clips.len() {
+        s.clips[i].last = 0
+        s.clips[i].used = 0
+        s.clips[i].kids = 0
+    }
+    s.parts.clear()
+    s.part_of = Map.new()
+}
+
+/// The strips of a picture, one after another.
+priv fn in_one(strips: Vec<Vec<u32>>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for p in strips { out.append_copy(p) }
+    out
 }
 
 /// Clips to a rectangle of user space, turned or not.

@@ -13,6 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
 - **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
+- **Patterns whose cell has more than one blend mode** blend each mark with the page, as the standard says, also when their cells are many or turned. They were painted as if nothing blended.
 
 ## 0.3.4 (2027-01-02)
 

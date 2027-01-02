@@ -1834,6 +1834,23 @@ test "a copy inside a knockout group sees all of each pixel of its picture" {
     }
 }
 
+test "the marks of a cell with several blend modes blend each with the page, also if the cell is read from a picture" {
+    provide { std.tasks.PoolTasks } {
+        let gs = "/ExtGState<</N<</BM/Normal>>/M<</BM/Multiply>>/S<</BM/Screen>>/D<</BM/Difference>>/H<</ca .5>>>>"
+        let (left, right) = (".5 .9 .6 rg 0 0 5 10 re f ", ".3 .2 .7 rg 5 0 5 10 re f ")
+        let whole = ".5 .9 .6 rg 0 0 10 10 re f "
+        // over (.8 .6 .2), what the two halves of a cell show. The last one is of a shape that is half opaque, which has the cell as one thing
+        for (state, cell, a, b) in [("", "$left/M gs $right", 0x99e680u32, 0x241f3eu32), ("", "/M gs $left/S gs $right", 0x1f8a66, 0xc2addb), ("", "/M gs $whole/S gs $right", 0x1f8a66, 0xbca194), ("", "/D gs $whole$right", 0x664d4c, 0x4d1a01), ("/H gs ", "$left/M gs $right", 0x66c0a6, 0x73668c)] {
+            // straight cells and turned ones: these are read from a picture
+            for (m, at) in [("", [5052u64, 5057]), ("/Matrix[1.6 1.2 -1.2 1.6 0 0]", [6530, 5938])] {
+                let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 10 10]/XStep 10/YStep 10/Resources<<$gs>>$m/Length ${cell.len}>>stream\n$cell\nendstream endobj\n"
+                let px = drawn("/Pattern<</P 5 0 R>>$gs", ".8 .6 .2 rg 0 0 100 100 re f $state/Pattern cs /P scn 0 0 100 100 re f", more)
+                for (i, want) in [(0u64, a), (1, b)] { for z in [0u32, 8, 16] { assert levels_off((px[at[i]] >> z) & 255, (want >> z) & 255) <= 2 } }
+            }
+        }
+    }
+}
+
 test "what a picture hides does not take the place of others in a knockout group" {
     // a blue pixel over red, in a group over green: hidden by a soft mask, half hidden, by a mask, by its colour, seen, and with no opacity
     let cases: [(str, str, u32); 7] = [("/SMask 7 0 R", "", 0x0000ff), ("/SMask 8 0 R", "", 0x7f0080), ("/Mask 9 0 R", "", 0x0000ff), ("/Mask[0 0 0 0 255 255]", "", 0x0000ff), ("", "", 0xff0000), ("", "/G gs ", 0x00ff00), ("/SMask 8 0 R", "/H gs ", 0x3f4080)]
