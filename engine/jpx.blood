@@ -1155,10 +1155,11 @@ priv fn Jpx.place(mut j: Jpx, tiles: Vec<Vec<Slate>>) needs { std.tasks.Tasks } 
 const TOGETHER: u64 = 16000000
 
 /// Samples of 8 bits, or as they are if `raw`. `want` is how many pixels the longer side needs, or 0 for all of them.
+/// `colours` is how many components the picture says that its colours have, or 0 if it says nothing, and `told` whether it uses the opacity that comes inside.
 /// `share` is how many threads may be doing the same. It stops at `until`, and `short` says so, or that a tile asks for too much
 /// or is not there whole.
 /// `had` goes up with the precincts, and once it is over `JP_LAID` nothing more is decoded.
-pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, mut had: u64, mut short: bool) -> Coded needs { std.tasks.Tasks } {
+pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, colours: u64, told: bool, share: u64, until: u64, mut had: u64, mut short: bool) -> Coded needs { std.tasks.Tasks } {
     let out = Coded {}
     // the boxes around the codestream
     let from: u64 = 0
@@ -1317,12 +1318,21 @@ pub fn jpx(data: [u8], room: u64, want: u64, raw: bool, share: u64, until: u64, 
         }
     }
     if alpha == n && (n == 2 || (n == 4 && (space == 16 || space == 18))) { alpha = n - 1 }
-    if alpha < n && n > 1 {
+    // if the colours need all the channels, what looked like opacity is one more
+    if alpha < n && n > 1 && (told || colours != n) {
         out.alpha = planes.try_remove(alpha) ?? []
+        if told && out.alpha.len() != w * h { short = true }
         n -= 1
     }
-    if n == 2 { n = 1 }
-    if n > 4 { n = 4 }
+    if n == 2 && colours != 2 { n = 1 }
+    if n > 4 {
+        // the colours are the first ones
+        let said = if colours > 0 { colours } else if space == 17 { 1 } else if space == 16 || space == 18 { 3 } else if space == 12 { 4 } else { 0 }
+        if said > 0 && said <= std.num.min<u64>(n, SEEN_CHANNELS) { n = said } else {
+            n = 4
+            short = true
+        }
+    }
     out.w = w
     out.h = h
     out.n = n
@@ -1354,7 +1364,73 @@ test "a JPEG 2000 picture that does not say how it is coded is not drawn" {
         0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, 0x93, 0xff, 0xd9]
     let short = false
     let had: u64 = 0
-    provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).data { assert v == 128 } }
+    provide { std.tasks.PoolTasks } { for v in jpx(b, JP_MAX, 0, false, 0, false, 1, 0, mut had, mut short).data { assert v == 128 } }
+}
+
+test "a JPEG 2000 picture of five or six channels has the colours that the page says, and one of more says that it is not whole" {
+    // channels of 1, 2, 3, 4 and 5 bits and one with sign, with nothing in them: each is the middle of what it can be
+    let depths = [0u8, 1, 2, 3, 4, 0x87, 7, 7]
+    let tones = [255u32, 170, 146, 136, 132, 0]
+    provide { std.tasks.PoolTasks } {
+        // channels, the components of the space of the page (0 if it has none), what is shown of them, the one that is opacity, the space that the
+        // picture says, whether the page uses the opacity, the grey that is seen (or 1 for the first three as red, green and blue), and whether the page is whole
+        for (n, colours, shown, alpha, space, inside, seen, whole) in [(4u64, 4u64, 3u64, 9u64, 0u64, false, 136u32, true), (5, 5, 0, 9, 0, false, 255, true), (5, 5, 4, 9, 0, false, 132, true), (6, 6, 5, 9, 0, false, 0, true), (6, 6, 1, 9, 16, false, 170, true), (6, 5, 4, 9, 0, false, 132, true), (7, 6, 1, 9, 0, false, 170, true),
+            // the opacity first, last or in the middle, as one more colour or as what it is
+            (5, 5, 0, 0, 0, false, 255, true), (5, 5, 4, 4, 0, false, 132, true), (6, 6, 1, 1, 0, false, 170, true), (6, 5, 4, 5, 0, false, 132, true), (6, 5, 0, 0, 0, true, 170, true), (6, 5, 0, 5, 0, true, 255, true),
+            // fewer colours than channels, as the page says or as the picture does
+            (5, 3, 1, 9, 16, false, 170, true), (6, 1, 0, 9, 17, false, 255, true), (5, 0, 0, 9, 16, false, 1, true),
+            // what is not known, or not kept
+            (5, 0, 0, 9, 0, false, 2, false), (7, 7, 0, 9, 0, false, 2, false), (8, 8, 0, 9, 16, false, 2, false)] {
+            for palette in [false, true] {
+                if palette && (n > 6 || alpha != 9) { continue }
+                let b: Vec<u8> = []
+                let head: Vec<u8> = []
+                if space != 0 { head.append_copy([0, 0, 0, 15, 'c', 'o', 'l', 'r', 1, 0, 0, 0, 0, 0, space.to_u8()]) }
+                if alpha != 9 { head.append_copy([0, 0, 0, 16, 'c', 'd', 'e', 'f', 0, 1, 0, alpha.to_u8(), 0, 1, 0, 0]) }
+                let real = n
+                if palette {
+                    // one channel, and a table of one row
+                    real = 1
+                    head.append_copy([0, 0, 0, 11 + 2 * n.to_u8(), 'p', 'c', 'l', 'r', 0, 1, n.to_u8()])
+                    for _i in 0..n { head.push(7) }
+                    for i in 0..n { head.push(tones[i].to_u8()) }
+                    head.append_copy([0, 0, 0, 8 + 4 * n.to_u8(), 'c', 'm', 'a', 'p'])
+                    for i in 0..n { head.append_copy([0, 0, 1, i.to_u8()]) }
+                }
+                if head.len() > 0 {
+                    b.append_copy([0, 0, 0, 8 + head.len().to_u8(), 'j', 'p', '2', 'h'])
+                    b.append_copy(head)
+                    b.append_copy([0, 0, 0, 0, 'j', 'p', '2', 'c'])
+                }
+                b.append_copy([0xff, 0x4f, 0xff, 0x51, 0, 38 + 3 * real.to_u8(), 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, real.to_u8()])
+                for i in 0..real { b.append_copy([depths[i], 1, 1]) }
+                b.append_copy([0xff, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1, 0xff, 0x5c, 0, 4, 0x40, 64, 0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 14 + real.to_u8(), 0, 1, 0xff, 0x93])
+                for _i in 0..real { b.push(0) }
+                b.append_copy([0xff, 0xd9])
+                let hex = ""
+                for v in b { for d in [v >> 4, v & 15] { hex.push("0123456789abcdef"[d.to_u64()..d.to_u64() + 1]) } }
+                let names = ""
+                let ends = ""
+                for i in 0..colours {
+                    names.push("/N$i")
+                    ends.push("0 1 ")
+                }
+                let take = "{${"pop ".repeat(colours.saturating_sub(shown + 1))}${shown + 1} 1 roll ${"pop ".repeat(shown)}dup dup}"
+                let more = "5 0 obj<</Subtype/Image/Width 8/Height 8/BitsPerComponent 8/Filter[/ASCIIHexDecode/JPXDecode]${if colours > 0 { "/ColorSpace[/DeviceN[$names]/DeviceRGB 6 0 R]" } else { "" }}${if inside { "/SMaskInData 1" } else { "" }}/Length ${hex.len + 1}>>stream
+$hex>
+endstream endobj
+6 0 obj<</FunctionType 4/Domain[$ends]/Range[0 1 0 1 0 1]/Length ${take.len}>>stream
+$take
+endstream endobj
+"
+                let (px, partial) = told(page_of("/XObject<</I 5 0 R>>", "100 0 0 100 0 0 cm /I Do", more))
+                assert partial == !whole
+                // white where the opacity that is used is 0
+                let grey = if inside && alpha == 5 { 255 } else { seen }
+                if grey != 2 { assert px[5050] == (if grey == 1 { 0xff92aaffu32 } else { 0xff000000 | (grey * 0x010101) }) }
+            }
+        }
+    }
 }
 
 test "a JPEG 2000 picture of high throughput is not taken for a common one" {
@@ -1369,7 +1445,7 @@ test "a JPEG 2000 picture of high throughput is not taken for a common one" {
             b.append_copy(end)
             let short = false
             let had: u64 = 0
-            assert (jpx(b, JP_MAX, 0, false, 1, 0, mut had, mut short).n == 0) == high
+            assert (jpx(b, JP_MAX, 0, false, 0, false, 1, 0, mut had, mut short).n == 0) == high
         }
     }
 }
@@ -1387,7 +1463,7 @@ test "a JPEG 2000 picture that asks for a precinct for each pixel, or that has n
             b.append_copy(end)
             let short = false
             let had: u64 = 0
-            let got = jpx(b, JP_MAX, 0, false, 1, t.1, mut had, mut short)
+            let got = jpx(b, JP_MAX, 0, false, 0, false, 1, t.1, mut had, mut short)
             assert short == t.2 && got.w == 1024
         }
     }
@@ -1408,7 +1484,7 @@ test "a JPEG 2000 picture that is not there whole says so, but not for what is n
             b.append_copy([0xff, 0xd9])
             let short = false
             let had: u64 = 0
-            let got = jpx(b, JP_MAX, t.3, false, 1, 0, mut had, mut short)
+            let got = jpx(b, JP_MAX, t.3, false, 0, false, 1, 0, mut had, mut short)
             assert short == t.4 && got.w == (if t.3 > 0 { t.3 } else { 1024 })
         }
     }
@@ -1425,7 +1501,7 @@ test "tiles that are decoded together have the blocks of all among them" {
         for t in [(1u64, false), (20, true)] {
             let short = false
             let had: u64 = 0
-            assert jpx(b, JP_MAX, 0, false, t.0, 0, mut had, mut short).w == 2400 && short == t.1
+            assert jpx(b, JP_MAX, 0, false, 0, false, t.0, 0, mut had, mut short).w == 2400 && short == t.1
         }
     }
 }
@@ -1447,12 +1523,12 @@ test "a JPEG 2000 picture has a limit of precincts for all its tiles, and a page
             let short = false
             let begin = JP_LAID - 8 * 4900 + over
             let had = begin
-            assert jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == n.to_u64() * 70 && short == (n == 12)
+            assert jpx(b, JP_MAX, 0, false, 0, false, 100, 0, mut had, mut short).w == n.to_u64() * 70 && short == (n == 12)
             // the one that goes over is laid out, and no other
             assert had == begin + std.num.min<u64>(n.to_u64(), 9 - over) * 4900
             // and for all the pictures of a page
             short = false
-            assert (jpx(b, JP_MAX, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12 || over == 1) && short
+            assert (jpx(b, JP_MAX, 0, false, 0, false, 100, 0, mut had, mut short).w == 0) == (n == 12 || over == 1) && short
         }
     }
 }
