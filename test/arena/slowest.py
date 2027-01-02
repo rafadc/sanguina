@@ -84,7 +84,7 @@ def draw(engine, pdf, pages, side, folder, profile=None, limit=120):
 
 
 def sessions(arena, pdfs, only):
-    """[(kind, file, side, pages)], and how many files were not there."""
+    """[(kind, file, side, pages, those that count)], and how many files were not there. The arena turns some pages that its note leaves out."""
     corpus = json.load(open(os.path.join(arena, 'medir', 'internet_corpus.json')))
     out, missing = [], 0
     for kind in only:
@@ -93,21 +93,24 @@ def sessions(arena, pdfs, only):
         name, side, _ = KINDS[kind]
         for i, pages in corpus['sesiones'][name]:
             path = os.path.join(pdfs, i + '.pdf')
+            count = [p for p in pages if '%s|%d' % (i, p) in corpus['velocidad'][name]]
+            if not count:
+                continue
             if os.path.exists(path):
-                out.append((kind, path, side, pages))
+                out.append((kind, path, side, pages, count))
             else:
                 missing += 1
     if 'hard' in only:
         folder = os.path.join(arena, 'out')
         for f in sorted(os.listdir(folder)):
             if f.startswith('singularidad_') and f.endswith('.pdf') and 'pergamino' not in f:
-                out.append(('hard', os.path.join(folder, f), 1000, [1]))
+                out.append(('hard', os.path.join(folder, f), 1000, [1], [1]))
     return out, missing
 
 
 def times(engine, s, rounds, folder):
     """{page: (median ms, median ms of processor of its process, ms outside the pages)}"""
-    kind, pdf, side, pages = s
+    kind, pdf, side, pages, _ = s
     got = [g for g in (draw(engine, pdf, pages, side, folder) for _ in range(rounds)) if g]
     if not got:
         return {}
@@ -143,7 +146,7 @@ def main():
         for x in a.pages:
             pdf, page = x.rsplit(':', 1)
             page, _, side = page.partition('@')
-            todo.append(('own', pdf, int(side or 1000), [int(page)]))
+            todo.append(('own', pdf, int(side or 1000), [int(page)], [int(page)]))
     elif a.arena:
         todo, missing = sessions(a.arena, a.pdfs or os.path.join(a.arena, 'out', 'internet'), a.only)
     else:
@@ -158,7 +161,7 @@ def main():
                     if engine:
                         for p, v in times(engine, s, 1 if a.before else a.rounds, folder).items():
                             into.setdefault(p, []).append(v)
-            for p in s[3]:
+            for p in s[4]:
                 if p not in now:
                     print('NOT DRAWN: %s page %d' % (os.path.basename(s[1]), p))
                     continue

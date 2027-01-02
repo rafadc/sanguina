@@ -1,5 +1,5 @@
 """The sums of slowest.py: python3 test/arena/test_slowest.py [ENGINE]     (with an engine, it also draws a page with it)"""
-import os, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile
 import slowest as T
 
 # the losses of the pages of a kind add up to what the kind loses, with half of it from the worst tenth
@@ -12,6 +12,14 @@ assert max(lost, key=lost.get) == 3 and lost[0] == 0 and T.losses({}) == {}
 assert T.note(16, 16) == 1 and T.note(40, 50) == 1 and abs(T.note(320, 16)) < 1e-12 and 0 < T.note(30, 16) < 1
 assert {n for n, *_ in T.KINDS.values()} | {'gigante'} <= set(T.SLOWER)
 assert T.giant_note(200) == 1 and T.giant_note(20000) == 0
+
+# a page that the arena turns and does not count is drawn and not counted, and a session with none that counts is left out
+with tempfile.TemporaryDirectory() as d:
+    os.mkdir(os.path.join(d, 'medir'))
+    with open(os.path.join(d, 'medir', 'internet_corpus.json'), 'w') as f:
+        json.dump({'sesiones': {'pasar': [['a', [1, 2, 3]], ['gone', [1]]], 'abrir': [['a', [2]]]}, 'velocidad': {'pasar': {'a|1': 9.5, 'a|3': 8, 'gone|1': 7}, 'abrir': {}}}, f)
+    open(os.path.join(d, 'a.pdf'), 'w').close()
+    assert T.sessions(d, d, ['turn', 'open']) == ([('turn', os.path.join(d, 'a.pdf'), 1000, [1, 2, 3], [1, 3])], 1)
 
 if len(sys.argv) > 1:
     page = b'0 0 m 90 9 l 50 90 l f'
