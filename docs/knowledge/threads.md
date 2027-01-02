@@ -72,13 +72,13 @@ description: What each thread copies, what is shared, and what is forgotten when
   order, so the list is the same as by one thread. Only strokes that depend on nothing else wait: plain colours, no dashes, no transparency.
   One with more than `INKED_PARTS` parts, or too wide, does not wait, and those that wait are painted before it. From `INKED_FEW` parts on it is
   worth it: waking the threads takes as long as some six Latin letters, and with no limit pages of strings of two letters took 50% longer. Word writes its false bold so, a string for each word.
-- Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
+- Unpacking: pictures (`later.blood`), also while the content is still read ([pictures](pictures.md)), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 
 ## Doc is copied by hand
 
-`read_some` (`later.blood`), and `Gen.in_pieces` and `Doc.light` (`pieces.blood`), write `Doc { file: ... }` field by field. **A new field of
-`Doc` that matters has to be added in the three.** If not, it silently has its default value there and nothing fails to compile. It
+`read_some` (`later.blood`), and `Gen.in_pieces` and `make_all` (`pieces.blood`), write `Doc { file: ... }` field by field, and `Gen.send`
+(`later.blood`) writes a `Parts`. **A new field of `Doc` that matters has to be added in the four.** If not, it silently has its default value there and nothing fails to compile. It
 happened with the clock and with `short`: [PR 14](https://github.com/rafadc/sanguina/pull/14) warned of it, a6f4e6b corrected
 it.
 

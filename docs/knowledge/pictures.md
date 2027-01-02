@@ -12,6 +12,19 @@ While the content is read, a picture only leaves an empty paint in the list (`Ge
 all of them in many threads. Three pages went from 19.8, 16.8 and 14.2 ms to 7.5, 7.7 and 7.2
 ([PR 14](https://github.com/rafadc/sanguina/pull/14)).
 
+Those that are much work go before, while the content is still read (`Gen.send`): one thread reads the content and the others had nothing to do until it ended.
+They go in errands by the channels of `Doc.post`, and `Gen.fetch` waits for them.
+
+- It begins (`Gen.with_post`, from `Gen.steps`) when those that wait add up to `AHEAD`, `REST` operators later, and only if the page has `TO_COME` bytes of content more. Begun at the
+  start of each page, for what might come, it made every light page 0.1 to 0.3 ms slower; with less content than that there is nothing to do meanwhile, and the pages lost up to 2 ms.
+- `REST` is there because a picture is often painted twice in a row. What is used again after it went is unpacked again at the end, with the last errand: one page of 576 takes half as many instructions again, and a fifth longer, for it.
+- Each errand copies what the document has read so far, so there are `ERRANDS` of them in a page while it is read, and none if the copy is more work than its pictures.
+- `CARRIERS` errands are done at the same time. One after another, a large picture kept the next ones waiting, and pages with few large ones lost 2 to 3 ms. One thread alone waits for
+  the first, and the channel is closed before the last `fetch`, or those that wait would be missing in the last picture.
+- With those on their way, they have no more samples than are read together at the end (`PICTURES_ROOM`).
+- `Doc.post` is only in the document of the thread that reads the page, and not in `Parts`: a thread that had it could wait for itself.
+- With one thread all is read at the end, as before.
+
 These do not wait, and are read in their turn:
 
 - Turned pictures, and those that are in the scene already (`Gen.put_off`).
