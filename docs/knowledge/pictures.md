@@ -250,7 +250,10 @@ Three ways, in this order (`jpeg.blood`):
 3. One thread reads, while others turn the rows already read into pixels.
 
 In a scan of more than 4,000 blocks a table of 1,024 entries gives the code and its number in one step (`Huff.quick`); in a small one, filling it takes longer than what it
-saves. `idct` turns its floats into bytes several at once (`bytes_px`): the processor has no such step for bytes, but adding 2^23 leaves the number in the low bits.
+saves. `idct` turns its floats into bytes several at once (`bytes_px`): the processor has no such step for bytes, but adding 2^23 leaves the number in the low bits. The blocks read at a half have a way of their own
+for each row (`four_px`), with the same numbers: left to the compiler, their sixteen pixels were taken out of the vectors one by one. `Huff.fast` is an array and not a list, and `quick` a list that only a large scan
+makes, looked at once for each block: as an array inside each of the eight codes it cost 65,000 instructions more in each picture of 16x16. And
+`Jpeg.fill` is put inside `Jpeg.block` by order, so the loop over the coefficients looks at no length and keeps its bits at hand. All of it is 1.5 to 11% fewer instructions in four pages of photographs.
 Pages with one large photograph in CMYK or RGB, with 6 threads: 29.3 → 24.8 and 33.4 → 25.9 ms, the same pixels.
 
 **The trap of the second.** Two threads meet when both begin a unit in the same bit, so `Jpeg.place` must give the same place

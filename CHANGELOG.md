@@ -32,6 +32,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Dashed lines with a pen of an absurd width**, as in a damaged file, no longer take 1.4 GB and 20 seconds: only the dashes that are seen are made.
 - **Pages with many short pieces of compressed data**, as those of text with several fonts, take up to 4% less work.
 - **Huge forms drawn inside a clip of letters, an open text or a group that blends in CMYK** are the same with one thread and with several. Over 4 MB of content, what the letters should have hidden was seen, or the colours were others.
+- **Photographs in JPEG** are unpacked with less work: pages of them take 1.5 to 11% fewer instructions.
 
 ## 0.3.4 (2027-01-02)
 
