@@ -1190,6 +1190,7 @@ fn Gen.has_replace(g: Gen, a: u64, b: u64) -> bool {
 
 // ---------------------------------------------------------------- operators
 
+@inline(always)
 fn Gen.n(g: Gen, args: Vec<Obj>, back: u64) -> f64 { if args.len() < back { 0.0 } else { args[args.len() - back].num() } }
 
 /// Runs the content of a form, a pattern or a glyph, keeping it decoded for the next time.

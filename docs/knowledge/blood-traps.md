@@ -14,6 +14,8 @@ found.
 
 - **A change can make another function slow.** When code grows, the compiler stops inlining small functions in it, with no
   warning. A hot and small one needs `@inline(always)`; `@inline` alone was not enough (b3538c3, 56272c0).
+  Between 82c1e67 and a233409d three more became calls in files that had not changed: `u8at`, 300 million of them in a page of ours with huge shared glyphs (7% more instructions), `thirty_seconds`
+  and `Gen.n`. Compare the calls of both builds with callgrind: one that had none and has millions is the cause.
 - `.all()` of a SIMD mask is one of those: with one use more somewhere else it became a call, and cebolla went from 5 to 6 s. In
   the loops of pixels compare `bitmask()`, which is always in place (`ONES`, `scene.blood`).
 - `v.get(i)` and `map.get(k)` clone what they give. Index, or use `get_view` (skill, `references/traps.md`).

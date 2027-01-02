@@ -1405,7 +1405,7 @@ priv fn Scene.corner(s: Scene, o: Op, i: u32) -> u64 {
     (h >> 32) | 1
 }
 
-@inline
+@inline(always)
 priv fn thirty_seconds(v: f32) -> u64 { (std.f32.clamp(v, -30000.0, 30000.0) * 32.0 + 1000000.5).to_u64() }
 
 priv fn corners_of(o: Op) -> u32 {

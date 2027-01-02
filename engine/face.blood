@@ -60,7 +60,7 @@ pub struct Face {
 
 pub impl std.Default for Face { fn default() -> Face { Face {} } }
 
-@inline
+@inline(always)
 fn u8at(s: [u8], i: u64) -> u64 { if i < s.len() { s[i].to_u64() } else { 0 } }
 @inline
 fn u16at(s: [u8], i: u64) -> u64 { u8at(s, i) * 256 + u8at(s, i + 1) }
