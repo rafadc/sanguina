@@ -54,6 +54,13 @@ assert gate.unsteady(right, right, [wrong(3.), right]) == 'wrong in 1 of 2 drawi
 assert gate.unsteady(base, base, [new(partial=True), new(blank=True), base]).count('1 of 3') == 2
 assert not gate.unsteady(base, new(blank=True), [new(blank=True)] * 2) and not gate.unsteady(base, base, [new(cpu=9), base])
 
+apart = [new(far=(v, pack(2, 2, 30, 30 + v))) for v in (3., 4., 9.)]       # farther each time, by another figure, and only once in a square too
+assert not gate.unsteady(base, apart[0], apart) and not gate.unsteady(base, apart[2], apart)
+assert gate.unsteady(base, base, [apart[0], apart[1], base]) == '0.250 -> 3.000 levels from the answer in 2 of 3 drawings, and right in another'
+
+# the cells of a page of JBIG2: more of them that are wrong is farther, and those that are right say nothing
+assert gate.cells([.2, .9, 0]) == .9 and gate.cells([.9, 50, 0]) == 50 and gate.cells([50, .9, 50, 30]) == 130
+
 crashed = new(end='stops with -11')
 assert gate.worse(base, gate.least(crashed, base)) == gate.worse(base, gate.least(base, crashed)) == ['stops with -11'], 'a crash that comes only sometimes'
 assert not gate.least(new(end='does not end'), base)['end']
