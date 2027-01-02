@@ -74,13 +74,13 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Isolated and knockout groups | in part | In a knockout group the soft mask of the graphics state counts as shape, as if `/AIS` were true. A group inside one leaves no hole where nothing of it is seen: its shape is not kept apart from its alpha |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
 | `/AIS` | in part | In a knockout group: the soft mask of a picture, and the opacity of the graphics state (`/ca`, `/CA`) for what does not blend. Not that of a group inside, nor of what has a blend mode |
-| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page, and a group of inks with a picture, a shading or an isolated group inside. So magenta over cyan in Screen is white in MuPDF, and here (237, 174, 248), as in PDFium and Poppler: a page of inks that blends does not look as it would printed |
+| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page, and a group of inks with a picture, a shading or an isolated group inside. A group in greys keeps the colours that are painted in it. So magenta over cyan in Screen is white in MuPDF, and here (237, 174, 248), as in PDFium and Poppler: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 
 | What | Done | Notes |
 |---|---|---|
-| Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`, and `Invisible` for those of a kind that is not in the standard. `NoZoom` is not used |
+| Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`, and `Invisible` for those of a kind that is not in the standard. `NoZoom` is not used, nor the `/BM` of the annotation itself (PDF 2.0): only that of its drawing |
 | Annotations without it | in part | Links, text notes, free text, lines, shapes, ink, highlights and other marks of text, and stamps. Not carets, redactions, files, sounds, films, screens, watermarks, 3D and rich media |
 | Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, a button without a drawing for its state gets its box, and a field whose drawing paints nothing is drawn again. They cannot be filled in |
 | XFA forms | no | PDF 2.0 advises against them. The page that the file has for others is drawn |
