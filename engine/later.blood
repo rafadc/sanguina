@@ -4,7 +4,7 @@ namespace sg
 
 /// A picture that waits, and the paint kept for it.
 @derive(Copy)
-struct Later { o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, slot: u32, area: u64, bytes: u64 }
+struct Later { o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32, slot: u32, area: u64, bytes: u64, name: u64 }
 
 /// How many may wait, and how many samples of them are read together: some four bytes each while it lasts.
 const WAITING: u64 = 4096
@@ -58,18 +58,59 @@ fn Gen.put_off(mut g: Gen, mut d: Doc, o: Obj, res: Obj, m: Mat, vis: Rect, tint
     if g.later.len() >= WAITING { g.fetch(mut d) }
     let slot = g.s.paints.len().to_u32()
     g.s.paints.push(Paint { kind: PT_GRID })
-    let l = Later { o, res, m, vis, tint, slot, area, bytes }
+    let l = Later { o, res, m, vis, tint, slot, area, bytes, name: g.naming }
     g.later.push(l)
     // one that went already is not worth another errand
-    if !g.gone.contains(o.b) { g.waiting += l.work() }
+    g.weigh(l)
     .Some(slot)
+}
+
+/// Whether a picture is sent: not if it went already, nor if the page draws it again. Then it goes with its last use, and is unpacked once.
+priv fn Gen.may_go(g: Gen, l: Later) -> bool { !g.gone.contains(l.o.b) && !g.comes(l.name) && !g.comes(g.held.get_cloned(l.o.b) ?? l.name) }
+priv fn Gen.comes(g: Gen, name: u64) -> bool { (g.coming.get_cloned(name) ?? 0) > 0 }
+
+/// Counts what the rest of the page draws, by its names as they are written. It is only to choose when a picture goes: what a form names
+/// is not seen, and a name in a picture of the content is one more.
+fn Gen.look_ahead(mut g: Gen, s: [u8]) {
+    g.looked = true
+    let p: u64 = 0
+    while true {
+        p = std.bytes.find(s, p, s.len(), b"Do")
+        if p >= s.len() { break }
+        let to = p
+        p += 2
+        if p < s.len() && is_regular(s[p]) { continue }
+        while to > 0 && p - to < 16 && is_space(s[to - 1]) { to -= 1 }
+        let from = to
+        while from > 0 && to - from < 128 && is_regular(s[from - 1]) { from -= 1 }
+        if from == to || from == 0 || s[from - 1] != '/' { continue }
+        let k = name_key(s[from..to])
+        if g.coming.len() >= WAITING && !g.coming.contains(k) { continue }
+        g.coming.insert(k, (g.coming.get_cloned(k) ?? 0) + 1)
+    }
+    g.waiting = 0
+    g.rested = 0
+    let later = std.mem.take(mut g.later)
+    for l in later { g.weigh(l) }
+    g.later = later
+}
+
+/// Counts the work of a picture, or keeps what it waits for.
+priv fn Gen.weigh(mut g: Gen, l: Later) {
+    if g.comes(l.name) { g.held.insert(l.o.b, l.name) } else if g.may_go(l) { g.waiting += l.work() }
+}
+
+/// The page draws what has this name.
+fn Gen.draws(mut g: Gen, name: [u8]) {
+    g.naming = name_key(name)
+    if g.coming.get_cloned(g.naming) is .Some(n) && n > 0 { g.coming.insert(g.naming, n - 1) }
 }
 
 /// Pictures on their way, the first one's place among all those that went, with what the threads need of the document, and then what they brought.
 struct Errand { first: u64, all: Vec<Later>, share: u64, parts: Parts, deadline: u64, shelf: Shelf, hands: Vec<Reading> }
 
-/// Sends the pictures that wait to be unpacked while this thread goes on with the content. Those that are another use of one that went wait
-/// until the end (`all_now`), as there may be more.
+/// Sends the pictures that wait to be unpacked while this thread goes on with the content. Those that may not go yet wait
+/// until the end (`all_now`).
 fn Gen.send(mut g: Gen, mut d: Doc, all_now: bool) needs { std.tasks.Tasks } {
     let post = d.post ?? return
     let work = g.waiting
@@ -87,12 +128,13 @@ fn Gen.send(mut g: Gen, mut d: Doc, all_now: bool) needs { std.tasks.Tasks } {
         }
     }
     let used = g.s.stored + area
-    for l in g.later { area += l.area }
+    for l in g.later { if all_now || g.may_go(l) { area += l.area } }
     if d.to_copy() > std.num.min<u64>(MAX_COPY, work) || area > PICTURES_ROOM { return }
     let all: Vec<Later> = []
     let rest: Vec<Later> = []
-    for l in std.mem.take(mut g.later) { if !all_now && g.gone.contains(l.o.b) { rest.push(l) } else { all.push(l) } }
+    for l in std.mem.take(mut g.later) { if all_now || g.may_go(l) { all.push(l) } else { rest.push(l) } }
     g.later = rest
+    if all.len() == 0 { return }
     // the longest of all may take many threads by itself
     let alone = false
     for l in all {
@@ -745,7 +787,7 @@ test "pictures sent ahead while the content is read are as if each had been read
     more.push("9 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</XObject<</A 5 0 R/B 6 0 R>>>>/Length ${inside.len}>>stream\n$inside\nendstream endobj\n")
     let res = "/XObject<</A 5 0 R/B 6 0 R/C 7 0 R/D 8 0 R/F 9 0 R>>"
     let draws = ["q 60 0 0 50 5 5 cm /A Do Q", "q 50 0 0 50 30 30 cm /B Do Q", "q 20 9 -9 20 40 40 cm /B Do Q", "/F Do", "q 40 0 0 40 50 10 cm /C Do Q", "q 9 0 0 9 80 80 cm /D Do Q", "1 0 0 rg 20 20 9 50 re f", "q 50 0 0 40 9 9 cm /A Do Q"]
-    for (which, errands) in [([0u64, 1, 6].to_vec(), 2u64), ([1u64, 0, 6, 2, 1, 0].to_vec(), 3), ([3u64, 6, 0, 3].to_vec(), 2), ([4u64, 1, 6].to_vec(), 1), ([5u64, 0, 6].to_vec(), 1), ([6u64, 2].to_vec(), 0), ([7u64, 0, 7].to_vec(), 2), ([7u64].to_vec(), 0)] {
+    for (which, errands) in [([0u64, 1, 6].to_vec(), 2u64), ([1u64, 0, 6, 2, 1, 0].to_vec(), 2), ([3u64, 6, 0, 3].to_vec(), 1), ([4u64, 1, 6].to_vec(), 1), ([5u64, 0, 6].to_vec(), 1), ([6u64, 2].to_vec(), 0), ([7u64, 0, 7].to_vec(), 0), ([7u64].to_vec(), 0), ([0u64, 1, 0, 6].to_vec(), 2), ([1u64, 1, 1, 6].to_vec(), 1)] {
         let page = ""
         for i in which { page.push("${draws[i]} ${if i == 7 { "" } else { "0 g ".repeat(3000) }}") }
         let file = page_of(res, page, more)
