@@ -26,7 +26,7 @@ or to time.
 
 Or, where the gate is prepared, all of it but the reader, with the hostile files, the hard pages and the faults of before, in one command: `python3 test/gate.py` ([gate.md](gate.md)).
 
-If it touches what reads a file, also `mix.py` and `extremes.py`; if it touches threads, also the thread sanitizer.
+If it touches what reads a file, also `mix.py` and `extremes.py`, and if it touches a picture, a profile or a font, `damage.py`; if it touches threads, also the thread sanitizer.
 
 **Before a merge**, `compare.py` with `--all`.
 
@@ -44,6 +44,7 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `test/gate.py` | All of those, against main, and hostile files and hard pages that take longer, more memory or are farther from their answer: [gate.md](gate.md) | 4 minutes on a quiet computer, 7 to 14 with others on it and with the wait for the queue |
 | `test/mix.py ./sanguina 1000 1 FOLDER...` | Crashes, hangs and too much memory when the objects of several PDFs are mixed | 40 s |
 | `test/extremes.py ./sanguina 8000 1 FOLDER...` | Crashes and hangs with a huge or negative number in a real PDF | 90 s |
+| `test/damage.py ./sanguina FOLDER...` | What stops the engine, or takes too much memory, when the header of a picture, a profile or a font is damaged | 1 minute |
 | `blood test --tsan --timeout 300` | Two threads that use the same memory without agreeing | 5 minutes |
 | `test/arena/monsters.py OLD NEW ARENA...` | A hard page that is blank, partial or late and was not before, in its four writings | 40 minutes for a checkout one page at a time, with 3 threads. Several at once: not measured whole |
 | `test/arena/traps.py ENGINE FOLDER...` | A hostile file that stops the engine by a trap, which the arena does not count | 1 minute for each seed |
@@ -51,7 +52,8 @@ files with `test/arena/traps.py`, and a round of the arena with a new seed ([mea
 | `test/arena/round.py --check` | Figures in CHANGELOG.md that are not those stored | Under 1 s |
 | `test/arena/round.py` | The score, and whether it is faster: the only one that decides about times | see [measuring.md](measuring.md) |
 
-`mix.py` and `extremes.py` need a folder of PDFs: that of `compare.py` serves.
+`mix.py` and `extremes.py` need a folder of PDFs: that of `compare.py` serves. `damage.py` writes most of its originals, and takes the fonts and more of the rest from there.
+The memory of an engine is only enforced on Linux.
 
 ## The odd pages
 
@@ -126,7 +128,7 @@ pieces, crowds of shapes smaller than a pixel, JPEG with arithmetic coding or wi
 - With the tag of a version, the files to download are built and tried on macOS, Linux and Windows. It is the only place where the
   unit tests run on Windows.
 
-`odd.py`, `compare.py`, `mix.py`, `extremes.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
+`odd.py`, `compare.py`, `mix.py`, `extremes.py`, `damage.py`, the sanitizer and the arena do not run there: whoever makes the change runs them.
 
 ## Several people on one computer
 
