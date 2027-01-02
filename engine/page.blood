@@ -1851,6 +1851,20 @@ test "the thinnest line has the ink of a pixel also in the picture of a cell or 
             for x in 0u64..100 { ink += (255 - (px[5000 + x] & 255)).to_f64() / 255.0 }
             assert std.f64.abs(ink - t.3) < 0.12 * t.3
         }
+        // a turned cell at two sizes that have the same points for each of its own, one above the other: a line for each 15 pixels, and for each 30
+        let turned = "/Matrix[.921 .389 -.389 .921 0 0]"
+        let form = "/Pattern cs /P scn 0 0 200 200 re f"
+        let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 10 10]/XStep 10/YStep 10/Resources<<>>$turned/Length ${cell.len}>>stream\n$cell\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 200 200]/Resources<</Pattern<</P 5 0 R>>>>/Length ${form.len}>>stream\n$form\nendstream endobj\n"
+        let small = "q 0 0 100 50 re W n 1.5 0 0 1.5 0 0 cm /F Do Q "
+        let large = "q 0 50 100 50 re W n 3 0 0 3 0 0 cm /F Do Q "
+        for both in ["$small$large", "$large$small"] {
+            let px = drawn("/XObject<</F 6 0 R>>", both, more)
+            for (from, want) in [(5000u64, 5000.0f64 / 15.0), (0, 5000.0 / 30.0)] {
+                let ink: f64 = 0.0
+                for c in px[from..from + 5000] { ink += (255 - (c & 255)).to_f64() / 255.0 }
+                assert std.f64.abs(ink - want) < 0.12 * want
+            }
+        }
     }
 }
 

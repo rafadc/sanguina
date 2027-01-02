@@ -23,7 +23,7 @@ sides (`path.blood`), or from ink that is there twice. Both are seen in any page
   nearly black (`6125045`, page 1: 87 levels off in the worst blocks). Where it turns, its end is that of a corner that turns all the way round: a round one, or a flat one.
 
 - **A line of width 0 is a pixel of the page wide, and not a point of the picture that it is drawn in** (`Gen.across`). Cells and repeated groups come from pictures with 4 to 12 points for each pixel, where it had 0.08 to 0.21 pixels of
-  ink. PDFium and Poppler have a whole pixel everywhere, and MuPDF some 0.2. One picture of a group serves copies of up to twice its size: those of a group with such lines go by their size too (`Gen.copy_key`).
+  ink. PDFium and Poppler have a whole pixel everywhere, and MuPDF some 0.2. One picture of a group serves copies of up to twice its size: those of a group with such lines go by their size too (`Gen.copy_key`), and so do cells: those under `SMALL_CELL` are made twice as fine, so one of 15 pixels and another of 30 had the same picture.
 - **A closed outline with dashes is not closed.** Where its last dash meets the first there is no join, only the two ends, also if one dash goes all the way round: MuPDF, PDFium and Poppler do so,
   and the standard does not say. Until 0.3.0 the two were one dash with a corner.
 - **A dash that would begin where the line ends is not begun**: with caps it would be a dot. The three judges leave it out, and draw one that begins just before. The lengths are sums of roots, so "where it ends" has some room
