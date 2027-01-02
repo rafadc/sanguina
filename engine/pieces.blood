@@ -926,6 +926,9 @@ priv fn Doc.copied(d: Doc) -> u64 {
 /// piece is not cut again, so a form inside another, or drawn many times, has the same threads as one.
 fn Gen.run_pieces(mut g: Gen, mut d: Doc, s: [u8], res: Obj) -> bool needs { std.tasks.Tasks } {
     if s.len() / 4 < d.piece || g.apart || g.reads || g.hide > 0 || g.pend != 0 || g.path.verbs.len() > 0 { return false }
+    // nor is what a form goes on with: letters that clip, a text that is open, whose letters do not mix with each other, and a group that keeps the inks
+    // of its colours. In the content itself `Piece.scan` sees the first one
+    if g.g.tr > 3 || g.words != GONE || g.press != NONE { return false }
     if std.tasks.Tasks.width() < 2 || d.xref.len() > MAX_COPY || d.st.items.len() > MAX_COPY * 8 || d.vain >= MAX_VAIN { return false }
     // the clips and dashes of before are copied too, and each time that a form is drawn there are more
     if g.s.clips.len() > MAX_COPY || g.dashes.len() > MAX_COPY { return false }
@@ -1367,6 +1370,32 @@ test "a form run in pieces is the same form" {
             }
         }
         assert cuts > 60 || std.tasks.Tasks.width() < 2
+    }
+}
+
+test "a form that goes on with the text, the clip of letters or the inks that are around it is not cut" {
+    let cyan = "1 0 0 0 k 20 30 50 50 re f 0 0 1 0 k 40 10 40 60 re f "
+    // what the page does, what the form around is, what that one does, what the one in question does, and whether it may be cut
+    let cases: [(str, str, str, str, bool); 4] = [
+        ("BT 2 Tr ET /X Do 0 0 1 rg 0 0 99 50 re f", "", "", "BT /F 60 Tf 5 30 Td (WO) Tj ET ", true),
+        // its letters clip what comes after them
+        ("BT 7 Tr ET /X Do 0 0 1 rg 0 0 99 50 re f", "", "", "1 0 0 rg 0 0 99 99 re f BT /F 60 Tf 5 30 Td (WO) Tj ET 0 1 0 rg 0 0 99 99 re f ", false),
+        // and these do not mix with those of the page
+        ("/G gs BT /F 60 Tf 5 30 Td (W) Tj /X Do ET", "", "", "-9 5 Td (O) Tj ", false),
+        // a group that blends in inks has to know them all
+        ("/Y Do", "/Group<</S/Transparency/I true/CS/DeviceCMYK>>", "0 1 0 0 k 0 0 60 60 re f /H gs /X Do", "$cyan", false),
+    ]
+    provide { std.tasks.PoolTasks } {
+        for c in cases {
+            // long, and with many places to cut it
+            let form = c.3.clone()
+            for _i in 0..60 { form.push("q Q\n") }
+            let res = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</G<</ca .5>>/H<</BM/Multiply>>>>/XObject<</X 5 0 R/Y 6 0 R>>"
+            let file = page_of(res, c.0, "5 0 obj<</Subtype/Form/BBox[0 0 100 100]/Length ${form.len}>>stream\n$form\nendstream endobj\n6 0 obj<</Subtype/Form/BBox[0 0 100 100]${c.1}/Length ${c.2.len}>>stream\n${c.2}\nendstream endobj\n")
+            let one = in_pieces(file, 4000000, 1 << 40).0
+            let (px, did) = in_pieces(file, 4000000, 40)
+            assert px == one && did == (c.4 && std.tasks.Tasks.width() > 1)
+        }
     }
 }
 
