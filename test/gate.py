@@ -28,6 +28,7 @@ HARD = {'babel': (1, 2), 'oraculo': (1,), 'firmamento': (1,), 'enigma': (1,), 'g
 WRITINGS = {'abismo': (0, 1, 2, 3)}
 LARGE = {'hostile': {'contenidos_gigas', 'letras_en_su_sitio', 'runlength_cuatro', 'tinta_guiones'},
          'conforme': {'cinco_forms_blancos'}}       # what takes over 1.9 GB: in a job of their own, that may find no room
+SLOW = {'torres_de_grupos': 80}   # seconds for a hostile file that main ends, but so near its 30 that the work beside it would decide
 SHORT = 8               # seconds for a page that main leaves at its 30: a change cannot make it worse but in memory, or by not ending
 PATIENCE = 600          # seconds from the start after which the large ones are left out, and the table says it
 DATA = os.path.join(kept.CACHE, 'gate')
@@ -150,7 +151,7 @@ def tasks(part):
         return [one('conformance', n, f, side=side_of(SEED), threads=1, limit=80, target=True) for f in sorted(glob.glob(where('conforme', WRITTEN, '*.pdf')))
                 if ((n := os.path.basename(f)[:-4]) in LARGE['conforme']) == large]
     if part in ('hostile', 'large'):
-        got = [one(part, n, f) for f in sorted(glob.glob(where('hostile', WRITTEN, '*.pdf'))) if ((n := os.path.basename(f)[:-4]) in LARGE['hostile']) == (part == 'large')]
+        got = [one(part, n, f, limit=SLOW.get(n, 30)) for f in sorted(glob.glob(where('hostile', WRITTEN, '*.pdf'))) if ((n := os.path.basename(f)[:-4]) in LARGE['hostile']) == (part == 'large')]
         return got + conformance(True) * (part == 'large')
     got = []
     if part == 'hard':

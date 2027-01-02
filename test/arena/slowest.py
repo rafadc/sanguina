@@ -15,16 +15,16 @@ The time outside the page is what the process takes to start and to end, seen fr
 PDFs of the internet are, if it is not ARENA/out/internet; those that are not there are left out, and it says how many."""
 import argparse, json, math, os, statistics, subprocess, sys, tempfile, time
 
-FLUID, WORST = 8.0, 0.1         # of the arena's medir/internet.py
-KINDS = {'turn': ('pasar', 1000), 'open': ('abrir', 1000), 'enlarge': ('ampliar', 4000)}
+# of the arena's medir/internet.py: the part of the pages that count as the worst, and for each kind its name there, the side, and the ms up to which its note is 1
+WORST = 0.1
+KINDS = {'turn': ('pasar', 1000, 16.0), 'open': ('abrir', 1000, 100.0), 'enlarge': ('ampliar', 4000, 50.0)}
 # What the arena's M1 Pro takes for each time of our M4: its published times of 0.1.9 against the median of our four runs of 0.1.9 in
 # results.jsonl. How sure each one is: docs/knowledge/arena-score.md.
 SLOWER = {'pasar': 1.0, 'abrir': 1.38, 'ampliar': 1.27, 'scroll': 1.35, 'salto': 1.31, 'zoom': 1.31, 'gigante': 1.19}
 GIANT = (300.0, 15000.0)        # ms for a note of 1 and of 0, of its medir/interactividad.py
 
 
-def note(ms, mature):
-    good = max(FLUID, mature / 2)
+def note(ms, good):
     return min(1.0, max(0.0, 1 - math.log(max(ms, good) / good) / math.log(20)))
 
 
@@ -84,24 +84,27 @@ def draw(engine, pdf, pages, side, folder, profile=None, limit=120):
 
 
 def sessions(arena, pdfs, only):
-    """[(kind, file, side, pages, {page: ms of the fastest mature reader})], and how many files were not there."""
+    """[(kind, file, side, pages, those that count)], and how many files were not there. The arena turns some pages that its note leaves out."""
     corpus = json.load(open(os.path.join(arena, 'medir', 'internet_corpus.json')))
     out, missing = [], 0
     for kind in only:
         if kind not in KINDS:
             continue
-        name, side = KINDS[kind]
+        name, side, _ = KINDS[kind]
         for i, pages in corpus['sesiones'][name]:
             path = os.path.join(pdfs, i + '.pdf')
+            count = [p for p in pages if '%s|%d' % (i, p) in corpus['velocidad'][name]]
+            if not count:
+                continue
             if os.path.exists(path):
-                out.append((kind, path, side, pages, {p: corpus['velocidad'][name].get('%s|%d' % (i, p)) for p in pages}))
+                out.append((kind, path, side, pages, count))
             else:
                 missing += 1
     if 'hard' in only:
         folder = os.path.join(arena, 'out')
         for f in sorted(os.listdir(folder)):
             if f.startswith('singularidad_') and f.endswith('.pdf') and 'pergamino' not in f:
-                out.append(('hard', os.path.join(folder, f), 1000, [1], {}))
+                out.append(('hard', os.path.join(folder, f), 1000, [1], [1]))
     return out, missing
 
 
@@ -143,7 +146,7 @@ def main():
         for x in a.pages:
             pdf, page = x.rsplit(':', 1)
             page, _, side = page.partition('@')
-            todo.append(('own', pdf, int(side or 1000), [int(page)], {}))
+            todo.append(('own', pdf, int(side or 1000), [int(page)], [int(page)]))
     elif a.arena:
         todo, missing = sessions(a.arena, a.pdfs or os.path.join(a.arena, 'out', 'internet'), a.only)
     else:
@@ -158,15 +161,15 @@ def main():
                     if engine:
                         for p, v in times(engine, s, 1 if a.before else a.rounds, folder).items():
                             into.setdefault(p, []).append(v)
-            for p in s[3]:
+            for p in s[4]:
                 if p not in now:
                     print('NOT DRAWN: %s page %d' % (os.path.basename(s[1]), p))
                     continue
                 v = [statistics.median(x) for x in zip(*now[p])]
                 b = [statistics.median(x) for x in zip(*old[p])] if p in old else None
                 rows.append({'kind': s[0], 'pdf': s[1], 'side': s[2], 'page': p, 'ms': v[0], 'cpu': v[1], 'outside': v[2], 'before': b, 'loss': 0.0})
-                if s[4].get(p):
-                    notes.setdefault(s[0], {})[(s[1], p)] = note(v[0] * slower[KINDS[s[0]][0]], s[4][p])
+                if s[0] in KINDS:
+                    notes.setdefault(s[0], {})[(s[1], p)] = note(v[0] * slower[KINDS[s[0]][0]], KINDS[s[0]][2])
         lost = {k: losses(n) for k, n in notes.items()}
         for r in rows:
             # a quarter of the overall is interactivity: a quarter of it for each kind, and a sixteenth for the giant page
