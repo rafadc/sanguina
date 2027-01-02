@@ -38,6 +38,8 @@ BLOCK = 16              # pixels: a fault of a few of them is lost in the mean o
 TIMES, SECONDS, MORE = 3, .5, 100       # worse: over so many times what main takes, and so many seconds, or so many MB
 SQUARE = 4              # levels that a square of BLOCK pixels may move away from its answer
 AGAIN = 100             # seconds that measuring again may take, once all is drawn
+CLOCK, PAUSE = 150, 5   # seconds that may go to turns in which the computer had no room for main either, and between two of them
+ROUNDS = 3              # turns in which the change has to be slower than main beside it, if it is so only by the clock
 HEAVY = shutil.which('heavy') or os.path.expanduser('~/.local/bin/heavy')
 # name: megabytes, threads, whether it is a quick one for the queue, and the command. The hostile ones fit beside another long job of 3 GB
 PARTS = {'unit': (1300, 2, True, ['blood', 'test', '--release', '--timeout', '90']),
@@ -365,6 +367,37 @@ def looks_worse(old, new, slack=.03):
     return w
 
 
+def waits(old, new, limit, times=TIMES, seconds=SECONDS):
+    """Whether the change is worse only by the clock: with the processor of before, it is slower, or our own limit of time stopped it. The fault may be
+    of the computer, if others had it."""
+    rest = {**new, 'wall': old['wall']}
+    if new['partial'] and new['wall'] > limit * .9:
+        rest.update({k: old[k] for k in ('partial', 'blank', 'far')})
+    return bool(worse(old, new, times, seconds)) and not worse(old, rest, times, seconds)
+
+
+def by_turns(draw, a, bad, spent):
+    """A page that is worse only by the clock, again with both engines, one beside the other: what slows one slows both. `draw(old)` draws it, `a` is the
+    best of main, `bad(a, b)` what is worse, and `spent` the seconds that turns without an answer have taken. Gives what main and the change took in the
+    last turn, and True if the change was the slower one in ROUNDS of them, False if once it was as before, and None if the computer had no room to tell."""
+    against = turn = 0
+    while True:
+        begun = time.time()
+        got = {main: draw(main) for main in ((False, True) if turn % 2 else (True, False))}
+        r, b, turn = got[True], got[False], turn + 1
+        if not bad(least(a, r), b):
+            return r, b, False
+        slower = bool(bad(r, b))
+        against += slower
+        if against == ROUNDS:
+            return r, b, True
+        if not slower:
+            time.sleep(PAUSE)
+            spent[0] += time.time() - begun
+            if spent[0] > CLOCK:
+                return r, b, None
+
+
 def partly(old, new):
     """A page that comes nearer to its answer only in some of the squares that were far: a code or a table that is now uneven (PR 166)."""
     if not (old['far'] and new['far'] and old['far'][1] and new['far'][1]):
@@ -501,8 +534,34 @@ def look(part, old, new, only):
                 note(t, dict(a, **({'short': True} if job[1].get('short') else {})))
             return (t, a, b, drawn) if NOTHING not in (a, b) else (*job, drawn)
         bad = [(t, a, b) for t, (a, b) in zip(todo, got) if bad_of(t, a, b, 2, .3)]
-        gone = together(bad, [(3, 3 if b['mb'] > 1000 else 1) for _, _, b in bad], room, 2, turns)
-        for t, a, b, drawn in (f.result() for f in gone):
+        clock = [(*j, [j[2]]) for j in bad if waits(j[1], j[2], j[0]['limit'], 2, .3)]
+        bad = [j for j in bad if not waits(j[1], j[2], j[0]['limit'], 2, .3)]
+        gone = [f.result() for f in together(bad, [(3, 3 if b['mb'] > 1000 else 1) for _, _, b in bad], room, 2, turns)]
+        clock += [j for j in gone if waits(j[1], j[2], j[0]['limit'])]
+        gone = [j for j in gone if not waits(j[1], j[2], j[0]['limit'])]
+        # worse only by the clock: alone, when all the others are done
+        spent, sure = [0], 0
+        for t, a, b, drawn in clock:
+            if not bad_of(t, a, b):
+                continue
+            r, c, slower = a, b, None
+            if spent[0] <= CLOCK and sure < 3:      # three are enough to stop a change
+                def draw(main):
+                    x = measure(old if main else new, t, folder, 4000 if main else most(a))
+                    if main:
+                        note(t, {**least(a, x, max), **({'short': True} if a.get('short') else {})})
+                    else:
+                        drawn.append(x)
+                    return x
+                r, c, slower = by_turns(draw, a, lambda x, y: bad_of(t, x, y), spent)
+            sure += slower is True
+            if slower is not False:
+                what = '; '.join(bad_of(t, r, c) or bad_of(t, a, c))
+                what += f', in {ROUNDS} turns with main beside it' if slower else f". Only by the clock, and the computer had no room to tell: beside it main took {r['wall']:.2f} s" if r is not a else '. Only by the clock, and there was no time to draw it again'
+                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(slower), 'what': what}))
+            elif what := unsteady(a, c, drawn, slack(t)):
+                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': False, 'what': what}))
+        for t, a, b, drawn in gone:
             full = bad_of(t, a, b)
             some = full or [w for w in bad_of(t, a, b, 2, .5) if 'clock' not in w]
             if some:

@@ -41,6 +41,30 @@ with concurrent.futures.ThreadPoolExecutor(3) as pool:
 assert len(began) > 3 and began.count(began[0]) == 1 and not gate.RUNNING, began
 gate.measure_once, gate.ROOM = real, 4000
 
+# worse only by the clock: the processor says whether it may be the computer
+late = new(cpu=1.1, wall=30.1, partial=True, blank=True, far=(255, ''))
+assert gate.waits(base, new(cpu=1.9, wall=9), 30) and gate.waits(base, late, 30) and not gate.waits(base, base, 30)
+assert not gate.waits(base, new(cpu=9, wall=9), 30) and not gate.waits(base, {**late, 'cpu': 29}, 30), 'it takes more processor'
+assert not gate.waits(base, {**late, 'wall': 9}, 30) and not gate.waits(base, new(wall=9, mb=300), 30) and not gate.waits(base, new(wall=9, end='stops with -11'), 30), 'the clock did not do that'
+
+
+def turns(mains, changes):
+    """by_turns with these seconds by the clock, the last ones again and again."""
+    left, order = {True: list(mains), False: list(changes)}, []
+
+    def draw(main):
+        order.append(main)
+        return new(wall=left[main].pop(0) if len(left[main]) > 1 else left[main][0])
+    return gate.by_turns(draw, base, gate.worse, [0])[2], order
+
+
+pause, clock, gate.PAUSE, gate.CLOCK = gate.PAUSE, gate.CLOCK, .01, .05
+assert turns([.5], [.6]) == (False, [True, False]), 'the computer was busy, and is not any more'
+assert turns([5, 5, .5], [6, 6, .6])[0] is False, 'it was still busy for two turns'
+assert turns([5], [6])[0] is None, 'it goes on being busy, for main too'
+assert turns([.5], [4]) == (True, [True, False, False, True, True, False]), 'the change is the one that waits'
+assert turns([.5, 5, .5], [4, 6, 4])[0] is True, 'and it does not hide behind a busy moment'
+
 # of conformance, a page that is wrong in main too, and how far
 wrong = lambda off: new(far=(255, ''), off=off)
 assert not gate.worse(wrong(1.27), wrong(1.27)) and not gate.worse(wrong(1.27), wrong(1.4)) and not gate.worse(wrong(1.27), new(far=(0, ''), off=.5))
@@ -137,6 +161,21 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the 
     told_of = [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
     assert len(told_of) == 3 and all(not f['bad'] and f['what'] == 'partial in 1 of 2 drawings, and right in another' for f in told_of), told_of
     assert [f['what'] for f in look(good, partial)] == ['partial'] * 3
+
+    # by the clock only: one that waits each time, one that did it once, and a computer that has no room for main either
+    waiting, busy = engine('waiting', f'sleep .8; exec {good}\n'), os.path.join(d, 'busy')
+    was_busy = engine('was_busy', f'[ -e {d}/slept-$(basename $1) ] || sleep .8; touch {d}/slept-$(basename $1); exec {good}\n')
+    main = engine('main', f'[ -e {busy} ] && sleep .8; exec {good} # main\n')
+    found = look(good, waiting)
+    assert len(found) == 3 and all('by the clock, in 3 turns with main' in f['what'] for f in found), found
+    assert not look(good, was_busy)
+    look(main, good)        # main is kept from a good moment
+    open(busy, 'w').close()
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        gate.look('hostile', main, waiting, None)
+    told_of = [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
+    assert len(told_of) == 3 and not any(f['bad'] for f in told_of) and 'had no room to tell' in told_of[0]['what'] and 'no time to draw it again' in told_of[2]['what'], told_of
+    gate.PAUSE, gate.CLOCK = pause, clock
 
     ended = engine('ended', 'kill -TERM $$\n')
     look(ended, good)
