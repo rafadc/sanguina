@@ -20,7 +20,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | CCITT groups 3 and 4 | yes | |
 | JBIG2 | yes | Generic, refinement, symbol, text and halftone regions, Huffman and arithmetic |
 | DCT (JPEG) | yes | Sequential and progressive, Huffman and arithmetic, 8 and 12 bits; and without loss, which PDF does not ask for. Not hierarchical |
-| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong. `/Decode` counts only in masks |
+| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong, and the page is not partial. `/Decode` counts only in masks |
 | Encryption with a password | yes | RC4 and AES of 128 and 256 bits, revisions 2 to 6, user's or owner's password, `/Crypt` in a stream |
 | Permissions of an encrypted document | no | They are not enforced. The engine only draws |
 | Encryption with certificates | no | The page is partial |
@@ -39,11 +39,11 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Output intents, black point compensation, rendering intents | no | |
 | Overprint (`OP`, `op`, `OPM`) | no | It is painted as if it were off |
 | Tiling patterns, coloured or not | yes | |
-| `/ExtGState` of a shading pattern | in part | `/BM` and `/ca`. Its soft mask is not used |
+| `/ExtGState` of a shading pattern | yes | `/BM`, `/ca` and its soft mask, over the one of the page |
 | Shadings of types 1 to 7 | yes | `/AntiAlias` is not used: edges are always soft. Between the corners of a mesh in a space of more than four components go the colours, and not the components |
 | Pictures, stencils, masks by shape and by colour, inline images | yes | `/SMask` and `/SMaskInData` rule over `/Mask`, and any of them over the soft mask of the state. `/Interpolate` counts where a picture is magnified. `/Alternates` and `/OPI` are not used |
 | Forms and groups | yes | A form that stands for a page of another file draws its own content. One inside another up to some 600 forms, or 200 groups, patterns, soft masks or Type 3 letters, and past that the page is partial |
-| Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState` and `/AS` for the screen. In the reader they are turned on and off, with `/Order`, `/Locked` and `/RBGroups`. Only the default configuration (`/D`), not the ones in `/Configs` |
+| Layers | in part | Groups, membership with `/P` and `/VE`, `/OFF`, `/ON`, `/BaseState`, `/Intent` and `/AS` for the screen, without `Zoom`. In the reader they are turned on and off, with `/Order`, `/Locked` and `/RBGroups`. Only the default configuration (`/D`), not the ones in `/Configs` |
 
 ## Text (clause 9)
 
@@ -73,14 +73,14 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Alpha, the 16 blend modes | yes | |
 | Isolated and knockout groups | in part | In a knockout group the soft mask of the graphics state counts as shape, as if `/AIS` were true. A group inside one leaves no hole where nothing of it is seen: its shape is not kept apart from its alpha |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
-| `/AIS` | in part | Only for the soft mask of a picture in a knockout group. The opacity of the graphics state is never taken as shape |
+| `/AIS` | in part | In a knockout group: the soft mask of a picture, and the opacity of the graphics state (`/ca`, `/CA`) for what does not blend. Not that of a group inside, nor of what has a blend mode |
 | Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 
 | What | Done | Notes |
 |---|---|---|
-| Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`. `NoZoom` is not used |
+| Annotations with their own drawing | yes | With `Hidden`, `NoView` and `NoRotate`, and `Invisible` for those of a kind that is not in the standard. `NoZoom` is not used |
 | Annotations without it | in part | Links, text notes, free text, lines, shapes, ink, highlights and other marks of text, and stamps. Not carets, redactions, files, sounds, films, screens, watermarks, 3D and rich media |
 | Form fields | in part | Drawn from their values: texts, lists, check boxes and buttons. Of `NeedAppearances` only this: a text or a list whose drawing has no text gets its value written, a button without a drawing for its state gets its box, and a field whose drawing paints nothing is drawn again. They cannot be filled in |
 | XFA forms | no | PDF 2.0 advises against them. The page that the file has for others is drawn |

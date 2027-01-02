@@ -19,6 +19,10 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Fonts whose own table of codes is built on another** (`usecmap`) show all their letters. Of one built on `Identity-H` only the letters that it gives itself were seen, and none of the others if only the program of the table says what it is built on.
 - **Patterns whose cell has more than one blend mode** blend each mark with the page, as the standard says, also when their cells are many or turned. They were painted as if nothing blended.
 - **Pictures with a mask of their own** (`/Mask`, by shape or by colour) leave aside the soft mask that the page has set, as the standard says. Only a soft one of their own did.
+- **Gradients used as a pattern with a soft mask in their own graphics state** are seen through it, as the standard says. No other reader looked at does so.
+- **Translucent things in a group that replaces what is below** (knockout) let it show if the page says `/AIS true`, as in PDFium and Poppler.
+- **Layers that are not meant for viewing** (their `/Intent` is another than that of the document) are seen, whatever the list says of them, as in PDFium. They could be hidden.
+- **Annotations of a kind that nobody knows** are not shown if they ask for that (the `Invisible` flag).
 
 ## 0.3.4 (2027-01-02)
 
