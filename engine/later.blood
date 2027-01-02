@@ -526,10 +526,12 @@ test "a JPEG drawn many times is read once for each of its sizes" {
     let file = page_of("/XObject<</A 5 0 R/B 6 0 R/I 7 0 R/S 8 0 R/M 10 0 R/K 12 0 R/F 14 0 R/G 15 0 R>>", "", more)
     provide { std.tasks.PoolTasks } {
         for waits in [false, true] {
-            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}${shown_at("A", 45, 40)}${shown_at("A", 27, 70)}", waits, 0).0 == 1
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 36, 20)}${shown_at("A", 37, 40)}${shown_at("A", 27, 70)}", waits, 0).0 == 1
             assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 90, 2)}${shown_at("A", 30, 40)}${shown_at("A", 90, 9)}", waits, 0).0 == 2
+            // an eighth of its 300 rows is enough for 37 pixels and not for 45
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 45, 40)}", waits, 0).0 == 2
             // with the samples of the mask, and one that is turned
-            assert photos_read(file, "${shown_at("S", 30, 1)}${shown_at("S", 40, 20)}${shown_at("M", 30, 1)}${shown_at("M", 40, 20)}", waits, 0).0 == 4
+            assert photos_read(file, "${shown_at("S", 30, 1)}${shown_at("S", 36, 20)}${shown_at("M", 30, 1)}${shown_at("M", 36, 20)}", waits, 0).0 == 4
             assert photos_read(file, "q 20 9 -9 20 40 40 cm /M Do Q q 20 7 -7 20 50 50 cm /M Do Q", waits, 0).0 == 2
             // each as if it was the only one, whatever is kept from the others
             let all = ["A", "B", "I", "S", "M", "K", "F", "G"]
@@ -544,10 +546,10 @@ test "a JPEG drawn many times is read once for each of its sizes" {
                 assert !waits || i > 5 || photos_read(file, "$last$last", waits, 0).1 == 0
             }
             // one that was cut by the time is not whole
-            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}", waits, 1).1 == 0
+            assert photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 36, 20)}", waits, 1).1 == 0
         }
-        let (n, _k, a) = photos_read(file, "${shown_at("A", 30, 1)}${shown_at("B", 40, 20)}${shown_at("A", 45, 40)}${shown_at("B", 27, 70)}", true, 0)
-        assert n == 2 && a == photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 40, 20)}${shown_at("A", 45, 40)}${shown_at("A", 27, 70)}", false, 0).2
+        let (n, _k, a) = photos_read(file, "${shown_at("A", 30, 1)}${shown_at("B", 36, 20)}${shown_at("A", 37, 40)}${shown_at("B", 27, 70)}", true, 0)
+        assert n == 2 && a == photos_read(file, "${shown_at("A", 30, 1)}${shown_at("A", 36, 20)}${shown_at("A", 37, 40)}${shown_at("A", 27, 70)}", false, 0).2
     }
 }
 

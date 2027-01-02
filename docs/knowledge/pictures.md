@@ -148,6 +148,13 @@ until 0.3.2 it went back to those of the colours, and the faint box with it.
 Those of the colours are still what is left when the pictures of the page have no room for more (`Scene.most_stored`): the picture loses the detail of its mask, and the page not its picture.
 Masks over `MAX_CUT` have only half of that room: 11 of them left none for three turned photographs that came after. One that is there already is used again without looking at the room.
 
+## How much of a JPEG is read
+
+A JPEG, or a JPEG 2000, is read at a half, a quarter or an eighth of its size if that is enough, the same for both sides. What it needs is told for its longer side (`Doc.wanted`), and is what the side that is
+reduced least asks for. Until 0.3.3 it was what the longer side asked for: a cover of 901 x 3366 samples seen at 613 x 788 was read at a half, 450 columns for 613 pixels.
+It costs time only where a picture loses more of its longer side than of the other: made pages of 901 x 3366 in 600 x 800 and 1000 x 4000 in 800 x 800 go from 10 to 31 and from 12 to 22 ms, and from 23 and 19 levels off
+the exact mean to 0.3. The others, squeezed or not, take the same.
+
 ## Photographs that are drawn many times
 
 A JPEG that may be drawn again leaves its planes in the list too (`Scene.keep_photo`), as they were read: at a half, a quarter or an eighth of their size if that is

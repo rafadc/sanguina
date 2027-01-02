@@ -358,7 +358,7 @@ struct Loaded { from: u64, res: Obj, mask: bool, want: u64, pic: Pic, rows: Rows
 
 /// Bytes that they may take together. A scan is often drawn in strips, each with the same picture.
 const MAX_LOADED: u64 = 256000000
-/// The same for the JPEGs and for what was unpacked whole, apart. A JPEG is read with less than twice the samples that it needs on each side, so any that is drawn up to 1,100 pixels long fits.
+/// The same for the JPEGs and for what was unpacked whole, apart. A JPEG is read with less than twice the samples that it needs on one side at least, so any that is drawn up to 1,100 pixels long, and not squeezed, fits.
 /// Each counts as `LEAST` or more, so they are not many either.
 const MAX_PHOTOS: u64 = 16000000
 const LEAST: u64 = 65536
@@ -1457,7 +1457,7 @@ priv fn Doc.made_again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: 
     // the last one is made, and with that gives back what is kept of its JPEG
     if s.last { return .None }
     let k = s.made.get_cloned(o.b) ?? return .None
-    if k.res.k != res.k || k.res.b != res.b || k.want != wanted(m) { return .None }
+    if k.res.k != res.k || k.res.b != res.b || k.want != d.wanted(o, m) { return .None }
     let p = d.placed(s, o, m, k.w, k.h, vis, .Some(k.place)) ?? return .None
     if !p.same(k.place) { return .None }
     let paint = Paint { kind: if p.grid { PT_GRID } else { PT_WARP }, tint, image: k.image, smooth: p.smooth }
@@ -1473,8 +1473,13 @@ priv fn Place.same(p: Place, q: Place) -> bool {
 /// From device to unit square to cells, with row 0 on top.
 priv fn Place.cells_of(p: Place, m: Mat) -> Option<Mat> { .Some((m.inverse() ?? return .None).then(Mat { a: p.dw.to_f64(), d: -p.dh.to_f64(), f: p.dh.to_f64() })) }
 
-/// The samples that a picture under this matrix can use on a side.
-priv fn wanted(m: Mat) -> u64 { std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)), 100000.0).to_u64() }
+/// The samples that a picture under this matrix can use on its longer side, for the side that is reduced least to have all that it can use too.
+priv fn Doc.wanted(mut d: Doc, o: Obj, m: Mat) -> u64 {
+    let w = std.f64.max(d.get2(o, "Width", "W").num(), 1.0)
+    let h = std.f64.max(d.get2(o, "Height", "H").num(), 1.0)
+    let big = std.f64.max(w, h)
+    std.f64.min(std.f64.max(std.f64.hypot(m.a, m.b) * (big / w), std.f64.hypot(m.c, m.d) * (big / h)), 100000.0).to_u64()
+}
 
 /// The paint of a picture that is in the scene already, if it can be stretched to its new place too.
 priv fn Doc.again(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect, tint: u32) -> Option<u32> {
@@ -1544,7 +1549,7 @@ pub fn Doc.picture(mut d: Doc, mut s: Scene, o: Obj, res: Obj, m: Mat, vis: Rect
     let stencil = d.get2(o, "ImageMask", "IM").truth()
     let pic = Pic {}
     let rows = Rows {}
-    let want = wanted(m)
+    let want = d.wanted(o, m)
     let kept = o.k == STREAM && own is .None && under == 0
     if kept { if d.again(mut s, o, res, m, vis, tint) is .Some(k) { return .Some(k) } }
     // one whose colour space makes no sense is not drawn. One that has none is, by its samples, and so is a soft mask
@@ -1690,6 +1695,26 @@ fn Doc.veil_of(d: Doc, mut prof: Prof, s: Scene, o: Obj, mut rows: Rows, pic: Pi
 }
 
 priv impl std.Default for Joined { fn default() -> Joined { Joined {} } }
+
+test "a JPEG squeezed one way keeps its detail the other way" {
+    // 32 samples by 256 in 32 pixels by 32, upright and turned: each pixel is the mean of eight samples, and not of those around it
+    let jpg = sample_jpeg(32, 256, [(1, 1)], 0)
+    let hex = ""
+    for c in jpg { for v in [c >> 4, c & 15] { hex.push(HEX[v.to_u64()..v.to_u64() + 1]) } }
+    let object = "5 0 obj<</Type/XObject/Subtype/Image/Width 32/Height 256/BitsPerComponent 8/ColorSpace/DeviceGray/Filter[/ASCIIHexDecode/DCTDecode]/Length ${hex.len + 1}>>stream\n$hex>\nendstream endobj\n"
+    provide { std.tasks.PoolTasks } {
+        let all = read_jpeg(jpg, Obj {}, 0, 0, MAX_WORK, 1 << 40, 0, 0, 0)
+        for turned in [false, true] {
+            let px = drawn("/XObject<</I 5 0 R>>", if turned { "0 32 -32 0 32 0 cm /I Do" } else { "32 0 0 32 0 0 cm /I Do" }, object)
+            for y in 0u64..32 { for x in 0u64..32 {
+                let sum: u64 = 0
+                for k in 0u64..8 { sum += all.comps[0].px[(y * 8 + k) * all.comps[0].bw * 8 + x].to_u64() }
+                let got = (px[if turned { (99 - x) * 100 + y } else { (68 + y) * 100 + x }] & 255).to_u64()
+                assert got * 8 + 16 >= sum && got * 8 <= sum + 16
+            } }
+        }
+    }
+}
 
 test "a cell that is partly out of a picture is the average of what it has of it" {
     // five samples in each cell, from two and a half before the picture to as many after it
