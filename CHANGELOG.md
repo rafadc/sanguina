@@ -26,6 +26,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pictures in JPEG 2000 with five or six inks** have their colours. They were painted as if the first four were CMYK. With more, the page says that it is not whole.
 - **A damaged JPEG 2000 picture no longer stops the engine**: one whose palette has no columns, names one that is not there or says that it has more bits than it can. It is left out, and the page says that it is not whole.
 - **The command writes its drawings with less work**, above all large ones, and pages with very many thin strips of pictures are drawn sooner.
+- **Dashed lines with a pen of an absurd width**, as in a damaged file, no longer take 1.4 GB and 20 seconds: only the dashes that are seen are made.
 
 ## 0.3.4 (2027-01-02)
 
