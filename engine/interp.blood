@@ -929,6 +929,8 @@ priv fn Gen.room_for(g: Gen, points: f64) -> bool {
 priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
     let out: Vec<(u64, u64, u8)> = []
     let deep: u64 = 0
+    // where the marks of the stretch are, for the modes where it counts: the opaque ones that darken or lighten, all together, and the others
+    let solid = Rect {}
     let seen: Vec<Rect> = []
     for i in 0..s.ops.len() {
         let o = s.ops[i]
@@ -940,10 +942,12 @@ priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
         if deep == 0 && !o.r.empty() {
             let n = out.len()
             let fresh = n == 0 || out[n - 1].2 != o.blend
-            // two that multiply, screen, darken or lighten do the same one after another as both together. The others do not
-            let chained = o.blend <= 2 || o.blend == 4 || o.blend == 5
-            if !fresh && !chained {
-                fresh = seen.len() == 64
+            // two that multiply or screen do the same one after another as both together, and so do two opaque ones that darken or lighten.
+            // The others do not
+            let free = o.blend <= 2
+            let whole = (o.blend == 4 || o.blend == 5) && s.opaque_mark(o)
+            if !fresh && !free {
+                fresh = seen.len() == 64 || (!whole && !solid.meet(o.r).empty())
                 for r in seen { if !r.meet(o.r).empty() { fresh = true } }
             }
             if fresh {
@@ -951,13 +955,22 @@ priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
                 if n > 0 { out[n - 1].1 = i }
                 out.push((i, s.ops.len(), o.blend))
                 seen.clear()
+                solid = Rect {}
             }
-            if !chained { seen.push(o.r) }
+            if whole { solid = solid.join(o.r) } else if !free { seen.push(o.r) }
         }
         // one that made no difference was left empty, and without its end (`Gen.end`)
         if o.kind == O_BEGIN && !o.r.empty() { deep += 1 }
     }
     out
+}
+
+/// Whether a mark is known to let nothing through. What a group, a pattern or a shading has is not looked at, nor where a soft mask is.
+priv fn Scene.opaque_mark(s: Scene, o: Op) -> bool {
+    if o.kind == O_BEGIN || o.alpha < 1.0 || s.softs.len() > 0 { return false }
+    if o.paint == 0 { return true }
+    let p = s.paints[(o.paint - 1).to_u64()]
+    (p.kind == PT_GRID || p.kind == PT_WARP || p.kind == PT_GROW) && !s.images[p.image.to_u64()].sheer
 }
 
 /// Leaves of the whole list `all` what goes from `a` to `b`, to be painted as if nothing had been before. The others keep their places.
@@ -2400,7 +2413,9 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     // its own soft mask takes the place of the one there is. A stencil has none
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     let veiled = !stencil && d.own_opacity(x)
-    let clip = if veiled { g.g.clip } else { g.clip_now() }
+    // and so does a mask of its own that is not soft, or a colour (11.6.4.3)
+    let mask = d.get(x, "Mask").k
+    let clip = if veiled || (!stencil && (mask == STREAM || mask == ARR)) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
     let b = g.to_brink(m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }))
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
