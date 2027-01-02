@@ -842,6 +842,16 @@ priv fn Gen.make(mut g: Gen, mut d: Doc, s: [u8], res: Obj, asked: Vec<Obj>, lin
     m.odd = r.odd || at.g.fp.k != NULL || at.g.sp.k != NULL || at.g.soft != 0 || g.s.softs.len() + g.s.paints.len() + g.s.images.len() > 0
     // a letter with a group: whether that comes from a picture depends on what was spent on it before this piece
     if g.spent.len() > 0 { m.odd = true }
+    // nor is a string too long for a list kept: who joins them makes it again
+    if g.heavy {
+        m.odd = true
+        m.edges = []
+        m.tail = []
+        g.s.ops.clear()
+        g.heavy = false
+        g.stop = false
+        g.partial = false
+    }
     m.laid = g.laid - laid
     m.partial = g.partial
     m.stop = g.stop
@@ -1002,7 +1012,7 @@ priv fn Gen.in_pieces(mut g: Gen, file: [u8], installed: [u8], mut d: Doc, s: [u
     // a list this long would be moved again and again as it grows
     g.s.edges.reserve(std.num.min<u64>(d.batch * 8 + g.extra + 1000000, s.len() / 8))
     let hands: Vec<Hand> = []
-    for _i in 0..many { hands.push(Hand { g: Gen.new(g.s.w, g.s.h, g.deadline), prof: d.prof.twin() }) }
+    for _i in 0..many { hands.push(Hand { g: Gen { hand: true, ..Gen.new(g.s.w, g.s.h, g.deadline) }, prof: d.prof.twin() }) }
     let size = g.s.w.to_u64() * g.s.h.to_u64()
     let dotted = size <= MAX_DOTTED && size * many * d.dotted <= s.len() && !g.knock
     // the path that is open: where its edges begin and what they cover, where it is in the content and which ways its parts turn
