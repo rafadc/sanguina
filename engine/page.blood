@@ -1870,11 +1870,11 @@ test "the thinnest line has the ink of a pixel also in the picture of a cell or 
 
 test "the marks of a cell with several blend modes blend each with the page, also if the cell is read from a picture" {
     provide { std.tasks.PoolTasks } {
-        let gs = "/ExtGState<</N<</BM/Normal>>/M<</BM/Multiply>>/S<</BM/Screen>>/D<</BM/Difference>>/H<</ca .5>>>>"
+        let gs = "/ExtGState<</N<</BM/Normal>>/M<</BM/Multiply>>/S<</BM/Screen>>/D<</BM/Difference>>/H<</ca .5>>/L<</BM/Lighten/ca .5>>>>"
         let (left, right) = (".5 .9 .6 rg 0 0 5 10 re f ", ".3 .2 .7 rg 5 0 5 10 re f ")
         let whole = ".5 .9 .6 rg 0 0 10 10 re f "
         // over (.8 .6 .2), what the two halves of a cell show. In the second one a plain group paints the first half. The last one is of a shape that is half opaque, which has the cell as one thing
-        for (state, cell, a, b) in [("", "$left/M gs $right", 0x99e680u32, 0x241f3eu32), ("", "/F Do /M gs $right", 0x99e680, 0x241f3e), ("", "/M gs $left/S gs $right", 0x1f8a66, 0xc2addb), ("", "/M gs $whole/S gs $right", 0x1f8a66, 0xbca194), ("", "/D gs $whole$right", 0x664d4c, 0x4d1a01), ("/H gs ", "$left/M gs $right", 0x66c0a6, 0x73668c)] {
+        for (state, cell, a, b) in [("", "$left/M gs $right", 0x99e680u32, 0x241f3eu32), ("", "/F Do /M gs $right", 0x99e680, 0x241f3e), ("", "/M gs $left/S gs $right", 0x1f8a66, 0xc2addb), ("", "/M gs $whole/S gs $right", 0x1f8a66, 0xbca194), ("", "/D gs $whole$right", 0x664d4c, 0x4d1a01), ("", "/L gs $whole$right", 0x66bfcc, 0x8cbfcc), ("/H gs ", "$left/M gs $right", 0x66c0a6, 0x73668c)] {
             // straight cells and turned ones: these are read from a picture
             for (m, at) in [("", [5052u64, 5057]), ("/Matrix[1.6 1.2 -1.2 1.6 0 0]", [6530, 5938])] {
                 let more = "5 0 obj<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 10 10]/XStep 10/YStep 10/Resources<<$gs/XObject<</F 6 0 R>>>>$m/Length ${cell.len}>>stream\n$cell\nendstream endobj\n6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Group<</S/Transparency>>/Length ${left.len}>>stream\n$left\nendstream endobj\n"
@@ -1912,6 +1912,18 @@ test "the thinnest lines of a cell with two blend modes have the ink of a pixel 
                 let one = drawn(res, strips[i], more)
                 assert px[from..from + 2500].to_vec() == one[from..from + 2500].to_vec()
             }
+        }
+    }
+}
+
+test "a mask of a picture, soft or not, takes the place of the soft mask of the graphics state" {
+    provide { std.tasks.PoolTasks } {
+        // a blue picture under a soft mask of a half: with no mask of its own, one that shows all of it, one of a colour that it has not, and a soft one
+        for (masks, seen) in [("", 0xffff8080u32), ("/Mask 7 0 R", 0xffff0000), ("/Mask[9 9 9 9 9 9]", 0xffff0000), ("/SMask 8 0 R", 0xffff0000)] {
+            let more = "5 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Group<</S/Transparency/CS/DeviceGray>>/Length 25>>stream\n.5 g 0 0 100 100 re f    \nendstream endobj\n6 0 obj<</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/ASCIIHexDecode$masks/Length 7>>stream\n0000ff>\nendstream endobj\n"
+            more.push("7 0 obj<</Subtype/Image/Width 1/Height 1/ImageMask true/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n8 0 obj<</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 3>>stream\nff>\nendstream endobj\n")
+            let got = drawn("/ExtGState<</S<</SMask<</S/Luminosity/G 5 0 R>>>>>>/XObject<</I 6 0 R>>", "/S gs 100 0 0 100 0 0 cm /I Do", more)[5050]
+            for z in [0u32, 8, 16] { assert levels_off((got >> z) & 255, (seen >> z) & 255) <= 1 }
         }
     }
 }

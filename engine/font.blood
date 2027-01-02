@@ -1178,6 +1178,15 @@ test "the name of a map may have anything, and is looked for only where it can b
     assert used("${"usecmap ".repeat(3)}/H usecmap").view_of().eq(b"H")
 }
 
+test "a code of more than four bytes changes nothing of a map of Unicode" {
+    let map = "1 begincidchar <aa00003042> 7 endcidchar 1 begincidrange <aa00003040> <aa00003050> 9 endcidrange"
+    for parent in ["UniJIS-UCS2-H", "UniJIS-UTF16-H"] {
+        let d = Doc.open(page_of("/X 5 0 R", "", "5 0 obj<</Type/CMap/UseCMap/$parent/Length ${map.len}>>stream\n$map\nendstream endobj\n"))
+        let o = d.load(5)
+        assert d.cmap(o).next([0x30u8, 0x42], 0).2 == 843
+    }
+}
+
 test "a letter of a font that is not there is that of its CID, whatever its map or its table is built on" {
     provide { std.tasks.PoolTasks } {
         let own = "1 begincodespacerange <0000> <ffff> endcodespacerange 1 begincidchar <3042> 34 endcidchar"
@@ -1259,6 +1268,8 @@ fn CMap.read(mut c: CMap, data: [u8]) {
     if c.form != 0 && c.ranges.len() > above { for i in above..c.ranges.len() {
         // what it is built on goes by characters, in four bytes, and its own codes are in the form of the strings
         let r = c.ranges[i]
+        // one of more bytes than a code may have is left out below
+        if r.len > 4 { continue }
         c.ranges[i] = CRange { len: 4, lo: c.encoded(r.lo, r.len), hi: c.encoded(r.hi, r.len), cid: r.cid }
         if c.ranges[i].lo <= c.ranges[i].hi { c.changed.push(c.ranges[i]) }
     }
@@ -1288,7 +1299,7 @@ priv fn CMap.list(mut c: CMap, kind: [u8], st: Store, args: Vec<Obj>) {
             continue
         }
         let a = st.bytes(args[i])
-        let len = a.len().to_u8()
+        let len = std.num.min<u64>(a.len(), 255).to_u8()
         let lo = code_of(a)
         let o = args[i + k - 1]
         let hi = if k == 3 || kind[0] == 'c' && kind[1] == 'o' { code_of(st.bytes(args[i + 1])) } else { lo }
