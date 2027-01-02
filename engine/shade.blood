@@ -813,7 +813,7 @@ fn Scene.between_ends(s: Scene, p: Paint, smooth: bool, a: u64, b: u64, mut out:
     if line {
         let x = p.at(a)
         let y = p.at(b)
-        for f in p.fun { line = line && one_piece(s.fns, f, std.f64.min(x, y), std.f64.max(x, y)) }
+        for f in p.fun { line = line && one_piece(s.fns, f, min64(x, y), max64(x, y)) }
     }
     if line {
         for i in a + 1..b { out[i] = between(out[a], out[b], i - a, b - a) }
