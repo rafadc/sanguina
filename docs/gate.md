@@ -40,10 +40,10 @@ The jobs enter the queue in the order of `PARTS`, once the engine is built. With
 the hostile files are the longest, they then wait for the others, and the hard pages once passed the 5 minutes of a quick job and were drawn again.
 
 **The instructions.** The time does not see a change that makes all the pages a little slower: in 2027 the compiler stopped putting a small function inline, and it was taken for a busy computer.
-So `count` draws ten light pages at 400 pixels with one thread under `valgrind` (`COUNTED` in `test/gate.py`), and counts. The same engine gives the same to less than one in a thousand, also beside other work. Those of main are kept.
+So `count` draws ten light pages at 400 pixels with one thread under `valgrind` (`COUNTED` in `test/gate.py`), and counts. The same engine gives the same to less than one in a thousand, also beside other work. Those of main are kept, for the same `valgrind` and libc.
 It is told under "To look at" if all together go up by over 2%, or one page by over 5%. The writing of the PPM is some instructions for each pixel in all the pages, and another matter: two empty pages say how many, and it is told apart.
-It takes about 10 seconds, and 20 more when main has moved. It says nothing of memory that is waited for, nor of what many threads do. Without `valgrind` the table says "not counted". If it cannot be installed, the package of Debian works unpacked in any
-folder, with a script called `valgrind` in the `path` of the queue that sets `VALGRIND_LIB` to its `libexec/valgrind`.
+It takes about 10 seconds, and 20 more when main has moved. It says nothing of memory that is waited for, nor of what many threads do. Without `valgrind`, or if a page takes over 60 seconds or all of them over 90, the table says "not counted". If it cannot be installed, the package of Debian works unpacked in any
+folder, with a script called `valgrind` in the `path` of the queue that sets `VALGRIND_LIB` to its `libexec/valgrind` and calls it with `exec`.
 
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
 Of a page that main fails too, the distance that the arena computes counts, in times what it allows: the change fails if it is over a tenth farther, or draws nothing. Of a page of JBIG2, which has many cells, it is that of all the cells that are wrong.

@@ -60,6 +60,7 @@ COUNTED = {'text': 'TAMReview', 'table': 'issue6127', 'JPEG': 'cmykjpeg', 'JPEG 
                                   more=[('/Subtype/Image/Width 4/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray', bytes(33 + (x * 7 + i * 11) % 90 for x in range(8))) for i in range(4)]),
            'empty': lambda: dict(side=100, text='')}
 SMALL = 400             # pixels of their longest side
+ONE, COUNTING = 60, 90  # seconds for one of them, and for all: they take 1 and 20
 ALL_MORE, PAGE_MORE = .02, .05  # what is told: all of them together, and a page or the writing of the drawings
 
 
@@ -605,14 +606,30 @@ def look(part, old, new, only):
 
 # ---------------------------------------------------------------- the instructions
 
+class Late(Exception):
+    pass
+
+
+def late(*_):
+    raise Late
+
+
+def tools():
+    """What decides the count besides the engine and the page: another libc may copy memory in another way."""
+    with open('/proc/self/maps') as f:
+        libc = re.search(r'/\S*/libc\.so\S*', f.read())
+    return subprocess.run(['valgrind', '--version'], capture_output=True, text=True).stdout.strip() + ' ' + (kept.total(libc[0]) if libc else '')
+
+
 def count_page(exe, pdf, side):
-    """[instructions, pixels] of its first page with one thread, or None. The same engine gives the same again, however busy the computer is."""
+    """[instructions, pixels] of its first page with one thread, or None. The same engine gives the same again, however busy the computer is.
+    One that passes its time ends the part, for the others would too."""
     with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
         try:
             r = subprocess.run(['valgrind', '--tool=cachegrind', '--cache-sim=no', '--cachegrind-out-file=/dev/null', exe, pdf, str(side), os.path.join(d, 'p'), '1'], capture_output=True, text=True,
-                               errors='replace', timeout=60, env={**os.environ, 'BLOOD_THREADS': '1', 'SANGUINA_LIMIT': '900'})
+                               errors='replace', timeout=ONE, env={**os.environ, 'BLOOD_THREADS': '1', 'SANGUINA_LIMIT': '900'})
         except subprocess.TimeoutExpired:
-            return None
+            raise Late
     n, px = re.search(r'I +refs: +([\d,]+)', r.stderr), re.search(r'"px":\[(\d+),(\d+)\]', r.stdout)
     return [int(n[1].replace(',', '')), int(px[1]) * int(px[2])] if n and px and not r.returncode else None
 
@@ -626,19 +643,29 @@ def count(old, new):
     book, files = book_of(old, 'count'), {os.path.basename(f[0]): f for f in compare.corpus(True)}
     had = json.load(open(book)) if os.path.exists(book) else {}
     got = {}
-    with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
-        for name, what in COUNTED.items():
-            if callable(what):
-                odd.write(pdf := os.path.join(d, name + '.pdf'), what())
-            else:
-                pdf = compare.bring(files[what + '.pdf'])
-            for side in (SMALL, SMALL // 2) if name == 'empty' else (SMALL,):
-                key = ' '.join([name, str(side), kept.total(pdf), kept.fonts()])
-                if not had.get(key):
-                    had[key] = count_page(old, pdf, side)
-                got[name if side == SMALL else 'smaller'] = had[key], count_page(new, pdf, side)
-    put(book, json.dumps(had).encode())
-    for f in counted(got):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that its folders go with it
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(COUNTING)
+    try:
+        with tempfile.TemporaryDirectory(dir='/var/tmp') as d:
+            here = f'{kept.fonts()} {tools()}'
+            for name, what in COUNTED.items():
+                if callable(what):
+                    odd.write(pdf := os.path.join(d, name + '.pdf'), what())
+                else:
+                    pdf = compare.bring(files[what + '.pdf'])
+                for side in (SMALL, SMALL // 2) if name == 'empty' else (SMALL,):
+                    key = ' '.join([name, str(side), kept.total(pdf), here])
+                    if not had.get(key):
+                        had[key] = count_page(old, pdf, side)
+                    got[name if side == SMALL else 'smaller'] = had[key], count_page(new, pdf, side)
+        facts = list(counted(got))
+    except Late:
+        facts = [{'row': f'not counted: it was late after {len(got)} of {len(COUNTED) + 1} drawings'}]
+    finally:
+        signal.alarm(0)
+        put(book, json.dumps(had).encode())
+    for f in facts:
         print(json.dumps({'kind': 'count', **f}))
     print(json.dumps({'seconds': round(time.time() - started)}))
 
@@ -729,16 +756,28 @@ def ends_worse(old, new):
     return good(new) < good(old)
 
 
+def facts_of(said):
+    """The lines of JSON of a part, and whether one is cut."""
+    facts, cut = [], False
+    for l in said.splitlines():
+        if l.startswith('{'):
+            try:
+                facts.append(json.loads(l))
+            except ValueError:
+                cut = True
+    return [f for f in facts if 'kind' in f], cut
+
+
 def tell(name, code, said, rows, bad, left):
     """Reads what a part said: rows of the table, what got worse, and what was not run."""
     last = ' '.join([l for l in said.splitlines() if l.strip() and not l.startswith('heavy: ')][-1:])[:200]
     if name == 'count':         # it stops nothing, also if it does not end
-        facts = [json.loads(l) for l in said.splitlines() if l.startswith('{"kind"')]
+        facts, _ = facts_of(said)
         bad += [(name, False, f['what']) for f in facts if 'what' in f]
         rows.append((name, True, next((f['row'] for f in facts if 'row' in f), f'not counted: it did not end (code {code}): {last}')))
         return
     if PARTS[name][3] is None:
-        facts = [f for l in said.splitlines() if l.startswith('{') and 'kind' in (f := json.loads(l))]
+        facts, cut = facts_of(said)
         for f in facts:
             if 'pages' not in f:
                 bad.append((f['kind'], f['bad'], f"{f['name']}: {f['what']}" + f" ({f['why']})" * bool(f['why'])))
@@ -753,7 +792,7 @@ def tell(name, code, said, rows, bad, left):
                              + (f"; wrong in main too, {len(f['main_too'])}: {', '.join(f['main_too'])}" if f['main_too'] else '')))
                 if f['unanswered']:
                     left.append(f"the distance of {len(f['unanswered'])} of {TITLES[f['kind']]}, whose answers are not on this computer: {', '.join(f['unanswered'][:12])}{'...' if len(f['unanswered']) > 12 else ''}")
-        if code or not facts:
+        if code or cut or not facts:
             rows.append((name, False, f'did not end (code {code}): ' + next((l[7:] for l in said.splitlines() if l.startswith('heavy: ') and re.search('CAP|quick', l)), last)))
         return
     ok, what = not code, last
