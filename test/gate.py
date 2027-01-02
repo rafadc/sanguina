@@ -38,7 +38,7 @@ BLOCK = 16              # pixels: a fault of a few of them is lost in the mean o
 TIMES, SECONDS, MORE = 3, .5, 100       # worse: over so many times what main takes, and so many seconds, or so many MB
 SQUARE = 4              # levels that a square of BLOCK pixels may move away from its answer
 AGAIN = 100             # seconds that measuring again may take, once all is drawn
-CLOCK, PAUSE = 150, 5   # seconds that may go to turns in which the computer had no room for main either, and between two of them
+CLOCK, PAUSE = 150, 5   # seconds for all the pages that are drawn by turns with main, together, and between two turns if main had no room either
 ROUNDS = 3              # turns in which the change has to be slower than main beside it, if it is so only by the clock
 HEAVY = shutil.which('heavy') or os.path.expanduser('~/.local/bin/heavy')
 # name: megabytes, threads, whether it is a quick one for the queue, and the command. The hostile ones fit beside another long job of 3 GB
@@ -378,24 +378,29 @@ def waits(old, new, limit, times=TIMES, seconds=SECONDS):
 
 def by_turns(draw, a, bad, spent):
     """A page that is worse only by the clock, again with both engines, one beside the other: what slows one slows both. `draw(old)` draws it, `a` is the
-    best of main, `bad(a, b)` what is worse, and `spent` the seconds that turns without an answer have taken. Gives what main and the change took in the
-    last turn, and True if the change was the slower one in ROUNDS of them, False if once it was as before, and None if the computer had no room to tell."""
+    best of main, `bad(a, b)` what is worse, and `spent` the seconds that all the pages have taken. Gives what main and the change took in the last turn;
+    True if the change crashed, or was the slower one in ROUNDS of them, False if once it was as before, and None if there was no time to tell; in how
+    many turns it was the slower one, and how many there were."""
     against = turn = 0
     while True:
         begun = time.time()
         got = {main: draw(main) for main in ((False, True) if turn % 2 else (True, False))}
         r, b, turn = got[True], got[False], turn + 1
-        if not bad(least(a, r), b):
-            return r, b, False
+        a = least(a, r, max)
         slower = bool(bad(r, b))
         against += slower
+        spent[0] += time.time() - begun
+        if b['end'].startswith('stops') and not a['end']:      # seen once is enough: a busy computer makes none
+            return r, b, True, against, turn
+        if not bad(a, b):
+            return r, b, False, against, turn
         if against == ROUNDS:
-            return r, b, True
+            return r, b, True, against, turn
         if not slower:
+            if spent[0] > CLOCK:        # one that is slower each time is followed to its end: there are not many turns left
+                return r, b, None, against, turn
             time.sleep(PAUSE)
-            spent[0] += time.time() - begun
-            if spent[0] > CLOCK:
-                return r, b, None
+            spent[0] += PAUSE
 
 
 def partly(old, new):
@@ -544,7 +549,7 @@ def look(part, old, new, only):
         for t, a, b, drawn in clock:
             if not bad_of(t, a, b):
                 continue
-            r, c, slower = a, b, None
+            r, c, slower, against, turn = a, b, None, 0, 0
             if spent[0] <= CLOCK and sure < 3:      # three are enough to stop a change
                 def draw(main):
                     x = measure(old if main else new, t, folder, 4000 if main else most(a))
@@ -553,14 +558,16 @@ def look(part, old, new, only):
                     else:
                         drawn.append(x)
                     return x
-                r, c, slower = by_turns(draw, a, lambda x, y: bad_of(t, x, y), spent)
+                r, c, slower, against, turn = by_turns(draw, a, lambda x, y: bad_of(t, x, y), spent)
             sure += slower is True
-            if slower is not False:
-                what = '; '.join(bad_of(t, r, c) or bad_of(t, a, c))
-                what += f', in {ROUNDS} turns with main beside it' if slower else f". Only by the clock, and the computer had no room to tell: beside it main took {r['wall']:.2f} s" if r is not a else '. Only by the clock, and there was no time to draw it again'
-                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(slower), 'what': what}))
-            elif what := unsteady(a, c, drawn, slack(t)):
-                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': False, 'what': what}))
+            if slower is False:
+                what = [f'worse than main beside it in {against} of {turn} turns, and as before in another'] * bool(against) + [unsteady(a, c, drawn, slack(t))]
+            else:
+                how = (f"only by the clock, and the computer had no room to tell: beside it main took {r['wall']:.2f} s" if turn else 'only by the clock, and it was not drawn again') if slower is None \
+                    else f'in turn {turn} with main beside it' if c['end'].startswith('stops') else f'in {ROUNDS} turns with main beside it'
+                what = ['; '.join(bad_of(t, r, c) or bad_of(t, a, c)) + ', ' + how]
+            if what := '; '.join(filter(None, what)):
+                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(slower), 'untold': slower is None, 'what': what}))
         for t, a, b, drawn in gone:
             full = bad_of(t, a, b)
             some = full or [w for w in bad_of(t, a, b, 2, .5) if 'clock' not in w]
@@ -656,6 +663,9 @@ def tell(name, code, said, rows, bad, left):
         for f in facts:
             if 'pages' not in f:
                 bad.append((f['kind'], f['bad'], f"{f['name']}: {f['what']}" + f" ({f['why']})" * bool(f['why'])))
+        for kind in dict.fromkeys(f['kind'] for f in facts):
+            if names := [f['name'] for f in facts if f['kind'] == kind and f.get('untold')]:
+                left.append(f"whether {len(names)} of {TITLES.get(kind, kind)} are slower, for the computer was busy: {', '.join(names[:12])}{'...' if len(names) > 12 else ''}")
         for f in facts:
             if 'pages' in f:
                 n = sum(b.get('bad', False) for b in facts if b['kind'] == f['kind'])

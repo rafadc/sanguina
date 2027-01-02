@@ -48,22 +48,28 @@ assert not gate.waits(base, new(cpu=9, wall=9), 30) and not gate.waits(base, {**
 assert not gate.waits(base, {**late, 'wall': 9}, 30) and not gate.waits(base, new(wall=9, mb=300), 30) and not gate.waits(base, new(wall=9, end='stops with -11'), 30), 'the clock did not do that'
 
 
-def turns(mains, changes):
-    """by_turns with these seconds by the clock, the last ones again and again."""
+def turns(mains, changes, spent=0):
+    """by_turns with these seconds by the clock, or these ends, the last ones again and again: its answer, in how many turns it was slower, and the order."""
     left, order = {True: list(mains), False: list(changes)}, []
 
     def draw(main):
         order.append(main)
-        return new(wall=left[main].pop(0) if len(left[main]) > 1 else left[main][0])
-    return gate.by_turns(draw, base, gate.worse, [0])[2], order
+        x = left[main].pop(0) if len(left[main]) > 1 else left[main][0]
+        return new(end=x) if isinstance(x, str) else new(wall=x)
+    return *gate.by_turns(draw, base, gate.worse, [spent])[2:4], order
 
 
 pause, clock, gate.PAUSE, gate.CLOCK = gate.PAUSE, gate.CLOCK, .01, .05
-assert turns([.5], [.6]) == (False, [True, False]), 'the computer was busy, and is not any more'
-assert turns([5, 5, .5], [6, 6, .6])[0] is False, 'it was still busy for two turns'
+CRASH = 'stops with -11'
+assert turns([.5], [.6]) == (False, 0, [True, False]), 'the computer was busy, and is not any more'
+assert turns([5, 5, .5], [6, 6, .6])[:2] == (False, 0), 'it was still busy for two turns'
 assert turns([5], [6])[0] is None, 'it goes on being busy, for main too'
-assert turns([.5], [4]) == (True, [True, False, False, True, True, False]), 'the change is the one that waits'
+assert turns([.5], [4]) == (True, 3, [True, False, False, True, True, False]), 'the change is the one that waits'
 assert turns([.5, 5, .5], [4, 6, 4])[0] is True, 'and it does not hide behind a busy moment'
+assert turns([.5], [4, 4, .6])[:2] == (False, 2), 'slow twice with main quick beside it, and then right'
+assert turns([.5], [CRASH, .6])[0] is turns([.5], [4, CRASH, .6])[0] is turns([5, .5], [6, CRASH, .6])[0] is True, 'a crash counts if it is seen once'
+assert turns([CRASH], [CRASH])[0] is False, 'main crashes too'
+assert turns([5], [6], 1)[2] == [True, False] and turns([.5], [4], 1)[0] is True, 'no time is left: one more turn, or those that tell that it is slower'
 
 # of conformance, a page that is wrong in main too, and how far
 wrong = lambda off: new(far=(255, ''), off=off)
@@ -166,15 +172,34 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the 
     waiting, busy = engine('waiting', f'sleep .8; exec {good}\n'), os.path.join(d, 'busy')
     was_busy = engine('was_busy', f'[ -e {d}/slept-$(basename $1) ] || sleep .8; touch {d}/slept-$(basename $1); exec {good}\n')
     main = engine('main', f'[ -e {busy} ] && sleep .8; exec {good} # main\n')
+    gate.CLOCK = 60
     found = look(good, waiting)
     assert len(found) == 3 and all('by the clock, in 3 turns with main' in f['what'] for f in found), found
     assert not look(good, was_busy)
+
+    def nth(name, *does):
+        """An engine that does these things with each file, one each time, and then draws it well."""
+        mine = f'{d}/{name}-$(basename $1)'
+        return engine(name, f'echo >> {mine}; case $(wc -l < {mine}) in ' + ' '.join(f'{i}) {x};;' for i, x in enumerate(does, 1)) + f' esac; exec {good}\n')
+
+    def all_told(old, now):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gate.look('hostile', old, now, None)
+        return [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
+    told_of = all_told(good, nth('slow_crash', 'sleep .8', 'kill -SEGV $$'))
+    assert len(told_of) == 3 and all(f['bad'] and CRASH in f['what'] for f in told_of), told_of
+    told_of = all_told(good, nth('slow_slow', 'sleep .8', 'sleep .8', 'sleep .8'))
+    assert len(told_of) == 3 and all(not f['bad'] and not f['untold'] and 'in 2 of 3 turns' in f['what'] for f in told_of), told_of
+    tasks, gate.tasks = gate.tasks, lambda part: [{**t, 'limit': .5} for t in tasks(part)]
+    told_of = all_told(good, nth('stopped_crash', f'sleep .8; exec {partial}', 'kill -SEGV $$'))
+    assert len(told_of) == 3 and all(f['bad'] and CRASH in f['what'] for f in told_of), told_of
+    gate.tasks, gate.CLOCK = tasks, .05
     look(main, good)        # main is kept from a good moment
     open(busy, 'w').close()
-    with contextlib.redirect_stdout(io.StringIO()) as out:
-        gate.look('hostile', main, waiting, None)
-    told_of = [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
-    assert len(told_of) == 3 and not any(f['bad'] for f in told_of) and 'had no room to tell' in told_of[0]['what'] and 'no time to draw it again' in told_of[2]['what'], told_of
+    told_of = all_told(main, waiting)
+    assert len(told_of) == 3 and not any(f['bad'] for f in told_of) and all(f['untold'] for f in told_of) and 'had no room to tell' in told_of[0]['what'] and 'not drawn again' in told_of[2]['what'], told_of
+    rows, _, left, said = told('hostile', 0, '\n'.join(map(json.dumps, told_of)) + '\n' + FACT % ('hostile', '[]'))
+    assert rows[0][1] and len(left) == 1 and 'whether 3 of hostile files are slower' in said and 'Passes, but not complete' in said, said
     gate.PAUSE, gate.CLOCK = pause, clock
 
     ended = engine('ended', 'kill -TERM $$\n')
