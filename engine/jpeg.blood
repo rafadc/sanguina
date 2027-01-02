@@ -6,12 +6,15 @@ pub struct Coded { pub w: u64 = 0, pub h: u64 = 0, pub n: u64 = 0, pub data: Vec
 
 const ZIGZAG: [u8; 80] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63]
 
+/// For a code without `quick`.
+const SLOW: [u32; 1024] = [0; 1024]
+
 struct Huff {
     /// By the next 9 bits: length << 8 | symbol, or 0.
     fast: [u16; 512] = [0; 512]
     /// By the next 10, where a code and the number after it are both in them: the number << 16 | zeros before it << 8 | bits of the two,
-    /// or 0. Of the end of a block, 64 zeros.
-    quick: [u32; 1024] = [0; 1024]
+    /// or 0. Of the end of a block, 64 zeros. A list, that only `hurry` makes: a small picture would take longer with the table than without it.
+    quick: Vec<u32> = []
     /// First code of each length moved to 16 bits, its first index, and the symbols.
     limit: [u32; 18] = [0; 18]
     delta: [i32; 18] = [0; 18]
@@ -119,6 +122,7 @@ priv fn huff(counts: [u8], syms: [u8]) -> Huff {
 /// Fills `quick`, which takes as long as some hundreds of blocks.
 @overflow(wrap)
 priv fn Huff.hurry(mut h: Huff) {
+    h.quick = Vec.filled(1024, 0)
     for i in 0u32..1024 {
         let f = h.fast[(i >> 1).to_u64()].to_u32()
         let n = f >> 8
@@ -211,6 +215,7 @@ fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16]) ->
     let last: u64 = 0
     // once, and not for each number
     if out.len() < 64 { return 0 }
+    let quick: [u32] = if ac.quick.len() >= 1024 { ac.quick[..1024] } else { SLOW[..1024] }
     // kept at hand, and with room for the longest code and its value
     let acc = j.acc
     let n = j.n
@@ -222,7 +227,7 @@ fn Jpeg.block(mut j: Jpeg, dc: Huff, ac: Huff, mut pred: i32, mut out: [i16]) ->
             acc = j.acc
             n = j.n
         }
-        let q = ac.quick[((acc >> (n - 10)) & 1023)]
+        let q = quick[((acc >> (n - 10)) & 1023)]
         if q != 0 {
             n -= (q & 255).to_u64()
             k += (q >> 8 & 255).to_u64()
