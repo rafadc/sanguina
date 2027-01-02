@@ -56,6 +56,16 @@ priv fn Fax.peek(f: Fax, n: u64) -> u32 {
     ((v >> (32 - n - (f.at & 7))) & ((1u64 << n) - 1)).to_u32()
 }
 
+/// Goes on to where a byte begins.
+@inline
+priv fn Fax.to_byte(mut f: Fax) { f.at = (f.at + 7) / 8 * 8 }
+
+/// Whether the byte after this one ends a mark that begins in this one. It may also be a white run of 1792 or more, where a row has room for it.
+priv fn Fax.mark_ends(f: Fax, w: u32) -> bool {
+    let fill = 7 - (f.at + 7) % 8
+    fill >= 4 && w < 1792 && f.peek(fill + 8) == 1
+}
+
 /// Length of a run, or .None if the code is not valid.
 priv fn Fax.run(mut f: Fax, black: bool) -> Option<u32> {
     let total: u32 = 0
@@ -193,40 +203,40 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, u
     let line: Vec<u32> = []
     let y: u64 = 0
     let bad: u64 = 0
+    // a row came with an end of line
+    let marked = false
     while (rows == 0 || y < rows) && f.at < s.len() * 8 && out.len() < 1000000000 {
         if y & 15 == 0 && late(until) {
             short = true
             break
         }
-        if align { f.at = (f.at + 7) / 8 * 8 }
+        // The bits that fill a byte may be before the mark or be part of it, which then ends with the byte. Where there are no marks they
+        // could be taken for one, if the next run begins with zeros
+        if align && !marked && !f.mark_ends(w) { f.to_byte() }
         line.clear()
-        let ok = false
-        if k < 0 {
-            if f.peek(24) == 0x001001 { break }
-            ok = f.two(above, w, mut line)
-        } else {
-            // fill and end of line, if there is one
-            let eols: u32 = 0
-            while f.at < s.len() * 8 {
-                let q = f.at
-                while f.at < s.len() * 8 && f.peek(12) == 0 { f.at += 1 }
-                if f.peek(12) == 1 {
-                    f.at += 12
-                    eols += 1
-                    if k > 0 && f.at < s.len() * 8 && eols > 1 { f.at += 1 }
-                    if eols > 1 && f.peek(12) != 1 && f.peek(13) != 1 { break }
-                    if k > 0 && eols == 1 { if f.peek(13) & 4095 == 1 { f.at += 1 } else { break } }
-                } else { f.at = q
-                    break }
-            }
-            if eols > 4 || f.at >= s.len() * 8 { break }
-            let flat = true
-            if k > 0 {
-                flat = f.peek(1) == 1
-                f.at += 1
-            }
-            ok = if flat { f.one(w, mut line) } else { f.two(above, w, mut line) }
+        // fill and end of line, if there is one. Group 4 has none, but there are files with them and the other readers go past them
+        let eols: u32 = 0
+        while f.at < s.len() * 8 {
+            let q = f.at
+            while f.at < s.len() * 8 && f.peek(12) == 0 { f.at += 1 }
+            if f.peek(12) == 1 {
+                f.at += 12
+                eols += 1
+                if k > 0 && f.at < s.len() * 8 && eols > 1 { f.at += 1 }
+                if eols > 1 && f.peek(12) != 1 && f.peek(13) != 1 { break }
+                if k > 0 && eols == 1 { if f.peek(13) & 4095 == 1 { f.at += 1 } else { break } }
+            } else { f.at = q
+                break }
         }
+        if eols > 0 { marked = true } else if align { f.to_byte() }
+        // two together are the end of group 4, and six that of group 3
+        if eols > (if k < 0 { 1 } else { 4 }) || f.at >= s.len() * 8 { break }
+        let flat = k == 0
+        if k > 0 {
+            flat = f.peek(1) == 1
+            f.at += 1
+        }
+        let ok = if flat { f.one(w, mut line) } else { f.two(above, w, mut line) }
         if !ok {
             bad += 1
             if k < 0 || bad > 100 { if line.len() == 0 { break } }
@@ -277,6 +287,34 @@ test "runs that begin and end at any bit, and codes read up to the last byte" {
         for i in at..at + n { v = (v << 1) | if i < 48 { (s[i / 8].to_u32() >> (7 - (i & 7)).to_u32()) & 1 } else { 0 } }
         assert f.peek(n) == v
     } }
+}
+
+/// The zeros that make these bits, and `n` more, end with a byte.
+priv fn zeros(bits: str, n: u64) -> str { "0000000"[0..7 - (bits.len() + n + 7) % 8] }
+
+test "the end of a line may begin or end with a byte, or not be there" {
+    // rows of 16: white 3, black 2 and white 11, which are 10 + 2 + 5 bits; and white 29, black 1 and white 2 in rows of 32, which begin with six zeros
+    for (w, words, want) in [(16u64, "1000 11 01000", [0x18u8, 0, 0, 0]), (32, "00000010 010 0111", [0, 0, 0, 4])] {
+        for k in [0i64, 4, -1] { for how in 0..6 {
+            let bits = ""
+            for y in 0..6 {
+                let mark = "000000000001"
+                // none; after what fills the byte; ending with it, by itself, with the bit after it, or only between rows; and where it comes
+                if how == 0 { bits.push(zeros(bits, 0)) } else if how == 1 { bits.push("${zeros(bits, 0)}$mark") } else if how == 2 || (how == 4 && y > 0) { bits.push("${zeros(bits, 12)}$mark") } else if how == 3 { bits.push("${zeros(bits, if k > 0 { 13 } else { 12 })}$mark") } else if how == 5 { bits.push(mark) }
+                if k > 0 { bits.push("1") }
+                // in two dimensions: two horizontal codes, and the row goes on to its end
+                if k < 0 { bits.push(if w == 16 { "001 1000 11 1" } else { "001 00000010 010 1" }) } else { bits.push(words) }
+                bits = bits.replace(" ", "")
+            }
+            bits.push(zeros(bits, 0))
+            let short = false
+            let t = FaxTables {}
+            let out = ccitt(packed_bits(bits), k, w, 6, true, how != 5, 0, mut t, mut short)
+            assert out.len() == w / 8 * 6
+            // group 4 says what the row above changes, so only its first row is as simple as this
+            for i in 0..(if k < 0 { w / 8 } else { out.len() }) { assert out[i] == want[i % (w / 8)] }
+        } }
+    }
 }
 
 test "a fax looks at the clock" {
