@@ -921,6 +921,27 @@ priv fn Stroker.seen(s: Stroker, x0: f64, y0: f64, x1: f64, y1: f64, len: f64, v
     (lo * len, hi * len)
 }
 
+/// Dashes of a line from which it is worth to look where they are seen.
+const MANY_DASHES: f64 = 100000.0
+
+/// From where to where something that goes across a line, however far, may touch `view`.
+priv fn Stroker.across(s: Stroker, x: f64, y: f64, dx: f64, dy: f64, view: Rect) -> (f64, f64) {
+    let lo: f64 = 1e300
+    let hi: f64 = -1e300
+    // a matrix that turns all into a line says nothing
+    let back = s.m.inverse() ?? return (-1e300, 1e300)
+    for c in 0..4 {
+        // a pixel more on each side
+        let px = (if c & 1 == 0 { view.x0 - 1 } else { view.x1 + 1 }).to_f64()
+        let py = (if c < 2 { view.y0 - 1 } else { view.y1 + 1 }).to_f64()
+        let t = (back.x(px, py) - x) * dx + (back.y(px, py) - y) * dy
+        if !std.f64.is_finite(t) { return (-1e300, 1e300) }
+        lo = std.f64.min(lo, t)
+        hi = std.f64.max(hi, t)
+    }
+    (lo, hi)
+}
+
 /// Turns of a pattern of `n` lengths in a line from which only its proportion counts: where it begins and ends changes a few hundredths. Each line
 /// has some 16 dashes at least, so there are fewer of a longer pattern, and of a very long one the proportion is enough.
 priv fn few_turns(n: u64) -> f64 { std.num.min<u64>(16 / std.num.max<u64>(n, 1), 8).to_f64() }
@@ -991,6 +1012,7 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
             s.begun = .None
         } else { f = 1.0 }
     }
+    let before = out.len()
     let i: u64 = 0
     let left = s.pen.phase
     if dash.len() & 1 == 1 { cycle *= 2.0 }
@@ -1026,6 +1048,19 @@ priv fn Stroker.dashes(mut s: Stroker, l: Line, dash: [f64], total: f64, gap: f6
         let dy = (l.y[j] - y0) / len
         let at: f64 = 0.0
         let (seen, gone) = s.seen(x0, y0, l.x[j], l.y[j], len, view)
+        if (std.f64.min(gone, len) - std.f64.max(seen, 0.0)) / cycle > MANY_DASHES {
+            // A pen of any width sees far along the line, where its dashes do not reach: with flat ends they only go across it.
+            // With others so wide that they close the gaps, it is a line
+            if s.pen.cap == 0 {
+                let (a, b) = s.across(x0, y0, dx, dy, view)
+                seen = std.f64.max(seen, a)
+                gone = std.f64.max(seen, std.f64.min(gone, b))
+            } else if s.h * 2.0 >= gap && gap * gap * s.m.scale() < s.h * 0.1 {
+                out.truncate(before)
+                s.line(l, mut out)
+                return
+            }
+        }
         while left <= len - at {
             if !on {
                 // whole periods that nobody sees
@@ -1233,8 +1268,8 @@ test "a flat dashed line without end stops" {
     l.add(1e30, 5.0, false)
     let e: Vec<Edge> = []
     // near the limit: all the way to it takes many seconds
-    let s = Stroker { m: Mat {}, h: 5e29, pen: Pen { width: 1e30 }, step: 0.01, thin: false, flip: false, work: MAX_EDGES - 1000000 }
-    s.dashes(l, [6.0, 3.0], 9.0, 3.0, Rect { x1: 10, y1: 10 }, mut e)
+    let s = Stroker { m: Mat {}, h: 1.0, pen: Pen { width: 2.0 }, step: 0.01, thin: false, flip: false, work: MAX_EDGES - 1000000 }
+    s.dashes(l, [6.0, 3.0], 9.0, 3.0, Rect { x1: 2000000000, y1: 10 }, mut e)
     assert s.work > MAX_EDGES && s.work < MAX_EDGES + 100
 }
 
@@ -1610,5 +1645,24 @@ test "neighbours that overlap by a trifle are joined, and those of a path with p
         assert p.alike_again(Mat {}, mut kept).is_some() == p.alike(Mat {}).is_some()
         for i in 0u64..9 { let _q = p.alike_again(Mat { a: 1.0 + i.to_f64() }, mut kept) }
         assert kept.len() <= KEPT_PATHS
+    }
+}
+
+test "the dashes of a pen wider than any page are only those that are seen" {
+    let p = Path {}
+    p.move_to(5.0, 50.0)
+    p.line_to(1e12, 50.0)
+    let view = Rect { x0: 0, y0: 0, x1: 100, y1: 100 }
+    // flat ends, and then caps that close the gaps: the line is one
+    for (cap, most) in [(0i64, 1000u64), (1, 1000), (2, 1000)] {
+        let out: Vec<Edge> = []
+        let (_b, work) = p.stroke(Mat {}, Pen { width: 1e38, cap }, [6.0, 4.0], view, mut out)
+        assert work < most && out.len() > 0 && out.len() < most
+        // at the height of the middle, whether a pixel has ink: dashes begin at 5, 15, 25...
+        if cap == 0 { for x in [7.5f32, 12.5, 97.5] {
+            let turns: i32 = 0
+            for e in out { if (e.y0 <= 50.0) != (e.y1 <= 50.0) && e.x0 > x { turns += if e.y1 > e.y0 { 1 } else { -1 } } }
+            assert (turns != 0) == (x != 12.5)
+        } }
     }
 }
