@@ -290,7 +290,8 @@ fn Gen.push(mut g: Gen, o: Op) {
     let q = o
     q.level = g.level
     // also with no opacity: it leaves a hole, as the standard says (11.4.6). MuPDF, PDFium and Poppler leave there what was below
-    if g.knock { q.replace = true }
+    // what lets others through by its shape, and is opaque there, is the same as one that lies over them
+    if g.knock { q.replace = !(g.g.ais && q.blend == 0) }
     g.under += around(q.r).0
     // a page that begins again: what was dear under it may be hidden the next time too, and then a picture of it would be for nobody
     if q.kind == O_RECT && !g.apart && !g.in_cell && g.dear.len() > 0 && g.opens.len() == 0 && g.s.hides_all(q) { g.dear = Map.new() }
@@ -385,7 +386,7 @@ fn Gen.colored(mut g: Gen, mut d: Doc, o: Op, stroke: bool) needs { std.tasks.Ta
     if d.get(pat, "PatternType").int() == 2 {
         q.paint = g.shade_paint(mut d, pat, g.anchor(stroke)) ?? return
         g.shade_box(mut d, pat, stroke, mut q)
-        d.shade_state(pat, mut q)
+        g.shade_state(mut d, pat, stroke, mut q)
         g.push(q)
         return
     }
@@ -412,14 +413,27 @@ fn Gen.shade_box(mut g: Gen, mut d: Doc, pat: Obj, stroke: bool, mut q: Op) {
     g.g = save
 }
 
-/// What a shading pattern says of its own state (ISO 32000-1, 11.6.7): how it blends and how much is seen of it. Its group is not isolated, so it blends with the page.
+/// What a shading pattern says of its own state (ISO 32000-1, 11.6.7): how it blends and how much is seen of it, also through a soft mask, which lies where the
+/// pattern does. Its group is not isolated, so it blends with the page.
 /// MuPDF, PDFium and Poppler leave it out. If what it paints has a mode too, both would count: the one of the page rules.
-fn Doc.shade_state(mut d: Doc, pat: Obj, mut q: Op) {
+fn Gen.shade_state(mut g: Gen, mut d: Doc, pat: Obj, stroke: bool, mut q: Op) needs { std.tasks.Tasks } {
     let e = d.get(pat, "ExtGState")
     if e.k != DICT { return }
     if q.blend == 0 { q.blend = d.blending(d.get(e, "BM")) ?? 0 }
     let v = d.get(e, "ca")
     if v.is_num() { q.alpha *= std.f64.clamp(v.num(), 0.0, 1.0).to_f32() }
+    v = d.get(e, "SMask")
+    if v.k != DICT || g.reads { return }
+    let save = g.g
+    let mo = d.get(pat, "Matrix")
+    g.g.m = (d.matrix(mo) ?? Mat {}).then(g.anchor(stroke))
+    d.prof.enter(P_SOFT)
+    g.g.soft = g.soft(mut d, v, Obj {})
+    d.prof.leave()
+    // over the one of the page, if there is one
+    g.g.clip = q.clip
+    q.clip = g.clip_now()
+    g.g = save
 }
 
 /// Whether a shading is of those that are kept as a picture, and no more of them fit.
@@ -668,7 +682,9 @@ fn Gen.tiling(mut g: Gen, mut d: Doc, pat: Obj, o: Op, stroke: bool, direct: boo
         // the threads are worth it for a large one
         let seen = (split[0] && sub.s.beside(true, w / sx)) || (split[1] && sub.s.beside(false, h / sy))
         if under && sub.s.blends() || !whole && (!seen || sub.s.blends()) { made = APART }
-        let runs = sub.s.runs()
+        let runs = sub.s.runs(false)
+        // better some marks that darken as if they were one than none that blends
+        if runs.len() > MOST_MODES { runs = sub.s.runs(true) }
         let cut = runs.len() > 1 && runs.len() <= MOST_MODES && made != APART && sub.room_for(w * h * runs.len().to_f64())
         if cut && alone { key ^= 128 }
         let over: Vec<(Vec<u32>, u8)> = []
@@ -925,8 +941,8 @@ priv fn Gen.room_for(g: Gen, points: f64) -> bool {
 }
 
 /// Stretches of the list that are one picture each, which blends with what is below as its marks would one by one: where they begin and end, and the
-/// mode. What is inside a group blends with the group. It may stop after `MOST_MODES` and one more.
-priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
+/// mode. What is inside a group blends with the group. It may stop after `MOST_MODES` and one more. `easy`: what darkens or lightens is never cut.
+priv fn Scene.runs(s: Scene, easy: bool) -> Vec<(u64, u64, u8)> {
     let out: Vec<(u64, u64, u8)> = []
     let deep: u64 = 0
     // where the marks of the stretch are, for the modes where it counts: the opaque ones that darken or lighten, all together, and the others
@@ -944,7 +960,7 @@ priv fn Scene.runs(s: Scene) -> Vec<(u64, u64, u8)> {
             let fresh = n == 0 || out[n - 1].2 != o.blend
             // two that multiply or screen do the same one after another as both together, and so do two opaque ones that darken or lighten.
             // The others do not
-            let free = o.blend <= 2
+            let free = o.blend <= 2 || (easy && (o.blend == 4 || o.blend == 5))
             let whole = (o.blend == 4 || o.blend == 5) && s.opaque_mark(o)
             if !fresh && !free {
                 fresh = seen.len() == 64 || (!whole && !solid.meet(o.r).empty())
@@ -1622,6 +1638,8 @@ fn Gen.begin_both(mut g: Gen) -> Option<u64> {
     let open = g.begin(1.0, g.g.blend, false, c, g.s.clips[c.to_u64()].r)
     g.g.blend = 0
     g.g.soft = 0
+    // the stroke takes the place of the fill, whatever its opacity is taken for
+    g.g.ais = false
     g.knock = true
     .Some(open)
 }
@@ -2406,6 +2424,15 @@ priv fn smaller(px: [u16], k: u64, mut sums: Vec<u32>, mut row: u64, mut out: Ve
     }
 }
 
+/// Whether a picture has a mask that is not soft: another picture, or two limits for each component of its colours. Fewer hide nothing, and are no mask.
+priv fn Gen.own_mask(mut g: Gen, mut d: Doc, x: Obj, res: Obj) -> bool {
+    let mask = d.get(x, "Mask")
+    if mask.k != ARR { return mask.k == STREAM }
+    let cs = d.get2(x, "ColorSpace", "CS")
+    let id = if cs.k == NULL { NONE } else { d.space_in(cs, res, mut g.s) }
+    d.nums(mask).len() >= 2 * (if id == NONE { 1 } else { g.s.spaces[id.to_u64()].n })
+}
+
 fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) needs { std.tasks.Tasks } {
     // also where it is not seen: a copy of a group that the page cuts goes as the others
     g.press = NONE
@@ -2414,8 +2441,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     let stencil = d.get2(x, "ImageMask", "IM").truth()
     let veiled = !stencil && d.own_opacity(x)
     // and so does a mask of its own that is not soft, or a colour (11.6.4.3)
-    let mask = d.get(x, "Mask").k
-    let clip = if veiled || (!stencil && (mask == STREAM || mask == ARR)) { g.g.clip } else { g.clip_now() }
+    let clip = if veiled || (!stencil && g.own_mask(mut d, x, res)) { g.g.clip } else { g.clip_now() }
     let m = g.g.m
     let b = g.to_brink(m.box(Box4 { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }))
     let r = b.out().meet(g.s.clips[clip.to_u64()].r)
@@ -2483,7 +2509,7 @@ fn Gen.image(mut g: Gen, mut d: Doc, x: Obj, res: Obj, own: Option<Vec<u8>>) nee
     if under != 0 {
         let pat = g.g.fp
         g.shade_box(mut d, pat, false, mut o)
-        d.shade_state(pat, mut o)
+        g.shade_state(mut d, pat, false, mut o)
     }
     g.push(o)
 }
@@ -2501,11 +2527,11 @@ test "a space of four inks with a profile begins with no ink, and DeviceCMYK wit
 }
 
 test "a shading pattern has a state of its own" {
-    let more = "5 0 obj<</Subtype/Image/ImageMask true/Width 1/Height 1/BitsPerComponent 1/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n"
+    let more = "5 0 obj<</Subtype/Image/ImageMask true/Width 1/Height 1/BitsPerComponent 1/Filter/ASCIIHexDecode/Length 3>>stream\n00>\nendstream endobj\n6 0 obj<</Subtype/Form/BBox[0 0 200 200]/Group<</S/Transparency/CS/DeviceGray>>/Length 22>>stream\n.5 g 0 0 200 200 re f \nendstream endobj\n"
     provide { std.tasks.PoolTasks } {
         // yellow over cyan: the pattern alone, multiplied, a half of it, and multiplied by what the page says
-        for (state, page, want) in [("", "", 0xff00ffffu32), ("/BM/Multiply", "", 0xff00ff00), ("/BM[/None/Multiply]", "", 0xff00ff00), ("/ca .5", "", 0xff80ff80), ("/BM/Normal", "/G gs ", 0xff00ff00)] {
-            let res = "/ExtGState<</G<</BM/Multiply>>>>/Pattern<</P<</PatternType 2/ExtGState<<$state>>/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 1 0]/C1[1 1 0]>>>>>>>>/XObject<</I 5 0 R>>"
+        for (state, page, want) in [("", "", 0xff00ffffu32), ("/BM/Multiply", "", 0xff00ff00), ("/BM[/None/Multiply]", "", 0xff00ff00), ("/ca .5", "", 0xff80ff80), ("/SMask<</S/Luminosity/G 6 0 R>>", "", 0xff80ff80), ("/SMask<</S/Luminosity/G 6 0 R>>", "/H gs ", 0xffbfff40), ("/BM/Normal", "/G gs ", 0xff00ff00)] {
+            let res = "/ExtGState<</G<</BM/Multiply>>/H<</SMask<</S/Luminosity/G 6 0 R>>>>>>/Pattern<</P<</PatternType 2/Matrix[.5 0 0 .5 0 0]/ExtGState<<$state>>/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 1 0]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 1 0]/C1[1 1 0]>>>>>>>>/XObject<</I 5 0 R>>"
             for how in ["0 0 100 100 re f", "100 w 0 50 m 100 50 l S", "q 100 0 0 100 0 0 cm /I Do Q"] {
                 let px = drawn(res, "0 1 1 rg 0 0 100 100 re f $page/Pattern cs /P scn /Pattern CS /P SCN $how", more)
                 for c in [0u32, 8, 16] { assert std.f64.abs((px[5050] >> c & 255).to_f64() - (want >> c & 255).to_f64()) <= 1.0 }
@@ -2806,6 +2832,7 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     let root = d.trail("Root")
     let props = d.get(root, "OCProperties")
     let conf = d.get(props, "D")
+    if !d.meant(conf, o) { return false }
     let state = d.has(conf, "BaseState", "OFF")
     let off = d.get(conf, "OFF")
     if d.lists(off, o) { state = true }
@@ -2822,6 +2849,24 @@ fn Doc.veiled(mut d: Doc, r: Obj, depth: u32, mut left: u32) -> bool {
     }
     // one that the document does not list is no layer, and is seen
     state && r.k == REF && d.real.contains(r.a.to_u64())
+}
+
+/// Whether what a configuration says of a layer counts: what both are for has something in common (ISO 32000-1, 8.11.2.3). If not, the layer is seen.
+fn Doc.meant(mut d: Doc, conf: Obj, o: Obj) -> bool {
+    let all = d.get(conf, "Intent")
+    let own = d.get(o, "Intent")
+    for i in 0..(if all.k == ARR { std.num.min<u64>(all.a.to_u64(), 10) } else { 1 }) {
+        let a = if all.k == ARR { d.at(all, i) } else { all }
+        if d.is(a, "All") { return true }
+        for j in 0..(if own.k == ARR { std.num.min<u64>(own.a.to_u64(), 10) } else { 1 }) {
+            let b = if own.k == ARR { d.at(own, j) } else { own }
+            // what says nothing is for seeing
+            let wanted: [u8] = if a.k == NAME { d.st.bytes(a) } else { b"View" }
+            let has: [u8] = if b.k == NAME { d.st.bytes(b) } else { b"View" }
+            if wanted.eq(has) { return true }
+        }
+    }
+    false
 }
 
 /// Counts what a layer says of itself, if `View` is among the categories that `e` lists: here pages are only seen. Acrobat also lists `Print` for a footer

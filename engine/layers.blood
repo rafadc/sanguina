@@ -87,7 +87,8 @@ priv fn Doc.layers_of(mut d: Doc, mut out: Layers) {
     for i in 0..out.all.len() {
         let id = out.all[i].id
         if id == 0 { continue }
-        out.all[i].on = !(d.real.contains(id) && (off.get_cloned(id) ?? false))
+        let one = d.load(id.to_u32())
+        out.all[i].on = !(d.real.contains(id) && (off.get_cloned(id) ?? false) && d.meant(conf, one))
         out.all[i].locked = shut.contains(id)
     }
     let groups = d.get(conf, "RBGroups")
