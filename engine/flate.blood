@@ -88,28 +88,36 @@ priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
         left = left * 2 - count[b].to_i64()
         if left < 0 { return false }
     }
-    t.clear()
     let size: u64 = 1u64 << root
-    for _i in 0..size { t.push(entry(K_BAD, 0, 0, 1)) }
+    t.truncate(size)
+    while t.len() < size { t.push(0) }
+    // the symbols by the length of their codes, and then in order
+    let at: [u32; 17] = [0; 17]
+    for b in 1..16 { at[b + 1] = at[b] + count[b] }
+    let first = at
+    let order: [u16; 320] = [0; 320]
     for s in 0..lens.len() {
-        let l = lens[s].to_u32()
+        let l = lens[s].to_u64()
         if l == 0 { continue }
-        let c = next[l.to_u64()]
-        next[l.to_u64()] += 1
-        let rev = c.reverse_bits() >> (32 - l)
-        let e: u32 = if is_dist {
-            if s < 30 { entry(K_BASE, DIST_BASE[s].to_u32(), DIST_EXTRA[s].to_u32(), l) } else { entry(K_BAD, 0, 0, l) }
-        } else if s < 256 { entry(K_LIT, s.to_u32(), 0, l) } else if s == 256 { entry(K_END, 0, 0, l) } else if s < 286 {
-            entry(K_BASE, LEN_BASE[s - 257].to_u32(), LEN_EXTRA[s - 257].to_u32(), l)
-        } else { entry(K_BAD, 0, 0, l) }
-        if l <= root {
-            let i = rev.to_u64()
-            let step: u64 = 1u64 << l
-            while i < size {
-                t[i] = e
-                i += step
+        order[at[l].to_u64()] = s.to_u16()
+        at[l] += 1
+    }
+    // the table for codes of up to `l` bits is twice the one of a bit less, and then the codes of `l` bits are written in it once each
+    t[0] = entry(K_BAD, 0, 0, 1)
+    let n: u64 = 1
+    for l in 1u64..16 {
+        if l <= root.to_u64() {
+            t.copy_within(n, 0, n)
+            n *= 2
+        }
+        for k in first[l].to_u64()..first[l + 1].to_u64() {
+            let e = symbol(order[k].to_u64(), l.to_u32(), is_dist)
+            let rev = next[l].reverse_bits() >> (32 - l.to_u32())
+            next[l] += 1
+            if l <= root.to_u64() {
+                t[rev.to_u64()] = e
+                continue
             }
-        } else {
             let head = (rev & ((1u32 << root) - 1)).to_u64()
             if (t[head] >> 13) & 7 != K_SUB {
                 let at = t.len().to_u32()
@@ -118,7 +126,7 @@ priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
             }
             let base = (t[head] >> 16).to_u64()
             let i = (rev >> root).to_u64()
-            let step: u64 = 1u64 << (l - root)
+            let step: u64 = 1u64 << (l - root.to_u64())
             while i < (1u64 << (15 - root)) {
                 t[base + i] = e
                 i += step
@@ -126,6 +134,63 @@ priv fn build(lens: [u8], root: u32, is_dist: bool, mut t: Vec<u32>) -> bool {
         }
     }
     true
+}
+
+@inline(always)
+priv fn symbol(s: u64, l: u32, is_dist: bool) -> u32 {
+    if is_dist {
+        return if s < 30 { entry(K_BASE, DIST_BASE[s].to_u32(), DIST_EXTRA[s].to_u32(), l) } else { entry(K_BAD, 0, 0, l) }
+    }
+    if s < 256 { entry(K_LIT, s.to_u32(), 0, l) } else if s == 256 { entry(K_END, 0, 0, l) } else if s < 286 {
+        entry(K_BASE, LEN_BASE[s - 257].to_u32(), LEN_EXTRA[s - 257].to_u32(), l)
+    } else { entry(K_BAD, 0, 0, l) }
+}
+
+test "the table of a code gives each run of bits the symbol whose code it begins with" {
+    let t: Vec<u32> = []
+    let seed: u64 = 7
+    for round in 0u64..60 {
+        let is_dist = round % 2 == 1
+        let root = if is_dist { DIST_BITS } else { LIT_BITS }
+        // lengths by lot while they fit: some codes are whole, and others leave bits that mean nothing
+        let lens = Vec.filled(if is_dist { 32u64 } else { 288 }, 0u8)
+        let left: u64 = 32768
+        for s in 0..lens.len() {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let l = 1 + (seed >> 8) % 15
+            if round % 5 == 0 { l = if is_dist { 5 } else { 9 } }
+            if (seed >> 20) % 4 != 0 && 32768u64 >> l <= left {
+                lens[s] = l.to_u8()
+                left -= 32768u64 >> l
+            }
+        }
+        assert build(lens, root, is_dist, mut t)
+        let next: u64 = 0
+        let seen: u64 = 0
+        for l in 1u64..16 {
+            next *= 2
+            for s in 0..lens.len() {
+                if lens[s].to_u64() != l { continue }
+                // what comes after the code is anything
+                for rest in [0u64, 0x5555, 0x7fff] {
+                    let bits = (next.to_u32().reverse_bits() >> (32 - l.to_u32())).to_u64() | (rest << l & 32767)
+                    let e = t[bits & ((1u64 << root) - 1)]
+                    if (e >> 13) & 7 == K_SUB { e = t[(e >> 16).to_u64() + (bits >> root.to_u64())] }
+                    assert e == symbol(s, l.to_u32(), is_dist)
+                }
+                next += 1
+                seen += 32768 >> l
+            }
+        }
+        // and the others are of no code
+        let bad: u64 = 0
+        for bits in 0u64..32768 {
+            let e = t[bits & ((1u64 << root) - 1)]
+            if (e >> 13) & 7 == K_SUB { e = t[(e >> 16).to_u64() + (bits >> root.to_u64())] }
+            if e == entry(K_BAD, 0, 0, 1) || e == entry(K_BAD, 0, 0, 15) { bad += 1 }
+        }
+        assert bad + seen >= 32768 && left == 32768 - seen
+    }
 }
 
 /// Bytes left in the stream from which it pays to put two letters in one entry.
