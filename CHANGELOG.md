@@ -27,6 +27,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **A damaged JPEG 2000 picture no longer stops the engine**: one whose palette has no columns, names one that is not there or says that it has more bits than it can. It is left out, and the page says that it is not whole.
 - **The command writes its drawings with less work**, above all large ones, and pages with very many thin strips of pictures are drawn sooner.
 - **Faxes whose rows are filled up to a byte and have marks between them** (`/EncodedByteAlign` with end-of-line marks) are read also when it is the mark that ends with the byte, and in group 4, as in MuPDF and PDFium. They came out as noise.
+- **Pages with large pictures and much else** are drawn sooner with several threads: the pictures are unpacked while the rest of the page is read. On a Linux server with 8 threads those that gain most take up to 30% less.
 
 ## 0.3.4 (2027-01-02)
 

@@ -119,6 +119,10 @@ gives it for older results too, while the checkouts keep them.
 A seed that was never run is for the last check before a release, because after that it is not new: other seeds need
 `--release`, and the table marks the first run of each one.
 
+To compare how two engines turn pages, count instructions, or leave out the writing of the drawing. Writing keeps the processor awake, and the next page looks faster for it: on the Mac an
+engine that writes with less work turned pages 9% slower in the sum, with fewer instructions. Times taken as the arena takes them are only for the score, and the writing is not tuned for
+them. Put a copy of one of the engines among the turns too: what it differs from the other copy is the noise.
+
 ## Where the time goes
 
 `--profile FILE`, before everything else, writes how often a page goes through each part of the engine and how long it

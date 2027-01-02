@@ -14,6 +14,8 @@ pub struct Doc {
     pub file: [u8]
     /// A font for the letters that neither the file nor our own fonts have, or nothing: see INSTALLED.
     pub installed: [u8]
+    /// Where pictures are sent to be unpacked while the content is read, and where they come back: see `with_post`. Only the thread that reads the page has it, and it is not in `Parts`.
+    post: Option<[std.sync.Channel<Errand>]> = .None
     password: Vec<u8> = []
     /// While the stream of a hybrid section is read, one more than where its table is, which its free entries have too.
     hides: u64 = 0

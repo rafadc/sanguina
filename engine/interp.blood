@@ -235,6 +235,19 @@ pub struct Gen {
     /// Whether pictures may wait, and those that do: see `Gen.fetch`.
     waits: bool = false
     later: Vec<Later> = []
+    /// Those that are being unpacked meanwhile, by errands, the streams that have gone in some, and the work of those in `later` that have not.
+    away: Vec<Vec<Later>> = []
+    gone: Map<u64, bool> = Map.new()
+    errands: u64 = 0
+    waiting: u64 = 0
+    /// Operators since those are enough to be sent.
+    rested: u64 = 0
+    /// The key of the name that the page drew last (`name_key`), and how many times what comes of the page draws each one, once it was looked at.
+    naming: u64 = 0
+    coming: Map<u64, u64> = Map.new()
+    /// By its stream, the last name known to draw each picture that waits for it to come again.
+    held: Map<u64, u64> = Map.new()
+    looked: bool = false
     /// The page is read, not drawn: see `Doc.read_page`. Letters go to `letters` and nothing else is done.
     reads: bool = false
     /// The edges of its list are those of a page, and not of a picture that is put in one.
@@ -1356,6 +1369,17 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
     while !g.stop {
         skip_ws(data, mut p)
         if p >= data.len() { break }
+        // enough pictures wait, and there is more to read: that is read while they are unpacked
+        if g.rested >= REST && data.len() - p >= TO_COME && g.depth == 1 && args.len() == 0 && d.post is .None && std.tasks.Tasks.width() > 1 {
+            if !g.looked { g.look_ahead(data[p..]) }
+            if g.waiting >= AHEAD {
+                let parts = Parts {}
+                d.trade(mut parts)
+                g.with_post(d.file, d.installed, mut parts, data[p..], res, floor)
+                d.trade(mut parts)
+                break
+            }
+        }
         // those two may be most of a page
         let c = data[p]
         if (c == 'q' || c == 'Q') && args.len() == 0 && p + 1 < data.len() && is_space(data[p + 1]) {
@@ -1396,6 +1420,10 @@ fn Gen.steps(mut g: Gen, mut d: Doc, data: [u8], res: Obj, floor: u64) needs { s
 /// Looks at the clock after `n` operators, and at whether the list is long enough to be painted and forgotten.
 priv fn Gen.after(mut g: Gen, mut d: Doc, n: u64) -> bool needs { std.tasks.Tasks } {
     if !g.tick(n) { return false }
+    if g.waiting >= AHEAD && g.errands < ERRANDS {
+        g.rested += n
+        if g.rested >= REST && d.post is .Some(_p) { g.send(mut d, false) }
+    }
     if (g.s.ops.len() >= d.batch || g.s.edges.len() + g.s.room >= d.batch * 8 + g.extra) && g.may_forget() { g.forget(mut d) }
     true
 }
@@ -1526,6 +1554,7 @@ fn Gen.exec(mut g: Gen, mut d: Doc, op: u64, a: Vec<Obj>, t: Store, res: Obj, fl
             }
         } else if c0 == 'D' && c1 == 'o' {
             if n >= 1 {
+                if g.waits && g.depth == 1 { g.draws(t.bytes(a[n - 1])) }
                 let x = g.named(mut d, res, "XObject", t.bytes(a[n - 1]))
                 g.xobject(mut d, x, res)
             }

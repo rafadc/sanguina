@@ -100,6 +100,8 @@ Before trying one of these again, see whether its reason is still true.
 | Leaving out the sums of black in `cmyk8` where eight samples have none | The same pixels, and 2.1 and 0.3% fewer instructions in two pages of photographs in CMYK: few have exactly none in all eight | [colour](colour.md) |
 | Cutting contents from 1 MB on, and not from 4 (`Doc.piece`) | Two pages with a content of 1.8 MB, with 2 to 6 threads: one 2 to 10% sooner, the other 10 to 11% later | [threads](threads.md) |
 | Less than 3 s to paint what was read when the clock of a page ends (`GRACE_NS`) | The hostile files that end at 33 s do so for it: the rest stops at 30. They have 45, so nothing is gained, and less of the page would be seen | [budgets](budgets.md) |
+| Getting the next page ready while nobody asks for it, in the command | Not built. The arena does not time what is done between two pages, so it would be for its test and for nobody who uses the command | [measuring](../measuring.md) |
+| Reducing a JPEG in CMYK in its transform before its colours are turned | It is done already, for any number of components (`Jpeg.size`) | [pictures](pictures.md) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
