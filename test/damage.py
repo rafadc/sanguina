@@ -9,7 +9,7 @@ Says what stops the engine, passes its memory or does not end, and leaves it in 
 
 It writes JPEG 2000, JBIG2, CCITT and ICC itself, and more JPEG 2000 and all its JPEG with Pillow if it is there. The rest, and above all the fonts, come from the
 PDFs of the folders: that of compare.py serves. A kind without originals is said and left out."""
-import argparse, collections, concurrent.futures, glob, hashlib, io, os, random, re, struct, subprocess, sys, tempfile, threading, time, zlib
+import argparse, collections, concurrent.futures, glob, hashlib, io, multiprocessing, os, random, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine')
 SIDE, TOGETHER, LIMIT, OUT = 64, 40, 8, 'damage.noindex'
@@ -781,39 +781,59 @@ def write(path, items):
         f.write(out)
 
 
-def draw(path, pages, folder):
-    """What is wrong, or nothing, how many pages are of one colour, and the memory."""
+LOCK, RUNNING = threading.Lock(), set()
+
+
+def leave(number, _):
+    """Who is told to end takes its engines and its folder with it."""
+    LOCK.acquire()  # for good: no other engine begins
+    for p in list(RUNNING) + multiprocessing.active_children():
+        p.kill()
+    for _ in range(50):
+        shutil.rmtree(args.room, ignore_errors=True)
+        if not os.path.exists(args.room):
+            break
+        time.sleep(.02)
+    os._exit(128 + number)
+
+
+def draw(path, pages, folder, whole=False):
+    """What is wrong, or nothing, how many pages are of one colour, and the memory. Those of `whole` must all be written."""
     env = dict(os.environ, SANGUINA_LIMIT=str(LIMIT), BLOOD_THREADS='2')
     shell = ['sh', '-c', 'ulimit -v "$0" 2>/dev/null; exec "$@"', str(args.memory * 1024)]
     began = time.time()
     with tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(shell + [args.engine, path, '100', folder + '/p'] + [str(i + 1) for i in range(pages)], stdout=subprocess.DEVNULL, stderr=err, env=env)
+        with LOCK:
+            p = subprocess.Popen(shell + [args.engine, path, '100', folder + '/p'] + [str(i + 1) for i in range(pages)], stdout=subprocess.DEVNULL, stderr=err, env=env)
+            RUNNING.add(p)
         timer = threading.Timer((LIMIT + 4) * (1 if pages == 1 else 6), p.kill)
         timer.start()
         _, status, use = os.wait4(p.pid, 0)
         timer.cancel()
+        RUNNING.discard(p)
         code = p.returncode = os.waitstatus_to_exitcode(status)
         err.seek(0)
         said = re.sub(r'#\w+', '', err.read(1000).decode('utf-8', 'replace').split('\n')[0])
-    blank, memory = 0, use.ru_maxrss // (1 << 20 if sys.platform == 'darwin' else 1 << 10)
+    blank, written, memory = 0, 0, use.ru_maxrss // (1 << 20 if sys.platform == 'darwin' else 1 << 10)
     for f in glob.glob(folder + '/p*'):
         with open(f, 'rb') as g:
             b = g.read()
+        written += len(b) > 15
         blank += b[15:] == b[15:18] * (len(b[15:]) // 3)
         os.remove(f)
-    bad = f'no end in {time.time() - began:.0f} s' if code == -9 else f'exit {code}: {said}' if code not in (0, 1) else f'over {args.memory} MB' if memory > args.memory else ''
+    bad = f'no end in {time.time() - began:.0f} s' if code == -9 else f'exit {code}: {said}' if code not in (0, 1) else f'over {args.memory} MB' if memory > args.memory else f'{pages - written} of {pages} pages not written' if written < pages and (whole or code == 0) else ''
     return bad, blank, memory
 
 
-def job(kind, n, items):
+def job(kind, n, items, whole=False):
     """Draws the items together, and one by one if something is wrong."""
-    with tempfile.TemporaryDirectory(dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as folder:
+    with tempfile.TemporaryDirectory(dir=args.room) as folder:
         write(folder + '/all.pdf', items)
-        bad, blank, memory = draw(folder + '/all.pdf', len(items), folder)
+        bad, blank, memory = draw(folder + '/all.pdf', len(items), folder, whole)
         found = []
         for i, item in enumerate(items if bad else []):
             write(folder + '/one.pdf', [item])
-            if one := draw(folder + '/one.pdf', 1, folder)[0]:
+            if one := draw(folder + '/one.pdf', 1, folder, whole)[0]:
                 found.append((one, f'{OUT}/{kind}-{args.seed}-{n}-{i + 1}.pdf', [item]))
         if bad and not found:
             found = [(bad + ' (only all together)', f'{OUT}/{kind}-{args.seed}-{n}.pdf', items)]
@@ -828,7 +848,7 @@ def main():
     if set(kinds) - set(KINDS):
         sys.exit('kinds: ' + ', '.join(KINDS))
     began, all = time.time(), {k: [x for x in KINDS[k]() if x] for k in kinds}
-    files = sorted({f for d in args.folders for f in glob.glob(d + '/**/*.pdf', recursive=True) if os.path.getsize(f) < 1000000})
+    files = sorted({f for d in args.folders for f in glob.glob(d + '/**/*.pdf', recursive=True) if os.path.isfile(f) and os.access(f, os.R_OK) and os.path.getsize(f) < 1000000})
     others = {k: {} for k in kinds}
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for got in pool.map(found_in, files, chunksize=8):
@@ -847,7 +867,7 @@ def main():
             whole = [(b, pages[0]) for b, _, pages in all[kind]]
             harmed = [(hurt(b, heads, rnd), rnd.choice(pages)) for b, heads, pages in rnd.choices(all[kind], k=args.count)]
             cut = lambda items: [items[i:i + TOGETHER] for i in range(0, len(items), TOGETHER)]
-            first = [pool.submit(job, kind, f'whole{n}', x) for n, x in enumerate(cut(whole))]
+            first = [pool.submit(job, kind, f'whole{n}', x, True) for n, x in enumerate(cut(whole))]
             then = [pool.submit(job, kind, n, x) for n, x in enumerate(cut(harmed))]
             drawn = len(whole) - sum(f.result()[1] for f in first)
             done = [f.result() for f in first + then]
@@ -873,4 +893,10 @@ if __name__ == '__main__':
     a.add_argument('--memory', type=int, default=1500)
     a.add_argument('--workers', type=int, default=3)
     args = a.parse_args()
-    sys.exit(main())
+    args.room = tempfile.mkdtemp(prefix='damage-', dir='/dev/shm' if os.path.isdir('/dev/shm') else None)
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, leave)
+    try:
+        sys.exit(main())
+    finally:
+        shutil.rmtree(args.room, ignore_errors=True)
