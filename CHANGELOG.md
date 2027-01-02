@@ -19,6 +19,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Fonts whose own table of codes is built on another** (`usecmap`) show all their letters. Of one built on `Identity-H` only the letters that it gives itself were seen, and none of the others if only the program of the table says what it is built on.
 - **Patterns whose cell has more than one blend mode** blend each mark with the page, as the standard says, also when their cells are many or turned. They were painted as if nothing blended.
 - **Pictures in JPEG 2000 with five or six inks** have their colours. They were painted as if the first four were CMYK. With more, the page says that it is not whole.
+- **A damaged JPEG 2000 picture no longer stops the engine**: one whose palette has no columns, names one that is not there or says that it has more bits than it can. It is left out, and the page says that it is not whole.
 
 ## 0.3.4 (2027-01-02)
 
