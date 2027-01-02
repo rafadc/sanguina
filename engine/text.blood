@@ -164,6 +164,8 @@ fn Doc.meaning(mut d: Doc, mut q: Font, mut all: Fonts, id: u64, code: [u8], cid
         }
         u = q.sense.back.get_cloned(gid.to_u64()) ?? 0
     }
+    // a table built on Identity says of the codes it does not give that they are characters. Anything else that is known says more
+    if u < 32 && q.composite && code.len() == 2 && all.maps[said].plain { u = v }
     if u < 32 && !q.composite { u = latin(v.to_u64() & 255, false) }
     if u < 32 { u = 0xfffd }
     u = character(u)
@@ -759,6 +761,18 @@ fn read_of(content: str, fonts: str, objects: str) -> PageText needs { std.tasks
 fn said(content: str) -> str needs { std.tasks.Tasks } {
     let t = read_of(content, "", "")
     t.string(0, t.letters.len())
+}
+
+test "a ToUnicode built on another has the characters of that one" {
+    provide { std.tasks.PoolTasks } {
+        // the parent, the collection of the font and what three codes say: the first is given by the table itself
+        for (parent, ordering, want) in [("Identity-H", "Identity", "XBC\n"), ("Identity-H", "Japan1", "Xab\n"), ("Adobe-Japan1-UCS2", "Identity", "Xab\n")] { for program in [false, true] {
+            let map = "${if program { "/$parent usecmap " } else { "" }}1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0041> <0058> endbfchar"
+            let more = "5 0 obj<<${if program { "" } else { "/UseCMap/$parent" }}/Length ${map.len}>>stream\n$map\nendstream endobj\n"
+            let font = "/G<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode 5 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/X/DW 700/CIDSystemInfo<</Registry(Adobe)/Ordering($ordering)/Supplement 0>>>>]>>"
+            assert read_of("BT /G 10 Tf 5 50 Td <004100420043> Tj ET", font, more).string(0, 9) == want
+        } }
+    }
 }
 
 test "the text of a page, with the spaces that are only seen" {
