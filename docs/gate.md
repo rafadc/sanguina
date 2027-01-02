@@ -16,7 +16,7 @@ or without an answer that the arena computes. The last line says then "Passes, b
 | `compare` | `compare.py --all` | A file stops, a page that was whole is not, or only one of the two draws it. Another size and other pixels are only told |
 | `hostile`, `large` | The 318 hostile files of PDF Arena, with one seed. The four that take over 1.9 GB are in a job of their own, with a page of conformance that takes as much | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
 | `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
-| `cases` | The 489 pages of conformance with one seed, and the faults of before | The same. The table names those that are wrong in main too, and they stop nothing |
+| `cases` | The 489 pages of conformance with one seed, and the faults of before | The same. The table names those that are wrong in main too. They stop nothing, unless the change leaves one clearly farther |
 
 All of them also fail if a file of theirs is missing, or if main itself draws nothing and does not say why.
 
@@ -27,12 +27,13 @@ All of them also fail if a file of theirs is missing, or if main itself draws no
 
 Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
 What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. The memory is that of the engine without the pages of the PDF, which it maps: the system takes them back when a job is near its cap, and the same engine was of 1773 MB in gigapixel once and of 2689 the next time, with 40 of its own. Of main it is the most seen that counts. A page that the clock stopped has then three times more.
-A crash counts even if it is seen once. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
+A crash counts even if it is seen once. A page that is wrong, blank or partial in one drawing and right in another stops nothing, but is told under "To look at": it may be a race, or only the clock. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
 
 Two gates may run at once, each in its own folder: each stops only its own jobs, and what they keep of main is joined. In one folder they would empty each other's `compare.noindex`.
 A signal to end (SIGTERM) ends its jobs too.
 
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
+Of a page that main fails too, the distance that the arena computes counts, in times what it allows: the change fails if it is over a tenth farther, or draws nothing.
 For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 

@@ -41,6 +41,19 @@ with concurrent.futures.ThreadPoolExecutor(3) as pool:
 assert len(began) > 3 and began.count(began[0]) == 1 and not gate.RUNNING, began
 gate.measure_once, gate.ROOM = real, 4000
 
+# of conformance, a page that is wrong in main too, and how far
+wrong = lambda off: new(far=(255, ''), off=off)
+assert not gate.worse(wrong(1.27), wrong(1.27)) and not gate.worse(wrong(1.27), wrong(1.4)) and not gate.worse(wrong(1.27), new(far=(0, ''), off=.5))
+assert gate.worse(wrong(1.27), wrong(1.6)) == ['wrong in main too, and farther: 1.27 -> 1.60 times what the arena allows'] and gate.worse(wrong(1.27), wrong(None)) == ['not drawn']
+assert gate.worse(new(far=(0, ''), off=.9), wrong(1.1)) == ['wrong'] and not gate.worse(wrong(None), wrong(3.))
+assert gate.least(wrong(3.), wrong(2.))['off'] == gate.least(wrong(None), wrong(2.))['off'] == 2 and gate.least(wrong(2.), new(far=(0, ''), off=.5))['far'] == (0, '')
+
+# what is seen only in some of the drawings is told
+right = new(far=(0, ''), off=.5)
+assert gate.unsteady(right, right, [wrong(3.), right]) == 'wrong in 1 of 2 drawings, and right in another'
+assert gate.unsteady(base, base, [new(partial=True), new(blank=True), base]).count('1 of 3') == 2
+assert not gate.unsteady(base, new(blank=True), [new(blank=True)] * 2) and not gate.unsteady(base, base, [new(cpu=9), base])
+
 crashed = new(end='stops with -11')
 assert gate.worse(base, gate.least(crashed, base)) == gate.worse(base, gate.least(base, crashed)) == ['stops with -11'], 'a crash that comes only sometimes'
 assert not gate.least(new(end='does not end'), base)['end']
@@ -108,6 +121,15 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the 
     assert len(look(good, silent)) == 3
     once = engine('once', f'[ -e $3.was ] || [ -e {d}/was-$(basename $1) ] && exec {good}; touch {d}/was-$(basename $1); kill -SEGV $$\n')
     assert ['stops with -11' in f['what'] for f in look(good, once)] == [True] * 3, 'it crashes only the first time'
+
+    # partial the first time, and whole the second: it is told, and stops nothing
+    partial = engine('partial', 'echo \'{"parcial":true}\'\n')
+    first = engine('first', f'[ -e {d}/part-$(basename $1) ] && exec {good}; touch {d}/part-$(basename $1); exec {partial}\n')
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        gate.look('hostile', good, first, None)
+    told_of = [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
+    assert len(told_of) == 3 and all(not f['bad'] and f['what'] == 'partial in 1 of 2 drawings, and right in another' for f in told_of), told_of
+    assert [f['what'] for f in look(good, partial)] == ['partial'] * 3
 
     ended = engine('ended', 'kill -TERM $$\n')
     look(ended, good)
