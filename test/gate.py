@@ -205,6 +205,11 @@ def squares(kept):
     return array.array('H', zlib.decompress(base64.b64decode(kept))) if kept else []
 
 
+def cells(far):
+    """How far a page of JBIG2 is, from how far each of its cells is: the worst says if it is right, and all that are wrong say how wrong."""
+    return sum(d for d in far if d > 1) or max(far)
+
+
 def aims():
     """What judges a page of conformance, with the arena's own sums: how far it is, in times what the arena allows. Up to 1 it is right."""
     side_of(SEED)
@@ -216,7 +221,7 @@ def aims():
     def judge(name, im):
         aim, zones = tests[name][2], conforme_fallos.ZONAS.get(name)
         if aim is None:
-            return max(d for _, d in c.casillas_jbig2(name, seed, im)) / c.UMBRAL_JBIG2
+            return cells([d / c.UMBRAL_JBIG2 for _, d in c.casillas_jbig2(name, seed, im)])
         mean = c.color_zonas(im, zones) if zones else c.color_centro(im)
         return min(np.abs(mean - np.array(a, float)).mean() for a in (aim, *also.get(name, ()))) / c.UMBRAL
     return judge, {n: list(p) for n, p in conforme_fallos.PAGINAS.items()}
@@ -371,9 +376,11 @@ def partly(old, new):
 
 def unsteady(old, new, drawn, slack=.03):
     """What was seen in some of the drawings of the change and not in another: the least of them hides it. It may be a race, or the clock."""
-    always = looks_worse(old, new, slack)
-    some = {w: sum(w in looks_worse(old, d, slack) for d in drawn) for d in drawn for w in looks_worse(old, d, slack) if w not in always}
-    return '; '.join(f'{w} in {n} of {len(drawn)} drawings, and right in another' for w, n in some.items() if n < len(drawn))
+    # without the figures, that may be others each time
+    seen = lambda d: {re.sub(r', and [\d.]+ -> [\d.]+ in a square|[\d.]+', '', w): w for w in looks_worse(old, d, slack)}
+    always, each = seen(new), [seen(d) for d in drawn]
+    some = {k: w for s in reversed(each) for k, w in s.items() if k not in always}
+    return '; '.join(f'{w} in {n} of {len(drawn)} drawings, and right in another' for k, w in some.items() if (n := sum(k in s for s in each)) < len(drawn))
 
 
 def enlarge(exe, t, folder):

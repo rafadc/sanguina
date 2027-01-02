@@ -21,7 +21,7 @@ or without an answer that the arena computes. The last line says then "Passes, b
 All of them also fail if a file of theirs is missing, or if main itself draws nothing and does not say why.
 
 `--only hostile,hard` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
-`gate.py FOLDER` looks at another checkout.
+`gate.py FOLDER` looks at another checkout. One older than pull request 223 has to be looked at so, with the gate of main: the files of its own are not kept any more.
 
 ## How it decides
 
@@ -31,9 +31,11 @@ A crash counts even if it is seen once. A page that is wrong, blank or partial i
 
 Two gates may run at once, each in its own folder: each stops only its own jobs, and what they keep of main is joined. In one folder they would empty each other's `compare.noindex`.
 A signal to end (SIGTERM) ends its jobs too.
+The jobs enter the queue in the order of `PARTS`, once the engine is built. With the unit tests beside the build and the hard pages first it was no shorter (7.0 to 9.3 minutes, for 6.3 and 7.0):
+the hostile files are the longest, they then wait for the others, and the hard pages once passed the 5 minutes of a quick job and were drawn again.
 
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
-Of a page that main fails too, the distance that the arena computes counts, in times what it allows: the change fails if it is over a tenth farther, or draws nothing.
+Of a page that main fails too, the distance that the arena computes counts, in times what it allows: the change fails if it is over a tenth farther, or draws nothing. Of a page of JBIG2, which has many cells, it is that of all the cells that are wrong.
 For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 
