@@ -11,6 +11,8 @@ struct Fax {
     at: u64 = 0
     white: [u16]
     black: [u16]
+    /// A row went past its width.
+    over: bool = false
 }
 
 /// The tables of the codes. They cost more to fill than a small picture to read, and a page may have thousands: a document keeps them.
@@ -54,6 +56,16 @@ priv fn Fax.peek(f: Fax, n: u64) -> u32 {
     let v: u64 = 0
     for k in 0..4 { v = (v << 8) | if i + k < f.s.len() { f.s[i + k].to_u64() } else { 0 } }
     ((v >> (32 - n - (f.at & 7))) & ((1u64 << n) - 1)).to_u32()
+}
+
+/// Goes on to where a byte begins.
+@inline
+priv fn Fax.to_byte(mut f: Fax) { f.at = (f.at + 7) / 8 * 8 }
+
+/// Whether the byte after this one ends a mark that begins in this one. It may also be a white run of 1792 or more, where a row has room for it.
+priv fn Fax.mark_ends(f: Fax, w: u32) -> bool {
+    let fill = 7 - (f.at + 7) % 8
+    fill >= 4 && w < 1792 && f.peek(fill + 8) == 1
 }
 
 /// Length of a run, or .None if the code is not valid.
@@ -103,6 +115,7 @@ priv fn Fax.two(mut f: Fax, r: Vec<u32>, w: u32, mut out: Vec<u32>) -> bool {
             let from = if a0 < 0 { 0u32 } else { a0.to_u32() }
             let p = std.num.min<u32>(from + first, w)
             let q = std.num.min<u32>(p + second, w)
+            if p + second > w || from + first > w { f.over = true }
             out.push(p)
             out.push(q)
             a0 = q.to_i64()
@@ -118,7 +131,10 @@ priv fn Fax.two(mut f: Fax, r: Vec<u32>, w: u32, mut out: Vec<u32>) -> bool {
             d = -3 } else { return false }
         let v = b1.to_i64() + d
         if v < 0 || v < a0 { v = std.num.max<i64>(a0, 0) }
-        if v > w.to_i64() { v = w.to_i64() }
+        if v > w.to_i64() {
+            v = w.to_i64()
+            f.over = true
+        }
         out.push(v.to_u32())
         a0 = v
         color ^= 1
@@ -132,6 +148,7 @@ priv fn Fax.one(mut f: Fax, w: u32, mut out: Vec<u32>) -> bool {
     let black = false
     while x < w {
         let n = f.run(black) ?? return false
+        if x + n > w { f.over = true }
         x = std.num.min<u32>(x + n, w)
         out.push(x)
         black = !black
@@ -180,10 +197,26 @@ fn mmr(s: [u8], w: u64, h: u64) -> (Vec<u8>, u64) {
     (out, (f.at + 7) / 8)
 }
 
+/// Past this many bytes a picture is read in one way only, for both are held at once.
+const TWO_WAYS: u64 = 64000000
+
 /// Rows of one bit per pixel, 0 for black unless `black1`. `rows` may be 0 if it is not known. At `until` it
 /// leaves the rest without marks, and sets `short`.
 pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, until: u64, mut t: FaxTables, mut short: bool) -> Vec<u8> {
     t.fill()
+    let (out, faults) = fax_rows(s, k, cols, rows, align, false, until, t, mut short)
+    // The bits that fill a byte may be before the mark of the end of a line or be part of it, which then ends with the byte. Nothing tells which,
+    // and a row that begins with zeros may pass for a mark: the second way is only for what does not come out whole in the first
+    if align && faults > 0 && !short && out.len() <= TWO_WAYS {
+        let (other, left) = fax_rows(s, k, cols, rows, align, true, until, t, mut short)
+        if left < faults && !short { out = other }
+    }
+    if !black1 { for i in 0..out.len() { out[i] = 255 - out[i] } }
+    out
+}
+
+/// The rows with black as 1, and how many of them are lacking or are not as wide as they should. `joined`: what fills a byte may be part of a mark.
+priv fn fax_rows(s: [u8], k: i64, cols: u64, rows: u64, align: bool, joined: bool, until: u64, t: FaxTables, mut short: bool) -> (Vec<u8>, u64) {
     let f = Fax { s, white: t.white, black: t.black }
     let w = cols.to_u32()
     let row = (cols + 7) / 8
@@ -193,40 +226,41 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, u
     let line: Vec<u32> = []
     let y: u64 = 0
     let bad: u64 = 0
+    let faults: u64 = 0
+    // a row came with an end of line
+    let marked = false
     while (rows == 0 || y < rows) && f.at < s.len() * 8 && out.len() < 1000000000 {
         if y & 15 == 0 && late(until) {
             short = true
             break
         }
-        if align { f.at = (f.at + 7) / 8 * 8 }
+        if align && !(joined && (marked || f.mark_ends(w))) { f.to_byte() }
         line.clear()
-        let ok = false
-        if k < 0 {
-            if f.peek(24) == 0x001001 { break }
-            ok = f.two(above, w, mut line)
-        } else {
-            // fill and end of line, if there is one
-            let eols: u32 = 0
-            while f.at < s.len() * 8 {
-                let q = f.at
-                while f.at < s.len() * 8 && f.peek(12) == 0 { f.at += 1 }
-                if f.peek(12) == 1 {
-                    f.at += 12
-                    eols += 1
-                    if k > 0 && f.at < s.len() * 8 && eols > 1 { f.at += 1 }
-                    if eols > 1 && f.peek(12) != 1 && f.peek(13) != 1 { break }
-                    if k > 0 && eols == 1 { if f.peek(13) & 4095 == 1 { f.at += 1 } else { break } }
-                } else { f.at = q
-                    break }
-            }
-            if eols > 4 || f.at >= s.len() * 8 { break }
-            let flat = true
-            if k > 0 {
-                flat = f.peek(1) == 1
-                f.at += 1
-            }
-            ok = if flat { f.one(w, mut line) } else { f.two(above, w, mut line) }
+        // fill and end of line, if there is one. Group 4 has none, but there are files with them and the other readers go past them
+        let eols: u32 = 0
+        while f.at < s.len() * 8 {
+            let q = f.at
+            while f.at < s.len() * 8 && f.peek(12) == 0 { f.at += 1 }
+            if f.peek(12) == 1 {
+                f.at += 12
+                eols += 1
+                if k > 0 && f.at < s.len() * 8 && eols > 1 { f.at += 1 }
+                if eols > 1 && f.peek(12) != 1 && f.peek(13) != 1 { break }
+                if k > 0 && eols == 1 { if f.peek(13) & 4095 == 1 { f.at += 1 } else { break } }
+            } else { f.at = q
+                break }
         }
+        if eols > 0 { marked = true } else if align { f.to_byte() }
+        // two together are the end of group 4, and six that of group 3
+        if eols > (if k < 0 { 1 } else { 4 }) || f.at >= s.len() * 8 { break }
+        let flat = k == 0
+        if k > 0 {
+            flat = f.peek(1) == 1
+            f.at += 1
+        }
+        f.over = false
+        let ok = if flat { f.one(w, mut line) } else { f.two(above, w, mut line) }
+        if !ok || f.over { faults += 1 }
         if !ok {
             bad += 1
             if k < 0 || bad > 100 { if line.len() == 0 { break } }
@@ -241,12 +275,12 @@ pub fn ccitt(s: [u8], k: i64, cols: u64, rows: u64, black1: bool, align: bool, u
         y += 1
         if !ok && k < 0 { break }
     }
+    faults += rows.saturating_sub(y)
     while y < rows && out.len() + row < 1000000000 {
         out.append_move(Vec.filled(row, 0))
         y += 1
     }
-    if !black1 { for i in 0..out.len() { out[i] = 255 - out[i] } }
-    out
+    (out, faults)
 }
 
 test "group 4: a row like the one above, then a block" {
@@ -277,6 +311,38 @@ test "runs that begin and end at any bit, and codes read up to the last byte" {
         for i in at..at + n { v = (v << 1) | if i < 48 { (s[i / 8].to_u32() >> (7 - (i & 7)).to_u32()) & 1 } else { 0 } }
         assert f.peek(n) == v
     } }
+}
+
+/// The zeros that make these bits, and `n` more, end with a byte.
+priv fn zeros(bits: str, n: u64) -> str { "0000000"[0..7 - (bits.len() + n + 7) % 8] }
+
+test "the end of a line may begin or end with a byte, or not be there" {
+    // rows of 16: white 3, black 2 and white 11, which are 10 + 2 + 5 bits; and white 29, black 1 and white 2 in rows of 32, which begin with six zeros.
+    // The last ones, of 34 with black 4 and white 1, leave up to seven zeros before the next, and both together pass for a mark
+    for (w, words, want) in [(16u64, "1000 11 01000", [0x18u8, 0, 0, 0, 0]), (32, "00000010 010 0111", [0, 0, 0, 4, 0]), (34, "00000010 011 000111", [0, 0, 0, 7, 128])] {
+        for k in [0i64, 4, -1] { for how in 0..7 {
+            // of rows so narrow the first way makes others, just as whole
+            if w == 16 && k == 4 && how == 3 { continue }
+            let bits = ""
+            for y in 0..6 {
+                let mark = "000000000001"
+                // none; after what fills the byte; ending with it, by itself, with the bit after it, or only between rows; where it comes; and only before the first row
+                if how == 0 || (how == 6 && y > 0) { bits.push(zeros(bits, 0)) } else if how == 1 { bits.push("${zeros(bits, 0)}$mark") } else if how == 2 || (how == 4 && y > 0) { bits.push("${zeros(bits, 12)}$mark") } else if how == 3 { bits.push("${zeros(bits, if k > 0 { 13 } else { 12 })}$mark") } else if how > 4 { bits.push(mark) }
+                if k > 0 { bits.push("1") }
+                // in two dimensions: two horizontal codes, and the row goes on to its end
+                if k < 0 { bits.push(if w == 16 { "001 1000 11 1" } else if w == 32 { "001 00000010 010 1" } else { "001 00000010 011 1" }) } else { bits.push(words) }
+                bits = bits.replace(" ", "")
+            }
+            bits.push(zeros(bits, 0))
+            let short = false
+            let t = FaxTables {}
+            let out = ccitt(packed_bits(bits), k, w, 6, true, how != 5, 0, mut t, mut short)
+            let each = (w + 7) / 8
+            assert out.len() == each * 6
+            // group 4 says what the row above changes, so only its first row is as simple as this
+            for i in 0..(if k < 0 { each } else { out.len() }) { assert out[i] == want[i % each] }
+        } }
+    }
 }
 
 test "a fax looks at the clock" {
