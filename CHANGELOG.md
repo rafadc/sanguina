@@ -15,6 +15,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
 - **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
 - **Lines of width 0**, which ask for the thinnest line there is, are as thick inside a pattern or a group that repeats as on the page. They came out some ten times fainter.
+- **Pictures with a soft mask in a group that replaces what is below** (knockout) leave a hole where the mask hides them, as the standard asks unless the page says `/AIS true`. Since 0.3.2 what was below stayed there, as in most readers.
 
 ## 0.3.4 (2027-01-02)
 

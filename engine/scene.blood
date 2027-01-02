@@ -25,6 +25,8 @@ pub struct Op {
     pub replace: bool = false
     /// A picture whose samples are longer one way than the other. If it is thin, it may be a rule: see `Scene.rule`.
     drawn_out: bool = false
+    /// What its picture lets through is opacity, as that of a soft mask, and not shape: where others are replaced it leaves a hole.
+    veiled: bool = false
     /// A group with nothing translucent inside: what it covers of a pixel is its alpha there.
     solid: bool = false
     /// It lets something through: by its own opacity, a soft mask, or that of its picture. `finish` says it. What a group
@@ -1675,7 +1677,7 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
     }
     let kind = if o.replace && o.paint != 0 { s.paints[(o.paint - 1).to_u64()].kind } else { PT_WARP }
     let hollow = kind != PT_WARP && kind != PT_GRID && kind != PT_GROW
-    let picture = o.replace && o.paint != 0 && !hollow && !s.is_group(o)
+    let picture = o.replace && o.paint != 0 && !hollow && !o.veiled && !s.is_group(o)
     for y in r.y0..r.y1 {
         // a row that a million sides cross takes as long as thousands of elements
         if deep && s.tired() {
@@ -1769,7 +1771,8 @@ fn Band.paint(mut b: Band, s: Scene, id: u32, all: Rect) {
         // between the marks of a pattern, or beyond the ends of a shading, there is nothing to take the place of others
         // (MuPDF, PDFium and Poppler do so with patterns; beyond the ends of a translucent shading MuPDF hides what is there)
         if hollow { for x in x0..x1 { if row[x] >> 24 == 0 { b.cov[x] = 0 } } }
-        // the masks of a picture are part of its shape, soft ones too, as in MuPDF, PDFium and Poppler
+        // what a mask or a colour hides of a picture is out of its shape (11.6.4.2), and a soft mask is its opacity unless `/AIS` is true (11.6.4.3).
+        // MuPDF, PDFium and Poppler take all of them as shape
         if picture {
             let whole = row.clone()
             for x in x0..x1 { if row[x] >> 24 != 255 {
