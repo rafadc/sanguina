@@ -1936,9 +1936,37 @@ priv fn four(d: simd<u16, 16>, px: [u32; 4], one: bool, color: simd<u16, 16>, co
     d - high_half(d, high_half(t, std.simd.u16x16.from_array(a)) + std.simd.u16x16.splat(1)) + high_half(ink, t)
 }
 
+/// The next stretch of `cov` from `from` on with something in it, by sixteens, or an empty one at its end.
+priv fn inked(cov: [u8], from: u64) -> (u64, u64) {
+    let x = from
+    let none = std.simd.u8x16.splat(0)
+    let n = cov.len()
+    while x + 32 <= n && (std.simd.u8x32.load_slice(cov, x) == std.simd.u8x32.splat(0)).bitmask() == ONES { x += 32 }
+    while x + 16 <= n && (std.simd.u8x16.load_slice(cov, x) == none).bitmask() == 0xffff { x += 16 }
+    let end = x
+    while end + 16 <= n && (std.simd.u8x16.load_slice(cov, end) == none).bitmask() != 0xffff { end += 16 }
+    (x, if end + 16 > n { n } else { end })
+}
+
 /// A row of premultiplied colours over the top layer.
 @overflow(wrap)
 fn Band.blend(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, opacity: f32, replace: bool, clip: u32) {
+    if mode == 0 {
+        b.blend_stretch(s, y, x0, x1, src, mode, opacity, replace, clip)
+        return
+    }
+    // a thin shape that crosses the page leaves most of its rows empty, and may have something at both ends
+    let x = x0
+    while x < x1 {
+        let (from, to) = inked(b.cov.view_of()[x0..x1], x - x0)
+        if to > from { b.blend_stretch(s, y, x0 + from, x0 + to, src, mode, opacity, replace, clip) }
+        x = x0 + to
+    }
+}
+
+/// The same, from `x0` to `x1` with no long gap between.
+@overflow(wrap)
+fn Band.blend_stretch(mut b: Band, s: Scene, y: i32, x0: u64, x1: u64, src: [u32], mode: u8, opacity: f32, replace: bool, clip: u32) {
     let top = b.layers.len() - 1
     let at = (y - b.y0).to_u64() * b.w
     if b.layers[top].deep.len() > 0 {
@@ -2809,6 +2837,26 @@ test "a plain colour that takes the place of what there is comes out as a row of
         for x in 0u64..200 { assert b.layers[0].px[x] == b.layers[0].px[200 + x] }
         if deep { for x in 0u64..800 { assert b.layers[0].deep[x] == b.layers[0].deep[800 + x] } }
     } } }
+}
+
+test "a row that blends is the same as its points one by one, with gaps wherever they are" {
+    let src: Vec<u32> = []
+    for i in 0u32..200 { src.push(if i % 23 == 5 { 0 } else if i % 3 == 0 { mul8(0xff2060a0, i) } else { 0xff2060a0 }) }
+    for deep in [false, true] { for replace in [false, true] { for mode in [1u8, 4, 7, 12] { for gap in [1u64, 15, 16, 17, 40, 97, 190, 400] { for ink in [1u64, 9, 33] {
+        let s = Scene.new(200, 2)
+        let b = Band { y0: 0, y1: 2, w: 200, prof: Prof {} }
+        b.layers.push(Layer { px: Vec.filled(400, 0), r: Rect { x0: 0, y0: 0, x1: 200, y1: 2 }, op: NONE })
+        for i in 0u64..400 { b.layers[0].px[i] = mul8(0xffc08040, (i.to_u32() % 200 * 7919) % 256) }
+        if deep { for i in 0u64..1600 { b.layers[0].deep.push((if i % 4 == 3 { 65280 } else { i.to_u32() % 800 * 397 % 65281 }).to_u16()) } }
+        let cov: Vec<u8> = []
+        for x in 0u64..200 { cov.push(if (x + 190) % (gap + ink) < ink { (x * 37 % 255 + 1).to_u8() } else { 0 }) }
+        b.cov = cov.clone()
+        b.blend(s, 0, 3, 197, src, mode, 0.8, replace, 0)
+        b.cov = cov.clone()
+        for x in 3u64..197 { b.blend_stretch(s, 1, x, x + 1, src, mode, 0.8, replace, 0) }
+        for x in 0u64..200 { assert b.layers[0].px[x] == b.layers[0].px[200 + x] }
+        if deep { for x in 0u64..800 { assert b.layers[0].deep[x] == b.layers[0].deep[800 + x] } }
+    } } } } }
 }
 
 test "black over black and white over white are left out, and nothing else" {
