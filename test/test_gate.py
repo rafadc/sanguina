@@ -128,10 +128,10 @@ assert rows[0][1] and [b[1:] for b in bad] == [(False, 'a.pdf page 1 (0_p1): ano
 assert not told('compare', 1, '/x/a.pdf page 1 (0_p1): only drawn by one\n' + END)[0][0][1]
 
 # instructions: of two pages of 1000 pixels, with 30 for each pixel in the writing and 1000 for anything else
-def count(text=1e6, strips=1e6, each=30, **k):
+def count(text=1e6, strips=1e6, each=30, lost=None):
     main = {'text': [1030000, 1000], 'strips': [1030000, 1000], 'empty': [31000, 1000], 'smaller': [16000, 500]}
-    now = {'text': [text + each * 1000, 1000], 'strips': [strips + each * 1000, 1000], 'empty': [1000 + each * 1000, 1000], 'smaller': [1000 + each * 500, 500], **k}
-    got = list(gate.counted({n: (main[n], now[n]) for n in main}))
+    now = {'text': [text + each * 1000, 1000], 'strips': [strips + each * 1000, 1000], 'empty': [1000 + each * 1000, 1000], 'smaller': [1000 + each * 500, 500]}
+    got = list(gate.counted({n: (main[n], None if n == lost else now[n]) for n in main}))
     return got[0]['row'], [f['what'] for f in got[1:]]
 
 
@@ -139,7 +139,7 @@ assert count() == ('2 light pages, 2.1 -> 2.1 million (+0.0%); +0.0% without the
 assert not count(text=1.03e6)[1] and not count(text=.5e6)[1], 'within the limits, and less'
 assert [w.split(':')[0] for w in count(strips=1.06e6)[1]] == ['all the pages together', 'strips']
 assert [w.split(':')[0] for w in count(each=80)[1]] == ['all the pages together', 'the writing of the drawings'], 'not each page'
-assert count(strips=None)[1] == ['could not be counted: strips'] and 'not counted' in count(empty=None)[0]
+assert count(lost='strips')[1] == ['could not be counted: strips'] and 'not counted' in count(lost='empty')[0]
 rows, bad, left, said = told('count', 0, '{"kind": "count", "row": "2 light pages"}\n{"kind": "count", "what": "strips: more"}\n{"seconds": 1}\n')
 assert rows == [('count', True, '2 light pages')] and 'it stops nothing:\n- instructions: strips: more' in said and 'Passes, in' in said, said
 assert told('count', 1, 'Traceback\nOSError: no network\n')[0] == [('count', True, 'not counted: it did not end (code 1): OSError: no network')], 'it stops nothing either'
