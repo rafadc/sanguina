@@ -472,7 +472,7 @@ priv fn pass(t: [f32; 64]) -> [f32; 64] {
 @inline(always)
 priv fn row8(t: [f32; 64], y: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(t, y * 8) }
 @inline(always)
-priv fn all8(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
+fn all8(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
 
 /// Where the blocks of a component are among the coefficients of a scan, which go unit by unit.
 @derive(Copy)
