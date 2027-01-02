@@ -524,25 +524,16 @@ fn Doc.samples(mut d: Doc, o: Obj, res: Obj, mut s: Scene, mask: bool, own: Opti
         rows.planes = j
     } else if got.rest == F_JPX {
         d.prof.enter(P_JPX)
-        let j = jpx(got.data, d.room, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED, d.share, d.until, mut d.laid, mut d.short)
+        let inside = d.smask_in_data(o) != 0
+        let j = jpx(got.data, d.room, want, pic.space != NONE && s.spaces[pic.space.to_u64()].kind == CS_INDEXED, if pic.space == NONE { 0 } else { pic.n }, inside, d.share, d.until, mut d.laid, mut d.short)
         d.prof.leave()
         if j.n == 0 { return false }
         pic.w = j.w
         pic.h = j.h
         pic.bits = 8
-        if d.smask_in_data(o) != 0 { pic.alpha = j.alpha } else if pic.space != NONE && pic.n == j.n + 1 && j.alpha.len() == j.w * j.h && j.data.len() == j.alpha.len() * j.n {
-            // what looked like opacity is one more colour
-            let all: Vec<u8> = Vec.with_capacity(j.alpha.len() * pic.n)
-            for i in 0..j.alpha.len() {
-                for c in 0..j.n { all.push(j.data[i * j.n + c]) }
-                all.push(j.alpha[i])
-            }
-            j.data = all
-            j.n = pic.n
-        }
+        if inside { pic.alpha = j.alpha }
         if pic.space != NONE && pic.n == 3 && j.n == 4 && j.data.len() == j.w * j.h * 4 {
             // one more than the colours: the opacity, if the picture says that there is one, or nothing
-            let inside = d.smask_in_data(o) != 0
             let told = pic.alpha.len() > 0
             let all: Vec<u8> = Vec.with_capacity(j.w * j.h * 3)
             for i in 0..j.w * j.h {

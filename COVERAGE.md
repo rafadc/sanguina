@@ -20,7 +20,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | CCITT groups 3 and 4 | yes | |
 | JBIG2 | yes | Generic, refinement, symbol, text and halftone regions, Huffman and arithmetic |
 | DCT (JPEG) | yes | Sequential and progressive, Huffman and arithmetic, 8 and 12 bits; and without loss, which PDF does not ask for. Not hierarchical |
-| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Of a picture of 5 channels or more only the first 4 are read, so its colours are wrong, and the page is not partial. `/Decode` counts only in masks |
+| JPX (JPEG 2000) | in part | Part 1 of the standard. Not high throughput (part 15). Colours of up to 6 components. With more, or with 5 channels or more and no colour space that is known, the page is partial. `/Decode` counts only in masks |
 | Encryption with a password | yes | RC4 and AES of 128 and 256 bits, revisions 2 to 6, user's or owner's password, `/Crypt` in a stream |
 | Permissions of an encrypted document | no | They are not enforced. The engine only draws |
 | Encryption with certificates | no | The page is partial |
@@ -74,7 +74,7 @@ When something is left undrawn, the page says that it is partial, with the excep
 | Isolated and knockout groups | in part | In a knockout group the soft mask of the graphics state counts as shape, as if `/AIS` were true. A group inside one leaves no hole where nothing of it is seen: its shape is not kept apart from its alpha |
 | Soft masks by alpha and by luminosity, with `/BC` and `/TR` | yes | `/Matte` in the masks of pictures too |
 | `/AIS` | in part | In a knockout group: the soft mask of a picture, and the opacity of the graphics state (`/ca`, `/CA`) for what does not blend. Not that of a group inside, nor of what has a blend mode |
-| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page: a page of inks that blends does not look as it would printed |
+| Blending in the colours of the group (`/CS`) | in part | In the four inks (11.3.5.1), in isolated groups of a form that blend and have only plain colours, of inks or greys, and no isolated group or soft mask inside. Two mixes of inks that are the same colour in RGB, as two very dark ones, send the group to RGB, for they cannot be told apart. All else is in RGB, also the group of the page, and a group of inks with a picture, a shading or an isolated group inside. So magenta over cyan in Screen is white in MuPDF, and here (237, 174, 248), as in PDFium and Poppler: a page of inks that blends does not look as it would printed |
 
 ## Interactive features (clause 12) and others
 

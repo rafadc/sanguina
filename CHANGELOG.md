@@ -23,6 +23,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Translucent things in a group that replaces what is below** (knockout) let it show if the page says `/AIS true`, as in PDFium and Poppler.
 - **Layers that are not meant for viewing** (their `/Intent` is another than that of the document) are seen, whatever the list says of them, as in PDFium. They could be hidden.
 - **Annotations of a kind that nobody knows** are not shown if they ask for that (the `Invisible` flag).
+- **Pictures in JPEG 2000 with five or six inks** have their colours. They were painted as if the first four were CMYK. With more, the page says that it is not whole.
 
 ## 0.3.4 (2027-01-02)
 

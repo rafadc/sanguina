@@ -37,6 +37,7 @@ is left out. So it is not a general warning, and it must not appear in pages tha
 - An object that the page names and is not in the file (970d6fe).
 - Contents one inside another past `MAX_DEPTH` (`Gen.too_deep`). One that is inside itself is left out without a word: it has no end, and no reader draws it.
 - JPEG 2000 of high throughput (a60d7a1).
+- A JPEG 2000 picture whose colours have more than 6 components (`SEEN_CHANNELS`), or with 5 channels or more where neither the page nor the picture says which colours they are: the first four are shown as CMYK.
 - A JPEG 2000 picture without some of its tiles or packets (`Work.torn`): the data ends, or makes no sense from there on. But not if they are of a
   resolution that is not drawn at that size, so the same file may be partial enlarged and whole when small.
 

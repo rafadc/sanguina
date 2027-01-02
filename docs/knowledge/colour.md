@@ -16,6 +16,9 @@ the inks give. `Gen.inks` remembers what inks each colour was made of. With a pi
 if one inside came before; a group inside was elements in the first copies and a picture in the next; and a soft mask was seen only the first time. Now each isolated group is told apart, and `Gen.press` is taken away as soon as one of those comes, also where the page cuts it off. The states of a form are looked at once (`Gen.presses`):
 asked at each of 300,000 copies they took 30 s and the page was partial.
 
+The group of a page does not do the same, although it would be right where all its colours are plain (PR 249): one small thing that is not of inks, as a grey in RGB in a corner, sends all of the page to RGB, and colours
+far from it change by up to 220 levels. In a form that jump stays inside the form. A page would need pictures, shadings and colours of the screen in inks too.
+
 ## CMYK without a profile
 
 There is no right answer: the PDF does not say which inks they are. The arena leaves eight pages of the internet out for that
