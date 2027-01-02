@@ -710,6 +710,15 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
     // blends of copies that lie on each other are only right point by point
     if copy { return (s.copies, 0, 0) }
     if sides < area * CROWD { return (1, 0, 0) }
+    // where that would take long, the boxes are not enough: the sides that they have above and below the band are not in it
+    if work * 16 > DEAR_BAND {
+        let real = sides
+        for id in list {
+            let o = s.ops[id.to_u64()]
+            if (o.kind == O_FILL || o.kind == O_RECT) && !s.speck(o) && (o.r.y0 < band.y0 || o.r.y1 > band.y1) { real -= s.not_here(o, band) }
+        }
+        if real < area * CROWD && !s.crowded_spot(list, band) { return (1, 0, 0) }
+    }
     let room = area * most
     // with those apart, there may be nothing that asks for more
     let calm = if plain && sides - long < area * CROWD { end } else { 0 }
@@ -717,6 +726,88 @@ fn Scene.detail(s: Scene, list: [u32], band: Rect) -> (i32, u64, u64) {
     if dense >= end { return (k, 0, calm) }
     // specks at random come out better on the finest grid too, and those side by side, or on a coarser one, do not
     if k == 4 && !tiled { (4, 0, 0) } else { (k, from, calm) }
+}
+
+/// Work on the finer grid of a band from which its sides are counted again, one by one, and the sides of a shape up to which it is done.
+const DEAR_BAND: u64 = 128000000
+const FEW_SIDES: u32 = 64
+
+/// Pixels of a side of the squares in which the sides are counted too: few for a band, they may all be in one place, as those of outlines one inside another.
+const SPOT: u64 = 8
+
+/// Whether the sides of large shapes are `CROWD` or more for each pixel in some square of the band. Those on the line between two pixels cover no part of one.
+priv fn Scene.crowded_spot(s: Scene, list: [u32], band: Rect) -> bool {
+    let wide = (band.x1 - band.x0).to_u64() / SPOT + 1
+    let tall = (band.y1 - band.y0).to_u64() / SPOT + 1
+    let spots: Vec<f32> = Vec.filled(wide * tall, 0.0)
+    for id in list {
+        let o = s.ops[id.to_u64()]
+        if (o.kind != O_FILL && o.kind != O_RECT) || s.speck(o) || (o.r.y0 >= band.y0 && o.r.y1 <= band.y1) { continue }
+        if o.kind == O_RECT {
+            let b = o.box
+            s.cut(o.clip, 1.0, mut b)
+            // what is past the band ends on its edge, which is on a line between two pixels
+            b = [max32(b[0], band.x0.to_f32()), max32(b[1], band.y0.to_f32()), min32(b[2], band.x1.to_f32()), min32(b[3], band.y1.to_f32())]
+            if !(b[2] > b[0] && b[3] > b[1]) { continue }
+            for (x0, y0, x1, y1) in [(b[0], b[1], b[0], b[3]), (b[2], b[1], b[2], b[3]), (b[0], b[1], b[2], b[1]), (b[0], b[3], b[2], b[3])] {
+                if fill_spots(mut spots, wide, band, x0, y0, x1, y1) { return true }
+            }
+        } else if o.b - o.a <= FEW_SIDES {
+            for e in s.edges.view_of()[o.a.to_u64()..o.b.to_u64()] { if fill_spots(mut spots, wide, band, e.x0, e.y0, e.x1, e.y1) { return true } }
+        }
+    }
+    false
+}
+
+/// Adds a side to the squares that it crosses, and says whether one is full. As none is, all of them together take no longer than the band is large.
+priv fn fill_spots(mut spots: Vec<f32>, wide: u64, band: Rect, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    if (x0 == x1 && x0 == x0.floor()) || (y0 == y1 && y0 == y0.floor()) { return false }
+    // what of it is in the band
+    let (from, to) = (0.0f32, 1.0f32)
+    for (a, d, lo, hi) in [(x0, x1 - x0, band.x0.to_f32(), band.x1.to_f32()), (y0, y1 - y0, band.y0.to_f32(), band.y1.to_f32())] {
+        if d == 0.0 {
+            if a <= lo || a >= hi { return false }
+            continue
+        }
+        let (p, q) = ((lo - a) / d, (hi - a) / d)
+        from = max32(from, min32(p, q))
+        to = min32(to, max32(p, q))
+    }
+    if !(to > from) { return false }
+    let (dx, dy) = ((x1 - x0) * (to - from), (y1 - y0) * (to - from))
+    let long = std.f32.abs(dx) + std.f32.abs(dy)
+    let n = (long / 4.0).ceil().to_u64()
+    let (left, top) = (x0 + (x1 - x0) * from - band.x0.to_f32(), y0 + (y1 - y0) * from - band.y0.to_f32())
+    for i in 0..n {
+        let t = (i.to_f32() + 0.5) / n.to_f32()
+        let at = (max32(top + dy * t, 0.0) / SPOT.to_f32()).to_u64() * wide + (max32(left + dx * t, 0.0) / SPOT.to_f32()).to_u64()
+        if at >= spots.len() { continue }
+        spots[at] += long / n.to_f32()
+        if spots[at] >= (SPOT * SPOT * CROWD).to_f32() { return true }
+    }
+    false
+}
+
+/// How many of the sides that the box of an element has in a band, which ends above or below it, are not there.
+priv fn Scene.not_here(s: Scene, o: Op, band: Rect) -> u64 {
+    let n = around(o.r.meet(band)).1
+    if n == 0 || (o.kind == O_FILL && o.b - o.a > FEW_SIDES) { return 0 }
+    let (top, end) = (band.y0.to_f32(), band.y1.to_f32())
+    let some: f32 = 0.0
+    if o.kind == O_RECT {
+        let wide = (o.r.x1 - o.r.x0).to_f32()
+        some = (min32(o.box[3], end) - max32(o.box[1], top)) * 2.0
+        if o.box[1] > top { some += wide }
+        if o.box[3] < end { some += wide }
+    } else {
+        for e in s.edges.view_of()[o.a.to_u64()..o.b.to_u64()] {
+            let (a, b) = (min32(e.y0, e.y1), max32(e.y0, e.y1))
+            let high = min32(b, end) - max32(a, top)
+            // as much of its width as of its height
+            if high > 0.0 { some += high + std.f32.abs(e.x1 - e.x0) * min32(high / (b - a), 1.0) } else if a == b && a > top && a < end { some += std.f32.abs(e.x1 - e.x0) }
+        }
+    }
+    n - std.num.min<u64>(n, max32(some, 0.0).ceil().to_u64())
 }
 
 /// Rows of the page to paint at once in a band with a deep layer and much over it: a deep layer has to fit in the cache of a processor, as
@@ -2690,5 +2781,74 @@ test "black over black and white over white are left out, and nothing else" {
         b.layers.push(Layer { px: Vec.filled(1280, 0xffffffff), r, op: NONE })
         b.paint(s, 0, r)
         assert (b.layers[0].deep.len() > 0) == sheer
+    }
+}
+
+test "large shapes do not crowd the bands where they have no sides" {
+    provide { std.tasks.PoolTasks } {
+        // how many shapes as large as the page blend, what they are, and whether the band in the middle of it is painted on a finer grid
+        for (n, shape, fine) in [
+            (60i32, "0 0 1000 1000 re f", false),
+            (60, "0 0 m 1000 0 l 1000 1000 l 0 990 l f", false),
+            // hairlines that all cross the band from side to side, upright and not
+            (200, "0 500 1000 .3 re f", true),
+            (60, "0 490 m 1000 500 l 1000 501 l f", true),
+            // and so many that go down through it
+            (3000, "500 0 .3 1000 re f", true)
+        ] {
+            let g = Gen.new(1000, 1000, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", "5 0 obj<</ExtGState<</S<</BM/Screen>>>>>>endobj\n"))
+            let res = d.load(5)
+            let text = "/S gs "
+            // what makes the band dear in all of them, and has no side in it
+            for _i in 0..60 { text.push("0 0 1000 1000 re f ") }
+            for _i in 0..n { text.push("$shape ") }
+            g.run(mut d, std.bytes.of_str(text), res)
+            let list: Vec<u32> = []
+            for i in 0..g.s.ops.len() { list.push(i.to_u32()) }
+            let (k, _from, _n) = g.s.detail(list, Rect { y0: 480, x1: 1000, y1: 512 })
+            assert (k > 1) == fine
+        }
+    }
+}
+
+// The sides of a band may be few for all of it and close together: those of outlines one inside another, and of copies with a margin.
+test "shapes with their sides close together keep the finer grid" {
+    provide { std.tasks.PoolTasks } {
+        for (n, step, fine) in [
+            // squares turned a little, each a quarter of a pixel inside the last, and three pixels inside it
+            (450i32, 0.27f64, true), (150, 3.0, false)
+        ] {
+            let g = Gen.new(1000, 1000, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", "5 0 obj<</ExtGState<</S<</BM/Screen>>>>>>endobj\n"))
+            let res = d.load(5)
+            let text = "/S gs "
+            for _i in 0..60 { text.push("0 0 1000 1000 re f ") }
+            for i in 0..n {
+                let (a, b) = (10.0 + i.to_f64() * step, 990.0 - i.to_f64() * step)
+                text.push("$a ${a + 5.0} m ${b - 5.0} $a l $b ${b - 5.0} l ${a + 5.0} $b l f ")
+            }
+            g.run(mut d, std.bytes.of_str(text), res)
+            let list: Vec<u32> = []
+            for i in 0..g.s.ops.len() { list.push(i.to_u32()) }
+            let (k, _from, _n) = g.s.detail(list, Rect { y0: 480, x1: 1000, y1: 512 })
+            assert (k > 1) == fine
+        }
+        // rectangles with a margin, all with the same one: on a line between two pixels they cover no part of one, and may be as many as they like
+        for (at, fine) in [("7.5 0 985 1000", true), ("7 0 986 1000", false)] {
+            let g = Gen.new(1000, 1000, 0)
+            base_spaces(mut g.s.spaces)
+            let d = Doc.open(page_of("", "", "5 0 obj<</ExtGState<</S<</BM/Screen>>>>>>endobj\n"))
+            let res = d.load(5)
+            let text = "/S gs "
+            for _i in 0..60 { text.push("$at re f ") }
+            g.run(mut d, std.bytes.of_str(text), res)
+            let list: Vec<u32> = []
+            for i in 0..g.s.ops.len() { list.push(i.to_u32()) }
+            let (k, _from, _n) = g.s.detail(list, Rect { y0: 480, x1: 1000, y1: 512 })
+            assert (k > 1) == fine
+        }
     }
 }
