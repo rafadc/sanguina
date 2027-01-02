@@ -82,6 +82,6 @@ does not, for a page that 187 mended later.
 - A fault that main has too, or a page that is as far from its answer as before but in another way.
 - A hostile file that main leaves at 30 seconds (ten of them) is given only 8, with both engines: it sees there whether it ends and the memory, and nothing else.
 - The four hostile files of over 1.9 GB and `cinco_forms_blancos`, if the queue has no room for them in 10 minutes. The table says it.
-- Other seeds of the hostile files and of conformance, `mix.py`, `extremes.py`, the thread sanitizer and the reader. Before a release all of that is run as always.
+- Other seeds of the hostile files and of conformance, `mix.py`, `extremes.py`, `damage.py`, the thread sanitizer and the reader. Before a release all of that is run as always.
 
 The files of the arena are for these checks only. The engine must never recognise any of them.
