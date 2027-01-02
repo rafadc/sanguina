@@ -60,7 +60,6 @@ The times were measured on a busy Linux computer, with pages of each kind, real 
 - Lines with a dash too fine to be seen, where short and long ones are mixed, now that the short ones have all their ink. In pages made to find it, 5,000 translucent ones went from 0.7 to 3.1 s of processor, and 3,000 wide ones that cross the page from 8 to 15. 300,000 short lines in one drawing take 267 MB and not 76.
 - **Pictures of several million samples of side in RGB or CMYK**, that were left out before, take about half a minute on a busy computer. The page may come out partial, and says so. In greys they take 3 to 10 s.
 - Coloured cells with a real gap between them keep it, however thin. For that, one of the surprise pages of the arena, 3248349, with gaps of 0.24 points, was right in 0.3.3 and is not now.
-- One of the hostile files of the arena, `copias_colores`, takes 16% longer on the Mac. We have not found why.
 
 ### In the arena
 

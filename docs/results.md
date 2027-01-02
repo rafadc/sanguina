@@ -34,7 +34,7 @@ One whole round, on 2 January 2027, with the arena at 1b47b15 and a new seed, 12
 
 - **Page 1 of 3248349, a surprise PDF, passes with v0.3.3 and not with this version.** Between its coloured cells there is a real gap of 0.24 points, and it is kept.
 - Two hostile files, `forms_casi_iguales` and `forms_diez_veces`, take up to 33 s of the 45 that they are allowed there, in both versions.
-- `copias_colores` takes 16% longer than in v0.3.3. The cause was not found.
+- `copias_colores` seemed to take 16% longer than in v0.3.3, by a mistake of measurement. In ten turns, with the instructions counted, both take the same: 0.4% fewer instructions now, and equal cycles, memory and time.
 - The 490 unit tests pass on macOS.
 - What was seen on Linux is [further down](#v034-on-linux).
 
