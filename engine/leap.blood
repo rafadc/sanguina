@@ -8,8 +8,22 @@ namespace sg
 /// Bytes of a scan from which it is worth it, and the fewest for each thread.
 const LEAP: u64 = 16384
 const LEAP_PART: u64 = 4096
-/// What is kept of a block for a smaller picture: its 16 lowest frequencies, and whether there is any but the first.
-const FEWER: u64 = 17
+/// What is kept of a block for a smaller picture: its 16 lowest frequencies.
+const FEWER: u64 = 16
+
+/// Blocks one after another. A blank one, as almost all those of a white page, is only its level: it takes no coefficients.
+@derive(std.Default)
+struct Blocks {
+    /// The level of each block in the low 16 bits, and over them its place in `coef`, from 1 on, if it has any coefficient but the first.
+    heads: Vec<u64> = []
+    coef: Vec<i16> = []
+    /// Places taken in `coef`, of as many numbers as are kept of a block.
+    n: u64 = 0
+}
+
+@inline
+@overflow(wrap)
+priv fn level(h: u64) -> i32 { (h & 65535).to_u16().to_i16().to_i32() }
 
 /// What a thread reads: from byte `from` until a unit begins at `stop` or after it, and then until it meets the next one.
 struct Leg {
@@ -21,10 +35,10 @@ struct Leg {
     n: u64 = 0
     dry: u64 = 0
     preds: [i32; 4] = [0; 4]
-    /// Whole units, where each one begins, in bits, and their coefficients.
+    /// Whole units, where each one begins, in bits, and their blocks.
     units: u64 = 0
     marks: Vec<u64> = []
-    coef: Vec<i16> = []
+    blocks: Blocks = Blocks {}
     /// The data ended.
     over: bool = false
     /// There was no room for more.
@@ -70,43 +84,54 @@ priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec
     let k = Jpeg { s, at: p.at, acc: p.acc, n: p.n, dry: p.dry }
     let preds = p.preds
     let blank: [i16; 64] = [0; 64]
+    let c = blank
     while !p.over && !p.full {
         let bit = k.place()
         if !f(bit) { break }
-        let to = p.units * per * keep
-        if p.coef.len() < to + per * keep {
-            let more = std.num.max<u64>(p.coef.len() / 4, per * keep * 64)
-            if left.fetch_sub(more.to_i64(), .Relaxed) < more.to_i64() {
+        let to = p.units * per
+        let (heads, coef) = (p.blocks.heads.len(), p.blocks.coef.len())
+        let (heads, coef) = (if heads < to + per { std.num.max<u64>(heads / 2, per * 64) } else { 0 }, if coef < (p.blocks.n + per) * keep { std.num.max<u64>(coef / 4, per * keep * 64) } else { 0 })
+        if heads + coef > 0 {
+            // a head takes as much as four coefficients
+            let more = (heads * 4 + coef).to_i64()
+            if left.fetch_sub(more, .Relaxed) < more {
                 p.full = true
                 break
             }
-            let room: Vec<i16> = Vec.filled(more, 0)
-            p.coef.append_copy(room)
+            let a: Vec<u64> = Vec.filled(heads, 0)
+            p.blocks.heads.append_copy(a)
+            let b: Vec<i16> = Vec.filled(coef, 0)
+            p.blocks.coef.append_copy(b)
         }
         let was = preds
+        let taken = p.blocks.n
         let from = (k.at, k.acc, k.n, k.dry)
         for i in 0..parts.len() {
             let pred = preds[i & 3]
             for b in 0..parts[i].h * parts[i].v {
-                let c = blank
-                let _last = k.block(dct[parts[i].dc], act[parts[i].ac], mut pred, mut c)
-                let at = to + (parts[i].off + b) * keep
-                if keep == 64 {
-                    let whole = p.coef.slice_mut(at, at + 64)
-                    for i in 0..64 { whole[i] = c[i] }
-                } else {
-                    let few = p.coef.slice_mut(at, at + FEWER)
-                    for y in 0..4 { for x in 0..4 { few[y * 4 + x] = c[y * 8 + x] } }
-                    let any: i16 = 0
-                    for i in 1..64 { any |= c[i] }
-                    few[16] = any
+                let last = k.block(dct[parts[i].dc], act[parts[i].ac], mut pred, mut c)
+                let h = (pred & 65535).to_u64()
+                if last > 0 {
+                    let at = p.blocks.n * keep
+                    p.blocks.n += 1
+                    h |= p.blocks.n << 16
+                    if keep == 64 {
+                        let whole = p.blocks.coef.slice_mut(at, at + 64)
+                        for i in 0..64 { whole[i] = c[i] }
+                    } else {
+                        let few = p.blocks.coef.slice_mut(at, at + FEWER)
+                        for y in 0..4 { for x in 0..4 { few[y * 4 + x] = c[y * 8 + x] } }
+                    }
+                    c = blank
                 }
+                p.blocks.heads[to + parts[i].off + b] = h
             }
             preds[i & 3] = pred
         }
         if k.n < 8 * k.dry {
             // it is past the end: this unit is not whole, and whoever goes on begins with it
             p.over = true
+            p.blocks.n = taken
             preds = was
             k.at = from.0
             k.acc = from.1
@@ -125,9 +150,9 @@ priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec
 }
 
 /// The levels just before unit `u` of a leg that began with zeros.
-priv fn Leg.levels(p: Leg, u: u64, parts: Vec<Spot>, per: u64, keep: u64) -> [i32; 4] {
+priv fn Leg.levels(p: Leg, u: u64, parts: Vec<Spot>, per: u64) -> [i32; 4] {
     let r: [i32; 4] = [0; 4]
-    if u > 0 { for k in 0..parts.len() { r[k & 3] = p.coef[((u - 1) * per + parts[k].off + parts[k].h * parts[k].v - 1) * keep].to_i32() } }
+    if u > 0 { for k in 0..parts.len() { r[k & 3] = level(p.blocks.heads[(u - 1) * per + parts[k].off + parts[k].h * parts[k].v - 1]) } }
     r
 }
 
@@ -159,10 +184,10 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
     let first = Leg { stop: 0, at: j.at }
     // units that are in their place already, and those of a row that is not whole, with their levels right
     let done: u64 = 0
-    let rest: Vec<i16> = []
+    let rest = Blocks {}
     let poor = false
     // the memory of the legs, from one turn to the next
-    let stock: Vec<Vec<i16>> = []
+    let stock: Vec<Blocks> = []
     while done < all {
         if late(until) {
             gone = true
@@ -185,15 +210,19 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         }
         // what they keep may not add up from turn to turn
         let kept: u64 = 0
-        for v in stock { kept += v.len() }
+        for v in stock { kept += v.coef.len() + v.heads.len() * 4 }
         if kept > room * 2 { stock = [] }
-        // about what each will need, and half as much again
-        let guess = (all * per * keep / (end - begin) * each / 2 * 3 / (per * keep) + 64) * per * keep
+        // about the blocks that each will have, and half as many again; and of them, those that so few bytes can fill
+        let guess = (all * each * 3 / 2 / (end - begin) + 64) * per
         for i in 0..n {
-            if i == stock.len() { stock.push(Vec.filled(std.num.min<u64>(guess, room / n), 0)) }
-            legs[i].coef = std.mem.take(mut stock[i])
+            if i == stock.len() {
+                let some = std.num.min<u64>(guess, room / n / keep)
+                stock.push(Blocks { heads: Vec.filled(some, 0), coef: Vec.filled(std.num.min<u64>(some * keep, each * 16), 0) })
+            }
+            legs[i].blocks = std.mem.take(mut stock[i])
+            legs[i].blocks.n = 0
         }
-        let left = std.sync.Atomic.new<i64>((room * 2 + per * keep * 64 * n).to_i64())
+        let left = std.sync.Atomic.new<i64>((room * 2 + per * (keep + 4) * 64 * n).to_i64())
         std.tasks.par_for_chunks_mut(mut legs, 1) { _i, mut p =>
             let stop = p[0].stop
             p[0].read(s, dct, act, parts, per, keep, left) { bit => bit < stop }
@@ -215,7 +244,7 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
             }
         }
         // what goes on from what
-        let runs: Vec<Joint> = [Joint { first: done - rest.len() / (per * keep), leg: n, from: 0, off: [0; 4] }]
+        let runs: Vec<Joint> = [Joint { first: done - rest.heads.len() / per, leg: n, from: 0, off: [0; 4] }]
         let have = done
         let off: [i32; 4] = [0; 4]
         let u: u64 = 0
@@ -226,8 +255,8 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
             if i + 1 == n || legs[i].met == std.u64.MAX || legs[i].units == 0 { break }
             let next = legs[i].met
             if next > legs[i + 1].units { break }
-            let a = legs[i].levels(legs[i].units, parts, per, keep)
-            let b = legs[i + 1].levels(next, parts, per, keep)
+            let a = legs[i].levels(legs[i].units, parts, per)
+            let b = legs[i + 1].levels(next, parts, per)
             for c in 0..4 { off[c] += a[c] - b[c] }
             u = next
             i += 1
@@ -238,8 +267,8 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         poor = poor || i * 2 + 1 < n
         first = Leg { stop: 0, at: legs[i].at, acc: legs[i].acc, n: legs[i].n, dry: legs[i].dry, preds: legs[i].preds }
         for c in 0..4 { first.preds[c] += off[c] }
-        let many: Vec<Vec<i16>> = []
-        for i in 0..n { many.push(std.mem.take(mut legs[i].coef)) }
+        let many: Vec<Blocks> = []
+        for i in 0..n { many.push(std.mem.take(mut legs[i].blocks)) }
         many.push(std.mem.take(mut rest))
         let top = runs[0].first / mw
         let whole = if have >= all { mh } else { have / mw }
@@ -253,36 +282,36 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
             std.tasks.par_for_chunks_mut(mut w.px[k][a..b], line) { r, mut out =>
                 let y = top + r / p.v
                 let run = joint(runs, y * mw)
+                let t: [i16; 64] = [0; 64]
                 for x in 0..mw {
                     while run + 1 < runs.len() && runs[run + 1].first <= y * mw + x { run += 1 }
                     let g = runs[run]
                     for h in 0..p.h {
                         if x * p.h + h >= p.bw { break }
-                        let at = ((g.from + y * mw + x - g.first) * per + p.off + r % p.v * p.h + h) * keep
-                        let c = many[g.leg][at..at + keep]
-                        let t: [i16; 64] = [0; 64]
-                        let any: i16 = 0
-                        if keep == 64 { for i in 0..64 {
-                            t[i] = c[i]
-                            if i > 0 { any |= c[i] }
-                        } } else {
-                            for i in 0..4 { for z in 0..4 { t[i * 8 + z] = c[i * 4 + z] } }
-                            any = c[16]
+                        let e = many[g.leg].heads[(g.from + y * mw + x - g.first) * per + p.off + r % p.v * p.h + h]
+                        if e >> 16 > 0 {
+                            let at = ((e >> 16) - 1) * keep
+                            let c = many[g.leg].coef[at..at + keep]
+                            if keep == 64 { for i in 0..64 { t[i] = c[i] } } else { for i in 0..4 { for z in 0..4 { t[i * 8 + z] = c[i * 4 + z] } } }
                         }
-                        t[0] = (t[0].to_i32() + g.off[k & 3]).to_i16()
-                        idct(t, table, if any == 0 { 0 } else { 1 }, size, mut out, (x * p.h + h) * size, p.bw * size, scale)
+                        t[0] = (level(e) + g.off[k & 3]).to_i16()
+                        idct(t, table, e >> 16, size, mut out, (x * p.h + h) * size, p.bw * size, scale)
                     }
                 }
             }
         }
         for i in whole * mw..have {
             let g = runs[joint(runs, i)]
-            let e = rest.len()
-            let at = (g.from + i - g.first) * per * keep
-            for z in 0..per * keep { rest.push(many[g.leg][at + z]) }
             for k in 0..parts.len() { for b in 0..parts[k].h * parts[k].v {
-                let t = e + (parts[k].off + b) * keep
-                rest[t] = (rest[t].to_i32() + g.off[k & 3]).to_i16()
+                let e = many[g.leg].heads[(g.from + i - g.first) * per + parts[k].off + b]
+                let h = ((level(e) + g.off[k & 3]) & 65535).to_u64()
+                if e >> 16 > 0 {
+                    let at = ((e >> 16) - 1) * keep
+                    for z in 0..keep { rest.coef.push(many[g.leg].coef[at + z]) }
+                    rest.n += 1
+                    h |= rest.n << 16
+                }
+                rest.heads.push(h)
             } }
         }
         for i in 0..n { stock[i] = std.mem.take(mut many[i]) }
@@ -296,14 +325,16 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         j.dry = first.dry
         more.units = done
         more.preds = first.preds
-        more.coef = if keep == 64 { rest } else {
-            // of the others it only matters whether there was any
-            let c: Vec<i16> = Vec.filled(rest.len() / keep * 64, 0)
-            for i in 0..rest.len() / keep {
-                for y in 0..4 { for x in 0..4 { c[i * 64 + y * 8 + x] = rest[i * keep + y * 4 + x] } }
-                c[i * 64 + 63] = rest[i * keep + 16]
+        more.coef = Vec.filled(rest.heads.len() * 64, 0)
+        for i in 0..rest.heads.len() {
+            let e = rest.heads[i]
+            if e >> 16 > 0 {
+                let at = ((e >> 16) - 1) * keep
+                for z in 0..keep { more.coef[i * 64 + (if keep == 64 { z } else { z / 4 * 8 + z % 4 })] = rest.coef[at + z] }
+                // of the others it only matters that there was any
+                if keep < 64 { more.coef[i * 64 + 63] = 1 }
             }
-            c
+            more.coef[i * 64] = level(e).to_i16()
         }
         return false
     }
@@ -353,6 +384,36 @@ test "a scan begun at many places is the same as from the beginning" {
                 }
                 assert same_leap(t, 0) && same_leap(t, 600)
             }
+        }
+    }
+}
+
+test "blank blocks take no coefficients, and among others they give the same" {
+    provide { std.tasks.PoolTasks } {
+        // the code 00 is a zero and the end of a block, and 01 a number of one bit
+        let counts: Vec<u8> = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let seed: u32 = 5
+        for (n, often) in [(1u8, 0u32), (1, 9), (3, 40)] {
+            let data: Vec<u8> = []
+            for _i in 0..90000 {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                data.push_byte(if (seed >> 16) % 1000 < often { (seed >> 8 & 127).to_u8() } else { 0 })
+            }
+            let s: Vec<u8> = [255, 0xd8]
+            for t in [0u8, 16] {
+                s.append_copy([255, 0xc4, 0, 21, t])
+                s.append_copy(counts)
+                s.append_copy([0, 1])
+            }
+            s.append_copy(bare_jpeg(0xc1, 1600, n, 0)[46..].to_vec())
+            s.append_copy(data)
+            for want in [0u64, 400, 200] { assert same_leap(s, want) }
+            let h = [huff(counts, [0u8, 1])].to_vec()
+            let p = Leg { stop: 0, at: 0 }
+            p.read(data, h, h, [Spot { c: 0, dc: 0, ac: 0, tq: 0, bw: 200, h: 1, v: 1, off: 0 }], 1, 64, std.sync.Atomic.new<i64>(1 << 40)) { _bit => true }
+            let some: u64 = 0
+            for i in 0..p.units { if p.blocks.heads[i] >> 16 > 0 { some += 1 } }
+            assert p.units > 100000 && p.blocks.n == some && some * 4 < p.units && (some > 0) == (often > 0)
         }
     }
 }

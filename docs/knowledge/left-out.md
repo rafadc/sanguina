@@ -92,6 +92,10 @@ Before trying one of these again, see whether its reason is still true.
 | Giving each component of a JPEG 2000 picture the planes of its bands only when its turn comes | One tile of 2400 x 3000 in three components: 199 → 186 MB with one thread, and 199 → 205 with three. Nothing in seven real files | [pictures](pictures.md) |
 | Unpacking a Flate picture that goes by rows in batches of 512 KB or 1 MB, and not of 4 | Turning to a page whose picture is 5.3 MB: 32.7 → 32.5 and 33.0 ms with 6 threads, 62 → 59 with one. What helps is not going by rows | [pictures](pictures.md) |
 | Reading the JPEG that is a soft mask at a half or less, as its picture is | Not built. In a page whose mask is 4093 x 1390 for colours read at a quarter it would save some 8 of 36 ms, but it changes the pixels and nothing says that they would be nearer | [pictures](pictures.md) |
+| Not reading or painting pictures that something opaque hides later | Counted, not built: none in 704 pages of 146 public documents | [pictures](pictures.md) |
+| Leaving out the sums of black in `cmyk8` where eight samples have none | The same pixels, and 2.1 and 0.3% fewer instructions in two pages of photographs in CMYK: few have exactly none in all eight | [colour](colour.md) |
+| Cutting contents from 1 MB on, and not from 4 (`Doc.piece`) | Two pages with a content of 1.8 MB, with 2 to 6 threads: one 2 to 10% sooner, the other 10 to 11% later | [threads](threads.md) |
+| Less than 3 s to paint what was read when the clock of a page ends (`GRACE_NS`) | The hostile files that end at 33 s do so for it: the rest stops at 30. They have 45, so nothing is gained, and less of the page would be seen | [budgets](budgets.md) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 
