@@ -92,6 +92,7 @@ Before trying one of these again, see whether its reason is still true.
 | Giving each component of a JPEG 2000 picture the planes of its bands only when its turn comes | One tile of 2400 x 3000 in three components: 199 → 186 MB with one thread, and 199 → 205 with three. Nothing in seven real files | [pictures](pictures.md) |
 | Unpacking a Flate picture that goes by rows in batches of 512 KB or 1 MB, and not of 4 | Turning to a page whose picture is 5.3 MB: 32.7 → 32.5 and 33.0 ms with 6 threads, 62 → 59 with one. What helps is not going by rows | [pictures](pictures.md) |
 | Reading the JPEG that is a soft mask at a half or less, as its picture is | Not built. In a page whose mask is 4093 x 1390 for colours read at a quarter it would save some 8 of 36 ms, but it changes the pixels and nothing says that they would be nearer | [pictures](pictures.md) |
+| Running a content of 1 to 4 MB while it is still being inflated | Not built. Many threads inflate it already, and on x86-64 with 4 it takes 3 of the 33 ms of the two pages where it was looked at. If inflating took nothing in all 576 pages that the arena turns, the note of turning would go from 0.969 to 0.971, and that of enlarging from 0.952 to 0.955; with half of it, half. For that the interpreter would have to stop safely where the data ends for now, in a string or in a picture between `BI` and `EI`, and end in the same state if the stream is broken | [threads](threads.md) |
 
 PR 15 was measured after its text was written, on the M4 with the seed 525608750. These numbers are not in `results.jsonl`:
 

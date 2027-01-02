@@ -1558,6 +1558,7 @@ fn Gen.show(mut g: Gen, mut d: Doc, s: [u8]) needs { std.tasks.Tasks } {
     let b = Bounds {}
     d.prof.enter(P_TEXT)
     g.text(mut d, s, mut b)
+    g.ink_letters(mut d)
     g.flush_text(mut d, a, b)
     g.flush_wild(mut d)
     d.prof.leave()
@@ -1575,6 +1576,7 @@ fn Gen.show_list(mut g: Gen, mut d: Doc, t: Store, o: Obj) needs { std.tasks.Tas
             g.tm = (if vert { Mat { f: k } } else { Mat { e: k * g.g.tz } }).then(g.tm)
         } else if v.k == STR { g.text(mut d, t.bytes(v), mut b) }
     }
+    g.ink_letters(mut d)
     g.flush_text(mut d, a, b)
     g.flush_wild(mut d)
     d.prof.leave()
@@ -1640,6 +1642,66 @@ fn Gen.flush_wild(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
         g.fill_edges(mut d, a, w.1, false, false)
         g.spoken(from, false)
     }
+}
+
+/// A letter with a stroke, in user space, and where its sides are in `Gen.inked_sides` if it is also filled. Then its stroke: its sides, what it covers and how much work it was.
+struct Inked { p: Path, fill: bool, from: u64, to: u64, box: Bounds, sides: Vec<Edge> = [], cover: Bounds = Bounds {}, work: u64 = 0 }
+
+/// Parts of an outline, and pixels across a letter and its pen, up to which it waits for others; and parts of all those that wait. It is what
+/// holds the memory: a stroke has some hundred sides for each part at most.
+const INKED_PARTS: u64 = 512
+const INKED_WIDE: f64 = 8192.0
+const INKED_PEN: f64 = 512.0
+const INKED_ALL: u64 = 4096
+/// Parts of a string from which many threads are worth it: to wake them takes as long as the strokes of some six letters.
+const INKED_FEW: u64 = 160
+
+/// Whether the stroke of a letter depends on nothing but itself, so that it can wait for those after it.
+fn Gen.can_wait(g: Gen, d: Doc, mode: i64, parts: u64, r: Box4, pad: f64) -> bool needs { std.tasks.Tasks } {
+    (mode == 1 || mode == 2) && parts <= INKED_PARTS && g.g.dash0 == g.g.dash1 && g.g.sp.k == NULL && g.g.fp.k == NULL && g.g.fa >= 1.0 && g.g.sa >= 1.0 && g.g.blend == 0 && g.g.soft == 0 && r.x1 - r.x0 < INKED_WIDE && r.y1 - r.y0 < INKED_WIDE && pad < INKED_PEN && d.share == 1 && std.tasks.Tasks.width() > 1
+}
+
+/// Paints the letters that wait, in their order. Their strokes are made by many threads: for a large letter it is nearly all the work.
+fn Gen.ink_letters(mut g: Gen, mut d: Doc) needs { std.tasks.Tasks } {
+    if g.inked.len() == 0 { return }
+    let all = std.mem.take(mut g.inked)
+    let sides = std.mem.take(mut g.inked_sides)
+    let (m, pen, view) = (g.g.m, g.pen(), g.s.clips[g.g.clip.to_u64()].r)
+    let many = all.len() > 1 && g.inked_parts >= INKED_FEW
+    g.inked_parts = 0
+    if many {
+        std.tasks.par_for_chunks_mut(mut all, 1) { _i, mut q =>
+            let c = cadence([])
+            let (b, work) = q[0].p.stroke_as(m, pen, [], mut c, view, mut q[0].sides)
+            q[0].cover = b
+            q[0].work = work
+        }
+    }
+    // those before the one that stopped it are painted
+    let was = g.stop
+    for i in 0..all.len() {
+        if g.stop && !was { break }
+        let from = g.s.ops.len()
+        if all[i].fill {
+            let a = g.s.edges.len()
+            for e in sides[all[i].from..all[i].to] { g.s.edges.push(e) }
+            g.fill_edges(mut d, a, all[i].box, false, false)
+        }
+        let a = g.s.edges.len()
+        if many { g.s.edges.append_copy(all[i].sides) } else {
+            let (b, work) = g.outline(all[i].p, view)
+            all[i].cover = b
+            all[i].work = work
+        }
+        g.worked(all[i].work)
+        g.fill_edges(mut d, a, all[i].cover, false, true)
+        g.spoken(from, false)
+    }
+    // the next string has no need to ask for room
+    all.clear()
+    sides.clear()
+    g.inked = all
+    g.inked_sides = sides
 }
 
 /// Sides that strings of small letters may have together.
@@ -1923,6 +1985,18 @@ fn Gen.fill_letter(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), a: u64
     }
 }
 
+/// An outline in user space, where the pen lives.
+priv fn Path.placed(p: Path, m: Mat) -> Path {
+    let r = Path { verbs: p.verbs.clone() }
+    let i: u64 = 0
+    while i + 1 < p.pts.len() {
+        r.pts.push(m.x(p.pts[i], p.pts[i + 1]))
+        r.pts.push(m.y(p.pts[i], p.pts[i + 1]))
+        i += 2
+    }
+    r
+}
+
 fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, place: Mat, mode: i64, clip: Rect, mut b: Bounds) needs { std.tasks.Tasks } {
     let k = d.outline(mut q, gid)
     // nor does it clip: text without any outline, as one of only spaces, leaves the clip as it was (9.3.6)
@@ -1941,6 +2015,14 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         if flip { turn(mut g.tclip, a) }
         g.tbox.add(c.x0, c.y0)
         g.tbox.add(c.x1, c.y1)
+    }
+    if g.can_wait(d, mode, q.paths[k].verbs.len(), r, pad) {
+        let a = g.inked_sides.len()
+        let c = if mode == 2 { g.fonts.straight(mut q, k, m, flip, mut g.inked_sides) } else { Bounds {} }
+        g.inked.push(Inked { p: q.paths[k].placed(place), fill: mode == 2, from: a, to: g.inked_sides.len(), box: c })
+        g.inked_parts += q.paths[k].verbs.len()
+        if g.inked_parts >= INKED_ALL { g.ink_letters(mut d) }
+        return
     }
     let save = g.g
     let from = g.s.ops.len()
@@ -1963,14 +2045,7 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         }
     }
     if mode & 3 == 1 || mode & 3 == 2 {
-        // the pen lives in user space: the outline is taken there first
-        let p = Path { verbs: q.paths[k].verbs.clone() }
-        let i: u64 = 0
-        while i + 1 < q.paths[k].pts.len() {
-            p.pts.push(place.x(q.paths[k].pts[i], q.paths[k].pts[i + 1]))
-            p.pts.push(place.y(q.paths[k].pts[i], q.paths[k].pts[i + 1]))
-            i += 2
-        }
+        let p = q.paths[k].placed(place)
         let a = g.s.edges.len()
         let dashed = g.g
         if g.fine_dashes() > 0.0 { g.blur_dashes() }
@@ -2486,4 +2561,24 @@ test "a letter that is only moved is where drawing it again would put it, and ma
         }
     }
     assert all.age > 2 && q.shapes.len() == 2
+}
+
+test "the letters with a stroke of a string are the same by one thread and by many" {
+    let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/ExtGState<</A<</CA 0.5/ca 0.5>>>>"
+    // short and long, one over another, in pieces, turned, dashed, translucent, cut by a clip, and some that go on past what waits at once
+    let many = "S8&@".repeat(70)
+    let long = "(Bag 8&g) Tj (Bag 8&g) Tj ($many) Tj"
+    for text in [
+        "2 Tr 2 w 5 60 Td (A) Tj (Bag) Tj", "1 Tr 0 w 5 60 Td (Bag) Tj", "2 Tr 3 w -14 Tc 5 60 Td (Bagger) Tj", "2 Tr 1 w 5 60 Td [(Ba) 300 (g) -200 (8&)] TJ"
+        "2 Tr 2 w [3 2] 0 d 5 60 Td (Bag) Tj", "2 Tr 2 w /A gs 5 60 Td (Bag) Tj", "6 Tr 2 w 5 60 Td (Bag) Tj", "2 Tr 2 w 1 j 0.7 0.7 -0.7 0.7 40 5 Tm (Bag 8) Tj"
+        "2 Tr 0.3 w -25 Tc 5 60 Td $long", "2 Tr 2 w 0 j -1 0 0 1 90 40 Tm (Bag) Tj 0 Tr (x) Tj"
+    ] {
+        let page = "1 0 0 RG 0 0 1 rg 10 10 70 75 re W n BT /F 40 Tf $text ET"
+        let one: Vec<u32> = []
+        provide { std.tasks.Tasks.Deterministic } { one = drawn(font, page, "") }
+        provide { std.tasks.PoolTasks } { assert drawn(font, page, "") == one }
+        let ink: u64 = 0
+        for c in one { if c != 0xffffffff { ink += 1 } }
+        assert ink > 100
+    }
 }

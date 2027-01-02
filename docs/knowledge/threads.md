@@ -68,6 +68,9 @@ description: What each thread copies, what is shared, and what is forgotten when
   `Doc.page_size` and the links have no threads and skim alone.
   The header of a stream may name one object millions of times: no more are kept than the table has in that stream. The threads stop at the deadline of the
   page, and then the old way finds it.
+- The strokes of the letters of a string (`Gen.ink_letters`). The letters wait until the string ends, or until they have `INKED_ALL` parts, and are painted in their
+  order, so the list is the same as by one thread. Only strokes that depend on nothing else wait: plain colours, no dashes, no transparency. From `INKED_FEW` parts on it is
+  worth it: waking the threads takes as long as some six Latin letters, and with no limit pages of strings of two letters took 50% longer. Word writes its false bold so, a string for each word.
 - Unpacking: pictures (`later.blood`), a long Flate stream (`wide.blood`), a JPEG (`leap.blood`, or by its restart markers),
   the tiles of JPEG 2000 (`jpx.blood`).
 
