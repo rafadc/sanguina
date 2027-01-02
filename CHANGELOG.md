@@ -36,6 +36,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
 - **Photographs squeezed in one direction**, as a cover kept with more rows to the inch than columns, are as sharp in the other as they should be. They were read at the detail of the direction that loses most.
 - **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.
+- **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 
 ## 0.3.3 (2027-01-01)
 

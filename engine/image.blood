@@ -602,6 +602,8 @@ struct Convert {
     plain: bool = false
     /// Four inks of 8 bits, straight to the screen: how much of each ink each byte is, 256 for each one.
     inks: Vec<f32> = []
+    /// What `cmyk8` mixes.
+    mixes: Vec<f32> = []
     lo: [f64; 32] = [0.0; 32]
     step: [f64; 32] = [0.0; 32]
     memo_key: Vec<u64> = []
@@ -657,6 +659,7 @@ priv fn Convert.new(s: Scene, pic: Pic) -> Convert {
         }
     } else if n == 3 && pic.bits == 8 && s.spaces[sp].kind == CS_RGB && same { c.plain = true } else if n == 4 && pic.bits == 8 && s.spaces[sp].kind == CS_CMYK && pic.key.len() < 8 {
         for i in 0..4 { for v in 0..256 { c.inks.push(unit(c.lo[i] + v.to_f64() * c.step[i]).to_f32()) } }
+        c.mixes = all_inks()
     } else {
         // a value that belongs in another place, so that no sample is there to begin with
         c.memo_key = Vec.filled(4096, 0)
@@ -709,7 +712,7 @@ priv fn Convert.four_inks(c: Convert, src: [u8], n: u64, mut out: [u8]) {
                 let table = c.inks[k * 256..k * 256 + 256]
                 for i in 0..some { ink[k * 8 + i] = table[from[i * 4 + k].to_u64()] }
             }
-            cmyk8(ink, mut got)
+            cmyk8(ink, c.mixes, mut got)
         }
         for i in 0..some { put(mut out, (x + i) * 4, got[i]) }
         x += some
@@ -1801,6 +1804,11 @@ test "four inks eight at a time have the colour of each sample" {
             // the ends of each ink too, where it goes out of what a screen can show
             src.push(if v >> 30 == 0 { 0 } else if v >> 30 == 1 { 255 } else { (v >> 16).to_u8() })
         }
+        // eights with all of an ink in one half, or all but one, as in a photograph
+        for x in 4000u64..12000 { for k in 0u64..4 {
+            let at = x * 4 + k
+            if x % 8 != 5 || (x >> 6) & 1 == 0 { src[at] = (src[at] & 127) | if ((x >> 7) >> k.to_u32()) & 1 == 1 { 128 } else { 0 } }
+        } }
         // some of one flat colour, and eight that are others only in the last byte
         for x in 1000u64..1100 { for k in 0u64..4 { src[x * 4 + k] = (k * 60 + 9).to_u8() } }
         src[1063 * 4 + 3] = 0
