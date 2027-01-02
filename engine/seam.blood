@@ -418,6 +418,52 @@ fn Band.close_within(mut b: Band, r: Rect) {
     for y in r.y0..r.y1 { b.close_part((y - b.y0).to_u64(), r.x0.to_u64(), r.x1.to_u64()) }
 }
 
+/// A pixel that no side of a clip goes through.
+const UNCUT: [f32; 4] = [0.0, 0.0, 1.0, 1.0]
+/// How far a mask may be, in levels, from the product of its two sides.
+const CUT_OFF: i32 = 3
+
+/// What a clip that is not a rectangle leaves of a pixel, if it is a rectangle there: an upright side, a level one, or the corner of both, as in a clip with a
+/// notch. A mask says only how much. The pixels above and below say how much of the width, and those beside it how much of the height; with a slanted side, or two,
+/// their product is another.
+priv fn Band.cut_part(b: Band, m: u64, x: u64, y: i32, all: Rect) -> Option<[f32; 4]> {
+    let at = (y - b.y0).to_u64() * b.w + x
+    let v = b.masks[m].m[at].to_i32()
+    let l = if x.to_i32() > all.x0 { b.masks[m].m[at - 1].to_i32() } else { 0 }
+    let r = if x.to_i32() + 1 < all.x1 { b.masks[m].m[at + 1].to_i32() } else { 0 }
+    let u = if y > all.y0 { b.masks[m].m[at - b.w].to_i32() } else { 0 }
+    let d = if y + 1 < all.y1 { b.masks[m].m[at + b.w].to_i32() } else { 0 }
+    // where the next row is in another band and the one that is here ends the side, the height tells the width
+    let high = std.num.max<i32>(l, r)
+    if (y == b.y0 || y + 1 == b.y1) && high > 0 && std.num.max<i32>(u, d) < v && (u + d == 0 || (high == 255 && std.num.min<i32>(l, r) == 0)) {
+        let wide = std.num.min<i32>((v * 255 + high / 2) / high, 255)
+        if y == b.y0 { u = wide } else { d = wide }
+    }
+    let (w, h) = (std.num.max<i32>(u, d), std.num.max<i32>(l, r))
+    let off = w * h - v * 255
+    if off > CUT_OFF * 255 || off < -CUT_OFF * 255 || (w < 255 && l == r) || (h < 255 && u == d) { return .None }
+    // the shape is theirs, and how much is what the mask has here: one that is alone is painted as if it was faded
+    let all = v.to_f32() / 255.0
+    let w = if h == 255 { all } else { w.to_f32() / 255.0 }
+    let h = min32(all / w, 1.0)
+    .Some([if l > r { 0.0 } else { 1.0 - w }, if u > d { 0.0 } else { 1.0 - h }, if l > r { w } else { 1.0 }, if u > d { h } else { 1.0 }])
+}
+
+/// Where the pixels from `x` on, up to `to`, stop being whole or faded: at one that the clip hides, or that a side of it cuts.
+priv fn Band.run_end(b: Band, m: u64, x: u64, to: u64, y: i32, all: Rect, hard: bool) -> u64 {
+    let at = (y - b.y0).to_u64() * b.w
+    let row = b.masks[m].m[at..at + to]
+    let end = x
+    let full = std.simd.u8x32.splat(255)
+    while end < to {
+        while end + 32 <= to && (std.simd.u8x32.load_slice(row, end) == full).bitmask() == 0xffffffff { end += 32 }
+        while end < to && row[end] == 255 { end += 1 }
+        if end == to || row[end] == 0 || (hard && b.cut_part(m, end, y, all) is .Some(_)) { break }
+        end += 1
+    }
+    end
+}
+
 /// Paints a picture that has others before or after it. The clips that are rectangles cut it, and do not fade it: a strip often
 /// has one of its own size.
 fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
@@ -442,6 +488,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
     let one = std.simd.f32x4.splat(1.0)
     let alpha = Rgb.byte(o.alpha)
     let n = b.k.to_u64()
+    // a soft mask has no sides
+    let hard = !s.clips[o.clip.to_u64()].sheer
     let last: i32 = -1
     for y in all.y0..all.y1 {
         let high = overlap(box[1], box[3], y.to_f32())
@@ -456,33 +504,60 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
         let at = (y - b.y0).to_u64() * b.w
         let rows = in_quarters(box[1], box[3], y.to_f32())
         let line = (y - b.y0).to_u64()
-        // what others left in part goes below
-        if high >= 1.0 && from < to { b.close_part(line, from, to) }
         if high < 1.0 { stretch(mut b.seams.rows[line], x0, x1) } else {
             stretch(mut b.seams.rows[line], x0, from)
             stretch(mut b.seams.rows[line], to, x1)
         }
         let x = x0
         while x < x1 {
-            if high >= 1.0 && x == from && from < to {
-                x = to
+            // where the side of a clip goes through the pixel, what it leaves of it
+            let part = UNCUT
+            let fade: u32 = 255
+            if mask is .Some(m) {
+                fade = b.masks[m].m[at + x].to_u32()
+                // what nothing of it covers is left as it is, for others to fill
+                if fade == 0 {
+                    x += 1
+                    continue
+                }
+                if hard && fade < 255 { if b.cut_part(m, x, y, all) is .Some(p) {
+                    part = p
+                    fade = 255
+                } }
+            }
+            let cut = part != UNCUT
+            if high >= 1.0 && x >= from && x < to && !cut {
+                let end = to
+                if mask is .Some(m) {
+                    end = b.run_end(m, x + 1, to, y, all, hard)
+                }
+                // what others left in part goes below
+                b.close_part(line, x, end)
+                fill(mut b.cov.slice_mut(x, end), 255)
+                if mask is .Some(m) { mul_row(mut b.cov.slice_mut(x, end), b.masks[m].m[at + x..at + end]) }
+                if o.paint == 0 { b.solid(y, x, end, o.color, o.rest, o.alpha, false, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, x, end, row, 0, o.alpha, false, o.clip) }
+                x = end
+                continue
+            }
+            let (u, v) = (x.to_f32(), y.to_f32())
+            let own = [max32(box[0], u + part[0]), max32(box[1], v + part[1]), min32(box[2], u + part[2]), min32(box[3], v + part[3])]
+            if !(own[2] > own[0] && own[3] > own[1]) {
+                x += 1
                 continue
             }
             let c = if o.paint == 0 { o.color } else { row[x] }
             let q = if alpha == 255 { c } else { mul8(c, alpha) }
-            if mask is .Some(m) { q = mul8(q, b.masks[m].m[at + x].to_u32()) }
-            let whole = x >= from && x < to
-            let (u, v) = (x.to_f32(), y.to_f32())
-            let here = [max32(box[0], u), max32(box[1], v), min32(box[2], u + 1.0), min32(box[3], v + 1.0)]
-            let i = b.seam_at(at + x, here)
-            b.seams.cells[i].hide(q, here)
-            b.seams.cells[i].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], x.to_f32()) })
+            if fade < 255 { q = mul8(q, fade) }
+            let i = b.seam_at(at + x, own)
+            b.seams.cells[i].hide(q, own)
+            if cut {
+                stretch(mut b.seams.rows[line], x, x + 1)
+                b.seams.cells[i].add(q, std.simd.f32x4.from_array(in_quarters(own[0], own[2], u)), in_quarters(own[1], own[3], v), (own[2] - own[0]) * (own[3] - own[1]))
+            } else {
+                let whole = x >= from && x < to
+                b.seams.cells[i].add(q, if whole { one } else if x == x0 { left } else { right }, rows, if whole { high } else { high * overlap(box[0], box[2], u) })
+            }
             x += 1
-        }
-        if high >= 1.0 && from < to {
-            fill(mut b.cov.slice_mut(from, to), 255)
-            if mask is .Some(m) { mul_row(mut b.cov.slice_mut(from, to), b.masks[m].m[at + from..at + to]) }
-            if o.paint == 0 { b.solid(y, from, to, o.color, o.rest, o.alpha, false, s.clips[o.clip.to_u64()].sheer) } else { b.blend(s, y, from, to, row, 0, o.alpha, false, o.clip) }
         }
         if b.k == 1 { b.row = row } else { b.wide = row }
     }
@@ -677,6 +752,35 @@ test "nothing is seen between pictures that lie side by side, nor is any ink los
             } }
             if high > 0.4 { for y in 64u64..76 { for x in 52u64..64 { assert px[y * 100 + x] & 255 <= 1 } } }
         } }
+    }
+}
+
+test "nothing is seen between pictures whose clips have notches, and a slanted clip fades as it did" {
+    let cell = "BI/BPC 8/CS/G/W 1/H 1/F/AHx ID 00> EI Q "
+    provide { std.tasks.PoolTasks } {
+        // four pictures that lie over each other by a little and meet where their clips do, in many places of a pixel and of a band
+        for i in 0u64..40 {
+            let x = 40.0 + i.to_f64() * 0.27
+            let y = 30.0 + i.to_f64() * 1.13
+            let text = ""
+            for k in 0u64..4 {
+                let (a, c) = if k & 1 == 0 { (10.0f64, x) } else { (90.0f64, x) }
+                let (b, e) = if k < 2 { (10.0f64, y) } else { (90.0f64, y) }
+                // the corner that is far from the others lacks a square
+                let (p, q) = (if k & 1 == 0 { 15.0f64 } else { 85.0f64 }, if k < 2 { 15.0f64 } else { 85.0f64 })
+                text.push("q $c $b m $c $e l $a $e l $a $q l $p $q l $p $b l h W n ${std.f64.abs(c - a) + 0.9} 0 0 ${std.f64.abs(e - b) + 0.9} ${std.f64.min(a, c) - 0.45} ${std.f64.min(b, e) - 0.45} cm $cell")
+            }
+            let px = drawn("", text, "")
+            for v in 11u64..89 { for u in 11u64..89 {
+                if (u > 15 && u < 84) || (v > 15 && v < 84) { assert px[v * 100 + u] & 255 <= 2 }
+            } }
+            assert px[1212] & 255 == 255 && px[8787] & 255 == 255
+        }
+        // beside another picture, and as the plain shape
+        let slant = "20 20 m 80 31 l 71 80 l 12 62 l h"
+        let px = drawn("", "q 5 0 0 5 1 1 cm $cell q $slant W n 90 0 0 90 5 5 cm $cell", "")
+        let same = drawn("", "0 g 1 1 5 5 re f $slant f", "")
+        for i in 0..10000 { assert (px[i] & 255) <= (same[i] & 255) + 3 && (same[i] & 255) <= (px[i] & 255) + 3 }
     }
 }
 

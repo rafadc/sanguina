@@ -35,6 +35,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Backgrounds and pictures that fill the page** reach its edge. If their size was rounded to a little less, the last row of pixels was paler.
 - **Pictures cut in strips thinner than a pixel** hide what is below when they lie over others cut in the same way. A third of it was still seen.
 - **Photographs squeezed in one direction**, as a cover kept with more rows to the inch than columns, are as sharp in the other as they should be. They were read at the detail of the direction that loses most.
+- **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.
 
 ## 0.3.3 (2027-01-01)
 
