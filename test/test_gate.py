@@ -41,6 +41,56 @@ with concurrent.futures.ThreadPoolExecutor(3) as pool:
 assert len(began) > 3 and began.count(began[0]) == 1 and not gate.RUNNING, began
 gate.measure_once, gate.ROOM = real, 4000
 
+# worse only by the clock: the processor says whether it may be the computer
+late = new(cpu=1.1, wall=30.1, partial=True, blank=True, far=(255, ''))
+assert gate.waits(base, new(cpu=1.9, wall=9), 30) and gate.waits(base, late, 30) and not gate.waits(base, base, 30)
+assert not gate.waits(base, new(cpu=9, wall=9), 30) and not gate.waits(base, {**late, 'cpu': 29}, 30), 'it takes more processor'
+assert not gate.waits(base, {**late, 'wall': 9}, 30) and not gate.waits(base, new(wall=9, mb=300), 30) and not gate.waits(base, new(wall=9, end='stops with -11'), 30), 'the clock did not do that'
+
+
+def turns(mains, changes, spent=0):
+    """by_turns with these seconds by the clock, or these ends, the last ones again and again: its answer, in how many turns it was slower, and the order."""
+    left, order = {True: list(mains), False: list(changes)}, []
+
+    def draw(main):
+        order.append(main)
+        x = left[main].pop(0) if len(left[main]) > 1 else left[main][0]
+        return new(end=x) if isinstance(x, str) else new(wall=x)
+    return *gate.by_turns(draw, base, gate.worse, [spent])[2:4], order
+
+
+pause, clock, gate.PAUSE, gate.CLOCK = gate.PAUSE, gate.CLOCK, .01, .05
+CRASH = 'stops with -11'
+assert turns([.5], [.6]) == (False, 0, [True, False]), 'the computer was busy, and is not any more'
+assert turns([5, 5, .5], [6, 6, .6])[:2] == (False, 0), 'it was still busy for two turns'
+assert turns([5], [6])[0] is None, 'it goes on being busy, for main too'
+assert turns([.5], [4]) == (True, 3, [True, False, False, True, True, False]), 'the change is the one that waits'
+assert turns([.5, 5, .5], [4, 6, 4])[0] is True, 'and it does not hide behind a busy moment'
+assert turns([.5], [4, 4, .6])[:2] == (False, 2), 'slow twice with main quick beside it, and then right'
+assert turns([.5], [CRASH, .6])[0] is turns([.5], [4, CRASH, .6])[0] is turns([5, .5], [6, CRASH, .6])[0] is True, 'a crash counts if it is seen once'
+assert turns([CRASH], [CRASH])[0] is False, 'main crashes too'
+assert turns([5], [6], 1)[2] == [True, False] and turns([.5], [4], 1)[0] is True, 'no time is left: one more turn, or those that tell that it is slower'
+
+# of conformance, a page that is wrong in main too, and how far
+wrong = lambda off: new(far=(255, ''), off=off)
+assert not gate.worse(wrong(1.27), wrong(1.27)) and not gate.worse(wrong(1.27), wrong(1.4)) and not gate.worse(wrong(1.27), new(far=(0, ''), off=.5))
+assert gate.worse(wrong(1.27), wrong(1.6)) == ['wrong in main too, and farther: 1.27 -> 1.60 times what the arena allows'] and gate.worse(wrong(1.27), wrong(None)) == ['not drawn']
+assert gate.worse(new(far=(0, ''), off=.9), wrong(1.1)) == ['wrong'] and not gate.worse(wrong(None), wrong(3.))
+assert gate.least(wrong(3.), wrong(2.))['off'] == gate.least(wrong(None), wrong(2.))['off'] == 2 and gate.least(wrong(2.), new(far=(0, ''), off=.5))['far'] == (0, '')
+
+# what is seen only in some of the drawings is told
+right = new(far=(0, ''), off=.5)
+assert gate.unsteady(right, right, [wrong(3.), right]) == 'wrong in 1 of 2 drawings, and right in another'
+assert gate.unsteady(base, base, [new(partial=True), new(blank=True), base]).count('1 of 3') == 2
+assert not gate.unsteady(base, new(blank=True), [new(blank=True)] * 2) and not gate.unsteady(base, base, [new(cpu=9), base])
+
+apart = [new(far=(v, pack(2, 2, 30, 30 + v))) for v in (3., 4., 9.)]       # farther each time, by another figure, and only once in a square too
+assert not gate.unsteady(base, apart[0], apart) and not gate.unsteady(base, apart[2], apart)
+assert gate.unsteady(base, base, [apart[0], apart[1], base]) == '0.250 -> 3.000 levels from the answer in 2 of 3 drawings, and right in another'
+
+# the cells of a page of JBIG2: more of them that are wrong is farther, and those that are right say nothing
+assert gate.cells([.2, .9, 0]) == .9 and gate.cells([.9, 50, 0]) == 50 and gate.cells([50, .9, 50, 30]) == 130
+
 crashed = new(end='stops with -11')
 assert gate.worse(base, gate.least(crashed, base)) == gate.worse(base, gate.least(base, crashed)) == ['stops with -11'], 'a crash that comes only sometimes'
 assert not gate.least(new(end='does not end'), base)['end']
@@ -108,6 +158,49 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as d:      # on a disk, as the 
     assert len(look(good, silent)) == 3
     once = engine('once', f'[ -e $3.was ] || [ -e {d}/was-$(basename $1) ] && exec {good}; touch {d}/was-$(basename $1); kill -SEGV $$\n')
     assert ['stops with -11' in f['what'] for f in look(good, once)] == [True] * 3, 'it crashes only the first time'
+
+    # partial the first time, and whole the second: it is told, and stops nothing
+    partial = engine('partial', 'echo \'{"parcial":true}\'\n')
+    first = engine('first', f'[ -e {d}/part-$(basename $1) ] && exec {good}; touch {d}/part-$(basename $1); exec {partial}\n')
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        gate.look('hostile', good, first, None)
+    told_of = [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
+    assert len(told_of) == 3 and all(not f['bad'] and f['what'] == 'partial in 1 of 2 drawings, and right in another' for f in told_of), told_of
+    assert [f['what'] for f in look(good, partial)] == ['partial'] * 3
+
+    # by the clock only: one that waits each time, one that did it once, and a computer that has no room for main either
+    waiting, busy = engine('waiting', f'sleep .8; exec {good}\n'), os.path.join(d, 'busy')
+    was_busy = engine('was_busy', f'[ -e {d}/slept-$(basename $1) ] || sleep .8; touch {d}/slept-$(basename $1); exec {good}\n')
+    main = engine('main', f'[ -e {busy} ] && sleep .8; exec {good} # main\n')
+    gate.CLOCK = 60
+    found = look(good, waiting)
+    assert len(found) == 3 and all('by the clock, in 3 turns with main' in f['what'] for f in found), found
+    assert not look(good, was_busy)
+
+    def nth(name, *does):
+        """An engine that does these things with each file, one each time, and then draws it well."""
+        mine = f'{d}/{name}-$(basename $1)'
+        return engine(name, f'echo >> {mine}; case $(wc -l < {mine}) in ' + ' '.join(f'{i}) {x};;' for i, x in enumerate(does, 1)) + f' esac; exec {good}\n')
+
+    def all_told(old, now):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gate.look('hostile', old, now, None)
+        return [f for f in map(json.loads, out.getvalue().splitlines()) if 'what' in f]
+    told_of = all_told(good, nth('slow_crash', 'sleep .8', 'kill -SEGV $$'))
+    assert len(told_of) == 3 and all(f['bad'] and CRASH in f['what'] for f in told_of), told_of
+    told_of = all_told(good, nth('slow_slow', 'sleep .8', 'sleep .8', 'sleep .8'))
+    assert len(told_of) == 3 and all(not f['bad'] and not f['untold'] and 'in 2 of 3 turns' in f['what'] for f in told_of), told_of
+    tasks, gate.tasks = gate.tasks, lambda part: [{**t, 'limit': .5} for t in tasks(part)]
+    told_of = all_told(good, nth('stopped_crash', f'sleep .8; exec {partial}', 'kill -SEGV $$'))
+    assert len(told_of) == 3 and all(f['bad'] and CRASH in f['what'] for f in told_of), told_of
+    gate.tasks, gate.CLOCK = tasks, .05
+    look(main, good)        # main is kept from a good moment
+    open(busy, 'w').close()
+    told_of = all_told(main, waiting)
+    assert len(told_of) == 3 and not any(f['bad'] for f in told_of) and all(f['untold'] for f in told_of) and 'had no room to tell' in told_of[0]['what'] and 'not drawn again' in told_of[2]['what'], told_of
+    rows, _, left, said = told('hostile', 0, '\n'.join(map(json.dumps, told_of)) + '\n' + FACT % ('hostile', '[]'))
+    assert rows[0][1] and len(left) == 1 and 'whether 3 of hostile files are slower' in said and 'Passes, but not complete' in said, said
+    gate.PAUSE, gate.CLOCK = pause, clock
 
     ended = engine('ended', 'kill -TERM $$\n')
     look(ended, good)

@@ -16,23 +16,30 @@ or without an answer that the arena computes. The last line says then "Passes, b
 | `compare` | `compare.py --all` | A file stops, a page that was whole is not, or only one of the two draws it. Another size and other pixels are only told |
 | `hostile`, `large` | The 318 hostile files of PDF Arena, with one seed. The four that take over 1.9 GB are in a job of their own, with a page of conformance that takes as much | One takes over 3 times what main takes and half a second more, or 100 MB more, or stops, or is partial or blank and was not |
 | `hard` | Infinito and fractal with six seeds, and the other hard pages, abismo in four writings | The same, or a page is farther from its answer |
-| `cases` | The 489 pages of conformance with one seed, and the faults of before | The same. The table names those that are wrong in main too, and they stop nothing |
+| `cases` | The 489 pages of conformance with one seed, and the faults of before | The same. The table names those that are wrong in main too. They stop nothing, unless the change leaves one clearly farther |
 
 All of them also fail if a file of theirs is missing, or if main itself draws nothing and does not say why.
 
 `--only hostile,hard` runs only those, `--name abismo,infinito` only the pages with that in their names, and `--old ENGINE` and `--new ENGINE` take engines that are built.
-`gate.py FOLDER` looks at another checkout.
+`gate.py FOLDER` looks at another checkout. One older than pull request 223 has to be looked at so, with the gate of main: the files of its own are not kept any more.
 
 ## How it decides
 
 Each page is drawn once with the change. What main takes, and how far it is from the answer, is measured once and kept for each engine: the first run after main moves is longer.
 What looks worse is measured again, both engines by turns, and the least of each counts: a busy computer makes a page slower, never faster. The memory is that of the engine without the pages of the PDF, which it maps: the system takes them back when a job is near its cap, and the same engine was of 1773 MB in gigapixel once and of 2689 the next time, with 40 of its own. Of main it is the most seen that counts. A page that the clock stopped has then three times more.
-A crash counts even if it is seen once. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
+A crash counts even if it is seen once. A page that is wrong, blank or partial in one drawing and right in another stops nothing, but is told under "To look at": it may be a race, or only the clock.
+A page that is worse only by the clock, with the processor of before, or that our own limit of time stopped with no more processor than main takes, may be of the change, if it waits for something, or of a computer that gives it no turn.
+So it is drawn alone when the others are done, main beside it each time, for what slows one slows both. It fails if it is slower than main in three of those turns, or crashes in one, and passes if once it is as main was: if main beside it was quicker in another turn, that is told under "To look at".
+All those pages together have 150 seconds. Those of which nothing could be said by then are told, and the result is not complete:
+run the gate again when the computer is quieter. What runs outside the queue goes before what is in it: with a few programs there a gate of twelve threads had four processors and a half. If what is kept of main is much slower than the change, main is measured again, for it may have been measured on a busy moment.
 
 Two gates may run at once, each in its own folder: each stops only its own jobs, and what they keep of main is joined. In one folder they would empty each other's `compare.noindex`.
 A signal to end (SIGTERM) ends its jobs too.
+The jobs enter the queue in the order of `PARTS`, once the engine is built. With the unit tests beside the build and the hard pages first it was no shorter (7.0 to 9.3 minutes, for 6.3 and 7.0):
+the hostile files are the longest, they then wait for the others, and the hard pages once passed the 5 minutes of a quick job and were drawn again.
 
 **The answers.** Infinito, fractal and the hard pages that can be computed have the exact answer of the arena's own sums, saved once. Conformance is judged as the arena does.
+Of a page that main fails too, the distance that the arena computes counts, in times what it allows: the change fails if it is over a tenth farther, or draws nothing. Of a page of JBIG2, which has many cells, it is that of all the cells that are wrong.
 For the others, the answer is what main draws four times larger, made small. A page is worse if in the mean it is a tenth and 0.03 levels (0.005 in the hard ones) farther than main, or if one square of 16 by 16 pixels
 is a quarter and 4 levels farther than the same square was. The mean alone does not see a fault of a few letters.
 
@@ -60,7 +67,8 @@ Then run `gate_files.py` again, and the gate with an engine that has the fault, 
 Put its commit in `ARENA` of `test/gate.py`, and how many pages there are now in `KINDS`, and run `gate_files.py`. The scripts, the hostile files and conformance go in folders with the name of the commit,
 so a gate of before goes on working beside the new one. Draw the new files before with the engine of main: what takes over 1.9 GB goes in `LARGE`. Merge only when the files are on the computer that checks the
 pull requests, or all of them will fail for lack of files. Infinito, fractal, the hard pages and the answers stay, unless `generar.py`, `figuras.py` or `medir/referencia.py` have changed: then
-`hard` and `answers` have to go too. Once no gate of before is in use, its folders can be removed.
+`hard` and `answers` have to go too. Once no gate of before is in use, its folders can be removed. Copy first `out` of the scripts of before
+into the new ones: it says how the hard pages that stay were written, and without it an answer worked out later would be that of another drawing.
 
 ## What it was tried with
 

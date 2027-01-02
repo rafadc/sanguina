@@ -38,6 +38,8 @@ BLOCK = 16              # pixels: a fault of a few of them is lost in the mean o
 TIMES, SECONDS, MORE = 3, .5, 100       # worse: over so many times what main takes, and so many seconds, or so many MB
 SQUARE = 4              # levels that a square of BLOCK pixels may move away from its answer
 AGAIN = 100             # seconds that measuring again may take, once all is drawn
+CLOCK, PAUSE = 150, 5   # seconds for all the pages that are drawn by turns with main, together, and between two turns if main had no room either
+ROUNDS = 3              # turns in which the change has to be slower than main beside it, if it is so only by the clock
 HEAVY = shutil.which('heavy') or os.path.expanduser('~/.local/bin/heavy')
 # name: megabytes, threads, whether it is a quick one for the queue, and the command. The hostile ones fit beside another long job of 3 GB
 PARTS = {'unit': (1300, 2, True, ['blood', 'test', '--release', '--timeout', '90']),
@@ -205,8 +207,13 @@ def squares(kept):
     return array.array('H', zlib.decompress(base64.b64decode(kept))) if kept else []
 
 
+def cells(far):
+    """How far a page of JBIG2 is, from how far each of its cells is: the worst says if it is right, and all that are wrong say how wrong."""
+    return sum(d for d in far if d > 1) or max(far)
+
+
 def aims():
-    """What judges a page of conformance, with the arena's own sums: 0 if it is right, 255 if not."""
+    """What judges a page of conformance, with the arena's own sums: how far it is, in times what the arena allows. Up to 1 it is right."""
     side_of(SEED)
     import conformidad as c, conforme_fallos, numpy as np
     tests, seed = c.importar_pruebas(where('conforme', WRITTEN))
@@ -216,9 +223,9 @@ def aims():
     def judge(name, im):
         aim, zones = tests[name][2], conforme_fallos.ZONAS.get(name)
         if aim is None:
-            return all(d <= c.UMBRAL_JBIG2 for _, d in c.casillas_jbig2(name, seed, im))
+            return cells([d / c.UMBRAL_JBIG2 for _, d in c.casillas_jbig2(name, seed, im)])
         mean = c.color_zonas(im, zones) if zones else c.color_centro(im)
-        return min(np.abs(mean - np.array(a, float)).mean() for a in (aim, *also.get(name, ()))) <= c.UMBRAL
+        return min(np.abs(mean - np.array(a, float)).mean() for a in (aim, *also.get(name, ()))) / c.UMBRAL
     return judge, {n: list(p) for n, p in conforme_fallos.PAGINAS.items()}
 
 
@@ -302,11 +309,12 @@ def measure_once(exe, t, folder, cap, crowded=lambda mb: False):
         im = ppm(out)
         r['blank'] = bool((im == 255).all())      # white: one of another colour may be the right answer
         if 'target' in t:
-            r['far'] = (0, '') if t['judge'](im) else (255, '')
+            off = float(t['judge'](im))
+            r.update(far=(0, '') if off <= 1 else (255, ''), off=round(off, 2))
         elif t['answer']:
             r['far'] = far(im, ppm(t['answer']))
     elif t['answer'] or 'target' in t:
-        r['far'] = (255, '')
+        r.update(far=(255, ''), off=None)
     for f in glob.glob(pre + '*'):
         os.remove(f)
     return r
@@ -321,8 +329,9 @@ def least(a, b, mb=min):
     lucky measure of its memory would stop every change from then on."""
     if a is NOTHING:
         return b
+    near = min((a, b), key=lambda x: (x['far'][0], x.get('off') or 1e9)) if a['far'] and b['far'] else {}
     return dict(a, cpu=min(a['cpu'], b['cpu']), wall=min(a['wall'], b['wall']), mb=mb(a['mb'], b['mb']), end=next((x['end'] for x in (a, b) if x['end'].startswith('stops')), a['end'] and b['end']), partial=a['partial'] and b['partial'],
-                blank=a['blank'] and b['blank'], far=a['far'] and b['far'] and min(a['far'], b['far'], key=lambda f: f[0]))
+                blank=a['blank'] and b['blank'], far=near.get('far'), **({'off': near['off']} if 'off' in near else {}))
 
 
 def worse(old, new, times=TIMES, seconds=SECONDS, slack=.03):
@@ -330,22 +339,68 @@ def worse(old, new, times=TIMES, seconds=SECONDS, slack=.03):
     w = []
     if new['end'] and not old['end']:
         w.append(new['end'])
-    w += [what for what in ('partial', 'blank') if new[what] and not old[what]]
     for k, name in (('cpu', 'of processor'), ('wall', 'by the clock')):
         if new[k] > old[k] * times and new[k] > old[k] + seconds:
             w.append(f'{old[k]:.2f} -> {new[k]:.2f} s {name}')
             break
     if new['mb'] > old['mb'] + MORE:
         w.append(f"{old['mb']} -> {new['mb']} MB")
+    return w + looks_worse(old, new, slack)
+
+
+def looks_worse(old, new, slack=.03):
+    """Of those, what is seen in the page."""
+    w = [what for what in ('partial', 'blank') if new[what] and not old[what]]
     if old['far'] and new['far'] and not new['end']:
         (a, b), (c, d) = old['far'], new['far']
         # a fault of a few letters is lost in the mean, and under another fault in the worst square: each square is compared with itself
         more = max(((y - x, x, y) for x, y in zip(squares(b), squares(d)) if y > x * 1.25 + SQUARE * 100), default=None)
         if c == 255 and a < 255:
             w.append('wrong' if a == 0 else 'not drawn, or of another size')
+        elif c == a == 255 and old.get('off'):      # of conformance, wrong in main too
+            if not new.get('off'):
+                w.append('not drawn')
+            elif new['off'] > old['off'] * 1.1 + slack:
+                w.append(f"wrong in main too, and farther: {old['off']:.2f} -> {new['off']:.2f} times what the arena allows")
         elif c > a * 1.1 + slack or more:
             w.append(f'{a:.3f} -> {c:.3f} levels from the answer' + (f', and {more[1] / 100:.1f} -> {more[2] / 100:.1f} in a square' if more else ''))
     return w
+
+
+def waits(old, new, limit, times=TIMES, seconds=SECONDS):
+    """Whether the change is worse only by the clock: with the processor of before, it is slower, or our own limit of time stopped it. The fault may be
+    of the computer, if others had it."""
+    rest = {**new, 'wall': old['wall']}
+    if new['partial'] and new['wall'] > limit * .9:
+        rest.update({k: old[k] for k in ('partial', 'blank', 'far')})
+    return bool(worse(old, new, times, seconds)) and not worse(old, rest, times, seconds)
+
+
+def by_turns(draw, a, bad, spent):
+    """A page that is worse only by the clock, again with both engines, one beside the other: what slows one slows both. `draw(old)` draws it, `a` is the
+    best of main, `bad(a, b)` what is worse, and `spent` the seconds that all the pages have taken. Gives what main and the change took in the last turn;
+    True if the change crashed, or was the slower one in ROUNDS of them, False if once it was as before, and None if there was no time to tell; in how
+    many turns it was the slower one, and how many there were."""
+    against = turn = 0
+    while True:
+        begun = time.time()
+        got = {main: draw(main) for main in ((False, True) if turn % 2 else (True, False))}
+        r, b, turn = got[True], got[False], turn + 1
+        a = least(a, r, max)
+        slower = bool(bad(r, b))
+        against += slower
+        spent[0] += time.time() - begun
+        if b['end'].startswith('stops') and not a['end']:      # seen once is enough: a busy computer makes none
+            return r, b, True, against, turn
+        if not bad(a, b):
+            return r, b, False, against, turn
+        if against == ROUNDS:
+            return r, b, True, against, turn
+        if not slower:
+            if spent[0] > CLOCK:        # one that is slower each time is followed to its end: there are not many turns left
+                return r, b, None, against, turn
+            time.sleep(PAUSE)
+            spent[0] += PAUSE
 
 
 def partly(old, new):
@@ -355,6 +410,15 @@ def partly(old, new):
     far = [(x, y) for x, y in zip(squares(old['far'][1]), squares(new['far'][1])) if x > 1000]
     less = sum(y < x * .75 for x, y in far)
     return f'nearer in only {less} of the {len(far)} squares that were far: see that it is even' if 0 < less < len(far) * .75 else ''
+
+
+def unsteady(old, new, drawn, slack=.03):
+    """What was seen in some of the drawings of the change and not in another: the least of them hides it. It may be a race, or the clock."""
+    # without the figures, that may be others each time
+    seen = lambda d: {re.sub(r', and [\d.]+ -> [\d.]+ in a square|[\d.]+', '', w): w for w in looks_worse(old, d, slack)}
+    always, each = seen(new), [seen(d) for d in drawn]
+    some = {k: w for s in reversed(each) for k, w in s.items() if k not in always}
+    return '; '.join(f'{w} in {n} of {len(drawn)} drawings, and right in another' for k, w in some.items() if (n := sum(k in s for s in each)) < len(drawn))
 
 
 def enlarge(exe, t, folder):
@@ -384,7 +448,8 @@ def look(part, old, new, only):
     """All the pages of a part with both engines: what is printed is a line of JSON for each thing to tell."""
     started = time.time()
     # the hard pages are drawn the same each time, and all that they lose is many small things
-    bad_of = lambda t, a, b, *limits: worse(a, b, *limits, slack=.005 if t['kind'] in ('exact', 'hard') else .03)
+    slack = lambda t: .005 if t['kind'] in ('exact', 'hard') else .03
+    bad_of = lambda t, a, b, *limits: worse(a, b, *limits, slack=slack(t))
     room = [int(os.environ.get('HEAVY_THREADS') or 4), int(os.environ.get('HEAVY_MEMORY') or 3 << 30) / (1 << 30) * .85]
     todo, files, answers, seen = [], {}, {}, {}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that its folder goes with it
@@ -427,6 +492,9 @@ def look(part, old, new, only):
             if t.get('larger') and not os.path.exists(t['answer']):      # of a case just added: gate_files.py makes those of the heavy pages
                 enlarge(old, t, folder)
         known = {t['name']: had.get(key(t)) for t in todo}
+        for t in todo:      # kept by a gate that did not say how far a wrong page of conformance is
+            if 'target' in t and (k := known[t['name']]) and k['far'] and k['far'][0] and 'off' not in k:
+                known[t['name']] = None
         # what another engine took says which fit together, until this one is measured
         others = {}
         for f in sorted(glob.glob(where('old', None, f'*-{part}-own.json')), key=os.path.getmtime):
@@ -455,6 +523,7 @@ def look(part, old, new, only):
 
         def turns(job):
             t, a, b = job
+            drawn = [b]
             if b['partial'] and b['wall'] > t['limit'] * .9 and not b['end']:
                 # stopped by the clock, maybe only for the work beside it: with more time for both, what they take says it
                 t, a, b = {**t, 'limit': t['limit'] * 3}, NOTHING, NOTHING
@@ -465,16 +534,47 @@ def look(part, old, new, only):
                 for e in ((new, old) if i % 2 else (old, new)):      # main first: the cap of the change comes from what main takes
                     r = measure(e, t, folder, 4000 if e == old else most(job[1] if a is NOTHING else a))
                     a, b = (least(a, r, max), b) if e == old else (a, least(b, r))
+                    drawn += [r] * (e == new)
             if a is not NOTHING and t['limit'] == job[0]['limit']:
                 note(t, dict(a, **({'short': True} if job[1].get('short') else {})))
-            return (t, a, b) if NOTHING not in (a, b) else job
+            return (t, a, b, drawn) if NOTHING not in (a, b) else (*job, drawn)
         bad = [(t, a, b) for t, (a, b) in zip(todo, got) if bad_of(t, a, b, 2, .3)]
-        gone = together(bad, [(3, 3 if b['mb'] > 1000 else 1) for _, _, b in bad], room, 2, turns)
-        for t, a, b in (f.result() for f in gone):
+        clock = [(*j, [j[2]]) for j in bad if waits(j[1], j[2], j[0]['limit'], 2, .3)]
+        bad = [j for j in bad if not waits(j[1], j[2], j[0]['limit'], 2, .3)]
+        gone = [f.result() for f in together(bad, [(3, 3 if b['mb'] > 1000 else 1) for _, _, b in bad], room, 2, turns)]
+        clock += [j for j in gone if waits(j[1], j[2], j[0]['limit'])]
+        gone = [j for j in gone if not waits(j[1], j[2], j[0]['limit'])]
+        # worse only by the clock: alone, when all the others are done
+        spent, sure = [0], 0
+        for t, a, b, drawn in clock:
+            if not bad_of(t, a, b):
+                continue
+            r, c, slower, against, turn = a, b, None, 0, 0
+            if spent[0] <= CLOCK and sure < 3:      # three are enough to stop a change
+                def draw(main):
+                    x = measure(old if main else new, t, folder, 4000 if main else most(a))
+                    if main:
+                        note(t, {**least(a, x, max), **({'short': True} if a.get('short') else {})})
+                    else:
+                        drawn.append(x)
+                    return x
+                r, c, slower, against, turn = by_turns(draw, a, lambda x, y: bad_of(t, x, y), spent)
+            sure += slower is True
+            if slower is False:
+                what = [f'worse than main beside it in {against} of {turn} turns, and as before in another'] * bool(against) + [unsteady(a, c, drawn, slack(t))]
+            else:
+                how = (f"only by the clock, and the computer had no room to tell: beside it main took {r['wall']:.2f} s" if turn else 'only by the clock, and it was not drawn again') if slower is None \
+                    else f'in turn {turn} with main beside it' if c['end'].startswith('stops') else f'in {ROUNDS} turns with main beside it'
+                what = ['; '.join(bad_of(t, r, c) or bad_of(t, a, c)) + ', ' + how]
+            if what := '; '.join(filter(None, what)):
+                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(slower), 'untold': slower is None, 'what': what}))
+        for t, a, b, drawn in gone:
             full = bad_of(t, a, b)
             some = full or [w for w in bad_of(t, a, b, 2, .5) if 'clock' not in w]
             if some:
                 print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': bool(full), 'what': '; '.join(some)}))
+            if what := unsteady(a, b, drawn, slack(t)):
+                print(json.dumps({'kind': t['kind'], 'name': t['name'], 'why': t.get('why', ''), 'bad': False, 'what': what}))
         for t, (a, b) in zip(todo, got):
             if t.get('why', '').startswith('even') and (what := partly(a, b)):
                 print(json.dumps({'kind': 'case', 'name': t['name'], 'why': t['why'], 'bad': True, 'what': what}))
@@ -563,6 +663,9 @@ def tell(name, code, said, rows, bad, left):
         for f in facts:
             if 'pages' not in f:
                 bad.append((f['kind'], f['bad'], f"{f['name']}: {f['what']}" + f" ({f['why']})" * bool(f['why'])))
+        for kind in dict.fromkeys(f['kind'] for f in facts):
+            if names := [f['name'] for f in facts if f['kind'] == kind and f.get('untold')]:
+                left.append(f"whether {len(names)} of {TITLES.get(kind, kind)} are slower, for the computer was busy: {', '.join(names[:12])}{'...' if len(names) > 12 else ''}")
         for f in facts:
             if 'pages' in f:
                 n = sum(b.get('bad', False) for b in facts if b['kind'] == f['kind'])
