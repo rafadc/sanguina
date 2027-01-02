@@ -2024,6 +2024,8 @@ fn Gen.glyph(mut g: Gen, mut d: Doc, mut q: Font, home: (u64, u64), gid: u32, pl
         if g.inked_parts >= INKED_ALL { g.ink_letters(mut d) }
         return
     }
+    // one that cannot wait goes over those that do
+    g.ink_letters(mut d)
     let save = g.g
     let from = g.s.ops.len()
     let both: Option<u64> = if mode & 3 == 2 { g.begin_both() } else { .None }
@@ -2580,5 +2582,20 @@ test "the letters with a stroke of a string are the same by one thread and by ma
         let ink: u64 = 0
         for c in one { if c != 0xffffffff { ink += 1 } }
         assert ink > 100
+    }
+}
+
+test "a letter with a stroke that cannot wait for others goes over those before it and under those after it" {
+    // a is a square, b a comb of 600 parts and c a bar of 30 ems
+    let tt = "78da63606460606067706060623048ce4d2c6080801a20d649cfa94c83f2573030f04864a426a640b83c07808459065000caff01245432724b2a207c5e19202190939f0c95e7d5011222b9891550f3791d8084021033323033805cc0c3c002e6b30021889ffcff3f904cfcffffff02309f014a9e004266200708a07c28f9df02a4e6ff1c0623206f1a532444cd281805d407c054064b91a378148fe2513cf8b111831b83dcff47a378148fe2513c04f01c06c6a3190c015633182a606d7e209fa1d400589e05306800dbfc37e0fd023088e7b7f9cac0c0fc82010d8074014d01f5153880fd1c787f825901dc6b800146346d2c0826a8c50732050e541818b8bf80fa44605d2c4c7b507a2948000061418de7>"
+    let font = "/Font<</F<</Type/Font/Subtype/TrueType/BaseFont/X/Encoding/WinAnsiEncoding/FirstChar 97/LastChar 99/Widths[0 0 0]/FontDescriptor<</Type/FontDescriptor/FontName/X/Flags 32/FontFile2 5 0 R>>>>>>"
+    let file = "5 0 obj<</Filter[/ASCIIHexDecode/FlateDecode]/Length ${tt.len}>>stream\n$tt\nendstream endobj\n"
+    for (text, last) in [("(aba) Tj", 40u64), ("(aca) Tj", 40), ("[(a) 0 (ba)] TJ", 40), ("[(ac) 0 (a)] TJ", 40), ("(abaca) Tj", 60)] {
+        let page = "1 0 0 RG 0 0 1 rg 2 Tr 4 w BT /F 300 Tf 10 Tc 20 20 Td $text ET"
+        let one: Vec<u32> = []
+        provide { std.tasks.Tasks.Deterministic } { one = drawn(font, page, file) }
+        provide { std.tasks.PoolTasks } { assert drawn(font, page, file) == one }
+        // the side of the first square is under the second letter, and that of the last letter is over it
+        assert one[5020] == 0xffff0000 && one[5000 + last] == 0xff0000ff
     }
 }
