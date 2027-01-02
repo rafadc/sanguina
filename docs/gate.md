@@ -61,7 +61,8 @@ Then run `gate_files.py` again, and the gate with an engine that has the fault, 
 Put its commit in `ARENA` of `test/gate.py`, and how many pages there are now in `KINDS`, and run `gate_files.py`. The scripts, the hostile files and conformance go in folders with the name of the commit,
 so a gate of before goes on working beside the new one. Draw the new files before with the engine of main: what takes over 1.9 GB goes in `LARGE`. Merge only when the files are on the computer that checks the
 pull requests, or all of them will fail for lack of files. Infinito, fractal, the hard pages and the answers stay, unless `generar.py`, `figuras.py` or `medir/referencia.py` have changed: then
-`hard` and `answers` have to go too. Once no gate of before is in use, its folders can be removed.
+`hard` and `answers` have to go too. Once no gate of before is in use, its folders can be removed. Copy first `out` of the scripts of before
+into the new ones: it says how the hard pages that stay were written, and without it an answer worked out later would be that of another drawing.
 
 ## What it was tried with
 
