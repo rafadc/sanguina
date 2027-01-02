@@ -586,6 +586,16 @@ priv fn Band.cut_part(b: Band, m: u64, x: u64, y: i32, all: Rect) -> Option<[f32
     .Some([if l > r { 0.0 } else { 1.0 - w }, if u > d { 0.0 } else { 1.0 - h }, if l > r { w } else { 1.0 }, if u > d { h } else { 1.0 }])
 }
 
+/// The first pixel from `x` on, up to `to`, that the clip does not hide.
+priv fn Band.shown(b: Band, m: u64, x: u64, to: u64, y: i32) -> u64 {
+    let at = (y - b.y0).to_u64() * b.w
+    let row = b.masks[m].m[at..at + to]
+    let i = x
+    while i + 32 <= to && (std.simd.u8x32.load_slice(row, i) == std.simd.u8x32.splat(0)).bitmask() == 0xffffffff { i += 32 }
+    while i < to && row[i] == 0 { i += 1 }
+    i
+}
+
 /// Where the pixels from `x` on, up to `to`, stop being whole or faded: at one that the clip hides, or that a side of it cuts.
 priv fn Band.run_end(b: Band, m: u64, x: u64, to: u64, y: i32, all: Rect, hard: bool) -> u64 {
     let at = (y - b.y0).to_u64() * b.w
@@ -665,6 +675,8 @@ fn Band.tile(mut b: Band, s: Scene, id: u32, all: Rect) {
                 // what nothing of it covers is left as it is, for others to fill
                 if fade == 0 {
                     x += 1
+                    // most often between two sides there is only one
+                    if x < x1 && b.masks[m].m[at + x] == 0 { x = b.shown(m, x + 1, x1, y) }
                     continue
                 }
                 if hard && fade < 255 { if b.cut_part(m, x, y, all) is .Some(p) {
@@ -1183,6 +1195,17 @@ test "long stretches of a row are painted as pixels one by one are" {
             let (a, b) = (drawn(more, text, ""), drawn(more, "-300 -300 m 400 -300 l 50 900 l h W n $text", ""))
             for i in 0..a.len() { assert a[i] == b[i] }
         }
+    }
+}
+
+test "what a clip hides is stepped over up to the first pixel that shows, or to the end" {
+    // the second row of a band, with one pixel that shows, however little, and the rows around it all seen
+    for seen in 0u64..101 {
+        let b = Band { y0: 7, y1: 10, w: 100, prof: Prof {} }
+        let m: Vec<u8> = Vec.filled(300, 255)
+        for i in 0u64..100 { m[100 + i] = if i == seen { 1 } else { 0 } }
+        b.masks.push(Mask { node: 0, m })
+        for to in [0u64, 1, 31, 32, 33, 64, 67, 99, 100] { for x in 0..to + 1 { assert b.shown(0, x, to, 8) == if seen >= x && seen < to { seen } else { to } } }
     }
 }
 
