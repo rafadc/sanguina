@@ -79,8 +79,9 @@ priv fn Shrink.new(w: u64, h: u64, ch: u64, dw: u64, dh: u64, x0: f64, y0: f64, 
 }
 
 /// The weight of a sample that is whole under [at, at + size): a cell that is partly out of the picture has fewer, so each one counts more.
+@inline(always)
 priv fn part_of(at: f64, size: f64, n: u64) -> f32 {
-    let some = std.f64.min(at + size, n.to_f64()) - std.f64.max(at, 0.0)
+    let some = min64(at + size, n.to_f64()) - max64(at, 0.0)
     (1.0 / if some > 1e-9 && some < size * (1.0 - 1e-9) { some } else { size }).to_f32()
 }
 

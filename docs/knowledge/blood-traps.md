@@ -17,9 +17,11 @@ found.
 - `.all()` of a SIMD mask is one of those: with one use more somewhere else it became a call, and cebolla went from 5 to 6 s. In
   the loops of pixels compare `bitmask()`, which is always in place (`ONES`, `scene.blood`).
 - `v.get(i)` and `map.get(k)` clone what they give. Index, or use `get_view` (skill, `references/traps.md`).
-- `std.f64.max` is in some builds a call for each number: it was a tenth of a page of text (`larger`, `path.blood`).
-- `std.f32.min` and `max` are another: they ask `is_nan`, and after a change that did not touch them that became a call for each side
-  of each letter, up to 3% of a page of text. In what draws use `min32` and `max32` (`raster.blood`).
+- **`min`, `max` and `push_byte` of the library are calls in some builds**, and nothing in the code says it: `std.f64.min` and `max` ask `is_nan`, which was a tenth of a page
+  of text, 2% of another and 15% of a page of thin strips of a picture (`part_of`, `image.blood`: two functions deep). In what is done for each pixel, side or letter use `min32`, `max32`,
+  `min64` and `max64` (`raster.blood`), and write long lists by index in a `Vec.filled` (`ppm_of`: three calls for each pixel).
+  On the Mac these two came with 8019f95, which touches none of it: a quarter more instructions in turning pages. On Linux the three calls were there before too.
+- There is no limit for a unit to ask for, only `@inline(always)` for each function. What the library has cannot be marked.
 - To find such a case: the instructions that `/usr/bin/time -l` counts on macOS change by 0.2% between runs, when the time changes by
   3%, and so tell which commit it was. Then compare which functions are called in two builds with `--symbols` (`otool -tvV`).
 - To time pages of 1 ms, write the drawings to a disk in memory: on the SSD two copies of one engine differed by up to 4%, and on it by

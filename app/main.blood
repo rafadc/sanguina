@@ -8,16 +8,29 @@ const LIMIT: u64 = 30
 
 fn secs(ns: u64) -> str { "${ns.to_f64() / 1e9}" }
 
-fn write_ppm(path: str, p: sg.Drawn) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let out: Vec<u8> = []
-    out.push_bytes("P6\n${p.w} ${p.h}\n255\n")
-    out.reserve(p.w * p.h * 3)
+/// By index in a list that is whole from the start: adding each byte to it is a call in some builds, three for each pixel.
+@overflow(wrap)
+fn ppm_of(p: sg.Drawn) -> Vec<u8> {
+    let head = "P6\n${p.w} ${p.h}\n255\n"
+    let n: u64 = 0
+    for strip in p.px { n += strip.len() }
+    let out = Vec.filled(head.len + n * 3, 0u8)
+    let at: u64 = 0
+    for c in std.bytes.of_str(head) {
+        out[at] = c
+        at += 1
+    }
     for strip in p.px { for c in strip {
-        out.push_byte(c.to_u8())
-        out.push_byte((c >> 8).to_u8())
-        out.push_byte((c >> 16).to_u8())
+        out[at] = c.to_u8()
+        out[at + 1] = (c >> 8).to_u8()
+        out[at + 2] = (c >> 16).to_u8()
+        at += 3
     } }
-    std.sys.Fs.write(path, out)?
+    out
+}
+
+fn write_ppm(path: str, p: sg.Drawn) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, ppm_of(p))?
 }
 
 /// Lets go of a map that may not have been made.
@@ -87,4 +100,11 @@ pub fn main() -> u8 {
             1
         } }
     }
+}
+
+test "a page is written with its head and three bytes for each pixel" {
+    let out = ppm_of(sg.Drawn { w: 2, h: 3, pw: 2.0, ph: 3.0, px: [[0xff030201u32, 0xff060504, 0xff090807, 0xff0c0b0a], [0xff0f0e0d, 0xff121110]] })
+    let head = std.bytes.of_str("P6\n2 3\n255\n")
+    assert out.len() == head.len() + 18 && out[0..head.len()] == head
+    for i in 0u64..18 { assert out[head.len() + i].to_u64() == i + 1 }
 }
