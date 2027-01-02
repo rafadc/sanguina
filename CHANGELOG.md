@@ -25,6 +25,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Annotations of a kind that nobody knows** are not shown if they ask for that (the `Invisible` flag).
 - **Pictures in JPEG 2000 with five or six inks** have their colours. They were painted as if the first four were CMYK. With more, the page says that it is not whole.
 - **A damaged JPEG 2000 picture no longer stops the engine**: one whose palette has no columns, names one that is not there or says that it has more bits than it can. It is left out, and the page says that it is not whole.
+- **A damaged or hostile font no longer takes all the memory.** Letters that repeat themselves without end, in a file of 17 KB, stopped the engine, and a thousand fonts of a few bytes took 1.5 GB. The outlines of a page have a limit, and past it the page says that it is not whole.
 
 ## 0.3.4 (2027-01-02)
 

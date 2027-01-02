@@ -91,8 +91,7 @@ priv fn Doc.draw_once(mut d: Doc, n: u64, side: u64, deadline: u64, exact: bool)
     g.g.m = m
     g.base = m
     g.page_res = p.res
-    g.fonts = std.mem.take(mut d.fonts)
-    if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
+    g.fonts = d.take_fonts()
     g.fonts.wanted = Map.new()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)

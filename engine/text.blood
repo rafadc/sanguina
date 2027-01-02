@@ -250,8 +250,7 @@ pub fn Doc.read_page(mut d: Doc, n: u64, deadline: u64) -> PageText needs { std.
     g.g.m = m
     g.base = m
     g.page_res = p.res
-    g.fonts = std.mem.take(mut d.fonts)
-    if g.fonts.list.len() > MAX_FONTS { g.fonts = Fonts {} }
+    g.fonts = d.take_fonts()
     let c = d.get(p.dict, "Contents")
     let data = d.contents(c, mut g)
     g.name_parts(mut d, p.dict)
