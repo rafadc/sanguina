@@ -13,7 +13,7 @@ arena's files in another way. [docs/results.md](docs/results.md) says what these
 - **Pictures that meet under clips with notches or curves**, as layout programs cut a background or the shadow round a drawing, show no faint line where they meet.
 - **Colours in CMYK without a profile**, as in most things made for a press, are nearer to those of other readers: a yellow or a magenta over a whole page was up to 17 levels off.
 - **Shapes that blend with what is below**, as the marks of a highlighter, are painted sooner: a page with many large ones takes about a third of the time.
-- **Scanned pages in JPEG, mostly white**, are drawn up to a fifth sooner with several threads.
+- **Scanned pages in JPEG, mostly white**, are drawn sooner with several threads: at 4000 pixels about 15% on Linux (x86-64, 4 threads), and 5 to 8% on the Mac.
 - **Lines of width 0**, which ask for the thinnest line there is, are as thick inside a pattern or a group that repeats as on the page. They came out some ten times fainter.
 - **Pictures with a soft mask in a group that replaces what is below** (knockout) leave a hole where the mask hides them, as the standard asks unless the page says `/AIS true`. Since 0.3.2 what was below stayed there, as in most readers.
 - **Fonts whose own table of codes is built on another** (`usecmap`) show all their letters. Of one built on `Identity-H` only the letters that it gives itself were seen, and none of the others if only the program of the table says what it is built on.

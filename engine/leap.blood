@@ -78,14 +78,14 @@ priv fn Jpeg.place(j: Jpeg) -> u64 {
 }
 
 /// Reads units while `f` says that the one that begins at its bit is wanted. `per` is how many blocks a unit has, and `keep`
-/// how many numbers of each are kept.
+/// how many numbers of each are kept. It has `most` at the end: the picture has no more, and the data may go on far past it.
 @overflow(wrap)
-priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, keep: u64, left: std.sync.Atomic<i64>, f: |u64| -> bool) {
+priv fn Leg.read(mut p: Leg, s: [u8], dct: Vec<Huff>, act: Vec<Huff>, parts: Vec<Spot>, per: u64, keep: u64, left: std.sync.Atomic<i64>, most: u64, f: |u64| -> bool) {
     let k = Jpeg { s, at: p.at, acc: p.acc, n: p.n, dry: p.dry }
     let preds = p.preds
     let blank: [i16; 64] = [0; 64]
     let c = blank
-    while !p.over && !p.full {
+    while !p.over && !p.full && p.units < most {
         let bit = k.place()
         if !f(bit) { break }
         let to = p.units * per
@@ -225,7 +225,7 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
         let left = std.sync.Atomic.new<i64>((room * 2 + per * (keep + 4) * 64 * n).to_i64())
         std.tasks.par_for_chunks_mut(mut legs, 1) { _i, mut p =>
             let stop = p[0].stop
-            p[0].read(s, dct, act, parts, per, keep, left) { bit => bit < stop }
+            p[0].read(s, dct, act, parts, per, keep, left, all) { bit => bit < stop }
         }
         // each one goes on until it meets the next
         let marks: Vec<Vec<u64>> = []
@@ -235,7 +235,7 @@ fn Jpeg.leap(mut j: Jpeg, mut w: Wait, dct: Vec<Huff>, act: Vec<Huff>, parts: Ve
                 let m = marks[i]
                 let k: u64 = 0
                 let same = false
-                p[0].read(s, dct, act, parts, per, keep, left) { bit =>
+                p[0].read(s, dct, act, parts, per, keep, left, all) { bit =>
                     while k < m.len() && m[k] < bit { k += 1 }
                     same = k < m.len() && m[k] == bit
                     !same && k < m.len()
@@ -410,7 +410,7 @@ test "blank blocks take no coefficients, and among others they give the same" {
             for want in [0u64, 400, 200] { assert same_leap(s, want) }
             let h = [huff(counts, [0u8, 1])].to_vec()
             let p = Leg { stop: 0, at: 0 }
-            p.read(data, h, h, [Spot { c: 0, dc: 0, ac: 0, tq: 0, bw: 200, h: 1, v: 1, off: 0 }], 1, 64, std.sync.Atomic.new<i64>(1 << 40)) { _bit => true }
+            p.read(data, h, h, [Spot { c: 0, dc: 0, ac: 0, tq: 0, bw: 200, h: 1, v: 1, off: 0 }], 1, 64, std.sync.Atomic.new<i64>(1 << 40), std.u64.MAX) { _bit => true }
             let some: u64 = 0
             for i in 0..p.units { if p.blocks.heads[i] >> 16 > 0 { some += 1 } }
             assert p.units > 100000 && p.blocks.n == some && some * 4 < p.units && (some > 0) == (often > 0)
@@ -447,6 +447,36 @@ test "255 written several times before its zero counts once, wherever a thread b
             }
             while s.len() < 60000 { s.append_copy(some) }
             assert same_leap(s, if round % 5 == 4 { 90 } else { 0 })
+        }
+    }
+}
+
+test "data that go on far past the end of a picture are not read, and it is the same" {
+    provide { std.tasks.PoolTasks } {
+        let seed: u32 = 9
+        // blank blocks, one after another, and any bytes
+        for noise in [false, true] {
+            let tail: Vec<u8> = []
+            for _i in 0..300000 {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+                tail.push_byte(if noise { (seed >> 16).to_u8() & 127 } else { 0 })
+            }
+            for side in [8u64, 90, 700] { for n in [1u8, 3] {
+                let s = bare_jpeg(0xc1, side, n, 0)
+                s.append_copy(tail)
+                for want in [0u64, 60] { assert same_leap(s, want) }
+            } }
+            // and after a picture that has everything
+            let s = sample_jpeg(301, 270, [(2u64, 2u64), (1, 1), (1, 1)].to_vec(), 0)
+            let t = s[0..s.len() - 2].to_vec()
+            t.append_copy(tail)
+            for want in [0u64, 150] { assert same_leap(t, want) }
+            // a thread stops with as many units as there are, and takes no room for more
+            let h = [huff([0u8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0u8, 1])].to_vec()
+            let left = std.sync.Atomic.new<i64>(1 << 40)
+            let p = Leg { stop: 0, at: 0 }
+            p.read(tail, h, h, [Spot { c: 0, dc: 0, ac: 0, tq: 0, bw: 10, h: 1, v: 1, off: 0 }], 1, 64, left, 100) { _bit => true }
+            assert p.units == 100 && !p.over && !p.full && (1 << 40) - left.load(.Relaxed) < 20000
         }
     }
 }

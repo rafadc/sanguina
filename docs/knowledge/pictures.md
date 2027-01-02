@@ -229,6 +229,8 @@ Three ways, in this order (`jpeg.blood`):
 2. Without them: `Jpeg.leap`, from places in the middle. The header of `leap.blood` tells why that works.
    What the threads read waits until it is known how they meet, so a blank block is kept as its level alone (`Blocks`), not as 64 numbers: in a
    scanned page nearly all are so, and touching that memory took more than reading. With 4 threads, a white page of 2544 x 3360: 17.7 → 8.4 ms of the JPEG.
+   No thread reads more units than the whole picture has: the data may go on for hundreds of megabytes past a picture of one block, and
+   the room for what is read does not stop a thread soon, for a blank block takes almost none.
 3. One thread reads, while others turn the rows already read into pixels.
 
 In a scan of more than 4,000 blocks a table of 1,024 entries gives the code and its number in one step (`Huff.quick`); in a small one, filling it takes longer than what it
